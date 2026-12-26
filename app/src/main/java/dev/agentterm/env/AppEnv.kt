@@ -1,0 +1,95 @@
+package dev.agentterm.env
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.os.Build
+import android.os.Environment
+import java.io.File
+import java.net.Inet4Address
+
+/** Paths, preferences and device facts shared by the installer and the session launcher. */
+class AppEnv(val context: Context) {
+    val home: File = context.filesDir
+    val prootRoot = File(home, "proot/root")
+    val prootBin = File(prootRoot, "bin/proot")
+    val loader = File(prootRoot, "libexec/proot/loader")
+    val loader32 = File(prootRoot, "libexec/proot/loader32")
+    val rootfs = File(home, "rootfs")
+    val tmpDir = File(home, "tmp")
+    val fakeProc = File(home, "fakeproc")
+    private val marker = File(home, ".installed")
+
+    val prefs = context.getSharedPreferences("agentterm", Context.MODE_PRIVATE)
+
+    var fontSizeSp: Float
+        get() = prefs.getFloat("font_sp", 14f)
+        set(v) { prefs.edit().putFloat("font_sp", v).apply() }
+    var keepAwake: Boolean
+        get() = prefs.getBoolean("keep_awake", true)
+        set(v) { prefs.edit().putBoolean("keep_awake", v).apply() }
+    /** proot's seccomp fast path: quicker, but misbehaves on some devices, so off by default. */
+    var useSeccomp: Boolean
+        get() = prefs.getBoolean("seccomp", false)
+        set(v) { prefs.edit().putBoolean("seccomp", v).apply() }
+    var autoUpdate: Boolean
+        get() = prefs.getBoolean("auto_update", true)
+        set(v) { prefs.edit().putBoolean("auto_update", v).apply() }
+    var lastUpdateCheckMs: Long
+        get() = prefs.getLong("last_update_check_ms", 0L)
+        set(v) { prefs.edit().putLong("last_update_check_ms", v).apply() }
+    var lastEnvironmentUpdateMs: Long
+        get() = prefs.getLong("last_environment_update_ms", 0L)
+        set(v) { prefs.edit().putLong("last_environment_update_ms", v).apply() }
+
+    class UnsupportedAbiException(abis: String) : Exception("Unsupported CPU ABI ($abis). arm64-v8a and x86_64 are supported.")
+
+    /** Alpine/proot architecture name for this device. */
+    val arch: String
+        get() {
+            val abis = Build.SUPPORTED_ABIS.toList()
+            return when {
+                "arm64-v8a" in abis -> "aarch64"
+                "x86_64" in abis -> "x86_64"
+                else -> throw UnsupportedAbiException(abis.joinToString())
+            }
+        }
+
+    fun isInstalled(): Boolean =
+        marker.exists() && prootBin.canExecute() && File(rootfs, "etc/alpine-release").isFile
+
+    fun markInstalled() { marker.writeText("1\n") }
+    fun clearInstalled() { marker.delete() }
+
+    fun hasBash(): Boolean = File(rootfs, "bin/bash").isFile
+
+    fun setupDone(): Boolean = File(rootfs, "root/.agentterm/setup.done").exists()
+
+    fun storageAccessible(): Boolean {
+        val shared = Environment.getExternalStorageDirectory()
+        if (shared == null || !shared.isDirectory) return false
+        return if (Build.VERSION.SDK_INT >= 30) {
+            Environment.isExternalStorageManager()
+        } else {
+            context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    /** The active network's DNS servers (IPv4 first), with public resolvers as a fallback. */
+    fun dnsServers(): List<String> {
+        val out = LinkedHashSet<String>()
+        try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val net = cm.activeNetwork
+            val lp = if (net != null) cm.getLinkProperties(net) else null
+            lp?.dnsServers?.sortedBy { if (it is Inet4Address) 0 else 1 }?.forEach { a ->
+                if (!a.isLinkLocalAddress && !a.isLoopbackAddress) a.hostAddress?.let { out.add(it) }
+            }
+        } catch (_: Exception) {
+        }
+        out.add("1.1.1.1")
+        out.add("8.8.8.8")
+        return out.toList()
+    }
+}

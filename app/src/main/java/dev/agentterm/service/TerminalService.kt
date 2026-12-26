@@ -1,0 +1,172 @@
+package dev.agentterm.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.graphics.drawable.Icon
+import android.os.Binder
+import android.os.IBinder
+import android.os.PowerManager
+import dev.agentterm.MainActivity
+import dev.agentterm.R
+import dev.agentterm.env.AppEnv
+import dev.agentterm.env.LaunchBuilder
+import dev.agentterm.env.SessionKind
+import dev.agentterm.external.ExternalDeviceManager
+import dev.agentterm.term.TerminalSession
+
+/**
+ * Owns all terminal sessions so they survive the Activity being closed or killed for memory,
+ * and keeps the process alive (foreground service + optional partial wake lock) while an agent
+ * is working in the background.
+ */
+class TerminalService : Service(), TerminalSession.Listener {
+
+    inner class LocalBinder : Binder() {
+        val service: TerminalService get() = this@TerminalService
+    }
+
+    companion object {
+        const val ACTION_EXIT = "dev.agentterm.EXIT"
+        private const val CHANNEL = "sessions"
+        private const val NOTIF_ID = 1
+        const val SCROLLBACK_LINES = 5000
+    }
+
+    private val binder = LocalBinder()
+    private lateinit var env: AppEnv
+    private var wakeLock: PowerManager.WakeLock? = null
+    val externalDevices = ExternalDeviceManager(this)
+    private var nextId = 1
+
+    /** Main-thread only. */
+    val sessions = ArrayList<TerminalSession>()
+
+    /** The visible Activity, if any. Receives every session callback after the service has handled it. */
+    var uiListener: TerminalSession.Listener? = null
+    var onSessionsChanged: (() -> Unit)? = null
+    var onExitRequested: (() -> Unit)? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        env = AppEnv(this)
+        externalDevices.start()
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, getString(R.string.notif_channel), NotificationManager.IMPORTANCE_LOW),
+        )
+        startForeground(NOTIF_ID, buildNotification())
+    }
+
+    override fun onBind(intent: Intent?): IBinder = binder
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_EXIT) exitAll()
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        releaseWakeLock()
+        externalDevices.stop()
+        super.onDestroy()
+    }
+
+    fun createSession(kind: SessionKind, cols: Int, rows: Int): TerminalSession? {
+        val spec = try {
+            LaunchBuilder.build(env, kind)
+        } catch (_: Exception) {
+            return null
+        }
+        val s = TerminalSession(nextId++, kind, spec, cols, rows, SCROLLBACK_LINES, this)
+        if (!s.start()) return null
+        sessions.add(s)
+        acquireWakeLockIfWanted()
+        updateNotification()
+        onSessionsChanged?.invoke()
+        return s
+    }
+
+    fun closeSession(s: TerminalSession) = s.kill()
+
+    fun exitAll() {
+        sessions.toList().forEach { it.kill() }
+        onExitRequested?.invoke()
+        releaseWakeLock()
+        stopForeground(true)
+        stopSelf()
+    }
+
+    fun refreshWakeLock() {
+        if (env.keepAwake) acquireWakeLockIfWanted() else releaseWakeLock()
+    }
+
+    // ---- wake lock / notification ------------------------------------------------------------
+
+    private fun acquireWakeLockIfWanted() {
+        if (!env.keepAwake || sessions.isEmpty()) return
+        if (wakeLock?.isHeld == true) return
+        val pm = getSystemService(PowerManager::class.java)
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AgentTerm:sessions").apply {
+            setReferenceCounted(false)
+            acquire()
+        }
+    }
+
+    private fun releaseWakeLock() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+    }
+
+    private fun buildNotification(): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val exit = PendingIntent.getService(
+            this, 1, Intent(this, TerminalService::class.java).setAction(ACTION_EXIT), PendingIntent.FLAG_IMMUTABLE,
+        )
+        val n = sessions.size
+        val text = if (n == 1) "1 session running" else "$n sessions running"
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_term)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(text)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_stat_term), "Exit", exit).build())
+            .build()
+    }
+
+    private fun updateNotification() {
+        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification())
+    }
+
+    // ---- TerminalSession.Listener ---------------------------------------------------------------
+
+    override fun onSessionChanged(s: TerminalSession) { uiListener?.onSessionChanged(s) }
+    override fun onSessionTitle(s: TerminalSession) {
+        updateNotification()
+        uiListener?.onSessionTitle(s)
+    }
+    override fun onSessionBell(s: TerminalSession) { uiListener?.onSessionBell(s) }
+    override fun onSessionClipboard(s: TerminalSession, text: String) { uiListener?.onSessionClipboard(s, text) }
+    override fun onSessionOpenUrl(s: TerminalSession, url: String) { uiListener?.onSessionOpenUrl(s, url) }
+
+    override fun onSessionFinished(s: TerminalSession, exitCode: Int) {
+        sessions.remove(s)
+        if (sessions.isEmpty()) releaseWakeLock() else updateNotification()
+        uiListener?.onSessionFinished(s, exitCode)
+        onSessionsChanged?.invoke()
+        if (sessions.isEmpty()) {
+            updateNotification()
+            if (uiListener == null) { // nobody is looking: shut down
+                stopForeground(true)
+                stopSelf()
+            }
+        }
+    }
+}

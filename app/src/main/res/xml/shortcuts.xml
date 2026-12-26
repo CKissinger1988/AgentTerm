@@ -1,0 +1,24 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="codex"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_codex">
+        <intent
+            android:action="dev.agentterm.OPEN_SESSION"
+            android:targetPackage="dev.agentterm"
+            android:targetClass="dev.agentterm.MainActivity">
+            <extra android:name="kind" android:value="CODEX" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="opencode"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_opencode">
+        <intent
+            android:action="dev.agentterm.OPEN_SESSION"
+            android:targetPackage="dev.agentterm"
+            android:targetClass="dev.agentterm.MainActivity">
+            <extra android:name="kind" android:value="OPENCODE" />
+        </intent>
+    </shortcut>
+</shortcuts>

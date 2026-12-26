@@ -1,0 +1,33 @@
+AgentTerm bundles and downloads third-party software. This file lists it and where its source lives.
+
+proot  (bundled in app/src/main/assets/proot/)
+  License: GPL-2.0-or-later
+  Binaries: https://github.com/green-green-avk/build-proot-android  (packages/proot-android-<arch>.tar.gz)
+  Source:   https://github.com/green-green-avk/proot  (fork of https://github.com/proot-me/proot)
+  SHA-256 of the archives as bundled:
+    9629eb30cdf86e95c6ba681f8ab89c6fdaa9eca093d5577163513c99af5ca281  proot-aarch64.tar.gz
+    f7ecbd4ee1041eefc2d843aa9c080a583fd6c3bb010b3bb7b7522ba05e06bf95  proot-x86_64.tar.gz
+  If you distribute an APK containing proot, you must also offer the corresponding source (the links
+  above satisfy this if you keep them in your distribution) and keep this notice.
+
+Alpine Linux minirootfs  (downloaded at first launch from dl-cdn.alpinelinux.org, SHA-256 verified)
+  Mostly MIT/GPL/BSD licensed components; see /usr/share/licenses and `apk info -L` inside the environment.
+
+Node.js, npm, git, ripgrep, bash, ...  (installed from Alpine's package repositories at first launch)
+  Each under its own license.
+
+@openai/codex  (Apache-2.0) and opencode-ai  (MIT)  (installed from npm at first launch)
+
+usb-serial-for-android  (MIT)  (https://github.com/mik3y/usb-serial-for-android)
+  Copyright 2011-2013 Google Inc.; Copyright 2013 Mike Wakerly.
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+  documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+  the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and
+  to permit persons to whom the Software is furnished to do so, subject to the following conditions: the above
+  copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+  THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+  TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+The application source in app/src/main/java and app/src/main/cpp has no license header; choose your own.
