@@ -807,10 +807,23 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     private fun requestStorage() {
         if (Build.VERSION.SDK_INT >= 30) {
-            try {
-                startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
-            } catch (_: Exception) {
-                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            val settingsIntents = listOf(
+                Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")),
+                Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+            )
+            var opened = false
+            for (settingsIntent in settingsIntents) {
+                try {
+                    startActivity(settingsIntent)
+                    opened = true
+                    break
+                } catch (_: Exception) {
+                    // OEM builds may omit either settings screen; try the next supported action.
+                }
+            }
+            if (!opened) {
+                Toast.makeText(this, "This device does not provide the storage-permission settings screen.", Toast.LENGTH_LONG).show()
+                return
             }
         } else {
             requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), 1)
