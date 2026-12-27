@@ -1,20 +1,17 @@
 #!/bin/sh
-# One-time non-destructive upgrade for existing AgentTerm Alpine homes.
+# One-time non-destructive Ubuntu developer workspace upgrade.
 set -eu
-MARKER=/root/.agentterm/workspace-v2.done
+MARKER=/root/.agentterm/workspace-v3.done
 [ -f "$MARKER" ] && exit 0
-echo "AgentTerm: upgrading developer workspace; existing projects and home are preserved."
-apk update
-apk add --no-cache bash bash-completion micro neovim tmux git-lfs github-cli lazygit openssh-client curl wget \
-  ripgrep fd fzf jq yq bat tree htop python3 py3-pip py3-virtualenv build-base clang cmake ninja \
-  make pkgconf file zip unzip sqlite shellcheck shfmt netcat-openbsd
+echo "ClydeVibe: upgrading developer workspace; projects and user configuration are preserved."
+export DEBIAN_FRONTEND=noninteractive
+agentterm-pkg install bash bash-completion micro neovim tmux git-lfs gh lazygit openssh-client curl wget \
+  ripgrep fd-find fzf jq yq bat tree htop python3 python3-pip python3-venv python3-dev build-essential clang cmake ninja-build \
+  make pkg-config file zip unzip sqlite3 shellcheck shfmt netcat-openbsd
 npm config set update-notifier false
 npm uninstall -g opencode-ai 2>/dev/null || true
-npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@latest @opencode/cli@^2.0.0
-if [ -f "$(npm root -g)/@opencode/cli/postinstall.mjs" ]; then
-  node "$(npm root -g)/@opencode/cli/postinstall.mjs"
-fi
-opencode --version | grep -Eq '(^|[[:space:]])v?2\\.' || { echo "OpenCode 2 verification failed; migration will retry next launch." >&2; exit 1; }
+npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
+opencode --version | grep -Eq '(^|[[:space:]])v?2\.' || { echo "OpenCode 2 verification failed; migration will retry next launch." >&2; exit 1; }
 mkdir -p /root/.agents/skills /root/.config/opencode
 date > "$MARKER"
-echo "AgentTerm developer workspace upgrade complete."
+echo "ClydeVibe developer workspace upgrade complete."
