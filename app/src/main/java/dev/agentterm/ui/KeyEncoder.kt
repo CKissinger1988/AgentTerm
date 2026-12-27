@@ -114,7 +114,11 @@ object KeyEncoder {
 
     /** Encodes a typed character, optionally using Kitty keyboard protocol CSI sequences. */
     fun text(cp: Int, mods: Int, kittyFlags: Int): String {
-        if (kittyFlags != 0) {
+        // Kitty flag 8 requests every printable key as CSI-u. Flag 1 alone
+        // only disambiguates modified keys; ordinary text must remain text.
+        val reportAllKeys = kittyFlags and 8 != 0
+        val disambiguateModified = kittyFlags and 1 != 0 && mods != 0
+        if (reportAllKeys || disambiguateModified) {
             val m = 1 + (if (mods and SHIFT != 0) 1 else 0) +
                 (if (mods and ALT != 0) 2 else 0) + (if (mods and CTRL != 0) 4 else 0)
             val alternate = if (mods == 0) "" else ";$m"

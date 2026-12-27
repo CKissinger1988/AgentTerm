@@ -380,6 +380,23 @@ class TerminalView(context: Context) : View(context) {
         if (hasSelection) { hasSelection = false; postInvalidateOnAnimation() }
     }
 
+    private var mouseSelecting = false
+
+    private fun startMouseSelection(x: Float, y: Float) {
+        val emu = session?.emulator ?: return
+        clearSelection()
+        locate(x, y)
+        if (hitAbs !in 0 until emu.totalLines()) return
+        selAnchorAbs = hitAbs
+        selAnchorCol = hitCol
+        selEndAbs = hitAbs
+        selEndCol = hitCol
+        hasSelection = true
+        selecting = true
+        mouseSelecting = true
+        invalidate()
+    }
+
     private fun startSelection(x: Float, y: Float) {
         val emu = session?.emulator ?: return
         locate(x, y)
@@ -445,6 +462,52 @@ class TerminalView(context: Context) : View(context) {
                 val l = px(b[1]).toInt()
                 val t = padV + rowOnScreen * cellH
                 outRect.set(l, t, l + cellW.toInt() * 4, t + cellH)
+            }
+        }, ActionMode.TYPE_FLOATING)
+    }
+
+    /** Shows a floating clipboard menu anchored to the hardware pointer location. */
+    private fun showMouseContextMenu(x: Float, y: Float) {
+        val old = actionMode
+        actionMode = null
+        suppressSelectionClear = true
+        old?.finish()
+        suppressSelectionClear = false
+
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val hasClipboardText = clipboard.hasPrimaryClip() &&
+            (clipboard.primaryClipDescription?.hasMimeType("text/*") == true)
+        actionMode = startActionMode(object : ActionMode.Callback2() {
+            override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+                menu.add(0, 1, 0, "Copy").isEnabled = hasSelection && selectionText().isNotEmpty()
+                menu.add(0, 2, 1, "Paste").isEnabled = hasClipboardText
+                menu.add(0, 3, 2, "Select all")
+                menu.add(0, 4, 3, "Share").isEnabled = hasSelection && selectionText().isNotEmpty()
+                return true
+            }
+
+            override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
+
+            override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+                when (item.itemId) {
+                    1 -> copySelection()
+                    2 -> pasteFromClipboard()
+                    3 -> { selectAll(); showSelectionMenu(); return true }
+                    4 -> shareSelection()
+                }
+                mode.finish()
+                return true
+            }
+
+            override fun onDestroyActionMode(mode: ActionMode) {
+                if (actionMode === mode) actionMode = null
+                if (!suppressSelectionClear) clearSelection()
+            }
+
+            override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
+                val left = x.roundToInt().coerceIn(0, (width - 1).coerceAtLeast(0))
+                val top = y.roundToInt().coerceIn(0, (height - 1).coerceAtLeast(0))
+                outRect.set(left, top, left + 1, top + 1)
             }
         }, ActionMode.TYPE_FLOATING)
     }
@@ -641,6 +704,35 @@ class TerminalView(context: Context) : View(context) {
     })
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.isFromSource(android.view.InputDevice.SOURCE_MOUSE) &&
+            session?.emulator?.mouseMode == 0) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (ev.buttonState and MotionEvent.BUTTON_PRIMARY != 0) {
+                        startMouseSelection(ev.x, ev.y)
+                        if (mouseSelecting) return true
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> if (mouseSelecting) {
+                    locate(ev.x, ev.y)
+                    selEndAbs = hitAbs
+                    selEndCol = hitCol
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_UP -> if (mouseSelecting) {
+                    mouseSelecting = false
+                    selecting = false
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> if (mouseSelecting) {
+                    mouseSelecting = false
+                    selecting = false
+                    return true
+                }
+            }
+        }
         scaler.onTouchEvent(ev)
         if (scaler.isInProgress) return true
         if (selecting) {
@@ -680,6 +772,12 @@ class TerminalView(context: Context) : View(context) {
                         actionButton == MotionEvent.BUTTON_SECONDARY ||
                             (actionButton == 0 && ev.buttonState and MotionEvent.BUTTON_SECONDARY != 0) -> 2
                         else -> -1
+                    }
+                    // Secondary click opens clipboard actions; Shift+right-click is
+                    // passed through to terminal applications that use mouse reporting.
+                    if (!release && button == 2 && (ev.metaState and KeyEvent.META_SHIFT_ON) == 0) {
+                        showMouseContextMenu(ev.x, ev.y)
+                        return true
                     }
                     if (emu != null && emu.mouseMode != 0 && button >= 0) {
                         locate(ev.x, ev.y)
