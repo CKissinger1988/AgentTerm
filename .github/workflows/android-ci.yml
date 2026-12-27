@@ -119,7 +119,11 @@ jobs:
           echo "Built Termux PRoot with HAVE_PROCESS_VM for Android API 26+."
 
       - name: Validate packaged shell helpers
-        run: sh -n app/src/main/assets/scripts/*.sh
+        run: |
+          for script in app/src/main/assets/scripts/*.sh; do
+            echo "Checking $script"
+            sh -n "$script"
+          done
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
