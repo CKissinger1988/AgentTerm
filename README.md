@@ -1,4 +1,4 @@
-# AgentTerm
+# ClydeVibe
 
 A native Android terminal app, built around **OpenCode**, with **OpenAI Codex CLI** available as an alternative.
 You own the source: branding, signing and distribution are yours.
@@ -18,7 +18,7 @@ Requirements: Android Studio (Ladybug or newer), and via *SDK Manager*: Android 
 **NDK (Side by side)** and **CMake 3.22.1**.
 
 ```
-Open the AgentTerm folder in Android Studio -> let Gradle sync -> Run.
+Open the ClydeVibe folder in Android Studio -> let Gradle sync -> Run.
 ```
 
 Command line: `./gradlew assembleRelease` (needs `ANDROID_HOME` set) -> `app/build/outputs/apk/release/`.
@@ -81,13 +81,13 @@ This is local execution inside the app's Alpine/PRoot Linux environment, not an 
 
 ### Plugins and extensions
 
-AgentTerm provides an opt-in local shell-extension manager. Create an extension with `agentterm-plugin create NAME`, or install a local extension directory containing `plugin.sh` with `agentterm-plugin install /path/to/extension`. Review the source before enabling it. Extensions install disabled, do not run at startup, and execute only when explicitly invoked with `agentterm-plugin run NAME [ARGS...]`. They can be disabled or removed from the manager. Custom extension code runs with the Linux environment user's privileges (root inside PRoot) and can access files available to that environment; this is not a security sandbox. Do not install untrusted extensions or store secrets in extension code.
+ClydeVibe provides an opt-in local shell-extension manager. Create an extension with `agentterm-plugin create NAME`, or install a local extension directory containing `plugin.sh` with `agentterm-plugin install /path/to/extension`. Review the source before enabling it. Extensions install disabled, do not run at startup, and execute only when explicitly invoked with `agentterm-plugin run NAME [ARGS...]`. They can be disabled or removed from the manager. Custom extension code runs with the Linux environment user's privileges (root inside PRoot) and can access files available to that environment; this is not a security sandbox. Do not install untrusted extensions or store secrets in extension code.
 
-For richer integrations, AgentTerm's existing MCP and agent-skill support remains available: MCP servers expose tools to compatible agents, while Codex/OpenCode skills provide reusable workflows and instructions. These are distinct from AgentTerm shell extensions.
+For richer integrations, ClydeVibe's existing MCP and agent-skill support remains available: MCP servers expose tools to compatible agents, while Codex/OpenCode skills provide reusable workflows and instructions. These are distinct from ClydeVibe shell extensions.
 
 ## Local and remote LLMs
 
-AgentTerm supports OpenAI-compatible inference endpoints, including LM Studio's desktop server and llama.cpp:
+ClydeVibe supports OpenAI-compatible inference endpoints, including LM Studio's desktop server and llama.cpp:
 
 ```sh
 # On the desktop, enable LM Studio's local server and note its LAN address.
@@ -99,7 +99,7 @@ agentterm-tools install llama
 agentterm-llm serve /sdcard/Download/model.gguf 8080
 ```
 
-LM Studio is a desktop application; AgentTerm connects to its server over a reachable network and does not claim the desktop app itself runs on Android. The llama.cpp profile builds a generic ARM64 CPU server with native CPU tuning disabled. Model size, context length, speed and feasibility depend on each phone's RAM, thermals and storage. GPU acceleration is not assumed. Local inference listens on 127.0.0.1 by default.
+LM Studio is a desktop application; ClydeVibe connects to its server over a reachable network and does not claim the desktop app itself runs on Android. The llama.cpp profile builds a generic ARM64 CPU server with native CPU tuning disabled. Model size, context length, speed and feasibility depend on each phone's RAM, thermals and storage. GPU acceleration is not assumed. Local inference listens on 127.0.0.1 by default.
 
 Use `agentterm-llm` for help and endpoint status. Configure the resulting OpenAI-compatible base URL and key in OpenCode or Codex model-provider settings; never commit API keys into project configuration.
 
@@ -111,7 +111,7 @@ Example OpenCode provider entry (merge it into your existing `opencode.json`, re
   "provider": {
     "agentterm-local": {
       "npm": "@ai-sdk/openai-compatible",
-      "name": "AgentTerm local / LM Studio",
+      "name": "ClydeVibe local / LM Studio",
       "options": {
         "baseURL": "http://127.0.0.1:8080/v1",
         "apiKey": "lm-studio"
@@ -130,7 +130,7 @@ For Codex, merge a provider section into `~/.codex/config.toml`:
 ```toml
 model_provider = "agentterm-local"
 [model_providers.agentterm-local]
-name = "AgentTerm local / LM Studio"
+name = "ClydeVibe local / LM Studio"
 base_url = "http://127.0.0.1:8080/v1"
 wire_api = "responses"
 requires_openai_auth = false
@@ -140,20 +140,20 @@ For LM Studio, replace the URL with its reachable desktop address and select the
 
 ## Cloud storage setup and project backups
 
-Open **Settings → Developer workspace → Cloud connections & storage** to start the guided setup. AgentTerm installs rclone on demand, opens its secure provider wizard, then lets you test the connection and optionally back up the current project. Supported backends include Google Drive, OneDrive, Dropbox, S3-compatible storage, Backblaze B2, WebDAV and SFTP.
+Open **Settings → Developer workspace → Cloud connections & storage** to start the guided setup. ClydeVibe installs rclone on demand, opens its secure provider wizard, then lets you test the connection and optionally back up the current project. Supported backends include Google Drive, OneDrive, Dropbox, S3-compatible storage, Backblaze B2, WebDAV and SFTP.
 
 ```sh
 agentterm-cloud wizard
 agentterm-cloud status
-agentterm-cloud backup drive:AgentTerm/my-project
-agentterm-cloud restore drive:AgentTerm/my-project
+agentterm-cloud backup drive:ClydeVibe/my-project
+agentterm-cloud restore drive:ClydeVibe/my-project
 ```
 
-The backup command copies the current project without deleting cloud files. Restore asks for confirmation and copies into the current folder; same-named files may be overwritten. `sync` is intentionally separate and requires typing `SYNC` because it can delete destination files. Credentials are stored in rclone's private config. Use `agentterm-cloud encrypt-config` to protect that config with a password. Grant AgentTerm Android shared-storage access before using `/sdcard` paths.
+The backup command copies the current project without deleting cloud files. Restore asks for confirmation and copies into the current folder; same-named files may be overwritten. `sync` is intentionally separate and requires typing `SYNC` because it can delete destination files. Credentials are stored in rclone's private config. Use `agentterm-cloud encrypt-config` to protect that config with a password. Grant ClydeVibe Android shared-storage access before using `/sdcard` paths.
 
 ## DeX, tablet and external-display workstation
 
-AgentTerm adapts its terminal workspace to the available Android window width. At 720dp and wider (or 600dp in landscape), it switches to a desktop layout with a persistent workspace/session rail, a larger terminal canvas, and a compact toolbar. Smaller windows keep the phone-style tab strip. The layout responds when the Android window is resized, including supported DeX and multi-window configurations.
+ClydeVibe adapts its terminal workspace to the available Android window width. At 720dp and wider (or 600dp in landscape), it switches to a desktop layout with a persistent workspace/session rail, a larger terminal canvas, and a compact toolbar. Smaller windows keep the phone-style tab strip. The layout responds when the Android window is resized, including supported DeX and multi-window configurations.
 
 The activity is explicitly resizable for desktop windowing. The desktop layout shows the active saved agent profile/project and lets you switch or create sessions without sacrificing terminal width.
 
@@ -175,11 +175,11 @@ The responsive layout is based on Android window size and orientation rather tha
 
 ## Mobile vibe-coding command center
 
-Tap the **✦** button in the terminal toolbar while an OpenCode or Codex session is active. Choose a ready-made prompt for feature planning, implementation, debugging, code review, regression tests or project explanation. Review and customize the prompt before sending it. AgentTerm pastes the complete multi-line prompt into the active agent session; it does not silently submit tasks or run them in the background.
+Tap the **✦** button in the terminal toolbar while an OpenCode or Codex session is active. Choose a ready-made prompt for feature planning, implementation, debugging, code review, regression tests or project explanation. Review and customize the prompt before sending it. ClydeVibe pastes the complete multi-line prompt into the active agent session; it does not silently submit tasks or run them in the background.
 
 ## Safe Git checkpoints for AI coding
 
-AgentTerm includes a small Git safety helper for preserving work before an AI agent makes changes:
+ClydeVibe includes a small Git safety helper for preserving work before an AI agent makes changes:
 
 ```sh
 agentterm-git status
@@ -189,11 +189,11 @@ agentterm-git history
 agentterm-git restore
 ```
 
-A checkpoint stores tracked and untracked changes in Git stash and leaves the working tree clean for the agent. Restore asks for confirmation and reapplies the latest AgentTerm checkpoint without deleting the saved snapshot. It can produce normal Git merge conflicts if the project has changed since the checkpoint; resolve those with Git as usual. The helper never commits, resets, or force-overwrites project history.
+A checkpoint stores tracked and untracked changes in Git stash and leaves the working tree clean for the agent. Restore asks for confirmation and reapplies the latest ClydeVibe checkpoint without deleting the saved snapshot. It can produce normal Git merge conflicts if the project has changed since the checkpoint; resolve those with Git as usual. The helper never commits, resets, or force-overwrites project history.
 
 ## Agent context compaction
 
-Open **Settings → AI context → Compact active agent chat** while an OpenCode or Codex session is active. AgentTerm sends the agent's native `/compact` command, asking it to summarize older conversation history and continue with a smaller context. You can also type `/compact` directly in either agent. Compaction is handled by the agent itself; it does not change the model's context-window size or guarantee a fixed token reduction. Agent-native automatic compaction remains responsible for handling context limits during long sessions.
+Open **Settings → AI context → Compact active agent chat** while an OpenCode or Codex session is active. ClydeVibe sends the agent's native `/compact` command, asking it to summarize older conversation history and continue with a smaller context. You can also type `/compact` directly in either agent. Compaction is handled by the agent itself; it does not change the model's context-window size or guarantee a fixed token reduction. Agent-native automatic compaction remains responsible for handling context limits during long sessions.
 
 ## MCP servers and agent skills
 
@@ -207,7 +207,7 @@ agentterm-skill create release-checklist
 agentterm-skill list
 ```
 
-MCP servers are user-selected processes, not blindly enabled by AgentTerm. Review server source and requested filesystem/network permissions before connecting them. Keep secrets in environment variables and out of Git. Skills are scaffolded into both project-local `.agents/skills/NAME/SKILL.md` and `.opencode/skills/NAME/SKILL.md` directories.
+MCP servers are user-selected processes, not blindly enabled by ClydeVibe. Review server source and requested filesystem/network permissions before connecting them. Keep secrets in environment variables and out of Git. Skills are scaffolded into both project-local `.agents/skills/NAME/SKILL.md` and `.opencode/skills/NAME/SKILL.md` directories.
 
 Existing Alpine homes receive a one-time, non-destructive workspace migration at the next login. Project directories, home files and existing agent credentials are preserved. If migration is interrupted, run `agentterm-migrate` again.
 
@@ -235,7 +235,7 @@ Update the agents later with `agentterm-update`.
 
 ## Cloud connections and storage
 
-AgentTerm provides **rclone** for cloud storage from the Android ARM64 Linux environment. It is installed on demand the first time you open Cloud connections, keeping the default Linux install smaller.
+ClydeVibe provides **rclone** for cloud storage from the Android ARM64 Linux environment. It is installed on demand the first time you open Cloud connections, keeping the default Linux install smaller.
 Open **⋮ → Settings → Developer workspace → Cloud connections & storage**, or run
 `agentterm-cloud help` in a terminal.
 
@@ -244,7 +244,7 @@ You can also install it manually with `agentterm-cloud setup` or `agentterm-tool
 Connect a provider with `agentterm-cloud connect` (the full interactive `rclone config`
 wizard). Rclone supports Google Drive, Microsoft OneDrive, Dropbox, S3-compatible storage,
 Backblaze B2, WebDAV, SFTP, and many other providers. The provider's own sign-in or
-credential flow is used; AgentTerm does not proxy cloud credentials.
+credential flow is used; ClydeVibe does not proxy cloud credentials.
 
 Common operations:
 
@@ -266,7 +266,7 @@ removes this file, so export a protected backup before resetting.
 
 **Important:** `sync` mirrors the source and can delete destination files; the helper
 requires you to type `SYNC` before it runs. Use `copy` for non-destructive uploads.
-Grant AgentTerm shared-storage access before copying to or from `/sdcard`. Cloud file
+Grant ClydeVibe shared-storage access before copying to or from `/sdcard`. Cloud file
 copy, listing, verification and sync work through rclone; FUSE-based cloud mounting is
 not enabled in the Android proot environment.
 
@@ -351,7 +351,7 @@ shown only after it commits; box-drawing double lines use the font; only arm64-v
 
 ## Native project IDE workspace
 
-AgentTerm includes a resizable, offline-first native project workspace for editing source files inside the PRoot Linux project tree. Open it from the terminal overflow menu (**Open project IDE**) or with **Ctrl+Shift+E**.
+ClydeVibe includes a resizable, offline-first native project workspace for editing source files inside the PRoot Linux project tree. Open it from the terminal overflow menu (**Open project IDE**) or with **Ctrl+Shift+E**.
 
 The first IDE workspace milestone provides:
 - A project explorer with common generated/vendor directories excluded from browsing.
