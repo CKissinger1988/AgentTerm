@@ -86,18 +86,23 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        env = AppEnv(this)
-        buildUi()
-        requestNotificationPermissionIfNeeded()
-        pendingKind = kindFrom(intent)
-        handlePendingSendIntent(intent)
-        if (env.autoUpdate) maybeCheckAppUpdate()
+        try {
+            env = AppEnv(this)
+            buildUi()
+            requestNotificationPermissionIfNeeded()
+            pendingKind = kindFrom(intent)
+            handlePendingSendIntent(intent)
+            if (env.autoUpdate) maybeCheckAppUpdate()
 
-        val svcIntent = Intent(this, TerminalService::class.java)
-        startForegroundService(svcIntent)
-        bindService(svcIntent, connection, Context.BIND_AUTO_CREATE)
+            val svcIntent = Intent(this, TerminalService::class.java)
+            startForegroundService(svcIntent)
+            bindService(svcIntent, connection, Context.BIND_AUTO_CREATE)
 
-        if (!env.isInstalled()) startInstall() else maybeStartFirstSession()
+            if (!env.isInstalled()) startInstall() else maybeStartFirstSession()
+        } catch (e: Exception) {
+            e.printStackTrace()
+            finish()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
