@@ -130,9 +130,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     override fun onDestroy() {
         service?.let {
-            if (it.uiListener === this) it.uiListener = null
-            it.onSessionsChanged = null
-            it.onExitRequested = null
+            // A replacement Activity may already be bound after configuration recreation.
+            // Only clear callbacks if this instance still owns the service UI connection.
+            if (it.uiListener === this) {
+                it.uiListener = null
+                it.onSessionsChanged = null
+                it.onExitRequested = null
+            }
         }
         try { unbindService(connection) } catch (_: IllegalArgumentException) {}
         super.onDestroy()
