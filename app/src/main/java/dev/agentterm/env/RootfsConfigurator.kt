@@ -180,8 +180,9 @@ ln -sf /usr/bin/fdfind /usr/local/bin/fd 2>/dev/null || true
 ln -sf /usr/bin/batcat /usr/local/bin/bat 2>/dev/null || true
 say "Installing Codex CLI and OpenCode 2"
 npm config set update-notifier false
-npm uninstall -g opencode-ai 2>/dev/null || true
-retry npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
+npm uninstall -g opencode-ai @opencode/cli 2>/dev/null || true
+retry npm install -g --no-audit --no-fund @openai/codex@latest
+curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
 opencode --version | grep -Eq '(^|[[:space:]])v?2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
 mkdir -p /root/.agentterm /root/.agents/skills /root/.config/opencode
 date > /root/.agentterm/setup.done
@@ -198,8 +199,9 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get upgrade -y
 npm config set update-notifier false
-npm uninstall -g opencode-ai 2>/dev/null || true
-npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
+npm uninstall -g opencode-ai @opencode/cli 2>/dev/null || true
+npm install -g --no-audit --no-fund @openai/codex@latest
+curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
 opencode --version | grep -Eq '(^|[[:space:]])v?2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
 echo "codex:    ${'$'}(codex --version 2>/dev/null || echo '?')"
 echo "opencode: ${'$'}(opencode --version 2>/dev/null || echo '?')"
