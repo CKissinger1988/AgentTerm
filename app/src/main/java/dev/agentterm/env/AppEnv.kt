@@ -68,8 +68,12 @@ class AppEnv(val context: Context) {
             }
         }
 
+    /** A usable PRoot install needs both the Android executable and its ELF loader. */
     fun isInstalled(): Boolean =
-        marker.exists() && prootBin.canExecute() && File(rootfs, "etc/alpine-release").isFile
+        marker.exists() &&
+            prootBin.isFile && prootBin.canExecute() &&
+            loader.isFile && loader.canExecute() &&
+            File(rootfs, "etc/alpine-release").isFile
 
     fun markInstalled() { marker.writeText("1\n") }
     fun clearInstalled() { marker.delete() }
