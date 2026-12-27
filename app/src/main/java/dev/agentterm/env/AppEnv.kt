@@ -22,10 +22,9 @@ class AppEnv(val context: Context) {
     private val marker = File(home, ".installed")
 
     // Bump when the bundled PRoot runtime or its installation contract changes.
-    // Version 7 adds the managed cloud helper to the rootfs; rclone installs on demand,
-    // preserving the existing Alpine rootfs, projects, and user configuration.
+    // Version 9 moves the Linux userland to Ubuntu 24.04 LTS with glibc.
     private companion object {
-        const val RUNTIME_INSTALL_VERSION = "8"
+        const val RUNTIME_INSTALL_VERSION = "9"
     }
 
     val prefs = context.getSharedPreferences("agentterm", Context.MODE_PRIVATE)
@@ -64,7 +63,7 @@ class AppEnv(val context: Context) {
 
     class UnsupportedAbiException(abis: String) : Exception("Unsupported CPU ABI ($abis). arm64-v8a and x86_64 are supported.")
 
-    /** Alpine/proot architecture name for this device. */
+    /** Ubuntu/PRoot architecture name for this device. */
     val arch: String
         get() {
             val abis = Build.SUPPORTED_ABIS.toList()
@@ -80,7 +79,12 @@ class AppEnv(val context: Context) {
         marker.isFile && marker.readText().trim() == RUNTIME_INSTALL_VERSION &&
             prootBin.isFile && prootBin.canExecute() &&
             loader.isFile && loader.canExecute() &&
-            File(rootfs, "etc/alpine-release").isFile
+            isUbuntuRootfsInstalled()
+
+    fun isUbuntuRootfsInstalled(): Boolean {
+        val osRelease = File(rootfs, "etc/os-release")
+        return osRelease.isFile && osRelease.readText().lineSequence().any { it.trim() == "ID=ubuntu" }
+    }
 
     fun markInstalled() { marker.writeText("$RUNTIME_INSTALL_VERSION\n") }
     fun clearInstalled() { marker.delete() }

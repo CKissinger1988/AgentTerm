@@ -31,6 +31,30 @@ object FileUtil {
         })
     }
 
+    /** Copies user data without following symlinks, preserving links and POSIX modes where supported. */
+    fun copyTree(source: File, destination: File) {
+        val src = source.toPath()
+        val dst = destination.toPath()
+        if (!Files.exists(src, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
+        Files.walkFileTree(src, object : SimpleFileVisitor<Path>() {
+            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                val target = dst.resolve(src.relativize(dir))
+                Files.createDirectories(target)
+                return FileVisitResult.CONTINUE
+            }
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                val target = dst.resolve(src.relativize(file))
+                Files.createDirectories(target.parent)
+                if (Files.isSymbolicLink(file)) {
+                    Files.createSymbolicLink(target, Files.readSymbolicLink(file))
+                } else if (attrs.isRegularFile) {
+                    Files.copy(file, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.COPY_ATTRIBUTES)
+                } // Skip sockets, FIFOs and device nodes; they are not portable user data.
+                return FileVisitResult.CONTINUE
+            }
+        })
+    }
+
     fun sha256(f: File): String {
         val md = MessageDigest.getInstance("SHA-256")
         f.inputStream().use { s ->

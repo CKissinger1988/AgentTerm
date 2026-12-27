@@ -125,6 +125,116 @@ jobs:
             sh -n "$script"
           done
 
+      - name: Validate embedded Ubuntu provisioning scripts
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          import tempfile
+
+          source = Path("app/src/main/java/dev/agentterm/env/RootfsConfigurator.kt").read_text()
+          names = ["PROFILE_SETUP", "PROFILE_INIT", "DEVICE_BRIDGE", "OBD_QUERY", "SETUP_SCRIPT", "UPDATE_SCRIPT", "XDG_OPEN", "BASHRC"]
+          triple_quote = chr(34) * 3
+          with tempfile.TemporaryDirectory(prefix="clydevibe-shell-check-") as directory:
+              out = Path(directory)
+              for name in names:
+                  marker = "private val " + name + " = " + triple_quote
+                  start = source.index(marker) + len(marker)
+                  end = source.index(triple_quote + ".trimStart()", start)
+                  script = source[start:end].lstrip(chr(10)).replace(chr(36) + "{'$'}", chr(36))
+                  path = out / (name + ".sh")
+                  path.write_text(script)
+                  subprocess.run(["sh", "-n", str(path)], check=True)
+          print("Embedded provisioning and login scripts pass sh -n.")
+          PY
+
+      - name: Verify official Ubuntu Base archives and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://cdimages.ubuntu.com/ubuntu-base/releases/noble/release"
+          index="$(curl -fsSL "$base/")"
+          sums="$(curl -fsSL "$base/SHA256SUMS")"
+          for arch in arm64 amd64; do
+            file="$(printf '%s\n' "$index" | grep -oE "ubuntu-base-24\\.04\\.[0-9]+-base-${arch}\\.tar\\.gz" | sort -V | tail -n 1)"
+            test -n "$file"
+            expected="$(printf '%s\n' "$sums" | awk -v f="$file" '$2 == "*" f || $2 == f { print $1; exit }')"
+            test -n "$expected"
+            curl -fsSL "$base/$file" -o "/tmp/$file"
+            printf '%s  %s\n' "$expected" "/tmp/$file" | sha256sum -c -
+            tar -tzf "/tmp/$file" >/dev/null
+            rm -f "/tmp/$file"
+          done
+
+      - name: Verify official OpenCode v2 native installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
+          version="$("$HOME/.opencode/bin/opencode" --version)"
+          echo "$version"
+          printf '%s\n' "$version" | grep -Eq '(^|[[:space:]])v?2\.'
+          mkdir -p /tmp/fake-arm64-bin /tmp/opencode-arm64-home
+          cat > /tmp/fake-arm64-bin/uname <<'UNAME'
+          #!/bin/sh
+          case "$1" in
+            -s) echo Linux ;;
+            -m) echo aarch64 ;;
+            *) /usr/bin/uname "$@" ;;
+          esac
+          UNAME
+          chmod +x /tmp/fake-arm64-bin/uname
+          HOME=/tmp/opencode-arm64-home PATH="/tmp/fake-arm64-bin:$PATH" bash -c 'curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path'
+          readelf -h /tmp/opencode-arm64-home/.opencode/bin/opencode | grep -q 'Machine:.*AArch64'
+
+      - name: Smoke-test Ubuntu provisioning in a chroot
+        shell: bash
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          base="https://cdimages.ubuntu.com/ubuntu-base/releases/noble/release"
+          index="$(curl -fsSL "$base/")"
+          sums="$(curl -fsSL "$base/SHA256SUMS")"
+          file="$(printf '%s\n' "$index" | grep -oE 'ubuntu-base-24\.04\.[0-9]+-base-amd64\.tar\.gz' | sort -V | tail -n 1)"
+          expected="$(printf '%s\n' "$sums" | awk -v f="$file" '$2 == "*" f || $2 == f { print $1; exit }')"
+          test -n "$file" && test -n "$expected"
+          rootfs=/tmp/clydevibe-ubuntu/rootfs
+          mkdir -p "$rootfs"
+          curl -fsSL "$base/$file" -o /tmp/ubuntu-base.tar.gz
+          printf '%s  %s\n' "$expected" /tmp/ubuntu-base.tar.gz | sha256sum -c -
+          sudo tar -xzf /tmp/ubuntu-base.tar.gz -C "$rootfs"
+          sudo rm -f "$rootfs/etc/resolv.conf"
+          sudo cp /etc/resolv.conf "$rootfs/etc/resolv.conf"
+          sudo mkdir -p "$rootfs/usr/local/bin"
+          sudo cp app/src/main/assets/scripts/agentterm-pkg.sh "$rootfs/usr/local/bin/agentterm-pkg"
+          sudo cp app/src/main/assets/scripts/agentterm-tools.sh "$rootfs/usr/local/bin/agentterm-tools"
+          sudo chmod +x "$rootfs/usr/local/bin/agentterm-pkg" "$rootfs/usr/local/bin/agentterm-tools"
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path("app/src/main/java/dev/agentterm/env/RootfsConfigurator.kt").read_text()
+          name = "SETUP_SCRIPT"
+          triple_quote = chr(34) * 3
+          marker = "private val " + name + " = " + triple_quote
+          start = source.index(marker) + len(marker)
+          end = source.index(triple_quote + ".trimStart()", start)
+          escaped_dollar = chr(36) + "{" + chr(39) + chr(36) + chr(39) + "}"
+          script = source[start:end].lstrip(chr(10)).replace(escaped_dollar, chr(36))
+          Path("/tmp/agentterm-setup.sh").write_text(script)
+          PY
+          sudo install -m 755 /tmp/agentterm-setup.sh "$rootfs/usr/local/bin/agentterm-setup"
+          sudo mount --bind /dev "$rootfs/dev"
+          sudo mount --bind /proc "$rootfs/proc"
+          sudo mount --bind /sys "$rootfs/sys"
+          cleanup() {
+            sudo umount "$rootfs/sys" 2>/dev/null || true
+            sudo umount "$rootfs/proc" 2>/dev/null || true
+            sudo umount "$rootfs/dev" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          sudo chroot "$rootfs" /bin/sh -c 'export HOME=/root USER=root LOGNAME=root PATH=/root/.opencode/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; /usr/local/bin/agentterm-setup'
+          sudo chroot "$rootfs" /bin/sh -c 'export HOME=/root PATH=/root/.opencode/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; node --version && npm --version && codex --version && opencode --version && lazygit --version && test -f /root/.agentterm/setup.done'
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 

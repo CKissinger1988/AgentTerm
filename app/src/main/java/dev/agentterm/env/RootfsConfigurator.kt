@@ -9,7 +9,7 @@ import java.io.File
  * created if missing.
  */
 object RootfsConfigurator {
-    const val CONFIG_VERSION = 2
+    const val CONFIG_VERSION = 3
 
     fun apply(env: AppEnv) {
         env.tmpDir.mkdirs()
@@ -27,6 +27,7 @@ object RootfsConfigurator {
         write(env, "usr/local/bin/xdg-open", XDG_OPEN, executable = true)
         write(env, "usr/local/bin/agentterm-device", DEVICE_BRIDGE, executable = true)
         write(env, "usr/local/bin/agentterm-obd", OBD_QUERY, executable = true)
+        writeAsset(env, "usr/local/bin/agentterm-pkg", "scripts/agentterm-pkg.sh")
         writeAsset(env, "usr/local/bin/agentterm-tools", "scripts/agentterm-tools.sh")
         writeAsset(env, "usr/local/bin/agentterm-cloud", "scripts/agentterm-cloud.sh")
         writeAsset(env, "usr/local/bin/agentterm-git", "scripts/agentterm-git.sh")
@@ -94,8 +95,8 @@ if [ ! -f /root/.agentterm/setup.done ] && [ -z "${'$'}AGENTTERM_SETUP_RUNNING" 
         exec /bin/bash -l
     fi
 fi
-# Upgrade existing Alpine homes as needed, preserving projects, credentials, and user configuration.
-if [ -f /root/.agentterm/setup.done ] && [ ! -f /root/.agentterm/workspace-v2.done ] && [ -z "${'$'}AGENTTERM_MIGRATION_RUNNING" ]; then
+# Upgrade existing developer homes as needed, preserving projects, credentials, and user configuration.
+if [ -f /root/.agentterm/setup.done ] && [ ! -f /root/.agentterm/workspace-v3.done ] && [ -z "${'$'}AGENTTERM_MIGRATION_RUNNING" ]; then
     export AGENTTERM_MIGRATION_RUNNING=1
     agentterm-migrate || echo "agentterm: workspace migration failed; retry with agentterm-migrate."
     unset AGENTTERM_MIGRATION_RUNNING
@@ -149,54 +150,67 @@ socket.on("error", err => {
 
     private val SETUP_SCRIPT = """
 #!/bin/sh
-# Managed by AgentTerm. Base workstation provisioning; optional packs remain opt-in.
+# Managed by ClydeVibe. Ubuntu 24.04 LTS developer workstation provisioning.
 B=${'$'}(printf '\033[1m'); N=${'$'}(printf '\033[0m')
 say() { printf '%s==> %s%s\n' "${'$'}B" "${'$'}1" "${'$'}N"; }
 retry() {
     n=0
     until "${'$'}@"; do
-        n=$((n + 1))
+        n=${'$'}((n + 1))
         if [ "${'$'}n" -ge 3 ]; then return 1; fi
         echo "(attempt ${'$'}n failed, retrying in 3s)"; sleep 3
     done
 }
-say "Setting up AgentTerm mobile developer environment"
 set -e
-retry apk update
-retry apk upgrade --available
-retry apk add --no-cache bash bash-completion coreutils findutils grep less nano micro neovim tmux \
-    git git-lfs github-cli lazygit openssh-client curl wget ripgrep fd fzf jq yq bat tree htop \
-    ca-certificates tzdata nodejs npm python3 py3-pip py3-virtualenv \
-    build-base clang cmake ninja make pkgconf file zip unzip sqlite \
-    shellcheck shfmt netcat-openbsd
+say "Setting up Ubuntu 24.04 LTS developer environment"
+export DEBIAN_FRONTEND=noninteractive
+# PRoot cannot run systemd services; prevent package maintainer scripts starting daemons.
+printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
+chmod 755 /usr/sbin/policy-rc.d
+# Ensure Universe packages used by the integrated developer toolchain are enabled.
+if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+    sed -i 's/^Components:.*/Components: main universe restricted multiverse/' /etc/apt/sources.list.d/ubuntu.sources
+fi
+retry apt-get update
+retry apt-get upgrade -y
+retry apt-get install -y --no-install-recommends bash bash-completion coreutils findutils grep less nano micro neovim tmux \
+    git git-lfs gh openssh-client curl wget ripgrep fd-find fzf jq yq bat tree htop \
+    ca-certificates tzdata python3 python3-pip python3-venv python3-dev build-essential clang cmake ninja-build \
+    make pkg-config file zip unzip sqlite3 shellcheck shfmt netcat-openbsd gnupg
+# Node 22 is required by current coding-agent CLIs; Ubuntu 24.04's stock Node is older.
+install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg
+echo "deb [arch=${'$'}(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+retry apt-get update
+retry apt-get install -y nodejs
+agentterm-tools install lazygit
+ln -sf /usr/bin/fdfind /usr/local/bin/fd 2>/dev/null || true
+ln -sf /usr/bin/batcat /usr/local/bin/bat 2>/dev/null || true
 say "Installing Codex CLI and OpenCode 2"
 npm config set update-notifier false
-npm uninstall -g opencode-ai 2>/dev/null || true
-retry npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
-if [ -f "$(npm root -g)/@opencode/cli/postinstall.mjs" ]; then
-    node "$(npm root -g)/@opencode/cli/postinstall.mjs"
-fi
-opencode --version | grep -Eq '(^|[[:space:]])v?2\\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
+npm uninstall -g opencode-ai @opencode/cli 2>/dev/null || true
+retry npm install -g --no-audit --no-fund @openai/codex@latest
+curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
+opencode --version | grep -Eq '(^|[[:space:]])v?2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
 mkdir -p /root/.agentterm /root/.agents/skills /root/.config/opencode
 date > /root/.agentterm/setup.done
-date > /root/.agentterm/workspace-v2.done
-say "Base workstation ready. Optional profiles: agentterm-tools list"
+date > /root/.agentterm/workspace-v3.done
+say "Ubuntu workstation ready. Optional profiles: agentterm-tools list"
 say "LLM: agentterm-llm help | MCP: agentterm-mcp init | Skills: agentterm-skill create NAME"
 """.trimStart()
 
     private val UPDATE_SCRIPT = """
 #!/bin/sh
-# Managed by AgentTerm: update Alpine packages and supported coding agents.
+# Managed by ClydeVibe: update Ubuntu packages and coding agents.
 set -e
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get upgrade -y
 npm config set update-notifier false
-apk update
-apk upgrade --available
-npm uninstall -g opencode-ai 2>/dev/null || true
-npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
-if [ -f "$(npm root -g)/@opencode/cli/postinstall.mjs" ]; then
-    node "$(npm root -g)/@opencode/cli/postinstall.mjs"
-fi
-opencode --version | grep -Eq '(^|[[:space:]])v?2\\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
+npm uninstall -g opencode-ai @opencode/cli 2>/dev/null || true
+npm install -g --no-audit --no-fund @openai/codex@latest
+curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
+opencode --version | grep -Eq '(^|[[:space:]])v?2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
 echo "codex:    ${'$'}(codex --version 2>/dev/null || echo '?')"
 echo "opencode: ${'$'}(opencode --version 2>/dev/null || echo '?')"
 """.trimStart()

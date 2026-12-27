@@ -7,9 +7,9 @@ import java.util.TimeZone
 data class LaunchSpec(val cmd: String, val args: List<String>, val env: List<String>, val cwd: String)
 
 object LaunchBuilder {
-    private const val PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    private const val PATH = "/root/.opencode/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-    /** Builds the proot command line that drops the user into a login shell inside the Alpine rootfs. */
+    /** Builds the proot command line that drops the user into a login shell inside the Ubuntu rootfs. */
     fun build(env: AppEnv, kind: SessionKind): LaunchSpec {
         RootfsConfigurator.refreshDynamic(env)
 

@@ -5,8 +5,8 @@ You own the source: branding, signing and distribution are yours.
 
 * Own terminal emulator (xterm-compatible, truecolor, alt screen, mouse, bracketed paste, OSC 52 clipboard, ...) and
   own PTY layer (under 200 lines of C). No third-party terminal library.
-* Runs an unprivileged **Alpine Linux** inside the app using **proot** (no root needed). First launch downloads
-  Alpine (about 3.5 MB, SHA-256 verified), then provisions a mobile developer toolchain and two AI coding agents.
+* Runs an unprivileged **Ubuntu 24.04 LTS ARM64/AMD64** userland inside the app using **PRoot** (no Android root needed). First launch downloads
+  the official Ubuntu Base archive (about 30 MB, SHA-256 verified), then provisions a mobile developer toolchain and two AI coding agents.
 * Tabs, a foreground service so agents keep working with the screen off, an extra-keys row (Esc/Ctrl/Alt/arrows/Fn/...),
   pinch-to-zoom, text selection, tap-to-open links with confirmation, launcher shortcuts for Codex and OpenCode.
 * OpenCode is the default first agent; Codex remains available as a secondary tab.
@@ -36,13 +36,13 @@ Install with `adb install -r app/build/outputs/apk/release/app-release.apk` or c
 
 ## First run
 
-1. Launch. An overlay shows PRoot unpacking and Alpine downloading (needs internet).
+1. Launch. An overlay shows PRoot unpacking and Ubuntu Base downloading (needs internet).
 2. The first terminal runs `agentterm-setup` automatically. It installs core terminal, Git, Node.js, Python, native build and quality tools, then provisions Codex and OpenCode 2.
 3. OpenCode starts by default. Use **+** to open additional OpenCode tabs, Codex, or a shell.
 
 ## Developer workspace
 
-Install optional stacks inside Alpine/PRoot:
+Install optional stacks inside Ubuntu/PRoot:
 
 ```sh
 agentterm-tools list
@@ -71,13 +71,13 @@ agentterm-plugin run release-check help
 agentterm-plugin disable release-check
 ```
 
-Profiles are optional to control first-run size and storage. Package availability follows the Alpine repositories configured by the installed Alpine release. Android SDK/NDK, Flutter, Kubernetes clusters and container daemons are not assumed to run locally in PRoot.
+Profiles are optional to control first-run size and storage. Package availability follows the Ubuntu 24.04 repositories and the optional toolchain sources configured by ClydeVibe. Android SDK/NDK, Flutter, Kubernetes clusters and container daemons are not assumed to run locally in PRoot.
 
 ### On-device project testing
 
 Open **Settings → Developer workspace → On-device project testing** from a saved project profile, or run `agentterm-test` in that project's directory. The helper detects Node.js, Python, Go, Rust, Gradle, Maven and CMake projects, provides a toolchain check, and offers explicit `test` and `build` actions. Use `agentterm-test run "your command"` for a custom command; it displays the command and requires typing `RUN` before execution. Results and compiler/test output stay in the terminal so the AI agent can inspect failures and help fix them.
 
-This is local execution inside the app's Alpine/PRoot Linux environment, not an Android emulator or a full hardware-device farm. Android app builds may need an Android SDK/NDK and remote build host; Docker/Podman daemons, privileged containers and kernel-dependent integration tests are not assumed to work inside PRoot. Native compilation and test feasibility depend on the installed toolchain, device architecture, memory and available storage.
+This is local execution inside the app's Ubuntu/PRoot Linux environment, not an Android emulator or a full hardware-device farm. Android app builds may need an Android SDK/NDK and remote build host; Docker/Podman daemons, privileged containers and kernel-dependent integration tests are not assumed to work inside PRoot. Native compilation and test feasibility depend on the installed toolchain, device architecture, memory and available storage.
 
 ### Plugins and extensions
 
@@ -209,7 +209,7 @@ agentterm-skill list
 
 MCP servers are user-selected processes, not blindly enabled by ClydeVibe. Review server source and requested filesystem/network permissions before connecting them. Keep secrets in environment variables and out of Git. Skills are scaffolded into both project-local `.agents/skills/NAME/SKILL.md` and `.opencode/skills/NAME/SKILL.md` directories.
 
-Existing Alpine homes receive a one-time, non-destructive workspace migration at the next login. Project directories, home files and existing agent credentials are preserved. If migration is interrupted, run `agentterm-migrate` again.
+Existing Alpine installations are migrated to Ubuntu 24.04 on app update. User projects, home files, agent credentials, and workspace settings are copied into the new rootfs; System packages and integrated CLIs are provisioned again for Ubuntu/glibc; project-built binaries may need to be rebuilt. If migration is interrupted, run `agentterm-migrate` again.
 
 ## Authentication
 
@@ -333,13 +333,12 @@ env/LaunchBuilder.kt                   builds the proot command line
 
 Verified in a Linux sandbox: all Kotlin compiles against the Android API 34 `android.jar`; 46 unit tests; the PTY layer
 end to end (env, window size, controlling tty, SIGWINCH, exit codes); the emulator against live programs; the tar extractor against the
-real Alpine 3.23 tarball (515 entries, compared with the archive's metadata) and against traversal/symlink-escape archives; the
-login hooks, first-run setup script, retry logic and `xdg-open` bridge inside the real Alpine rootfs; npm package names and
+Ubuntu Base rootfs archive and its published SHA256 checksum, plus traversal/symlink-escape archives; the
+login hooks, first-run setup script, retry logic and `xdg-open` bridge inside the Ubuntu rootfs; official OpenCode v2 native installer and version verification
 Codex's config keys against upstream.
 
 **Not verified** (no Android SDK or device was available): the Gradle/NDK build itself, and anything that needs a real phone:
-proot running on your Android version, the live Alpine release-index download (the parser is tested on a sample and has a pinned
-fallback), `apk`/`npm` installs inside proot, Codex/OpenCode running there, rendering fidelity and touch feel, and performance.
+PRoot running on your Android version, the live Ubuntu Base release-index and SHA256SUMS downloads, `apt`/Node.js/npm installs inside PRoot, Codex/OpenCode running there, rendering fidelity and touch feel, and performance.
 Expect to fix small things on first contact with a device; `adb logcat` plus the terminal output are the places to look.
 
 ## Known limitations

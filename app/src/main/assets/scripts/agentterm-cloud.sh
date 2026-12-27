@@ -30,7 +30,7 @@ EOF
 install_rclone() {
   if ! command -v rclone >/dev/null 2>&1; then
     echo "Installing cloud storage support..."
-    apk add --no-cache rclone
+    agentterm-pkg install rclone
   fi
   command -v rclone >/dev/null 2>&1 || { echo "rclone installation failed." >&2; exit 1; }
 }
@@ -81,7 +81,7 @@ wizard() {
 cmd="${1:-help}"
 case "$cmd" in
   setup)
-    apk add --no-cache rclone
+    agentterm-pkg install rclone
     rclone version
     ;;
   wizard) wizard ;;
