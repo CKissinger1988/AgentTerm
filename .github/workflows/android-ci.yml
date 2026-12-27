@@ -77,13 +77,13 @@ jobs:
         run: |
           set -euo pipefail
           # Use Termux's Android-patched PRoot source and the static talloc build
-          # support. API 23 exposes process_vm_readv in Bionic; lower API levels
+          # support. API 26 exposes process_vm_readv and getifaddrs in Bionic; lower API levels
           # silently disable this feature and fall back to broken PTRACE_PEEKDATA
           # reads on tagged ARM64 pointers on modern Android devices.
           cp -a vendor/termux-proot/src/. vendor/proot-static/src/
           OUT="$RUNNER_TEMP/agentterm-proot-build"
           ARTIFACTS="$RUNNER_TEMP/agentterm-proot-artifacts"
-          export API=23
+          export API=26
           export NDK="$ANDROID_HOME/ndk/27.2.12479018"
           export OUT
           export REPO_ARTIFACT_DIR="$ARTIFACTS"
@@ -96,7 +96,7 @@ jobs:
           mkdir -p app/src/main/assets/proot
           tar -czf app/src/main/assets/proot/proot-aarch64.tar.gz -C "$OUT" root
           test -s app/src/main/assets/proot/proot-aarch64.tar.gz
-          echo "Built Termux PRoot with HAVE_PROCESS_VM for Android API 23+."
+          echo "Built Termux PRoot with HAVE_PROCESS_VM for Android API 26+."
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
