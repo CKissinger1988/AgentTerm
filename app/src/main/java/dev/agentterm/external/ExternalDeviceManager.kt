@@ -52,8 +52,8 @@ class ExternalDeviceManager(private val context: Context) {
         private val NUS_NOTIFY = UUID.fromString("6e400003-b5a3-f393-e0a9-e50e24dcca9e")
     }
 
-    private val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager
-    private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+    private val usbManager: UsbManager? = context.getSystemService(UsbManager::class.java)
+    private val bluetoothManager: BluetoothManager? = context.getSystemService(BluetoothManager::class.java)
     private val clients = CopyOnWriteArrayList<Socket>()
     private val activeClient = AtomicReference<Socket?>()
     private val deviceLock = Any()
@@ -132,7 +132,8 @@ class ExternalDeviceManager(private val context: Context) {
     }
 
     fun usbDevices(): List<UsbDevice> = try {
-        UsbSerialProber.getDefaultProber().findAllDrivers(usbManager).map { it.device }
+        val manager = usbManager ?: return emptyList()
+        UsbSerialProber.getDefaultProber().findAllDrivers(manager).map { it.device }
     } catch (e: Exception) {
         Log.w(TAG, "Could not enumerate USB serial devices", e)
         emptyList()
@@ -146,7 +147,8 @@ class ExternalDeviceManager(private val context: Context) {
     }
 
     fun requestUsbPermission(device: UsbDevice) {
-        if (usbManager.hasPermission(device)) {
+        val manager = usbManager ?: run { activeName = "USB host service unavailable"; return }
+        if (manager.hasPermission(device)) {
             connectUsb(device)
             return
         }
@@ -154,10 +156,11 @@ class ExternalDeviceManager(private val context: Context) {
         else PendingIntent.FLAG_UPDATE_CURRENT
         val intent = Intent(ACTION_USB_PERMISSION).setPackage(context.packageName)
         val pi = PendingIntent.getBroadcast(context, device.deviceId, intent, flags)
-        usbManager.requestPermission(device, pi)
+        manager.requestPermission(device, pi)
     }
 
     fun connectUsb(device: UsbDevice, baudRate: Int = 115200) {
+        val manager = usbManager ?: run { activeName = "USB host service unavailable"; return }
         val driver = UsbSerialProber.getDefaultProber().probeDevice(device) ?: run {
             activeName = "${device.productName ?: "USB device"}: unsupported USB-serial chipset"
             return
@@ -167,7 +170,7 @@ class ExternalDeviceManager(private val context: Context) {
             return
         }
         disconnect()
-        val connection = usbManager.openDevice(device) ?: run {
+        val connection = manager.openDevice(device) ?: run {
             activeName = "Could not open ${device.productName ?: "USB device"}"
             return
         }
@@ -202,7 +205,7 @@ class ExternalDeviceManager(private val context: Context) {
 
     fun bluetoothDevices(): List<android.bluetooth.BluetoothDevice> {
         return try {
-            val adapter = bluetoothManager.adapter ?: return emptyList()
+            val adapter = bluetoothManager?.adapter ?: return emptyList()
             if (!adapter.isEnabled) return emptyList()
             adapter.bondedDevices.toList()
         } catch (e: Exception) {
@@ -212,7 +215,7 @@ class ExternalDeviceManager(private val context: Context) {
     }
 
     fun connectBluetooth(address: String): Boolean {
-        val adapter = bluetoothManager.adapter ?: return false
+        val adapter = bluetoothManager?.adapter ?: return false
         val device = try { adapter.getRemoteDevice(address) } catch (_: Exception) { return false }
         Thread({
             var socket: BluetoothSocket? = null
@@ -247,7 +250,7 @@ class ExternalDeviceManager(private val context: Context) {
 
     fun scanBleDevices(onComplete: (List<BleDeviceInfo>) -> Unit) {
         cancelBleScan(notify = false)
-        val scanner = try { bluetoothManager.adapter?.bluetoothLeScanner } catch (_: SecurityException) { null }
+        val scanner = try { bluetoothManager?.adapter?.bluetoothLeScanner } catch (_: SecurityException) { null }
         if (scanner == null) {
             onComplete(emptyList())
             return
@@ -298,7 +301,7 @@ class ExternalDeviceManager(private val context: Context) {
     private fun cancelBleScan(notify: Boolean) {
         mainHandler.removeCallbacks(scanTimeout)
         scanCallback?.let { callback ->
-            try { bluetoothManager.adapter?.bluetoothLeScanner?.stopScan(callback) } catch (_: Exception) {}
+            try { bluetoothManager?.adapter?.bluetoothLeScanner?.stopScan(callback) } catch (_: Exception) {}
         }
         scanCallback = null
         if (notify) {
