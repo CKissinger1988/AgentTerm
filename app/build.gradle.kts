@@ -7,7 +7,7 @@ plugins {
 
 // ---- Branding knobs ---------------------------------------------------------
 // Change these (and app_name in res/values/strings.xml) to rebrand the app.
-val brandApplicationId = "dev.agentterm"
+val brandApplicationId = "dev.clydevibe"
 // -----------------------------------------------------------------------------
 
 val keystoreProps = Properties().apply {
@@ -55,8 +55,7 @@ android {
 
     // On Android/Termux hosts the official CMake/NDK toolchains are x86_64 Linux
     // binaries and cannot run natively. In that case use the checked-in prebuilt
-    // libagentterm.so files under src/main/jniLibs (rebuild with
-    // tools/build-native.sh). Desktop Linux hosts keep the normal CMake build.
+    // libagentterm.so files under src/main/jniLibs (rebuild with tools/build-native.sh).
     val prebuiltNative = project.hasProperty("agentterm.prebuiltNative") ||
         file("/system/build.prop").exists()
 

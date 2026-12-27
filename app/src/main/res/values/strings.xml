@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">AgentTerm</string>
+    <string name="app_name">ClydeVibe</string>
     <string name="notif_channel">Terminal sessions</string>
     <string name="shortcut_codex">Codex</string>
     <string name="shortcut_opencode">OpenCode</string>
