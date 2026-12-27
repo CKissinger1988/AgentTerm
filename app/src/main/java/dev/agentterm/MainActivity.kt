@@ -501,7 +501,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         if (!env.isInstalled() || installing) return
         val defaultKind = runCatching { SessionKind.valueOf(env.defaultSessionKind) }.getOrDefault(SessionKind.OPENCODE)
         if (svc.sessions.isEmpty()) {
-            openSession(pendingKind ?: defaultKind)
+            val savedProfile = if (pendingKind == null) agentProfiles.active() else null
+            if (savedProfile != null) {
+                val profileKind = runCatching { SessionKind.valueOf(savedProfile.agent) }.getOrDefault(defaultKind)
+                openSession(profileKind, initCommand = profileLaunchCommand(savedProfile))
+            } else {
+                openSession(pendingKind ?: defaultKind)
+            }
             pendingKind = null
         } else {
             pendingKind?.let { openSession(it); pendingKind = null }
@@ -1248,7 +1254,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         commands += "cd ${shellQuote(profile.projectPath)} || { echo 'Project folder is unavailable'; exec bash -l; }"
         commands += "mkdir -p .agentterm"
         commands += "printf %s ${shellQuote(profile.instructions)} > .agentterm/AGENT_INSTRUCTIONS.md"
-        commands += "if [ -f AGENTS.md ]; then sed '/^$begin$/,/^$end$/d' AGENTS.md > .agentterm/AGENTS.md.tmp && mv .agentterm/AGENTS.md.tmp AGENTS.md; else : > AGENTS.md; fi"
+        commands += "if [ -f AGENTS.md ]; then sed '/^<!-- AGENTTERM_PROFILE_INSTRUCTIONS_BEGIN -->$/,/^<!-- AGENTTERM_PROFILE_INSTRUCTIONS_END -->$/d' AGENTS.md > .agentterm/AGENTS.md.tmp && mv .agentterm/AGENTS.md.tmp AGENTS.md; else : > AGENTS.md; fi"
         if (profile.instructions.isNotBlank()) {
             commands += "printf '\\n$begin\\n' >> AGENTS.md"
             commands += "cat .agentterm/AGENT_INSTRUCTIONS.md >> AGENTS.md"
