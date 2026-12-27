@@ -9,8 +9,9 @@ agentterm-pkg install bash bash-completion neovim tmux git-lfs gh openssh-client
   ripgrep fd-find fzf jq yq bat tree htop python3 python3-pip python3-venv python3-dev build-essential clang cmake ninja-build \
   make pkg-config file zip unzip sqlite3 shellcheck shfmt netcat-openbsd
 npm config set update-notifier false
-npm uninstall -g opencode-ai 2>/dev/null || true
-npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
+npm uninstall -g opencode-ai @opencode/cli 2>/dev/null || true
+npm install -g --no-audit --no-fund @openai/codex@latest
+curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
 opencode --version | grep -Eq '(^|[[:space:]])v?2\.' || { echo "OpenCode 2 verification failed; migration will retry next launch." >&2; exit 1; }
 mkdir -p /root/.agents/skills /root/.config/opencode
 date > "$MARKER"
