@@ -385,8 +385,8 @@ class ProjectIdeActivity : Activity() {
 
     private fun updateLineNumbers() {
         if (!::lineNumbers.isInitialized || !::editor.isInitialized) return
-        val count = editor.text.count { it == '\\n' } + 1
-        lineNumbers.text = (1..count).joinToString("\\n")
+        val count = editor.text.count { it == '\n' } + 1
+        lineNumbers.text = (1..count).joinToString("\n")
     }
 
     private fun updateStatus() {
