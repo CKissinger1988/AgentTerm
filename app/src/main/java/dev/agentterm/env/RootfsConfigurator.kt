@@ -9,7 +9,7 @@ import java.io.File
  * created if missing.
  */
 object RootfsConfigurator {
-    const val CONFIG_VERSION = 1
+    const val CONFIG_VERSION = 2
 
     fun apply(env: AppEnv) {
         env.tmpDir.mkdirs()
@@ -95,7 +95,7 @@ if [ ! -f /root/.agentterm/setup.done ] && [ -z "${'$'}AGENTTERM_SETUP_RUNNING" 
     fi
 fi
 # Upgrade existing Alpine homes as needed, preserving projects, credentials, and user configuration.
-if [ -f /root/.agentterm/setup.done ] && [ ! -f /root/.agentterm/workspace-v1.done ] && [ -z "${'$'}AGENTTERM_MIGRATION_RUNNING" ]; then
+if [ -f /root/.agentterm/setup.done ] && [ ! -f /root/.agentterm/workspace-v2.done ] && [ -z "${'$'}AGENTTERM_MIGRATION_RUNNING" ]; then
     export AGENTTERM_MIGRATION_RUNNING=1
     agentterm-migrate || echo "agentterm: workspace migration failed; retry with agentterm-migrate."
     unset AGENTTERM_MIGRATION_RUNNING
@@ -171,14 +171,14 @@ retry apk add --no-cache bash bash-completion coreutils findutils grep less nano
     shellcheck shfmt netcat-openbsd
 say "Installing Codex CLI and OpenCode 2"
 npm config set update-notifier false
-retry npm install -g --no-audit --no-fund @openai/codex @opencode/cli@^2.0.0
+retry npm install -g --allow-scripts=opencode-ai --no-audit --no-fund @openai/codex @opencode/cli@^2.0.0
 if [ -f "$(npm root -g)/@opencode/cli/postinstall.mjs" ]; then
     node "$(npm root -g)/@opencode/cli/postinstall.mjs"
 fi
 opencode --version | grep -Eq '^2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
 mkdir -p /root/.agentterm /root/.agents/skills /root/.config/opencode
 date > /root/.agentterm/setup.done
-date > /root/.agentterm/workspace-v1.done
+date > /root/.agentterm/workspace-v2.done
 say "Base workstation ready. Optional profiles: agentterm-tools list"
 say "LLM: agentterm-llm help | MCP: agentterm-mcp init | Skills: agentterm-skill create NAME"
 """.trimStart()
@@ -191,7 +191,7 @@ npm config set update-notifier false
 apk update
 apk upgrade --available
 npm uninstall -g opencode-ai 2>/dev/null || true
-npm install -g --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
+npm install -g --allow-scripts=opencode-ai --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
 if [ -f "$(npm root -g)/@opencode/cli/postinstall.mjs" ]; then
     node "$(npm root -g)/@opencode/cli/postinstall.mjs"
 fi
