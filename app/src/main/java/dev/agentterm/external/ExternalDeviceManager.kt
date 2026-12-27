@@ -200,13 +200,15 @@ class ExternalDeviceManager(private val context: Context) {
         }, "agentterm-usb-device").start()
     }
 
-    fun bluetoothDevices(): List<android.bluetooth.BluetoothDevice> = try {
-        val adapter = bluetoothManager.adapter ?: return emptyList()
-        if (!adapter.isEnabled) return emptyList()
-        adapter.bondedDevices.toList()
-    } catch (e: Exception) {
-        Log.w(TAG, "Could not enumerate paired Bluetooth devices", e)
-        emptyList()
+    fun bluetoothDevices(): List<android.bluetooth.BluetoothDevice> {
+        return try {
+            val adapter = bluetoothManager.adapter ?: return emptyList()
+            if (!adapter.isEnabled) return emptyList()
+            adapter.bondedDevices.toList()
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not enumerate paired Bluetooth devices", e)
+            emptyList()
+        }
     }
 
     fun connectBluetooth(address: String): Boolean {
