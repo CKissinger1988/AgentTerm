@@ -22,7 +22,7 @@ install_profile() {
       install -Dm755 /opt/agentterm/src/llama.cpp/build/bin/llama-server /usr/local/bin/llama-server
       install -Dm755 /opt/agentterm/src/llama.cpp/build/bin/llama-cli /usr/local/bin/llama-cli
       ;;
-    all) for p in core web python native go rust java database mcp; do install_profile "$p"; done ;;
+    all) for p in core web python native go rust java database mcp cloud; do install_profile "$p"; done ;;
     *) echo "Unknown profile: $1" >&2; usage; exit 2 ;;
   esac
 }
