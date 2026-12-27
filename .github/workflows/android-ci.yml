@@ -66,6 +66,29 @@ jobs:
           chmod +x ./gradlew
           ./gradlew --no-daemon testDebugUnitTest assembleDebug assembleRelease
 
+      - name: Verify ARM64 runtime in release APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)"
+          test -n "$APK"
+          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libagentterm.so'
+          unzip -l "$APK" | grep -q 'assets/proot/proot-aarch64.tar.gz'
+          unzip -p "$APK" assets/proot/proot-aarch64.tar.gz > "$RUNNER_TEMP/proot-aarch64.tar.gz"
+          mkdir -p "$RUNNER_TEMP/proot-arm64"
+          tar -xzf "$RUNNER_TEMP/proot-aarch64.tar.gz" -C "$RUNNER_TEMP/proot-arm64"
+          PROOT="$RUNNER_TEMP/proot-arm64/root/bin/proot"
+          LOADER="$RUNNER_TEMP/proot-arm64/root/libexec/proot/loader"
+          test -x "$PROOT"
+          test -x "$LOADER"
+          READELF="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          "$READELF" -h "$PROOT" | grep -q 'AArch64'
+          "$READELF" -h "$LOADER" | grep -q 'AArch64'
+          unzip -p "$APK" lib/arm64-v8a/libagentterm.so > "$RUNNER_TEMP/libagentterm.so"
+          "$READELF" -h "$RUNNER_TEMP/libagentterm.so" | grep -q 'AArch64'
+          "$READELF" -lW "$RUNNER_TEMP/libagentterm.so" | awk '$1 == "LOAD" { found=1; if ($NF != "0x4000") exit 1 } END { if (!found) exit 1 }'
+          echo "Release APK contains ARM64 PTY, AArch64 PRoot and loader, with 16 KB-compatible PTY segments."
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
