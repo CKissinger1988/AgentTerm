@@ -8,7 +8,9 @@ case "$cmd" in
     [ "$#" -gt 0 ] || { echo "Usage: agentterm-pkg install PACKAGE..." >&2; exit 2; }
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
-    exec apt-get install -y --no-install-recommends "$@"
+    apt-get install -y --no-install-recommends "$@"
+    [ ! -x /usr/bin/fdfind ] || ln -sf /usr/bin/fdfind /usr/local/bin/fd
+    [ ! -x /usr/bin/batcat ] || ln -sf /usr/bin/batcat /usr/local/bin/bat
     ;;
   update)
     export DEBIAN_FRONTEND=noninteractive
