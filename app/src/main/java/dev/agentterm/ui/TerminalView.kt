@@ -380,6 +380,23 @@ class TerminalView(context: Context) : View(context) {
         if (hasSelection) { hasSelection = false; postInvalidateOnAnimation() }
     }
 
+    private var mouseSelecting = false
+
+    private fun startMouseSelection(x: Float, y: Float) {
+        val emu = session?.emulator ?: return
+        clearSelection()
+        locate(x, y)
+        if (hitAbs !in 0 until emu.totalLines()) return
+        selAnchorAbs = hitAbs
+        selAnchorCol = hitCol
+        selEndAbs = hitAbs
+        selEndCol = hitCol
+        hasSelection = true
+        selecting = true
+        mouseSelecting = true
+        invalidate()
+    }
+
     private fun startSelection(x: Float, y: Float) {
         val emu = session?.emulator ?: return
         locate(x, y)
@@ -687,6 +704,35 @@ class TerminalView(context: Context) : View(context) {
     })
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.isFromSource(android.view.InputDevice.SOURCE_MOUSE) &&
+            session?.emulator?.mouseMode == 0) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (ev.buttonState and MotionEvent.BUTTON_PRIMARY != 0) {
+                        startMouseSelection(ev.x, ev.y)
+                        if (mouseSelecting) return true
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> if (mouseSelecting) {
+                    locate(ev.x, ev.y)
+                    selEndAbs = hitAbs
+                    selEndCol = hitCol
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_UP -> if (mouseSelecting) {
+                    mouseSelecting = false
+                    selecting = false
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> if (mouseSelecting) {
+                    mouseSelecting = false
+                    selecting = false
+                    return true
+                }
+            }
+        }
         scaler.onTouchEvent(ev)
         if (scaler.isInProgress) return true
         if (selecting) {
