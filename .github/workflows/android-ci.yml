@@ -88,14 +88,14 @@ jobs:
           from pathlib import Path
           source = Path("vendor/proot-static/src/cli/cli.c")
           content = source.read_text()
-          marker = '#include "build.h"\\n'
+          marker = '#include "build.h"'
           declaration = ("\\n/* Android ARM64 Bionic requires PT_TLS alignment of at least 64 bytes. */\\n"
                          "__thread unsigned char proot_android_tls_alignment[64] "
                          "__attribute__((aligned(64), used));\\n")
           if "proot_android_tls_alignment" not in content:
               if marker not in content:
                   raise SystemExit("Could not find cli.c insertion point for TLS alignment")
-              content = content.replace(marker, marker + declaration, 1)
+              content = content.replace(marker, marker + "\\n" + declaration, 1)
               source.write_text(content)
           PY
           OUT="$RUNNER_TEMP/agentterm-proot-build"
