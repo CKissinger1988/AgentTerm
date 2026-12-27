@@ -32,6 +32,8 @@ object RootfsConfigurator {
         writeAsset(env, "usr/local/bin/agentterm-mcp", "scripts/agentterm-mcp.sh")
         writeAsset(env, "usr/local/bin/agentterm-skill", "scripts/agentterm-skill.sh")
         writeAsset(env, "usr/local/bin/agentterm-migrate", "scripts/agentterm-migrate.sh")
+        writeAsset(env, "usr/local/bin/agentterm-opencode", "scripts/agentterm-opencode.sh")
+        writeAsset(env, "usr/local/bin/agentterm-profile", "scripts/agentterm-profile.sh")
 
         // User-owned files: create once.
         writeIfMissing(env, "root/.bashrc", BASHRC)
@@ -166,12 +168,8 @@ retry apk add --no-cache bash bash-completion coreutils findutils grep less nano
     build-base clang cmake ninja make pkgconf file zip unzip sqlite \
     shellcheck shfmt netcat-openbsd
 say "Installing Codex CLI and OpenCode 2"
-npm config set update-notifier false
-retry npm install -g --no-audit --no-fund @openai/codex @opencode/cli@^2.0.0
-if [ -f "$(npm root -g)/@opencode/cli/postinstall.mjs" ]; then
-    node "$(npm root -g)/@opencode/cli/postinstall.mjs"
-fi
-opencode --version | grep -Eq '^2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
+retry npm install -g --no-audit --no-fund @openai/codex
+agentterm-opencode install
 mkdir -p /root/.agentterm /root/.agents/skills /root/.config/opencode
 date > /root/.agentterm/setup.done
 date > /root/.agentterm/workspace-v1.done
@@ -186,12 +184,8 @@ set -e
 npm config set update-notifier false
 apk update
 apk upgrade --available
-npm uninstall -g opencode-ai 2>/dev/null || true
-npm install -g --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
-if [ -f "$(npm root -g)/@opencode/cli/postinstall.mjs" ]; then
-    node "$(npm root -g)/@opencode/cli/postinstall.mjs"
-fi
-opencode --version | grep -Eq '^2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
+npm install -g --no-audit --no-fund @openai/codex@latest
+agentterm-opencode install
 echo "codex:    ${'$'}(codex --version 2>/dev/null || echo '?')"
 echo "opencode: ${'$'}(opencode --version 2>/dev/null || echo '?')"
 """.trimStart()
