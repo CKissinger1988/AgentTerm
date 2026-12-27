@@ -20,6 +20,7 @@ import android.provider.Settings
 import android.content.res.Configuration
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -56,6 +57,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private lateinit var termView: TerminalView
     private lateinit var extraKeys: ExtraKeysView
     private lateinit var tabsRow: LinearLayout
+    private lateinit var sessionRail: LinearLayout
     private lateinit var statusDot: TextView
     private lateinit var statusLabel: TextView
     private lateinit var statusGrid: TextView
@@ -69,6 +71,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var installing = false
     private var pendingKind: SessionKind? = null
     private var suppressAutoOpen = false
+    private var isDesktopLayout = false
 
     private val dp get() = resources.displayMetrics.density
 
@@ -201,6 +204,98 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         handlePendingSendIntent(intent)
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val widthDp = newConfig.screenWidthDp
+        val useDesktop = widthDp >= 720 ||
+            (widthDp >= 600 && newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE)
+        if (::termView.isInitialized && useDesktop != isDesktopLayout) {
+            buildUi()
+            attachCurrent()
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
+            event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed
+        ) {
+            val shift = event.isShiftPressed
+            when {
+                event.keyCode == KeyEvent.KEYCODE_TAB -> {
+                    switchAdjacentTab(if (shift) -1 else 1)
+                    return true
+                }
+                shift && event.keyCode == KeyEvent.KEYCODE_N -> {
+                    val kind = when (env.defaultSessionKind) {
+                        SessionKind.CODEX.name -> SessionKind.CODEX
+                        SessionKind.SHELL.name -> SessionKind.SHELL
+                        else -> SessionKind.OPENCODE
+                    }
+                    openSession(kind)
+                    return true
+                }
+                shift && event.keyCode == KeyEvent.KEYCODE_P -> {
+                    showVibeCodingCommandCenter()
+                    return true
+                }
+                shift && event.keyCode == KeyEvent.KEYCODE_S -> {
+                    showSettingsDialog()
+                    return true
+                }
+                shift && event.keyCode == KeyEvent.KEYCODE_W -> {
+                    closeCurrentSessionWithConfirmation()
+                    return true
+                }
+                event.keyCode == KeyEvent.KEYCODE_PLUS ||
+                    event.keyCode == KeyEvent.KEYCODE_EQUALS -> {
+                    changeFont(+1f)
+                    return true
+                }
+                event.keyCode == KeyEvent.KEYCODE_MINUS -> {
+                    changeFont(-1f)
+                    return true
+                }
+                event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {
+                    val index = event.keyCode - KeyEvent.KEYCODE_1
+                    val target = service?.sessions?.getOrNull(index)
+                    if (target != null) {
+                        current = target
+                        attachCurrent()
+                        return true
+                    }
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun closeCurrentSessionWithConfirmation() {
+        val target = current ?: return
+        AlertDialog.Builder(this)
+            .setTitle("Close " + target.title + "?")
+            .setMessage("The terminal process in this tab will be stopped.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Close") { _, _ -> service?.closeSession(target) }
+            .show()
+    }
+
+    private fun showKeyboardShortcuts() {
+        AlertDialog.Builder(this)
+            .setTitle("Hardware keyboard shortcuts")
+            .setMessage(
+                "Ctrl + Tab     Next session\n" +
+                "Ctrl + Shift + Tab     Previous session\n" +
+                "Ctrl + 1–9     Switch to session\n" +
+                "Ctrl + Shift + N     New default session\n" +
+                "Ctrl + Shift + P     Vibe coding command center\n" +
+                "Ctrl + Shift + S     Settings\n" +
+                "Ctrl + Shift + W     Close current session\n" +
+                "Ctrl + + / -     Increase / decrease terminal text"
+            )
+            .setPositiveButton("Got it", null)
+            .show()
+    }
+
     private fun handlePendingSendIntent(i: Intent) {
         if (i.action != Intent.ACTION_SEND || i.type != "text/plain") return
         val text = i.getStringExtra(Intent.EXTRA_TEXT) ?: return
@@ -279,9 +374,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     // =========================================================================================
 
     private fun buildUi() {
-        val isTablet = (resources.configuration.screenLayout and Configuration.SCREENLAYOUT_SIZE_MASK) >=
-            Configuration.SCREENLAYOUT_SIZE_LARGE
-        val barHeight = if (isTablet) 52 else 48
+        val widthDp = resources.configuration.screenWidthDp
+        isDesktopLayout = widthDp >= 720 ||
+            (widthDp >= 600 && resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
+        val barHeight = if (isDesktopLayout) 52 else 48
         window.statusBarColor = 0xFF10151D.toInt()
         window.navigationBarColor = 0xFF10151D.toInt()
 
@@ -307,8 +403,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             gravity = Gravity.CENTER_VERTICAL
         }
         tabsScroll.addView(tabsRow)
-        val prev = barButton("‹") { switchAdjacentTab(-1) }
-        val next = barButton("›") { switchAdjacentTab(1) }
+        tabsScroll.visibility = if (isDesktopLayout) View.GONE else View.VISIBLE
+        val prev = barButton("‹") { switchAdjacentTab(-1) }.apply {
+            visibility = if (isDesktopLayout) View.GONE else View.VISIBLE
+        }
+        val next = barButton("›") { switchAdjacentTab(1) }.apply {
+            visibility = if (isDesktopLayout) View.GONE else View.VISIBLE
+        }
         val vibe = barButton("✦") { showVibeCodingCommandCenter() }.apply {
             textSize = 19f
             setTextColor(0xFF9BE7C4.toInt())
@@ -344,7 +445,79 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         overlay = buildOverlay()
         overlay.visibility = View.GONE
         frame.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        root.addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        val workspace = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(0xFF0B0F14.toInt())
+        }
+        if (isDesktopLayout) {
+            val rail = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(0xFF101720.toInt())
+                setPadding((10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (8 * dp).toInt())
+            }
+            rail.addView(TextView(this).apply {
+                text = "WORKSPACE"
+                textSize = 10f
+                letterSpacing = 0.14f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(0xFF83CFFF.toInt())
+                setPadding((5 * dp).toInt(), (5 * dp).toInt(), 0, (10 * dp).toInt())
+            })
+            val activeProfile = agentProfiles.active()
+            if (activeProfile != null) {
+                rail.addView(TextView(this).apply {
+                    text = activeProfile.name + (activeProfile.projectPath?.let { "\n" + it } ?: "")
+                    textSize = 11f
+                    maxLines = 3
+                    setTextColor(0xFF9EADBD.toInt())
+                    setPadding((5 * dp).toInt(), 0, (5 * dp).toInt(), (10 * dp).toInt())
+                })
+            }
+            val newSession = TextView(this).apply {
+                text = "+  New session"
+                textSize = 13f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER_VERTICAL
+                setTextColor(0xFF8BD5FF.toInt())
+                background = roundedSurface(0xFF183044.toInt(), 10f)
+                setPadding((12 * dp).toInt(), 0, (8 * dp).toInt(), 0)
+                minHeight = (42 * dp).toInt()
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { showNewMenu(this) }
+            }
+            rail.addView(newSession)
+            rail.addView(TextView(this).apply {
+                text = "SESSIONS"
+                textSize = 10f
+                letterSpacing = 0.12f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(0xFF8293A6.toInt())
+                setPadding((5 * dp).toInt(), (16 * dp).toInt(), 0, (7 * dp).toInt())
+            })
+            val railScroll = android.widget.ScrollView(this).apply {
+                isFillViewport = true
+                isVerticalScrollBarEnabled = true
+            }
+            sessionRail = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+            railScroll.addView(sessionRail)
+            rail.addView(railScroll, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f,
+            ))
+            rail.addView(TextView(this).apply {
+                text = "Ctrl+Tab  ·  switch session\nCtrl+Shift+P  ·  AI tasks"
+                textSize = 10f
+                setTextColor(0xFF64748B.toInt())
+                setPadding((5 * dp).toInt(), (10 * dp).toInt(), (5 * dp).toInt(), 0)
+            })
+            workspace.addView(rail, LinearLayout.LayoutParams((224 * dp).toInt(), ViewGroup.LayoutParams.MATCH_PARENT))
+        } else {
+            sessionRail = LinearLayout(this)
+        }
+        workspace.addView(frame, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        root.addView(workspace, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         // A quiet, information-dense footer gives the terminal a finished command-console feel.
         val statusBar = LinearLayout(this).apply {
@@ -627,6 +800,50 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             params.setMargins((3 * dp).toInt(), 0, (3 * dp).toInt(), 0)
             tabsRow.addView(tab, params)
         }
+        refreshSessionRail()
+    }
+
+    private fun refreshSessionRail() {
+        if (!isDesktopLayout || !::sessionRail.isInitialized) return
+        sessionRail.removeAllViews()
+        val sessions = service?.sessions ?: return
+        sessions.forEachIndexed { index, session ->
+            val active = session === current
+            val kind = when (session.kind) {
+                SessionKind.OPENCODE -> "OPENCODE"
+                SessionKind.CODEX -> "CODEX"
+                SessionKind.SHELL -> "SHELL"
+            }
+            val item = TextView(this).apply {
+                text = (if (session.isRunning) "●  " else "○  ") +
+                    (index + 1).toString() + "  " + kind + "\n" + session.title +
+                    (if (session.isRunning) "" else "  · exited")
+                textSize = 11.5f
+                maxLines = 3
+                gravity = Gravity.CENTER_VERTICAL
+                setTextColor(when {
+                    !session.isRunning -> 0xFFD5A64A.toInt()
+                    active -> 0xFFEAF6FF.toInt()
+                    else -> 0xFF9EADBD.toInt()
+                })
+                background = roundedSurface(
+                    if (active) 0xFF1A2A38.toInt() else 0xFF151C25.toInt(),
+                    10f,
+                    if (active) 0xFF31536B.toInt() else null,
+                )
+                setPadding((10 * dp).toInt(), (9 * dp).toInt(), (7 * dp).toInt(), (9 * dp).toInt())
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    current = session
+                    attachCurrent()
+                }
+                setOnLongClickListener { showTabMenu(session, it); true }
+            }
+            val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            params.setMargins(0, (2 * dp).toInt(), 0, (2 * dp).toInt())
+            sessionRail.addView(item, params)
+        }
     }
 
     private fun showTabMenu(s: TerminalSession, anchor: View) {
@@ -704,7 +921,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     private fun showMainMenu(anchor: View) {
         val m = PopupMenu(this, anchor)
-        m.menu.add(0, 36, 0, "Settings")
+        m.menu.add(0, 37, 0, "Hardware keyboard shortcuts")
+        m.menu.add(0, 36, 1, "Settings")
         m.menu.add(0, 1, 1, "Paste")
         m.menu.add(0, 2, 1, "Larger text")
         m.menu.add(0, 3, 2, "Smaller text")
@@ -742,6 +960,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         m.menu.add(0, 9, 34, "About")
         m.setOnMenuItemClickListener {
             when (it.itemId) {
+                37 -> showKeyboardShortcuts()
                 36 -> showSettingsDialog()
                 1 -> termView.pasteFromClipboard()
                 2 -> changeFont(+1f)
