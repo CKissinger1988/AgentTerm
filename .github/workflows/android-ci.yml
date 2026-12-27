@@ -175,6 +175,18 @@ jobs:
           version="$("$HOME/.opencode/bin/opencode" --version)"
           echo "$version"
           printf '%s\n' "$version" | grep -Eq '(^|[[:space:]])v?2\.'
+          mkdir -p /tmp/fake-arm64-bin /tmp/opencode-arm64-home
+          cat > /tmp/fake-arm64-bin/uname <<'UNAME'
+          #!/bin/sh
+          case "$1" in
+            -s) echo Linux ;;
+            -m) echo aarch64 ;;
+            *) /usr/bin/uname "$@" ;;
+          esac
+          UNAME
+          chmod +x /tmp/fake-arm64-bin/uname
+          HOME=/tmp/opencode-arm64-home PATH="/tmp/fake-arm64-bin:$PATH" bash -c 'curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path'
+          readelf -h /tmp/opencode-arm64-home/.opencode/bin/opencode | grep -q 'Machine:.*AArch64'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
