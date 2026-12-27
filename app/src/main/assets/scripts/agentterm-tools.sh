@@ -1,6 +1,6 @@
 #!/bin/sh
 # Optional Alpine developer tool packs. Expensive stacks are opt-in.
-set -eu
+set -e
 usage() { echo "agentterm-tools list | install core|web|python|native|go|rust|java|database|mcp|llama|all | update"; }
 install_profile() {
   case "$1" in
