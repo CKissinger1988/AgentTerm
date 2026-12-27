@@ -5,7 +5,7 @@ MARKER=/root/.agentterm/workspace-v1.done
 [ -f "$MARKER" ] && exit 0
 echo "AgentTerm: upgrading developer workspace; existing projects and home are preserved."
 apk update
-apk add --no-cache bash bash-completion micro neovim tmux git-lfs openssh-client curl wget \
+apk add --no-cache bash bash-completion micro neovim tmux git-lfs github-cli lazygit openssh-client curl wget \
   ripgrep fd fzf jq yq bat tree htop python3 py3-pip py3-virtualenv build-base clang cmake ninja \
   make pkgconf file zip unzip sqlite shellcheck shfmt netcat-openbsd
 npm config set update-notifier false
