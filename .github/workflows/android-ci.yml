@@ -95,7 +95,7 @@ jobs:
 
           unzip -p "$APK" "$PROOT_ASSET" > "$RUNNER_TEMP/proot-aarch64.tar.gz"
           mkdir -p "$RUNNER_TEMP/proot-arm64"
-          tar -xzf "$RUNNER_TEMP/proot-aarch64.tar.gz" -C "$RUNNER_TEMP/proot-arm64"
+          tar -xf "$RUNNER_TEMP/proot-aarch64.tar.gz" -C "$RUNNER_TEMP/proot-arm64"
           PROOT="$RUNNER_TEMP/proot-arm64/root/bin/proot"
           LOADER="$RUNNER_TEMP/proot-arm64/root/libexec/proot/loader"
           if [ ! -x "$PROOT" ]; then
