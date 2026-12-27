@@ -1,6 +1,6 @@
 package dev.agentterm
 
-import dev.agentterm.env.AlpineResolver
+import dev.agentterm.env.UbuntuResolver
 import dev.agentterm.env.FileUtil
 import dev.agentterm.env.TarExtractor
 import org.junit.Assert.assertEquals
@@ -142,30 +142,26 @@ class EnvTest {
         FileUtil.deleteTree(other)
     }
 
-    @Test fun parsesAlpineReleaseIndex() {
-        val yaml = """
-            ---
-            -
-              branch: v3.23
-              arch: aarch64
-              version: 3.23.8
-              flavor: alpine-standard
-              file: alpine-standard-3.23.8-aarch64.iso
-              sha256: aaaa
-            -
-              branch: v3.23
-              arch: aarch64
-              version: 3.23.8
-              flavor: alpine-minirootfs
-              file: alpine-minirootfs-3.23.8-aarch64.tar.gz
-              sha256: deadbeef
+    @Test fun selectsNewestUbuntuBaseForBothSupportedArchitectures() {
+        val index = """
+            <a href="ubuntu-base-24.04.3-base-arm64.tar.gz">old arm64</a>
+            <a href="ubuntu-base-24.04.5-base-arm64.tar.gz">new arm64</a>
+            <a href="ubuntu-base-24.04.4-base-amd64.tar.gz">amd64</a>
         """.trimIndent()
-        val r = AlpineResolver.parse(yaml, "https://cdn.example/alpine/latest-stable/releases/aarch64")!!
-        assertEquals("https://cdn.example/alpine/latest-stable/releases/aarch64/alpine-minirootfs-3.23.8-aarch64.tar.gz", r.url)
-        assertEquals("deadbeef", r.sha256)
+        assertEquals("ubuntu-base-24.04.5-base-arm64.tar.gz", UbuntuResolver.parseIndex(index, "arm64"))
+        assertEquals("ubuntu-base-24.04.4-base-amd64.tar.gz", UbuntuResolver.parseIndex(index, "amd64"))
+        assertEquals(null, UbuntuResolver.parseIndex(index, "armhf"))
     }
 
-    @Test fun alpineParserReturnsNullWithoutRootfs() {
-        assertEquals(null, AlpineResolver.parse("---\n-\n  file: other.iso\n", "https://x"))
+    @Test fun parsesOnlyTheExactPublishedUbuntuChecksum() {
+        val sums = """
+            deadbeef
+            aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa *ubuntu-base-24.04.5-base-arm64.tar.gz
+            bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  ubuntu-base-24.04.4-base-arm64.tar.gz
+        """.trimIndent()
+        assertEquals("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            UbuntuResolver.parseChecksum(sums, "ubuntu-base-24.04.5-base-arm64.tar.gz"))
+        assertEquals(null, UbuntuResolver.parseChecksum(sums, "missing.tar.gz"))
     }
+
 }
