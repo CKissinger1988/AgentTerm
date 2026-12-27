@@ -62,7 +62,7 @@ case "$cmd" in
   ls|list-files)
     need_rclone
     [ "$#" -ge 2 ] || { echo "Usage: agentterm-cloud ls REMOTE[:PATH]" >&2; exit 2; }
-    exec rclone lsf --dirs-only "$2" 
+    exec rclone lsf "$2" 
     ;;
   copy)
     need_rclone
