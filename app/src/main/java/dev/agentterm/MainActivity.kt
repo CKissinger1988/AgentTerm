@@ -289,13 +289,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         statusBar.addView(statusDot)
         statusBar.addView(statusLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         statusBar.addView(statusGrid)
-        root.addView(View(this).apply { setBackgroundColor(0xFF26313D.toInt()) },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (1 * dp).toInt()))
-        root.addView(statusBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (30 * dp).toInt()))
-
         extraKeys = ExtraKeysView(this, termView)
         extraKeys.visibility = if (env.showExtraKeys) View.VISIBLE else View.GONE
         root.addView(extraKeys, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // Keep session telemetry at the very bottom, beneath the optional extra-key deck.
+        root.addView(View(this).apply { setBackgroundColor(0xFF26313D.toInt()) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (1 * dp).toInt()))
+        root.addView(statusBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (30 * dp).toInt()))
 
         setContentView(root)
         applyKeepScreenOn()
