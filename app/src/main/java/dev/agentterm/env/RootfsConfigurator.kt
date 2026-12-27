@@ -66,15 +66,16 @@ object RootfsConfigurator {
         if (executable) f.setExecutable(true, false)
     }
 
-    private fun writeIfMissing(env: AppEnv, rel: String, content: String) {
     private fun writeAsset(env: AppEnv, rel: String, assetPath: String) {
         val content = env.context.assets.open(assetPath).bufferedReader().use { it.readText() }
         write(env, rel, content, executable = true)
     }
 
+    private fun writeIfMissing(env: AppEnv, rel: String, content: String) {
         if (!File(env.rootfs, rel).exists()) write(env, rel, content)
     }
 
+    // ------------------------------------------------------------------------------------
     // ------------------------------------------------------------------------------------
 
     private val PROFILE_SETUP = """
