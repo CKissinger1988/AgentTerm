@@ -24,17 +24,26 @@ jobs:
           java-version: "17"
 
       - name: Locate Android SDK
-        id: android
         shell: bash
         run: |
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           SDKMANAGER="$(command -v sdkmanager || true)"
+          for candidate in \
+            "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager" \
+            "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager" \
+            "/usr/local/share/android-sdk/cmdline-tools/latest/bin/sdkmanager" \
+            "/opt/android-sdk/cmdline-tools/latest/bin/sdkmanager"; do
+            if [ -x "$candidate" ]; then SDKMANAGER="$candidate"; break; fi
+          done
           if [ -z "$SDKMANAGER" ]; then
-            SDKMANAGER="$(find /usr/local /opt /home/runner -type f -name sdkmanager -print 2>/dev/null | sort -V | tail -n 1)"
+            for root in /usr/local/lib/android/sdk /usr/local/share/android-sdk /opt/android-sdk; do
+              if [ -d "$root" ]; then
+                SDKMANAGER="$(find "$root" -maxdepth 6 -type f -name sdkmanager -print -quit 2>/dev/null)"
+                [ -n "$SDKMANAGER" ] && break
+              fi
+            done
           fi
           if [ -z "$SDKMANAGER" ]; then
             echo "Android SDK manager is not installed on this runner." >&2
-            echo "ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >&2
             exit 1
           fi
           SDK_ROOT="$(cd "$(dirname "$SDKMANAGER")/../../.." && pwd)"
@@ -42,7 +51,6 @@ jobs:
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
           echo "Using SDK root $SDK_ROOT"
-          echo "Using sdkmanager $SDKMANAGER"
 
       - name: Accept Android SDK licenses
         run: yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses
