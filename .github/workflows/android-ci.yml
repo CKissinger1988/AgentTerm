@@ -71,22 +71,58 @@ jobs:
         run: |
           set -euo pipefail
           APK="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)"
-          test -n "$APK"
-          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libagentterm.so'
-          unzip -l "$APK" | grep -q 'assets/proot/proot-aarch64.tar.gz'
+          if [ -z "$APK" ]; then echo "::error::Release APK was not produced."; exit 1; fi
+
+          # Avoid grep -q in pipelines under pipefail: grep can close the pipe early
+          # and make unzip/readelf report SIGPIPE even when the match exists.
+          unzip -Z1 "$APK" > "$RUNNER_TEMP/apk-entries.txt"
+          for entry in \
+            "lib/arm64-v8a/libagentterm.so" \
+            "assets/proot/proot-aarch64.tar.gz"; do
+            if ! grep -Fx "$entry" "$RUNNER_TEMP/apk-entries.txt" > /dev/null; then
+              echo "::error::Required ARM64 APK entry is missing: $entry"
+              exit 1
+            fi
+          done
+
           unzip -p "$APK" assets/proot/proot-aarch64.tar.gz > "$RUNNER_TEMP/proot-aarch64.tar.gz"
           mkdir -p "$RUNNER_TEMP/proot-arm64"
           tar -xzf "$RUNNER_TEMP/proot-aarch64.tar.gz" -C "$RUNNER_TEMP/proot-arm64"
           PROOT="$RUNNER_TEMP/proot-arm64/root/bin/proot"
           LOADER="$RUNNER_TEMP/proot-arm64/root/libexec/proot/loader"
-          test -x "$PROOT"
-          test -x "$LOADER"
+          if [ ! -x "$PROOT" ]; then
+            echo "::error::Expected executable PRoot binary not found at $PROOT"
+            find "$RUNNER_TEMP/proot-arm64" -maxdepth 6 -type f -print
+            exit 1
+          fi
+          if [ ! -x "$LOADER" ]; then
+            echo "::error::Expected executable PRoot loader not found at $LOADER"
+            find "$RUNNER_TEMP/proot-arm64" -maxdepth 8 -type f -print
+            exit 1
+          fi
+
           READELF="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-          "$READELF" -h "$PROOT" | grep -q 'AArch64'
-          "$READELF" -h "$LOADER" | grep -q 'AArch64'
+          if [ ! -x "$READELF" ]; then echo "::error::NDK llvm-readelf not found: $READELF"; exit 1; fi
+          "$READELF" -h "$PROOT" > "$RUNNER_TEMP/proot-elf-header.txt"
+          "$READELF" -h "$LOADER" > "$RUNNER_TEMP/loader-elf-header.txt"
+          if ! grep -F "AArch64" "$RUNNER_TEMP/proot-elf-header.txt" > /dev/null; then
+            echo "::error::PRoot executable is not AArch64"; cat "$RUNNER_TEMP/proot-elf-header.txt"; exit 1
+          fi
+          if ! grep -F "AArch64" "$RUNNER_TEMP/loader-elf-header.txt" > /dev/null; then
+            echo "::error::PRoot loader is not AArch64"; cat "$RUNNER_TEMP/loader-elf-header.txt"; exit 1
+          fi
+
           unzip -p "$APK" lib/arm64-v8a/libagentterm.so > "$RUNNER_TEMP/libagentterm.so"
-          "$READELF" -h "$RUNNER_TEMP/libagentterm.so" | grep -q 'AArch64'
-          "$READELF" -lW "$RUNNER_TEMP/libagentterm.so" | awk '$1 == "LOAD" { found=1; if ($NF != "0x4000") exit 1 } END { if (!found) exit 1 }'
+          "$READELF" -h "$RUNNER_TEMP/libagentterm.so" > "$RUNNER_TEMP/pty-elf-header.txt"
+          if ! grep -F "AArch64" "$RUNNER_TEMP/pty-elf-header.txt" > /dev/null; then
+            echo "::error::PTY native library is not AArch64"; cat "$RUNNER_TEMP/pty-elf-header.txt"; exit 1
+          fi
+          "$READELF" -lW "$RUNNER_TEMP/libagentterm.so" > "$RUNNER_TEMP/pty-program-headers.txt"
+          if ! awk '$1 == "LOAD" { found=1; if ($NF != "0x4000") bad=1 } END { exit !(found && !bad) }' "$RUNNER_TEMP/pty-program-headers.txt"; then
+            echo "::error::PTY native library has a PT_LOAD segment not aligned for 16 KB pages"
+            cat "$RUNNER_TEMP/pty-program-headers.txt"
+            exit 1
+          fi
           echo "Release APK contains ARM64 PTY, AArch64 PRoot and loader, with 16 KB-compatible PTY segments."
 
       - name: Upload debug APK
