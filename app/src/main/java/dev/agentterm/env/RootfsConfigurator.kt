@@ -132,21 +132,19 @@ socket.on("error", err => {
 
     private val SETUP_SCRIPT = """
 #!/bin/sh
-# Managed by AgentTerm. Provisioning and package refresh; safe to re-run.
-B=${'$'}(printf '\033[1m'); N=${'$'}(printf '\033[0m')
-say() { printf '%s==> %s%s\n' "${'$'}B" "${'$'}1" "${'$'}N"; }
+# Managed by AgentTerm. Base workstation provisioning; optional packs remain opt-in.
+B=$(printf '\033[1m'); N=$(printf '\033[0m')
+say() { printf '%s==> %s%s\n' "$B" "$1" "$N"; }
 retry() {
     n=0
-    until "${'$'}@"; do
-        n=${'$'}((n + 1))
-        if [ "${'$'}n" -ge 3 ]; then return 1; fi
-        echo "(attempt ${'$'}n failed, retrying in 3s)"; sleep 3
+    until "$@"; do
+        n=$((n + 1))
+        if [ "$n" -ge 3 ]; then return 1; fi
+        echo "(attempt $n failed, retrying in 3s)"; sleep 3
     done
 }
-
-say "Setting up your coding-agent environment (one time, needs internet)"
+say "Setting up AgentTerm's mobile development environment"
 set -e
-say "Installing system packages"
 retry apk update
 retry apk upgrade --available
 retry apk add --no-cache bash bash-completion coreutils findutils grep less nano micro neovim tmux \
@@ -163,13 +161,13 @@ fi
 opencode --version | grep -Eq '^2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
 mkdir -p /root/.agentterm /root/.agents/skills /root/.config/opencode
 date > /root/.agentterm/setup.done
-say "Base environment ready. Use 'agentterm-tools list' for optional tool packs."
-say "Use 'agentterm-llm help', 'agentterm-mcp init', and 'agentterm-skill create NAME'."
+say "Base workstation ready. Optional profiles: agentterm-tools list"
+say "LLM: agentterm-llm help | MCP: agentterm-mcp init | Skills: agentterm-skill create NAME"
 """.trimStart()
 
     private val UPDATE_SCRIPT = """
 #!/bin/sh
-# Managed by AgentTerm: upgrade Alpine, Codex CLI and OpenCode to the latest releases.
+# Managed by AgentTerm: update Alpine packages and supported coding agents.
 set -e
 npm config set update-notifier false
 apk update
@@ -180,46 +178,8 @@ if [ -f "$(npm root -g)/@opencode/cli/postinstall.mjs" ]; then
     node "$(npm root -g)/@opencode/cli/postinstall.mjs"
 fi
 opencode --version | grep -Eq '^2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
-echo "codex:    \${'
-echo "opencode: ${'$'}(opencode --version 2>/dev/null || echo '?')"
-""".trimStart()
-
-    private val XDG_OPEN = """
-#!/bin/sh
-# Managed by AgentTerm: asks the app to open a URL in the Android browser (the app asks you to confirm).
-url="${'$'}1"
-if [ -z "${'$'}url" ]; then echo "usage: xdg-open URL" >&2; exit 1; fi
-case "${'$'}url" in
-    http://*|https://*) ;;
-    *) echo "xdg-open: only http(s) URLs are supported" >&2; exit 1 ;;
-esac
-case "${'$'}url" in
-    *[![:print:]]*) echo "xdg-open: refusing URL with control characters" >&2; exit 1 ;;
-esac
-{ printf '\033]9999;open;%s\007' "${'$'}url" > /dev/tty; } 2>/dev/null || printf '\033]9999;open;%s\007' "${'$'}url" >&2
-""".trimStart()
-
-    private val BASHRC = """
-# ~/.bashrc - created by AgentTerm; yours to edit.
-case ${'$'}- in *i*) ;; *) return ;; esac
-export PS1='\[\e[38;5;75m\]\u@agentterm\[\e[0m\]:\[\e[38;5;114m\]\w\[\e[0m\] \${'$'} '
-alias ls='ls --color=auto'
-alias ll='ls -lah --color=auto'
-alias grep='grep --color=auto'
-export HISTSIZE=5000
-export EDITOR=nano
-""".trimStart()
-
-    private val CODEX_CONFIG = """
-# Written once by AgentTerm; edit freely.
-# Codex's own Linux sandbox (Landlock/seccomp) cannot run inside proot, and Android already
-# sandboxes this app, so it is switched off. Command approvals still follow approval_policy
-# (the default asks before running commands).
-sandbox_mode = "danger-full-access"
-""".trimStart()
-}
-}(codex --version 2>/dev/null || echo '?')"
-echo "opencode: ${'$'}(opencode --version 2>/dev/null || echo '?')"
+echo "codex:    $(codex --version 2>/dev/null || echo '?')"
+echo "opencode: $(opencode --version 2>/dev/null || echo '?')"
 """.trimStart()
 
     private val XDG_OPEN = """
