@@ -2,6 +2,11 @@ package dev.agentterm.env
 
 import java.io.IOException
 
+/**
+ * Simple logging helper for resolver errors.
+ */
+private fun IOException.log(tag: String = "AlpineResolver") = printStackTrace()
+
 /** Finds the current Alpine "mini root filesystem" tarball for a CPU architecture. */
 object AlpineResolver {
     const val CDN = "https://dl-cdn.alpinelinux.org/alpine"
@@ -17,14 +22,19 @@ object AlpineResolver {
         try {
             val r = parse(Downloader.fetchText("$base/latest-releases.yaml"), base)
             if (r != null) return r
-        } catch (_: IOException) {
+        } catch (e: IOException) {
+            e.printStackTrace()
+            // Fallback to pinned version below
         }
         // Fallback: pinned version, checksum taken from the sibling .sha256 file if reachable.
         val file = "alpine-minirootfs-$FALLBACK_VERSION-$arch.tar.gz"
         val url = "$CDN/$FALLBACK_BRANCH/releases/$arch/$file"
         val sum = try {
             Downloader.fetchText("$url.sha256").trim().split(Regex("\\s+")).firstOrNull()
-        } catch (_: IOException) { null }
+        } catch (e: IOException) {
+            e.printStackTrace()
+            null
+        }
         return Release(url, file, sum)
     }
 
