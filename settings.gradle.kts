@@ -13,5 +13,5 @@ dependencyResolutionManagement {
         maven(url = "https://jitpack.io")
     }
 }
-rootProject.name = "AgentTerm"
+rootProject.name = "ClydeVibe"
 include(":app")
