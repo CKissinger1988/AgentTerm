@@ -63,7 +63,7 @@ class AppEnv(val context: Context) {
 
     class UnsupportedAbiException(abis: String) : Exception("Unsupported CPU ABI ($abis). arm64-v8a and x86_64 are supported.")
 
-    /** Alpine/proot architecture name for this device. */
+    /** Ubuntu/PRoot architecture name for this device. */
     val arch: String
         get() {
             val abis = Build.SUPPORTED_ABIS.toList()
