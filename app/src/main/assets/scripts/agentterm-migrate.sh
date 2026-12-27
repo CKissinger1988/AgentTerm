@@ -10,7 +10,7 @@ apk add --no-cache bash bash-completion micro neovim tmux git-lfs github-cli laz
   make pkgconf file zip unzip sqlite shellcheck shfmt netcat-openbsd
 npm config set update-notifier false
 npm uninstall -g opencode-ai 2>/dev/null || true
-npm install -g --allow-scripts=opencode-ai --no-audit --no-fund @openai/codex@latest @opencode/cli@^2.0.0
+npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@latest @opencode/cli@^2.0.0
 if [ -f "$(npm root -g)/@opencode/cli/postinstall.mjs" ]; then
   node "$(npm root -g)/@opencode/cli/postinstall.mjs"
 fi
