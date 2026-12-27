@@ -1,7 +1,7 @@
 #!/bin/sh
 # One-time non-destructive upgrade for existing AgentTerm Alpine homes.
 set -eu
-MARKER=/root/.agentterm/workspace-v1.done
+MARKER=/root/.agentterm/workspace-v2.done
 [ -f "$MARKER" ] && exit 0
 echo "AgentTerm: upgrading developer workspace; existing projects and home are preserved."
 apk update
@@ -10,7 +10,7 @@ apk add --no-cache bash bash-completion micro neovim tmux git-lfs github-cli laz
   make pkgconf file zip unzip sqlite shellcheck shfmt netcat-openbsd
 npm config set update-notifier false
 npm uninstall -g opencode-ai 2>/dev/null || true
-npm install -g --no-audit --no-fund @openai/codex@latest @opencode/cli@^2.0.0
+npm install -g --allow-scripts=opencode-ai --no-audit --no-fund @openai/codex@latest @opencode/cli@^2.0.0
 if [ -f "$(npm root -g)/@opencode/cli/postinstall.mjs" ]; then
   node "$(npm root -g)/@opencode/cli/postinstall.mjs"
 fi
