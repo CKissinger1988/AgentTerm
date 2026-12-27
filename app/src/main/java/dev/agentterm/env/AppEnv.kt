@@ -22,8 +22,7 @@ class AppEnv(val context: Context) {
     private val marker = File(home, ".installed")
 
     // Bump when the bundled PRoot runtime or its installation contract changes.
-    // Version 7 adds the managed cloud helper to the rootfs; rclone installs on demand,
-    // preserving the existing Alpine rootfs, projects, and user configuration.
+    // Version 9 moves the Linux userland to Ubuntu 24.04 LTS with glibc.
     private companion object {
         const val RUNTIME_INSTALL_VERSION = "9"
     }
@@ -82,7 +81,7 @@ class AppEnv(val context: Context) {
             loader.isFile && loader.canExecute() &&
             isUbuntuRootfsInstalled()
 
-    fun markInstalled() { marker.writeText("$RUNTIME_INSTALL_VERSION\n") }
+    fun isUbuntuRootfsInstalled(): Boolean {\n        val osRelease = File(rootfs, "etc/os-release")\n        return osRelease.isFile && osRelease.readText().lineSequence().any { it.trim() == "ID=ubuntu" }\n    }\n\n    fun markInstalled() { marker.writeText("$RUNTIME_INSTALL_VERSION\n") }
     fun clearInstalled() { marker.delete() }
 
     fun hasBash(): Boolean = File(rootfs, "bin/bash").isFile
