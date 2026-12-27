@@ -22,10 +22,10 @@ class AppEnv(val context: Context) {
     private val marker = File(home, ".installed")
 
     // Bump when the bundled PRoot runtime or its installation contract changes.
-    // Version 5 refreshes the Android-patched PRoot binary with ARM64 Bionic's
-    // required 64-byte PT_TLS alignment, while preserving Alpine/root data.
+    // Version 6 refreshes managed rootfs developer-workspace scripts after the ARM64 PRoot update,
+    // preserving the existing Alpine rootfs, projects, and user configuration.
     private companion object {
-        const val RUNTIME_INSTALL_VERSION = "5"
+        const val RUNTIME_INSTALL_VERSION = "6"
     }
 
     val prefs = context.getSharedPreferences("agentterm", Context.MODE_PRIVATE)

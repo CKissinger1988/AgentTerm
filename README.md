@@ -6,7 +6,7 @@ You own the source: branding, signing and distribution are yours.
 * Own terminal emulator (xterm-compatible, truecolor, alt screen, mouse, bracketed paste, OSC 52 clipboard, ...) and
   own PTY layer (under 200 lines of C). No third-party terminal library.
 * Runs an unprivileged **Alpine Linux** inside the app using **proot** (no root needed). First launch downloads
-  Alpine (about 3.5 MB, SHA-256 verified), installs Node.js, git, ripgrep, bash and the two agents.
+  Alpine (about 3.5 MB, SHA-256 verified), then provisions a mobile developer toolchain and two AI coding agents.
 * Tabs, a foreground service so agents keep working with the screen off, an extra-keys row (Esc/Ctrl/Alt/arrows/Fn/...),
   pinch-to-zoom, text selection, tap-to-open links with confirmation, launcher shortcuts for Codex and OpenCode.
 * OpenCode is the default first agent; Codex remains available as a secondary tab.
@@ -36,15 +36,104 @@ Install with `adb install -r app/build/outputs/apk/release/app-release.apk` or c
 
 ## First run
 
-1. Launch. An overlay shows proot unpacking and Alpine downloading (needs internet).
-2. The first terminal runs `agentterm-setup` automatically: `apk add ...`, then `npm install -g @openai/codex opencode-ai`.
-   This is the slow part (a few minutes, a few hundred MB). If it fails, run `agentterm-setup` again; it is idempotent.
+1. Launch. An overlay shows PRoot unpacking and Alpine downloading (needs internet).
+2. The first terminal runs `agentterm-setup` automatically. It installs core terminal, Git, Node.js, Python, native build and quality tools, then provisions Codex and OpenCode 2.
 3. OpenCode starts by default. Use **+** to open additional OpenCode tabs, Codex, or a shell.
 
-Authentication
-* Codex: `codex login` prints a URL; tap it (or it opens through the built-in `xdg-open` after you confirm). Or export `OPENAI_API_KEY`.
-* OpenCode: `opencode auth login`, or use `/connect` inside the TUI.
-* Credentials live inside the Linux environment (`/root/.codex`, `/root/.local/share/opencode`). "Reset Linux environment" deletes them.
+## Developer workspace
+
+Install optional stacks inside Alpine/PRoot:
+
+```sh
+agentterm-tools list
+agentterm-tools install core       # GitHub CLI, lazygit, editors, tmux and search tools
+agentterm-tools install web        # pnpm, TypeScript and Vite
+agentterm-tools install python     # isolated Python tooling and uv
+agentterm-tools install native     # GCC, Clang, CMake, Ninja and GDB
+agentterm-tools install go
+agentterm-tools install rust
+agentterm-tools install java       # OpenJDK 21 and Gradle
+agentterm-tools install database   # SQLite and database clients
+agentterm-tools install mcp        # Node/Python MCP runtimes and uv
+agentterm-tools update
+```
+
+Profiles are optional to control first-run size and storage. Package availability follows the Alpine repositories configured by the installed Alpine release. Android SDK/NDK, Flutter, Kubernetes clusters and container daemons are not assumed to run locally in PRoot.
+
+## Local and remote LLMs
+
+AgentTerm supports OpenAI-compatible inference endpoints, including LM Studio's desktop server and llama.cpp:
+
+```sh
+# On the desktop, enable LM Studio's local server and note its LAN address.
+agentterm-llm connect http://192.168.1.50:1234/v1 YOUR_API_KEY
+agentterm-llm status
+
+# Optional on-device CPU inference (builds llama.cpp; requires substantial storage/RAM).
+agentterm-tools install llama
+agentterm-llm serve /sdcard/Download/model.gguf 8080
+```
+
+LM Studio is a desktop application; AgentTerm connects to its server over a reachable network and does not claim the desktop app itself runs on Android. The llama.cpp profile builds a generic ARM64 CPU server with native CPU tuning disabled. Model size, context length, speed and feasibility depend on each phone's RAM, thermals and storage. GPU acceleration is not assumed. Local inference listens on 127.0.0.1 by default.
+
+Use `agentterm-llm` for help and endpoint status. Configure the resulting OpenAI-compatible base URL and key in OpenCode or Codex model-provider settings; never commit API keys into project configuration.
+
+Example OpenCode provider entry (merge it into your existing `opencode.json`, replacing the model ID and URL):
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "agentterm-local": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "AgentTerm local / LM Studio",
+      "options": {
+        "baseURL": "http://127.0.0.1:8080/v1",
+        "apiKey": "lm-studio"
+      },
+      "models": {
+        "your-model-id": { "name": "Your local model" }
+      }
+    }
+  },
+  "model": "agentterm-local/your-model-id"
+}
+```
+
+For Codex, merge a provider section into `~/.codex/config.toml`:
+
+```toml
+model_provider = "agentterm-local"
+[model_providers.agentterm-local]
+name = "AgentTerm local / LM Studio"
+base_url = "http://127.0.0.1:8080/v1"
+wire_api = "responses"
+requires_openai_auth = false
+```
+
+For LM Studio, replace the URL with its reachable desktop address and select the model ID reported by its `/v1/models` endpoint. Preserve existing provider entries and model settings.
+
+## MCP servers and agent skills
+
+```sh
+agentterm-tools install mcp
+agentterm-mcp init
+agentterm-mcp list
+codex mcp add my-server -- npx -y @modelcontextprotocol/server-filesystem /path/to/workspace
+
+agentterm-skill create release-checklist
+agentterm-skill list
+```
+
+MCP servers are user-selected processes, not blindly enabled by AgentTerm. Review server source and requested filesystem/network permissions before connecting them. Keep secrets in environment variables and out of Git. Skills are scaffolded into both project-local `.agents/skills/NAME/SKILL.md` and `.opencode/skills/NAME/SKILL.md` directories.
+
+Existing Alpine homes receive a one-time, non-destructive workspace migration at the next login. Project directories, home files and existing agent credentials are preserved. If migration is interrupted, run `agentterm-migrate` again.
+
+## Authentication
+
+- Codex: `codex login` prints a URL; tap it (or use the built-in URL confirmation). Or configure an API key.
+- OpenCode: `opencode auth login`, or use `/connect` inside the TUI.
+- Credentials live inside the Linux environment (`/root/.codex`, `/root/.local/share/opencode`). "Reset Linux environment" deletes them.
 
 Update the agents later with `agentterm-update`.
 

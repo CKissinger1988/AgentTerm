@@ -118,6 +118,13 @@ jobs:
           test -s app/src/main/assets/proot/proot-aarch64.tar.gz
           echo "Built Termux PRoot with HAVE_PROCESS_VM for Android API 26+."
 
+      - name: Validate packaged shell helpers
+        run: |
+          for script in app/src/main/assets/scripts/*.sh; do
+            echo "Checking $script"
+            sh -n "$script"
+          done
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 

@@ -27,6 +27,11 @@ object RootfsConfigurator {
         write(env, "usr/local/bin/xdg-open", XDG_OPEN, executable = true)
         write(env, "usr/local/bin/agentterm-device", DEVICE_BRIDGE, executable = true)
         write(env, "usr/local/bin/agentterm-obd", OBD_QUERY, executable = true)
+        writeAsset(env, "usr/local/bin/agentterm-tools", "scripts/agentterm-tools.sh")
+        writeAsset(env, "usr/local/bin/agentterm-llm", "scripts/agentterm-llm.sh")
+        writeAsset(env, "usr/local/bin/agentterm-mcp", "scripts/agentterm-mcp.sh")
+        writeAsset(env, "usr/local/bin/agentterm-skill", "scripts/agentterm-skill.sh")
+        writeAsset(env, "usr/local/bin/agentterm-migrate", "scripts/agentterm-migrate.sh")
 
         // User-owned files: create once.
         writeIfMissing(env, "root/.bashrc", BASHRC)
@@ -61,10 +66,16 @@ object RootfsConfigurator {
         if (executable) f.setExecutable(true, false)
     }
 
+    private fun writeAsset(env: AppEnv, rel: String, assetPath: String) {
+        val content = env.context.assets.open(assetPath).bufferedReader().use { it.readText() }
+        write(env, rel, content, executable = true)
+    }
+
     private fun writeIfMissing(env: AppEnv, rel: String, content: String) {
         if (!File(env.rootfs, rel).exists()) write(env, rel, content)
     }
 
+    // ------------------------------------------------------------------------------------
     // ------------------------------------------------------------------------------------
 
     private val PROFILE_SETUP = """
@@ -78,6 +89,12 @@ if [ ! -f /root/.agentterm/setup.done ] && [ -z "${'$'}AGENTTERM_SETUP_RUNNING" 
         export SHELL=/bin/bash
         exec /bin/bash -l
     fi
+fi
+# Upgrade existing Alpine homes once, preserving projects, credentials, and user configuration.
+if [ -f /root/.agentterm/setup.done ] && [ ! -f /root/.agentterm/workspace-v1.done ] && [ -z "${'$'}AGENTTERM_MIGRATION_RUNNING" ]; then
+    export AGENTTERM_MIGRATION_RUNNING=1
+    agentterm-migrate || echo "agentterm: workspace migration failed; retry with agentterm-migrate."
+    unset AGENTTERM_MIGRATION_RUNNING
 fi
 """.trimStart()
 
@@ -128,41 +145,53 @@ socket.on("error", err => {
 
     private val SETUP_SCRIPT = """
 #!/bin/sh
-# Managed by AgentTerm. Provisioning and package refresh; safe to re-run.
+# Managed by AgentTerm. Base workstation provisioning; optional packs remain opt-in.
 B=${'$'}(printf '\033[1m'); N=${'$'}(printf '\033[0m')
 say() { printf '%s==> %s%s\n' "${'$'}B" "${'$'}1" "${'$'}N"; }
 retry() {
     n=0
     until "${'$'}@"; do
-        n=${'$'}((n + 1))
+        n=$((n + 1))
         if [ "${'$'}n" -ge 3 ]; then return 1; fi
         echo "(attempt ${'$'}n failed, retrying in 3s)"; sleep 3
     done
 }
-
-say "Setting up your coding-agent environment (one time, needs internet)"
+say "Setting up AgentTerm mobile developer environment"
 set -e
-say "Installing system packages"
 retry apk update
 retry apk upgrade --available
-retry apk add --no-cache bash coreutils findutils grep less nano git openssh-client curl ripgrep \
-    ca-certificates tzdata nodejs npm netcat-openbsd
-say "Installing Codex CLI and OpenCode (this is the slow part)"
+retry apk add --no-cache bash bash-completion coreutils findutils grep less nano micro neovim tmux \
+    git git-lfs github-cli lazygit openssh-client curl wget ripgrep fd fzf jq yq bat tree htop \
+    ca-certificates tzdata nodejs npm python3 py3-pip py3-virtualenv \
+    build-base clang cmake ninja make pkgconf file zip unzip sqlite \
+    shellcheck shfmt netcat-openbsd
+say "Installing Codex CLI and OpenCode 2"
 npm config set update-notifier false
-retry npm install -g --no-audit --no-fund @openai/codex opencode-ai
-mkdir -p /root/.agentterm
+retry npm install -g --no-audit --no-fund @openai/codex @opencode/cli@^2.0.0
+if [ -f "$(npm root -g)/@opencode/cli/postinstall.mjs" ]; then
+    node "$(npm root -g)/@opencode/cli/postinstall.mjs"
+fi
+opencode --version | grep -Eq '^2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
+mkdir -p /root/.agentterm /root/.agents/skills /root/.config/opencode
 date > /root/.agentterm/setup.done
-say "Done. Run 'opencode' (default), 'codex', or 'agentterm-device'. Upgrade tools later with 'agentterm-update'."
+date > /root/.agentterm/workspace-v1.done
+say "Base workstation ready. Optional profiles: agentterm-tools list"
+say "LLM: agentterm-llm help | MCP: agentterm-mcp init | Skills: agentterm-skill create NAME"
 """.trimStart()
 
     private val UPDATE_SCRIPT = """
 #!/bin/sh
-# Managed by AgentTerm: upgrade Alpine, Codex CLI and OpenCode to the latest releases.
+# Managed by AgentTerm: update Alpine packages and supported coding agents.
 set -e
 npm config set update-notifier false
 apk update
 apk upgrade --available
-npm install -g --no-audit --no-fund @openai/codex@latest opencode-ai@latest
+npm uninstall -g opencode-ai 2>/dev/null || true
+npm install -g --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
+if [ -f "$(npm root -g)/@opencode/cli/postinstall.mjs" ]; then
+    node "$(npm root -g)/@opencode/cli/postinstall.mjs"
+fi
+opencode --version | grep -Eq '^2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
 echo "codex:    ${'$'}(codex --version 2>/dev/null || echo '?')"
 echo "opencode: ${'$'}(opencode --version 2>/dev/null || echo '?')"
 """.trimStart()
@@ -190,7 +219,8 @@ alias ls='ls --color=auto'
 alias ll='ls -lah --color=auto'
 alias grep='grep --color=auto'
 export HISTSIZE=5000
-export EDITOR=nano
+export EDITOR=nvim
+[ -f /root/.agentterm/llm.env ] && . /root/.agentterm/llm.env
 """.trimStart()
 
     private val CODEX_CONFIG = """
