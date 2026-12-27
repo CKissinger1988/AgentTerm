@@ -8,6 +8,7 @@ export DEBIAN_FRONTEND=noninteractive
 agentterm-pkg install bash bash-completion micro neovim tmux git-lfs gh openssh-client curl wget \
   ripgrep fd-find fzf jq yq bat tree htop python3 python3-pip python3-venv python3-dev build-essential clang cmake ninja-build \
   make pkg-config file zip unzip sqlite3 shellcheck shfmt netcat-openbsd
+agentterm-tools install lazygit
 npm config set update-notifier false
 npm uninstall -g opencode-ai @opencode/cli 2>/dev/null || true
 npm install -g --no-audit --no-fund @openai/codex@latest
