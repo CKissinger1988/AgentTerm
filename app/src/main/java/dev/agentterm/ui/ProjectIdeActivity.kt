@@ -407,19 +407,23 @@ class ProjectIdeActivity : Activity() {
         activeFile?.let { openFiles[it.path] = editor.text.toString() }
     }
 
-    private fun saveCurrent() {
+    private fun saveCurrent(): Boolean {
         val file = activeFile ?: run {
             Toast.makeText(this, "Open a file first", Toast.LENGTH_SHORT).show()
-            return
+            return false
         }
-        runCatching {
+        return runCatching {
             file.writeText(editor.text.toString(), StandardCharsets.UTF_8)
             savedText = editor.text.toString()
             openFiles[file.path] = savedText
             updateStatus()
             refreshTabs()
             Toast.makeText(this, "Saved ${file.name}", Toast.LENGTH_SHORT).show()
-        }.onFailure { Toast.makeText(this, "Save failed: ${it.message}", Toast.LENGTH_LONG).show() }
+            true
+        }.getOrElse {
+            Toast.makeText(this, "Save failed: ${it.message}", Toast.LENGTH_LONG).show()
+            false
+        }
     }
 
     private fun applySyntaxHighlighting(editable: android.text.Editable?) {
@@ -460,7 +464,7 @@ class ProjectIdeActivity : Activity() {
                 .setMessage("Save before starting the task?")
                 .setNegativeButton("Cancel", null)
                 .setNeutralButton("Run without saving") { _, _ -> startTask(task) }
-                .setPositiveButton("Save and run") { _, _ -> saveCurrent(); startTask(task) }.show()
+                .setPositiveButton("Save and run") { _, _ -> if (saveCurrent()) startTask(task) }.show()
         } else startTask(task)
     }
 
