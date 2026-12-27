@@ -466,7 +466,7 @@ class TerminalView(context: Context) : View(context) {
         }, ActionMode.TYPE_FLOATING)
     }
 
-    /** Shows clipboard actions at the hardware pointer location. */
+    /** Shows a floating clipboard menu anchored to the hardware pointer location. */
     private fun showMouseContextMenu(x: Float, y: Float) {
         val old = actionMode
         actionMode = null
