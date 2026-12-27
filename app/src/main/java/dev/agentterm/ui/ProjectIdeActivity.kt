@@ -102,10 +102,12 @@ class ProjectIdeActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(8), 0, dp(8), 0)
         }, LinearLayout.LayoutParams(0, dp(44), 1f))
-        navigation.addView(button("⋮") { showIdeMenu(it) }.apply {
+        lateinit var ideMenuButton: Button
+        ideMenuButton = button("⋮") { showIdeMenu(ideMenuButton) }.apply {
             contentDescription = "IDE navigation and menu"
             textSize = 20f
-        })
+        }
+        navigation.addView(ideMenuButton)
         root.addView(navigation, LinearLayout.LayoutParams(-1, dp(48)))
 
         val toolbar = HorizontalScrollView(this).apply {
