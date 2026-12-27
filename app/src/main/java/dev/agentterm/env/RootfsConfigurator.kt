@@ -28,6 +28,7 @@ object RootfsConfigurator {
         write(env, "usr/local/bin/agentterm-device", DEVICE_BRIDGE, executable = true)
         write(env, "usr/local/bin/agentterm-obd", OBD_QUERY, executable = true)
         writeAsset(env, "usr/local/bin/agentterm-tools", "scripts/agentterm-tools.sh")
+        writeAsset(env, "usr/local/bin/agentterm-cloud", "scripts/agentterm-cloud.sh")
         writeAsset(env, "usr/local/bin/agentterm-llm", "scripts/agentterm-llm.sh")
         writeAsset(env, "usr/local/bin/agentterm-mcp", "scripts/agentterm-mcp.sh")
         writeAsset(env, "usr/local/bin/agentterm-skill", "scripts/agentterm-skill.sh")
@@ -162,7 +163,7 @@ retry apk update
 retry apk upgrade --available
 retry apk add --no-cache bash bash-completion coreutils findutils grep less nano micro neovim tmux \
     git git-lfs github-cli lazygit openssh-client curl wget ripgrep fd fzf jq yq bat tree htop \
-    ca-certificates tzdata nodejs npm python3 py3-pip py3-virtualenv \
+    ca-certificates tzdata nodejs npm python3 py3-pip py3-virtualenv rclone \
     build-base clang cmake ninja make pkgconf file zip unzip sqlite \
     shellcheck shfmt netcat-openbsd
 say "Installing Codex CLI and OpenCode 2"
