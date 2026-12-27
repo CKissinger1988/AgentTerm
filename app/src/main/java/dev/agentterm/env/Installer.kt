@@ -5,7 +5,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
 
-/** One-time install: unpack proot, download + verify + unpack Alpine, write glue files. */
+/** One-time install: unpack Android PRoot, download + verify Ubuntu Base, preserve user data, and write glue files. */
 class Installer(private val env: AppEnv) {
     /** [fraction] is 0..1, or -1 when the stage has no measurable progress. */
     fun interface Progress { fun update(stage: String, fraction: Float) }
@@ -13,7 +13,7 @@ class Installer(private val env: AppEnv) {
     fun install(p: Progress) {
         // An app update may need a new Android-side PRoot binary/loader. Refresh those
         // independently so an existing Alpine installation and the user's home survive.
-        val rootfsAlreadyInstalled = File(env.rootfs, "etc/alpine-release").isFile
+        val rootfsAlreadyInstalled = env.isUbuntuRootfsInstalled()
         // Older builds defaulted PRoot seccomp acceleration off and persisted that value.
         // Changing the getter default does not update existing SharedPreferences, so migrate
         // every pre-v5 install to the Android-compatible seccomp execution path.
@@ -79,15 +79,15 @@ class Installer(private val env: AppEnv) {
     }
 
     private fun installRootfs(p: Progress) {
-        p.update("Looking up the latest Alpine Linux…", -1f)
-        val rel = AlpineResolver.resolve(env.arch)
+        p.update("Looking up Ubuntu 24.04 LTS…", -1f)
+        val rel = UbuntuResolver.resolve(env.arch)
 
         val tgz = File(env.context.cacheDir, "rootfs.tar.gz")
         tgz.delete()
         Downloader.download(rel.url, tgz) { done, total ->
             val mb = done / 1_048_576f
-            if (total > 0) p.update("Downloading Alpine Linux (%.1f / %.1f MB)".format(mb, total / 1_048_576f), done.toFloat() / total)
-            else p.update("Downloading Alpine Linux (%.1f MB)".format(mb), -1f)
+            if (total > 0) p.update("Downloading Ubuntu Linux (%.1f / %.1f MB)".format(mb, total / 1_048_576f), done.toFloat() / total)
+            else p.update("Downloading Ubuntu Linux (%.1f MB)".format(mb), -1f)
         }
 
         p.update("Verifying download…", -1f)
@@ -100,8 +100,20 @@ class Installer(private val env: AppEnv) {
         val partial = File(env.home, "rootfs.partial")
         FileUtil.deleteTree(partial)
         TarExtractor.extractTarGz(tgz, partial) { p.update("Unpacking Linux files…", it) }
+        // Carry user-owned data across the Alpine -> Ubuntu transition. Installed system
+        // packages and old musl binaries are intentionally not copied into the glibc rootfs.
+        for (relative in listOf("root", "home", "workspace", "opt/agentterm")) {
+            val oldData = File(env.rootfs, relative)
+            if (oldData.isDirectory) {
+                val newData = File(partial, relative)
+                FileUtil.deleteTree(newData)
+                FileUtil.copyTree(oldData, newData)
+            }
+        }
+        // Force Ubuntu-native provisioning while keeping projects, credentials, and settings.
+        File(partial, "root/.agentterm/setup.done").delete()
         FileUtil.deleteTree(env.rootfs)
-        if (!partial.renameTo(env.rootfs)) throw IOException("Could not move the root filesystem into place")
+        if (!partial.renameTo(env.rootfs)) throw IOException("Could not move the Ubuntu root filesystem into place")
         tgz.delete()
     }
 }
