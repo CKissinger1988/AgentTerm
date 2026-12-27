@@ -142,6 +142,20 @@ class EnvTest {
         FileUtil.deleteTree(other)
     }
 
+    @Test fun copyTreePreservesUserFilesAndSymlinks() {
+        val source = tmp()
+        val destination = File(tmp(), "migrated")
+        File(source, "projects/demo").mkdirs()
+        File(source, "projects/demo/main.txt").writeText("keep this project")
+        Files.createSymbolicLink(File(source, "project-link").toPath(), java.nio.file.Paths.get("projects/demo"))
+        FileUtil.copyTree(source, destination)
+        assertEquals("keep this project", File(destination, "projects/demo/main.txt").readText())
+        assertTrue(Files.isSymbolicLink(File(destination, "project-link").toPath()))
+        assertEquals("projects/demo", Files.readSymbolicLink(File(destination, "project-link").toPath()).toString())
+        FileUtil.deleteTree(source)
+        FileUtil.deleteTree(destination.parentFile)
+    }
+
     @Test fun selectsNewestUbuntuBaseForBothSupportedArchitectures() {
         val index = """
             <a href="ubuntu-base-24.04.3-base-arm64.tar.gz">old arm64</a>
