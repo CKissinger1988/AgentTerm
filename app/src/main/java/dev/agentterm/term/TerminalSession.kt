@@ -193,8 +193,12 @@ class TerminalSession(
             PtyNative.signal(pid, 1 /* SIGHUP */)
             mainHandler.postDelayed({
                 if (exitCode == null) {
-                    try { PtyNative.signal(pid, 9 /* SIGKILL */) } catch (e: LinkageError) {
+                    try {
+                        PtyNative.signal(pid, 9 /* SIGKILL */)
+                    } catch (e: RuntimeException) {
                         Log.e(TAG, "Could not force-stop PTY child for session $id", e)
+                    } catch (e: LinkageError) {
+                        Log.e(TAG, "Native PTY signal function is unavailable while force-stopping session $id", e)
                     }
                 }
             }, 1500)
