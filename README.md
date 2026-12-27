@@ -228,3 +228,26 @@ Expect to fix small things on first contact with a device; `adb logcat` plus the
 Kitty keyboard protocol is supported for applications that negotiate it; combining characters and emoji ZWJ sequences are
 composed; no text reflow on rotation (full-screen apps redraw themselves); IME composition text is
 shown only after it commits; box-drawing double lines use the font; only arm64-v8a and x86_64.
+
+
+## Persistent project profiles
+
+AgentTerm keeps app preferences in Android's persistent app preferences and keeps Linux user data in the Alpine home. Normal app upgrades and runtime refreshes preserve that home; **Reset Linux environment** intentionally deletes it.
+
+Reusable tool profiles are stored in `~/.agentterm/profiles` and can be linked to individual projects:
+
+```sh
+# From the project directory, save a named profile with the tool packs it needs.
+agentterm-profile save mobile-app core,web,python,native
+
+# See the profile linked to this project, or list saved profile templates.
+agentterm-profile show
+agentterm-profile list
+
+# Apply a saved profile in another project.
+agentterm-profile apply mobile-app
+```
+
+Supported packs: `core`, `web`, `python`, `native`, `go`, `rust`, `java`, `database`, `mcp`, and `llama`. Profile files contain tool-pack names only; API keys and other credentials are not copied into them.
+
+OpenCode provisioning is handled by `agentterm-opencode install`. It removes the legacy `opencode-ai` package and stale executable, installs `@opencode/cli` v2, explicitly runs the package postinstall script, and verifies the installed package and command version.
