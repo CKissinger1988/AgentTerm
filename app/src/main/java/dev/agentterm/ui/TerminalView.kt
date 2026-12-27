@@ -791,8 +791,16 @@ class TerminalView(context: Context) : View(context) {
                     }
                     // Secondary click opens clipboard actions; Shift+right-click is
                     // passed through to terminal applications that use mouse reporting.
-                    if (!release && button == 2 && (ev.metaState and KeyEvent.META_SHIFT_ON) == 0) {
-                        if (!secondaryMouseDownHandled) showMouseContextMenu(ev.x, ev.y)
+                    if (button == 2) {
+                        if (release) {
+                            secondaryMouseDownHandled = false
+                        } else {
+                            val alreadyHandled = secondaryMouseDownHandled
+                            secondaryMouseDownHandled = true
+                            if (!alreadyHandled && (ev.metaState and KeyEvent.META_SHIFT_ON) == 0) {
+                                showMouseContextMenu(ev.x, ev.y)
+                            }
+                        }
                         return true
                     }
                     if (emu != null && emu.mouseMode != 0 && button >= 0) {
