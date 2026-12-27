@@ -27,11 +27,11 @@ object RootfsConfigurator {
         write(env, "usr/local/bin/xdg-open", XDG_OPEN, executable = true)
         write(env, "usr/local/bin/agentterm-device", DEVICE_BRIDGE, executable = true)
         write(env, "usr/local/bin/agentterm-obd", OBD_QUERY, executable = true)
-        write(env, "usr/local/bin/agentterm-tools", DeveloperToolsScripts.tools, executable = true)
-        write(env, "usr/local/bin/agentterm-llm", DeveloperToolsScripts.llm, executable = true)
-        write(env, "usr/local/bin/agentterm-mcp", DeveloperToolsScripts.mcp, executable = true)
-        write(env, "usr/local/bin/agentterm-skill", DeveloperToolsScripts.skill, executable = true)
-        write(env, "usr/local/bin/agentterm-migrate", DeveloperToolsScripts.migrate, executable = true)
+        writeAsset(env, "usr/local/bin/agentterm-tools", "scripts/agentterm-tools.sh")
+        writeAsset(env, "usr/local/bin/agentterm-llm", "scripts/agentterm-llm.sh")
+        writeAsset(env, "usr/local/bin/agentterm-mcp", "scripts/agentterm-mcp.sh")
+        writeAsset(env, "usr/local/bin/agentterm-skill", "scripts/agentterm-skill.sh")
+        writeAsset(env, "usr/local/bin/agentterm-migrate", "scripts/agentterm-migrate.sh")
 
         // User-owned files: create once.
         writeIfMissing(env, "root/.bashrc", BASHRC)
@@ -64,6 +64,11 @@ object RootfsConfigurator {
         f.writeText(content)
         f.setReadable(true, false)
         if (executable) f.setExecutable(true, false)
+    }
+
+    private fun writeAsset(env: AppEnv, rel: String, assetPath: String) {
+        val content = env.context.assets.open(assetPath).bufferedReader().use { it.readText() }
+        write(env, rel, content, executable = true)
     }
 
     private fun writeIfMissing(env: AppEnv, rel: String, content: String) {
