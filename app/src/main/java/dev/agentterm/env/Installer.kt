@@ -100,8 +100,8 @@ class Installer(private val env: AppEnv) {
         val partial = File(env.home, "rootfs.partial")
         FileUtil.deleteTree(partial)
         TarExtractor.extractTarGz(tgz, partial) { p.update("Unpacking Linux files…", it) }
-        // Carry user-owned data across the Alpine -> Ubuntu transition. Installed system
-        // packages and old musl binaries are intentionally not copied into the glibc rootfs.
+        // Carry user-owned data across the Alpine -> Ubuntu transition. System package
+        // directories are rebuilt from Ubuntu repositories; user-built binaries may need rebuilding.
         for (relative in listOf("root", "home", "workspace", "opt/agentterm")) {
             val oldData = File(env.rootfs, relative)
             if (oldData.isDirectory) {
