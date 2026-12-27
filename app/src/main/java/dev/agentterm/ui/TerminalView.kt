@@ -109,6 +109,7 @@ class TerminalView(context: Context) : View(context) {
     private var selEndAbs = 0
     private var selEndCol = 0
     private var actionMode: ActionMode? = null
+    private var suppressSelectionClear = false
 
     private var composing = ""
     private var hitAbs = 0
@@ -404,15 +405,22 @@ class TerminalView(context: Context) : View(context) {
 
     private fun selectionText(): String {
         val b = selectionBounds() ?: return ""
-        return session?.emulator?.getText(b[0], b[1], b[2], b[3]) ?: ""
+        val emu = session?.emulator ?: return ""
+        return synchronized(emu.lock) { emu.getText(b[0], b[1], b[2], b[3]) }
     }
 
     private fun showSelectionMenu() {
-        actionMode?.finish()
+        val old = actionMode
+        actionMode = null
+        suppressSelectionClear = true
+        old?.finish()
+        suppressSelectionClear = false
         actionMode = startActionMode(object : ActionMode.Callback2() {
             override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
                 menu.add(0, 1, 0, "Copy")
                 menu.add(0, 2, 1, "Paste")
+                menu.add(0, 3, 2, "Select all")
+                menu.add(0, 4, 3, "Share")
                 return true
             }
             override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
@@ -420,13 +428,15 @@ class TerminalView(context: Context) : View(context) {
                 when (item.itemId) {
                     1 -> copySelection()
                     2 -> pasteFromClipboard()
+                    3 -> { selectAll(); showSelectionMenu(); return true }
+                    4 -> shareSelection()
                 }
                 mode.finish()
                 return true
             }
             override fun onDestroyActionMode(mode: ActionMode) {
-                actionMode = null
-                clearSelection()
+                if (actionMode === mode) actionMode = null
+                if (!suppressSelectionClear) clearSelection()
             }
             override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
                 val b = selectionBounds() ?: return
@@ -437,6 +447,39 @@ class TerminalView(context: Context) : View(context) {
                 outRect.set(l, t, l + cellW.toInt() * 4, t + cellH)
             }
         }, ActionMode.TYPE_FLOATING)
+    }
+
+    fun selectAll() {
+        val emu = session?.emulator ?: return
+        synchronized(emu.lock) {
+            val last = (emu.totalLines() - 1).coerceAtLeast(0)
+            selAnchorAbs = 0
+            selAnchorCol = 0
+            selEndAbs = last
+            selEndCol = (emu.cols - 1).coerceAtLeast(0)
+            hasSelection = true
+            selecting = false
+        }
+        invalidate()
+    }
+
+    fun shareSelection() {
+        val text = selectionText()
+        if (text.isEmpty()) return
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(android.content.Intent.EXTRA_TEXT, text)
+        }
+        try {
+            context.startActivity(android.content.Intent.createChooser(intent, "Share terminal text")
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {}
+    }
+
+    fun consumeBackPress(): Boolean {
+        if (hasSelection) { clearSelection(); return true }
+        if (scrollOffset != 0) { snapToBottom(); return true }
+        return false
     }
 
     fun copySelection() {
@@ -457,14 +500,20 @@ class TerminalView(context: Context) : View(context) {
         if (normalized.isEmpty()) return false
         if (normalized != searchQuery) {
             searchQuery = normalized
-            searchAbs = if (forward) 0 else emu.totalLines() - 1
+            searchAbs = synchronized(emu.lock) { if (forward) 0 else emu.totalLines() - 1 }
             searchCol = if (forward) 0 else emu.cols
         }
         val match = emu.findText(normalized, searchAbs, searchCol, forward)
         if (match == null) return false
         searchAbs = match.first
         searchCol = match.second + if (forward) 1 else 0
+        clearSelection()
         synchronized(emu.lock) {
+            selAnchorAbs = match.first
+            selAnchorCol = match.second
+            selEndAbs = match.first
+            selEndCol = (match.second + normalized.length - 1).coerceIn(0, emu.cols - 1)
+            hasSelection = true
             scrollOffset = (emu.totalLines() - emu.rows - searchAbs).coerceIn(0, emu.historySize())
         }
         postInvalidateOnAnimation()
@@ -531,8 +580,16 @@ class TerminalView(context: Context) : View(context) {
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean { flingV = 0f; removeCallbacks(flingTask); return true }
 
-        override fun onSingleTapUp(e: MotionEvent): Boolean {
+        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
             handleTap(e.x, e.y)
+            return true
+        }
+
+        override fun onDoubleTap(e: MotionEvent): Boolean {
+            if (session?.emulator?.mouseMode != 0) return false
+            startSelection(e.x, e.y)
+            selecting = false
+            showSelectionMenu()
             return true
         }
 

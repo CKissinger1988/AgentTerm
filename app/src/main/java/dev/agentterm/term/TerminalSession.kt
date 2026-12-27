@@ -39,6 +39,8 @@ class TerminalSession(
     @Volatile var title: String = kind.label
     @Volatile var exitCode: Int? = null
         private set
+    @Volatile var userClosed: Boolean = false
+        internal set
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val changedPosted = AtomicBoolean(false)
@@ -109,7 +111,8 @@ class TerminalSession(
     }
 
     /** Politely hangs up, then force-kills if the process lingers. */
-    fun kill() {
+    fun kill(userInitiated: Boolean = false) {
+        if (userInitiated) userClosed = true
         if (pid <= 0 || exitCode != null) return
         PtyNative.signal(pid, 1 /* SIGHUP */)
         mainHandler.postDelayed({ if (exitCode == null) PtyNative.signal(pid, 9 /* SIGKILL */) }, 1500)

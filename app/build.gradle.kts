@@ -53,10 +53,18 @@ android {
         }
     }
 
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
+    // On Android/Termux hosts the official CMake/NDK toolchains are x86_64 Linux
+    // binaries and cannot run natively. In that case use the checked-in prebuilt
+    // libagentterm.so files under src/main/jniLibs (rebuild with
+    // tools/build-native.sh). Desktop Linux hosts keep the normal CMake build.
+    val prebuiltNative = project.hasProperty("agentterm.prebuiltNative") ||
+        file("/system/build.prop").exists()
+    if (!prebuiltNative) {
+        externalNativeBuild {
+            cmake {
+                path = file("src/main/cpp/CMakeLists.txt")
+                version = "3.22.1"
+            }
         }
     }
 
@@ -76,5 +84,6 @@ android {
 dependencies {
     implementation("com.github.mik3y:usb-serial-for-android:3.12.0")
     implementation("androidx.annotation:annotation:1.9.1")
+    implementation("androidx.core:core:1.15.0")
     testImplementation("junit:junit:4.13.2")
 }

@@ -114,7 +114,7 @@ class TerminalEmulator(
         }
 
         fun dropFirst(n: Int) {
-            val k = minOf(n, size)
+            val k = minOf(n, size).coerceAtLeast(0)
             for (i in 0 until k) a[(head + i) % cap] = null
             head = (head + k) % cap
             size -= k
@@ -754,6 +754,26 @@ class TerminalEmulator(
         top = 0; bottom = rows - 1
         g0 = 'B'.code; g1 = 'B'.code; gl = 0
         saved = null
+    }
+
+    fun reset() {
+        synchronized(lock) { fullReset() }
+        host.onChanged()
+    }
+
+    fun clearScrollback() {
+        synchronized(lock) {
+            if (!altScreen) main.dropFirst((main.size - rows).coerceAtLeast(0))
+        }
+        host.onChanged()
+    }
+
+    fun clearScreen() {
+        synchronized(lock) {
+            for (y in 0 until rows) row(y).clear(0, cols, curBg)
+            cursorX = 0; cursorY = 0; wrapNext = false
+        }
+        host.onChanged()
     }
 
     private fun fullReset() {

@@ -23,9 +23,14 @@ private fun check(cond: Boolean, msg: String) {
 
 private fun run(script: String, cols: Int, rows: Int, millis: Long, env: List<String> = emptyList(), onUrl: (String) -> Unit = {}): TerminalEmulator {
     val pid = IntArray(1)
+    val baseEnv = listOf(
+        "TERM=xterm-256color",
+        "PATH=" + System.getProperty("test.path", "/usr/bin:/bin:/usr/local/bin"),
+        "LANG=C.UTF-8",
+    ) + System.getProperty("test.ldpreload")?.let { listOf("LD_PRELOAD=$it") }.orEmpty()
     val fd = PtyNative.open(
         "/bin/sh", null, arrayOf("sh", "-c", script),
-        (listOf("TERM=xterm-256color", "PATH=/usr/bin:/bin:/usr/local/bin", "LANG=C.UTF-8") + env).toTypedArray(),
+        (baseEnv + env).toTypedArray(),
         rows, cols, pid,
     )
     check(fd >= 0, "spawned: ${script.take(40)}")

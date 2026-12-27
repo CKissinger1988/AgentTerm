@@ -42,6 +42,18 @@ class AppEnv(val context: Context) {
     var lastEnvironmentUpdateMs: Long
         get() = prefs.getLong("last_environment_update_ms", 0L)
         set(v) { prefs.edit().putLong("last_environment_update_ms", v).apply() }
+    var keepScreenOn: Boolean
+        get() = prefs.getBoolean("keep_screen_on", false)
+        set(v) { prefs.edit().putBoolean("keep_screen_on", v).apply() }
+    var showExtraKeys: Boolean
+        get() = prefs.getBoolean("show_extra_keys", true)
+        set(v) { prefs.edit().putBoolean("show_extra_keys", v).apply() }
+    var vibrateOnBell: Boolean
+        get() = prefs.getBoolean("vibrate_on_bell", true)
+        set(v) { prefs.edit().putBoolean("vibrate_on_bell", v).apply() }
+    var defaultSessionKind: String
+        get() = prefs.getString("default_session_kind", "OPENCODE") ?: "OPENCODE"
+        set(v) { prefs.edit().putString("default_session_kind", v).apply() }
 
     class UnsupportedAbiException(abis: String) : Exception("Unsupported CPU ABI ($abis). arm64-v8a and x86_64 are supported.")
 

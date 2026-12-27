@@ -89,7 +89,7 @@ class TerminalService : Service(), TerminalSession.Listener {
         return s
     }
 
-    fun closeSession(s: TerminalSession) = s.kill()
+    fun closeSession(s: TerminalSession) = s.kill(userInitiated = true)
 
     fun exitAll() {
         sessions.toList().forEach { it.kill() }
@@ -126,17 +126,41 @@ class TerminalService : Service(), TerminalSession.Listener {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE,
         )
+        val newShell = PendingIntent.getActivity(
+            this, 2,
+            Intent(this, MainActivity::class.java)
+                .setAction("dev.agentterm.OPEN_SESSION")
+                .putExtra("kind", SessionKind.SHELL.name)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val newOpenCode = PendingIntent.getActivity(
+            this, 3,
+            Intent(this, MainActivity::class.java)
+                .setAction("dev.agentterm.OPEN_SESSION")
+                .putExtra("kind", SessionKind.OPENCODE.name)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         val exit = PendingIntent.getService(
             this, 1, Intent(this, TerminalService::class.java).setAction(ACTION_EXIT), PendingIntent.FLAG_IMMUTABLE,
         )
         val n = sessions.size
-        val text = if (n == 1) "1 session running" else "$n sessions running"
+        val active = sessions.lastOrNull()?.title
+        val suffix = active?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""
+        val text = when (n) {
+            0 -> "No sessions running"
+            1 -> "1 session running$suffix"
+            else -> "$n sessions running$suffix"
+        }
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_term)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
+            .addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_stat_term), "OpenCode", newOpenCode).build())
+            .addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_stat_term), "Shell", newShell).build())
             .addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_stat_term), "Exit", exit).build())
             .build()
     }

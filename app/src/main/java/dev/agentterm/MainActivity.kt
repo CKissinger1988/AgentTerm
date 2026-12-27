@@ -44,6 +44,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private companion object {
         const val REQUEST_BLUETOOTH_CONNECT = 2
         const val REQUEST_BLE_SCAN = 3
+        const val REQUEST_NOTIFICATION_PERMISSION = 4
     }
 
     private lateinit var env: AppEnv
@@ -59,6 +60,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var current: TerminalSession? = null
     private var installing = false
     private var pendingKind: SessionKind? = null
+    private var suppressAutoOpen = false
 
     private val dp get() = resources.displayMetrics.density
 
@@ -72,6 +74,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             if (current == null || current?.isRunning != true) current = svc.sessions.lastOrNull()
             attachCurrent()
             maybeStartFirstSession()
+            if (svc.sessions.isNotEmpty()) suppressAutoOpen = false
         }
 
         override fun onServiceDisconnected(name: ComponentName) { service = null }
@@ -85,7 +88,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         super.onCreate(savedInstanceState)
         env = AppEnv(this)
         buildUi()
+        requestNotificationPermissionIfNeeded()
         pendingKind = kindFrom(intent)
+        handlePendingSendIntent(intent)
         if (env.autoUpdate) maybeCheckAppUpdate()
 
         val svcIntent = Intent(this, TerminalService::class.java)
@@ -98,6 +103,24 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         kindFrom(intent)?.let { openSession(it) }
+        handlePendingSendIntent(intent)
+    }
+
+    private fun handlePendingSendIntent(i: Intent) {
+        if (i.action != Intent.ACTION_SEND || i.type != "text/plain") return
+        val text = i.getStringExtra(Intent.EXTRA_TEXT) ?: return
+        if (text.isBlank()) return
+        AlertDialog.Builder(this)
+            .setTitle("Paste shared text?")
+            .setMessage(if (text.length > 240) text.take(240) + "…" else text)
+            .setPositiveButton("Paste") { _, _ ->
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("shared", text))
+                termView.pasteFromClipboard()
+            }
+            .setNeutralButton("Send as text") { _, _ -> termView.sendRaw(text.replace("\r\n", "\r").replace("\n", "\r")) }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     override fun onDestroy() {
@@ -111,14 +134,29 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     override fun onBackPressed() {
-        // Keep sessions running; use the notification's Exit action (or `exit` in each tab) to quit.
+        // Selection/scrollback consume back first; otherwise keep sessions running in background.
+        if (termView.consumeBackPress()) return
         moveTaskToBack(true)
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) return
+        try {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATION_PERMISSION)
+        } catch (_: Exception) {}
     }
 
     @Deprecated("Deprecated in Android API 33; permission result is still delivered to this callback.")
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_BLUETOOTH_CONNECT) {
+        if (requestCode == REQUEST_NOTIFICATION_PERMISSION) {
+            if (grantResults.firstOrNull() != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                Toast.makeText(this, "Notifications are needed to see session shortcuts and status in the shade.", Toast.LENGTH_LONG).show()
+            }
+        } else if (requestCode == REQUEST_BLUETOOTH_CONNECT) {
             if (grantResults.isNotEmpty() &&
                 grantResults.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }
             ) {
@@ -160,9 +198,17 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         val tabsScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         tabsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         tabsScroll.addView(tabsRow)
-        bar.addView(tabsScroll, LinearLayout.LayoutParams(0, (barHeight * dp).toInt(), 1f))
+        val prev = barButton("‹") { switchAdjacentTab(-1) }
+        val next = barButton("›") { switchAdjacentTab(1) }
         val plus = barButton("+") { showNewMenu(it) }
         val more = barButton("⋮") { showMainMenu(it) }
+        more.contentDescription = "Menu"
+        plus.contentDescription = "New tab"
+        prev.contentDescription = "Previous tab"
+        next.contentDescription = "Next tab"
+        bar.addView(prev)
+        bar.addView(tabsScroll, LinearLayout.LayoutParams(0, (barHeight * dp).toInt(), 1f))
+        bar.addView(next)
         bar.addView(plus)
         bar.addView(more)
         root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -180,9 +226,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         root.addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         extraKeys = ExtraKeysView(this, termView)
+        extraKeys.visibility = if (env.showExtraKeys) View.VISIBLE else View.GONE
         root.addView(extraKeys, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         setContentView(root)
+        applyKeepScreenOn()
     }
 
     private fun barButton(label: String, onClick: (View) -> Unit) = TextView(this).apply {
@@ -268,8 +316,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private fun maybeStartFirstSession() {
         val svc = service ?: return
         if (!env.isInstalled() || installing) return
+        val defaultKind = runCatching { SessionKind.valueOf(env.defaultSessionKind) }.getOrDefault(SessionKind.OPENCODE)
         if (svc.sessions.isEmpty()) {
-            openSession(pendingKind ?: SessionKind.OPENCODE)
+            openSession(pendingKind ?: defaultKind)
             pendingKind = null
         } else {
             pendingKind?.let { openSession(it); pendingKind = null }
@@ -278,30 +327,44 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     private fun maybeStartAutomaticEnvironmentUpdate() {
-        if (!env.autoUpdate || !env.isInstalled()) return
+        if (!env.autoUpdate || !env.isInstalled() || !env.setupDone()) return
         val day = 24L * 60L * 60L * 1000L
         if (System.currentTimeMillis() - env.lastEnvironmentUpdateMs < day) return
+        // Only run when an agent session is active (not during setup-only shell use).
+        val svc = service ?: return
+        if (svc.sessions.none { it.kind != SessionKind.SHELL }) return
         env.lastEnvironmentUpdateMs = System.currentTimeMillis()
-        openSession(SessionKind.SHELL)
-        termView.postDelayed({
-            termView.sendRaw("agentterm-update; exit\r")
-        }, 750)
+        // Run quietly in a background shell tab without stealing focus.
+        openSession(SessionKind.SHELL, makeCurrent = false, initCommand = "agentterm-update; exit\r")
+        Toast.makeText(this, "Updating packages in background…", Toast.LENGTH_SHORT).show()
     }
 
     // =========================================================================================
     // Sessions & tabs
     // =========================================================================================
 
-    private fun openSession(kind: SessionKind) {
+    private fun openSession(kind: SessionKind, makeCurrent: Boolean = true, initCommand: String? = null) {
         val svc = service ?: run { pendingKind = kind; return }
         if (!env.isInstalled()) { pendingKind = kind; return }
+        if (makeCurrent) suppressAutoOpen = false
         val s = svc.createSession(kind, termView.gridCols, termView.gridRows)
         if (s == null) {
             Toast.makeText(this, "Could not start a session", Toast.LENGTH_LONG).show()
             return
         }
-        current = s
-        attachCurrent()
+        if (initCommand != null) {
+            // Background/one-shot commands should not leave an empty tab behind on exit.
+            s.userClosed = true
+            termView.postDelayed({
+                if (s.isRunning) s.write(initCommand)
+            }, 750)
+        }
+        if (makeCurrent || current == null || current?.isRunning != true) {
+            current = s
+            attachCurrent()
+        } else {
+            refreshTabs()
+        }
     }
 
     private fun attachCurrent() {
@@ -312,22 +375,46 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         if (physicalKeyboard) termView.hideKeyboard()
     }
 
+    private fun switchAdjacentTab(delta: Int) {
+        val list = service?.sessions ?: return
+        if (list.isEmpty()) return
+        val idx = list.indexOf(current).let { if (it < 0) 0 else it }
+        val size = list.size
+        val next = ((idx + delta) % size + size) % size
+        current = list[next]
+        attachCurrent()
+    }
+
     private fun refreshTabs() {
         val svc = service
         tabsRow.removeAllViews()
         val list = svc?.sessions ?: return
         for ((i, s) in list.withIndex()) {
             val tab = TextView(this).apply {
-                text = "${i + 1}: ${s.title}"
-                maxEms = 14
+                val prefix = when (s.kind) {
+                    SessionKind.OPENCODE -> "OC"
+                    SessionKind.CODEX -> "CX"
+                    SessionKind.SHELL -> "SH"
+                }
+                val status = when {
+                    s.isRunning -> ""
+                    else -> " (exited ${s.exitCode ?: "?"})"
+                }
+                val label = "${i + 1} $prefix ${s.title}$status"
+                text = label
+                maxEms = 16
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 textSize = 14f
                 gravity = Gravity.CENTER
-                setTextColor(if (s === current) Color.WHITE else 0xFF9DA7B3.toInt())
-                setBackgroundColor(if (s === current) 0xFF0E1116.toInt() else 0xFF161B22.toInt())
+                val active = s === current
+                setTextColor(if (active) Color.WHITE else if (s.isRunning) 0xFF9DA7B3.toInt() else 0xFFD29922.toInt())
+                setBackgroundColor(if (active) 0xFF0E1116.toInt() else 0xFF161B22.toInt())
                 setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), 0)
-                setOnClickListener { current = s; attachCurrent() }
+                contentDescription = "Tab ${i + 1} ${s.title}"
+                setOnClickListener {
+                    if (current === s) showTabMenu(s, this) else { current = s; attachCurrent() }
+                }
                 setOnLongClickListener { showTabMenu(s, it); true }
             }
             tabsRow.addView(tab, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (44 * dp).toInt()))
@@ -338,11 +425,24 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         val m = PopupMenu(this, anchor)
         m.menu.add(0, 1, 0, "Rename tab")
         m.menu.add(0, 2, 1, "Duplicate tab")
-        m.menu.add(0, 3, 2, "Close tab")
+        m.menu.add(0, 4, 2, "Restart tab")
+        m.menu.add(0, 5, 3, "Close other tabs")
+        m.menu.add(0, 3, 4, "Close tab")
         m.setOnMenuItemClickListener {
             when (it.itemId) {
                 1 -> renameTab(s)
                 2 -> openSession(s.kind)
+                4 -> {
+                    val kind = s.kind
+                    service?.closeSession(s)
+                    termView.postDelayed({ openSession(kind) }, 150)
+                }
+                5 -> {
+                    val svc = service ?: return@setOnMenuItemClickListener true
+                    svc.sessions.filter { it !== s }.forEach { svc.closeSession(it) }
+                    current = s
+                    attachCurrent()
+                }
                 3 -> service?.closeSession(s)
             }
             true
@@ -377,11 +477,17 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         m.menu.add(0, 3, 0, "New OpenCode tab")
         m.menu.add(0, 2, 1, "New Codex tab")
         m.menu.add(0, 1, 2, "New shell")
+        m.menu.add(0, 4, 3, "Set OpenCode as default")
+        m.menu.add(0, 5, 4, "Set Codex as default")
+        m.menu.add(0, 6, 5, "Set Shell as default")
         m.setOnMenuItemClickListener {
             when (it.itemId) {
                 1 -> openSession(SessionKind.SHELL)
                 2 -> openSession(SessionKind.CODEX)
                 3 -> openSession(SessionKind.OPENCODE)
+                4 -> { env.defaultSessionKind = SessionKind.OPENCODE.name; Toast.makeText(this, "Default: OpenCode", Toast.LENGTH_SHORT).show() }
+                5 -> { env.defaultSessionKind = SessionKind.CODEX.name; Toast.makeText(this, "Default: Codex", Toast.LENGTH_SHORT).show() }
+                6 -> { env.defaultSessionKind = SessionKind.SHELL.name; Toast.makeText(this, "Default: Shell", Toast.LENGTH_SHORT).show() }
             }
             true
         }
@@ -393,27 +499,52 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         m.menu.add(0, 1, 0, "Paste")
         m.menu.add(0, 2, 1, "Larger text")
         m.menu.add(0, 3, 2, "Smaller text")
-        m.menu.add(0, 4, 3, "Keep CPU awake while sessions run").apply { isCheckable = true; isChecked = env.keepAwake }
-        m.menu.add(0, 5, 4, "Faster proot (seccomp, experimental)").apply { isCheckable = true; isChecked = env.useSeccomp }
-        m.menu.add(0, 17, 5, "Automatic updates").apply { isCheckable = true; isChecked = env.autoUpdate }
-        m.menu.add(0, 18, 6, "Update everything now")
-        m.menu.add(0, 6, 7, "Grant storage access (/sdcard)")
-        m.menu.add(0, 7, 8, "Re-run environment setup")
-        m.menu.add(0, 8, 9, "Reset Linux environment…")
-        m.menu.add(0, 9, 10, "About")
-        m.menu.add(0, 10, 11, "Bluetooth & keyboard devices")
-        m.menu.add(0, 11, 12, "ADB & developer settings")
-        m.menu.add(0, 12, 13, "USB/Bluetooth external devices")
-        m.menu.add(0, 13, 14, "Find in terminal")
-        m.menu.add(0, 14, 15, "Copy all terminal text")
-        m.menu.add(0, 15, 16, "Scroll to top")
-        m.menu.add(0, 16, 17, "Scroll to bottom")
+        m.menu.add(0, 22, 3, "Reset text size")
+        m.menu.add(0, 19, 4, "Send Ctrl+C")
+        m.menu.add(0, 20, 5, "Clear screen")
+        m.menu.add(0, 23, 6, "Select all")
+        m.menu.add(0, 14, 7, "Copy all terminal text")
+        m.menu.add(0, 34, 8, "Copy visible screen")
+        m.menu.add(0, 24, 9, "Share terminal text")
+        m.menu.add(0, 13, 10, "Find in terminal")
+        m.menu.add(0, 32, 11, "Send text…")
+        m.menu.add(0, 15, 12, "Scroll to top")
+        m.menu.add(0, 16, 13, "Scroll to bottom")
+        m.menu.add(0, 4, 14, "Keep CPU awake while sessions run").apply { isCheckable = true; isChecked = env.keepAwake }
+        m.menu.add(0, 26, 15, "Keep screen on").apply { isCheckable = true; isChecked = env.keepScreenOn }
+        m.menu.add(0, 27, 16, "Show extra keys row").apply { isCheckable = true; isChecked = env.showExtraKeys }
+        m.menu.add(0, 28, 17, "Vibrate on bell").apply { isCheckable = true; isChecked = env.vibrateOnBell }
+        m.menu.add(0, 31, 18, "Show keyboard")
+        m.menu.add(0, 5, 19, "Faster proot (seccomp, experimental)").apply { isCheckable = true; isChecked = env.useSeccomp }
+        m.menu.add(0, 17, 20, "Automatic updates").apply { isCheckable = true; isChecked = env.autoUpdate }
+        m.menu.add(0, 18, 21, "Update everything now")
+        m.menu.add(0, 6, 22, "Grant storage access (/sdcard)")
+        m.menu.add(0, 7, 23, "Re-run environment setup")
+        m.menu.add(0, 29, 24, "Clear scrollback")
+        m.menu.add(0, 33, 25, "Clear screen + scrollback")
+        m.menu.add(0, 30, 26, "Reset terminal state")
+        m.menu.add(0, 25, 27, "Close all tabs")
+        m.menu.add(0, 8, 28, "Reset Linux environment…")
+        m.menu.add(0, 10, 29, "Bluetooth & keyboard devices")
+        m.menu.add(0, 11, 30, "ADB & developer settings")
+        m.menu.add(0, 12, 31, "USB/Bluetooth external devices")
+        m.menu.add(0, 21, 32, "Session info")
+        m.menu.add(0, 9, 33, "About")
         m.setOnMenuItemClickListener {
             when (it.itemId) {
                 1 -> termView.pasteFromClipboard()
                 2 -> changeFont(+1f)
                 3 -> changeFont(-1f)
+                22 -> { termView.fontSizeSp = 14f; env.fontSizeSp = 14f }
+                19 -> termView.sendRaw("\u0003")
+                20 -> termView.sendRaw("\u000c")
+                23 -> termView.selectAll()
+                24 -> shareTerminalText()
                 4 -> { env.keepAwake = !env.keepAwake; service?.refreshWakeLock() }
+                26 -> { env.keepScreenOn = !env.keepScreenOn; applyKeepScreenOn() }
+                27 -> { env.showExtraKeys = !env.showExtraKeys; extraKeys.visibility = if (env.showExtraKeys) View.VISIBLE else View.GONE }
+                28 -> { env.vibrateOnBell = !env.vibrateOnBell; Toast.makeText(this, if (env.vibrateOnBell) "Bell vibration on" else "Bell vibration off", Toast.LENGTH_SHORT).show() }
+                31 -> termView.showKeyboard()
                 5 -> {
                     env.useSeccomp = !env.useSeccomp
                     Toast.makeText(this, "Applies to new tabs", Toast.LENGTH_SHORT).show()
@@ -422,13 +553,20 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 18 -> updateEverything()
                 6 -> requestStorage()
                 7 -> { termView.sendRaw("agentterm-setup\r") }
+                29 -> { current?.emulator?.clearScrollback(); Toast.makeText(this, "Scrollback cleared", Toast.LENGTH_SHORT).show() }
+                33 -> { current?.emulator?.let { it.clearScreen(); it.clearScrollback() }; Toast.makeText(this, "Screen and scrollback cleared", Toast.LENGTH_SHORT).show() }
+                30 -> { current?.emulator?.reset(); Toast.makeText(this, "Terminal reset", Toast.LENGTH_SHORT).show() }
+                25 -> confirmCloseAllTabs()
                 8 -> confirmReset()
                 9 -> showAbout()
                 10 -> openDeviceSettings()
                 11 -> openAdbSettings()
                 12 -> showExternalDevices()
+                21 -> showSessionInfo()
                 13 -> showFindDialog()
+                32 -> showSendTextDialog()
                 14 -> { termView.copyAll(); Toast.makeText(this, "Terminal text copied", Toast.LENGTH_SHORT).show() }
+                34 -> { copyVisibleScreen(); Toast.makeText(this, "Visible screen copied", Toast.LENGTH_SHORT).show() }
                 15 -> termView.scrollToTop()
                 16 -> termView.scrollToBottom()
             }
@@ -450,8 +588,37 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             .show()
     }
 
+    private fun showSendTextDialog() {
+        val input = EditText(this).apply {
+            hint = "Text to send"
+            isSingleLine = false
+            minLines = 2
+        }
+        val padding = (16 * dp).toInt()
+        input.setPadding(padding, padding / 2, padding, padding / 2)
+        AlertDialog.Builder(this)
+            .setTitle("Send text to terminal")
+            .setView(input)
+            .setPositiveButton("Send") { _, _ ->
+                val raw = input.text.toString()
+                if (raw.isEmpty()) return@setPositiveButton
+                val text = raw.replace("\r\n", "\r").replace("\n", "\r")
+                termView.sendRaw(text)
+            }
+            .setNeutralButton("Send + Enter") { _, _ ->
+                val raw = input.text.toString()
+                if (raw.isEmpty()) return@setNeutralButton
+                val text = raw.replace("\r\n", "\r").replace("\n", "\r")
+                termView.sendRaw(text + "\r")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun findInTerminal(query: String, forward: Boolean) {
-        if (!termView.findInTerminal(query, forward)) {
+        val q = query.trim()
+        if (q.isEmpty()) return
+        if (!termView.findInTerminal(q, forward)) {
             Toast.makeText(this, "No match found", Toast.LENGTH_SHORT).show()
         }
     }
@@ -461,13 +628,22 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         env.fontSizeSp = termView.fontSizeSp
     }
 
+    private fun applyKeepScreenOn() {
+        termView.keepScreenOn = env.keepScreenOn
+        if (env.keepScreenOn) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     private fun updateEverything() {
         if (!env.isInstalled()) {
             Toast.makeText(this, "Linux environment is still installing", Toast.LENGTH_LONG).show()
             return
         }
-        if (current == null) openSession(SessionKind.SHELL)
-        termView.sendRaw("agentterm-update\r")
+        openSession(SessionKind.SHELL, makeCurrent = true, initCommand = "agentterm-update\r")
+        env.lastEnvironmentUpdateMs = System.currentTimeMillis()
         Toast.makeText(this, "Updating Alpine packages and coding agents…", Toast.LENGTH_LONG).show()
         checkAppUpdate(manual = true)
     }
@@ -667,6 +843,73 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             .show()
     }
 
+    private fun shareTerminalText() {
+        val emu = current?.emulator ?: return
+        val text = synchronized(emu.lock) {
+            emu.getText(0, 0, (emu.totalLines() - 1).coerceAtLeast(0), (emu.cols - 1).coerceAtLeast(0))
+        }
+        if (text.isBlank()) {
+            Toast.makeText(this, "Nothing to share", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        try { startActivity(Intent.createChooser(intent, "Share terminal text")) }
+        catch (_: Exception) { Toast.makeText(this, "No app can share text", Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun copyVisibleScreen() {
+        val emu = current?.emulator ?: return
+        val text = synchronized(emu.lock) {
+            val start = (emu.totalLines() - emu.rows).coerceAtLeast(0)
+            val end = (emu.totalLines() - 1).coerceAtLeast(start)
+            emu.getText(start, 0, end, (emu.cols - 1).coerceAtLeast(0))
+        }
+        if (text.isNotEmpty()) {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("terminal-screen", text))
+        }
+    }
+
+    private fun confirmCloseAllTabs() {
+        val svc = service ?: return
+        if (svc.sessions.isEmpty()) return
+        AlertDialog.Builder(this)
+            .setTitle("Close all tabs?")
+            .setMessage("This will stop all running sessions.")
+            .setPositiveButton("Close all") { _, _ ->
+                suppressAutoOpen = true
+                svc.sessions.toList().forEach { svc.closeSession(it) }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showSessionInfo() {
+        val s = current
+        val svc = service
+        val msg = if (s == null || svc == null) {
+            "No active session."
+        } else {
+            val details = synchronized(s.emulator.lock) {
+                val emu = s.emulator
+                "Size: ${emu.cols}x${emu.rows}\nHistory lines: ${emu.historySize()}\nMouse mode: ${emu.mouseMode}\nAlt screen: ${emu.altScreen}"
+            }
+            "Tab: ${s.title}\nKind: ${s.kind.label}\nRunning: ${s.isRunning}\nExit code: ${s.exitCode ?: "-"}\n$details\nFont size: ${"%.1f".format(env.fontSizeSp)}sp\n${svc.externalDevices.status()}"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Session info")
+            .setMessage(msg)
+            .setPositiveButton("Copy") { _, _ ->
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("session-info", msg))
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
     // =========================================================================================
     // TerminalSession.Listener
     // =========================================================================================
@@ -678,7 +921,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     override fun onSessionTitle(s: TerminalSession) = refreshTabs()
 
     override fun onSessionBell(s: TerminalSession) {
-        if (s === current) termView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        if (s === current && env.vibrateOnBell) termView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
     }
 
     override fun onSessionClipboard(s: TerminalSession, text: String) {
@@ -691,10 +934,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     override fun onSessionFinished(s: TerminalSession, exitCode: Int) {
         val svc = service
+        if (s === current) Toast.makeText(this, "${s.title} exited ($exitCode)", Toast.LENGTH_SHORT).show()
         if (s === current) {
             current = svc?.sessions?.lastOrNull()
             if (current != null) attachCurrent()
-            else if (!isFinishing && env.isInstalled()) openSession(SessionKind.OPENCODE)
+            else if (!isFinishing && env.isInstalled() && !suppressAutoOpen && !s.userClosed) openSession(s.kind)
         }
         refreshTabs()
     }
