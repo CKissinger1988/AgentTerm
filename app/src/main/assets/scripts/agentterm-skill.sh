@@ -1,6 +1,6 @@
 #!/bin/sh
 # Create skills for both Codex and OpenCode without overwriting existing content.
-set -eu
+set -e
 cmd="$1"; [ -n "$cmd" ] || cmd=help
 case "$cmd" in
   create)
