@@ -151,14 +151,14 @@ socket.on("error", err => {
     private val SETUP_SCRIPT = """
 #!/bin/sh
 # Managed by ClydeVibe. Ubuntu 24.04 LTS developer workstation provisioning.
-B=${'(printf '\033[1m'); N=\$(printf '\033[0m')
-say() { printf '%s==> %s%s\n' "\$B" "\$1" "\$N"; }
+B=${'(printf '\033[1m'); N=§(printf '\033[0m')
+say() { printf '%s==> %s%s\n' "§B" "§1" "§N"; }
 retry() {
     n=0
-    until "\$@"; do
-        n=\$((n + 1))
-        if [ "\$n" -ge 3 ]; then return 1; fi
-        echo "(attempt \$n failed, retrying in 3s)"; sleep 3
+    until "§@"; do
+        n=§((n + 1))
+        if [ "§n" -ge 3 ]; then return 1; fi
+        echo "(attempt §n failed, retrying in 3s)"; sleep 3
     done
 }
 set -e
@@ -173,7 +173,7 @@ retry apt-get install -y --no-install-recommends bash bash-completion coreutils 
 # Node 22 is required by current coding-agent CLIs; Ubuntu 24.04's stock Node is older.
 install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg
-echo "deb [arch=\$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+echo "deb [arch=§(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
 retry apt-get update
 retry apt-get install -y nodejs
 ln -sf /usr/bin/fdfind /usr/local/bin/fd 2>/dev/null || true
@@ -201,18 +201,18 @@ npm config set update-notifier false
 npm uninstall -g opencode-ai 2>/dev/null || true
 npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
 opencode --version | grep -Eq '(^|[[:space:]])v?2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
-echo "codex:    \$(codex --version 2>/dev/null || echo '?')"
-echo "opencode: \$(opencode --version 2>/dev/null || echo '?')"
+echo "codex:    §(codex --version 2>/dev/null || echo '?')"
+echo "opencode: §(opencode --version 2>/dev/null || echo '?')"
 """.trimStart()
 
 }(printf '\033[1m'); N=${'(printf '\033[0m')
-say() { printf '%s==> %s%s\n' "\$B" "\$1" "\$N"; }
+say() { printf '%s==> %s%s\n' "§B" "§1" "§N"; }
 retry() {
     n=0
-    until "\$@"; do
-        n=\$((n + 1))
-        if [ "\$n" -ge 3 ]; then return 1; fi
-        echo "(attempt \$n failed, retrying in 3s)"; sleep 3
+    until "§@"; do
+        n=§((n + 1))
+        if [ "§n" -ge 3 ]; then return 1; fi
+        echo "(attempt §n failed, retrying in 3s)"; sleep 3
     done
 }
 set -e
@@ -227,7 +227,7 @@ retry apt-get install -y --no-install-recommends bash bash-completion coreutils 
 # Node 22 is required by current coding-agent CLIs; Ubuntu 24.04's stock Node is older.
 install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg
-echo "deb [arch=\$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+echo "deb [arch=§(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
 retry apt-get update
 retry apt-get install -y nodejs
 ln -sf /usr/bin/fdfind /usr/local/bin/fd 2>/dev/null || true
@@ -255,18 +255,18 @@ npm config set update-notifier false
 npm uninstall -g opencode-ai 2>/dev/null || true
 npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
 opencode --version | grep -Eq '(^|[[:space:]])v?2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
-echo "codex:    \$(codex --version 2>/dev/null || echo '?')"
-echo "opencode: \$(opencode --version 2>/dev/null || echo '?')"
+echo "codex:    §(codex --version 2>/dev/null || echo '?')"
+echo "opencode: §(opencode --version 2>/dev/null || echo '?')"
 """.trimStart()
 
 }(printf '\033[0m')
-say() { printf '%s==> %s%s\n' "${'B" "\$1" "\$N"; }
+say() { printf '%s==> %s%s\n' "${'B" "§1" "§N"; }
 retry() {
     n=0
-    until "\$@"; do
-        n=\$((n + 1))
-        if [ "\$n" -ge 3 ]; then return 1; fi
-        echo "(attempt \$n failed, retrying in 3s)"; sleep 3
+    until "§@"; do
+        n=§((n + 1))
+        if [ "§n" -ge 3 ]; then return 1; fi
+        echo "(attempt §n failed, retrying in 3s)"; sleep 3
     done
 }
 set -e
@@ -281,7 +281,7 @@ retry apt-get install -y --no-install-recommends bash bash-completion coreutils 
 # Node 22 is required by current coding-agent CLIs; Ubuntu 24.04's stock Node is older.
 install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg
-echo "deb [arch=\$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+echo "deb [arch=§(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
 retry apt-get update
 retry apt-get install -y nodejs
 ln -sf /usr/bin/fdfind /usr/local/bin/fd 2>/dev/null || true
@@ -309,17 +309,17 @@ npm config set update-notifier false
 npm uninstall -g opencode-ai 2>/dev/null || true
 npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
 opencode --version | grep -Eq '(^|[[:space:]])v?2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
-echo "codex:    \$(codex --version 2>/dev/null || echo '?')"
-echo "opencode: \$(opencode --version 2>/dev/null || echo '?')"
+echo "codex:    §(codex --version 2>/dev/null || echo '?')"
+echo "opencode: §(opencode --version 2>/dev/null || echo '?')"
 """.trimStart()
 
-}B" "${'1" "\$N"; }
+}B" "${'1" "§N"; }
 retry() {
     n=0
-    until "\$@"; do
-        n=\$((n + 1))
-        if [ "\$n" -ge 3 ]; then return 1; fi
-        echo "(attempt \$n failed, retrying in 3s)"; sleep 3
+    until "§@"; do
+        n=§((n + 1))
+        if [ "§n" -ge 3 ]; then return 1; fi
+        echo "(attempt §n failed, retrying in 3s)"; sleep 3
     done
 }
 set -e
@@ -334,7 +334,7 @@ retry apt-get install -y --no-install-recommends bash bash-completion coreutils 
 # Node 22 is required by current coding-agent CLIs; Ubuntu 24.04's stock Node is older.
 install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg
-echo "deb [arch=\$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+echo "deb [arch=§(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
 retry apt-get update
 retry apt-get install -y nodejs
 ln -sf /usr/bin/fdfind /usr/local/bin/fd 2>/dev/null || true
@@ -362,17 +362,17 @@ npm config set update-notifier false
 npm uninstall -g opencode-ai 2>/dev/null || true
 npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
 opencode --version | grep -Eq '(^|[[:space:]])v?2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
-echo "codex:    \$(codex --version 2>/dev/null || echo '?')"
-echo "opencode: \$(opencode --version 2>/dev/null || echo '?')"
+echo "codex:    §(codex --version 2>/dev/null || echo '?')"
+echo "opencode: §(opencode --version 2>/dev/null || echo '?')"
 """.trimStart()
 
 }1" "${'N"; }
 retry() {
     n=0
-    until "\$@"; do
-        n=\$((n + 1))
-        if [ "\$n" -ge 3 ]; then return 1; fi
-        echo "(attempt \$n failed, retrying in 3s)"; sleep 3
+    until "§@"; do
+        n=§((n + 1))
+        if [ "§n" -ge 3 ]; then return 1; fi
+        echo "(attempt §n failed, retrying in 3s)"; sleep 3
     done
 }
 set -e
@@ -387,7 +387,7 @@ retry apt-get install -y --no-install-recommends bash bash-completion coreutils 
 # Node 22 is required by current coding-agent CLIs; Ubuntu 24.04's stock Node is older.
 install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg
-echo "deb [arch=\$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+echo "deb [arch=§(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
 retry apt-get update
 retry apt-get install -y nodejs
 ln -sf /usr/bin/fdfind /usr/local/bin/fd 2>/dev/null || true
@@ -415,17 +415,17 @@ npm config set update-notifier false
 npm uninstall -g opencode-ai 2>/dev/null || true
 npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
 opencode --version | grep -Eq '(^|[[:space:]])v?2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
-echo "codex:    \$(codex --version 2>/dev/null || echo '?')"
-echo "opencode: \$(opencode --version 2>/dev/null || echo '?')"
+echo "codex:    §(codex --version 2>/dev/null || echo '?')"
+echo "opencode: §(opencode --version 2>/dev/null || echo '?')"
 """.trimStart()
 
 }N"; }
 retry() {
     n=0
     until "${'@"; do
-        n=\$((n + 1))
-        if [ "\$n" -ge 3 ]; then return 1; fi
-        echo "(attempt \$n failed, retrying in 3s)"; sleep 3
+        n=§((n + 1))
+        if [ "§n" -ge 3 ]; then return 1; fi
+        echo "(attempt §n failed, retrying in 3s)"; sleep 3
     done
 }
 set -e
@@ -440,7 +440,7 @@ retry apt-get install -y --no-install-recommends bash bash-completion coreutils 
 # Node 22 is required by current coding-agent CLIs; Ubuntu 24.04's stock Node is older.
 install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg
-echo "deb [arch=\$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+echo "deb [arch=§(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
 retry apt-get update
 retry apt-get install -y nodejs
 ln -sf /usr/bin/fdfind /usr/local/bin/fd 2>/dev/null || true
@@ -468,14 +468,14 @@ npm config set update-notifier false
 npm uninstall -g opencode-ai 2>/dev/null || true
 npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
 opencode --version | grep -Eq '(^|[[:space:]])v?2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
-echo "codex:    \$(codex --version 2>/dev/null || echo '?')"
-echo "opencode: \$(opencode --version 2>/dev/null || echo '?')"
+echo "codex:    §(codex --version 2>/dev/null || echo '?')"
+echo "opencode: §(opencode --version 2>/dev/null || echo '?')"
 """.trimStart()
 
 }@"; do
         n=${'((n + 1))
-        if [ "\$n" -ge 3 ]; then return 1; fi
-        echo "(attempt \$n failed, retrying in 3s)"; sleep 3
+        if [ "§n" -ge 3 ]; then return 1; fi
+        echo "(attempt §n failed, retrying in 3s)"; sleep 3
     done
 }
 set -e
@@ -490,7 +490,7 @@ retry apt-get install -y --no-install-recommends bash bash-completion coreutils 
 # Node 22 is required by current coding-agent CLIs; Ubuntu 24.04's stock Node is older.
 install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg
-echo "deb [arch=\$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+echo "deb [arch=§(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
 retry apt-get update
 retry apt-get install -y nodejs
 ln -sf /usr/bin/fdfind /usr/local/bin/fd 2>/dev/null || true
@@ -518,13 +518,13 @@ npm config set update-notifier false
 npm uninstall -g opencode-ai 2>/dev/null || true
 npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
 opencode --version | grep -Eq '(^|[[:space:]])v?2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
-echo "codex:    \$(codex --version 2>/dev/null || echo '?')"
-echo "opencode: \$(opencode --version 2>/dev/null || echo '?')"
+echo "codex:    §(codex --version 2>/dev/null || echo '?')"
+echo "opencode: §(opencode --version 2>/dev/null || echo '?')"
 """.trimStart()
 
 }((n + 1))
         if [ "${'n" -ge 3 ]; then return 1; fi
-        echo "(attempt \$n failed, retrying in 3s)"; sleep 3
+        echo "(attempt §n failed, retrying in 3s)"; sleep 3
     done
 }
 set -e
@@ -539,7 +539,7 @@ retry apt-get install -y --no-install-recommends bash bash-completion coreutils 
 # Node 22 is required by current coding-agent CLIs; Ubuntu 24.04's stock Node is older.
 install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg
-echo "deb [arch=\$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+echo "deb [arch=§(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
 retry apt-get update
 retry apt-get install -y nodejs
 ln -sf /usr/bin/fdfind /usr/local/bin/fd 2>/dev/null || true
@@ -567,8 +567,8 @@ npm config set update-notifier false
 npm uninstall -g opencode-ai 2>/dev/null || true
 npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
 opencode --version | grep -Eq '(^|[[:space:]])v?2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
-echo "codex:    \$(codex --version 2>/dev/null || echo '?')"
-echo "opencode: \$(opencode --version 2>/dev/null || echo '?')"
+echo "codex:    §(codex --version 2>/dev/null || echo '?')"
+echo "opencode: §(opencode --version 2>/dev/null || echo '?')"
 """.trimStart()
 
 }n" -ge 3 ]; then return 1; fi
@@ -587,7 +587,7 @@ retry apt-get install -y --no-install-recommends bash bash-completion coreutils 
 # Node 22 is required by current coding-agent CLIs; Ubuntu 24.04's stock Node is older.
 install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg
-echo "deb [arch=\$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+echo "deb [arch=§(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
 retry apt-get update
 retry apt-get install -y nodejs
 ln -sf /usr/bin/fdfind /usr/local/bin/fd 2>/dev/null || true
@@ -615,8 +615,8 @@ npm config set update-notifier false
 npm uninstall -g opencode-ai 2>/dev/null || true
 npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
 opencode --version | grep -Eq '(^|[[:space:]])v?2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
-echo "codex:    \$(codex --version 2>/dev/null || echo '?')"
-echo "opencode: \$(opencode --version 2>/dev/null || echo '?')"
+echo "codex:    §(codex --version 2>/dev/null || echo '?')"
+echo "opencode: §(opencode --version 2>/dev/null || echo '?')"
 """.trimStart()
 
 }n failed, retrying in 3s)"; sleep 3
@@ -662,8 +662,8 @@ npm config set update-notifier false
 npm uninstall -g opencode-ai 2>/dev/null || true
 npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
 opencode --version | grep -Eq '(^|[[:space:]])v?2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
-echo "codex:    \$(codex --version 2>/dev/null || echo '?')"
-echo "opencode: \$(opencode --version 2>/dev/null || echo '?')"
+echo "codex:    §(codex --version 2>/dev/null || echo '?')"
+echo "opencode: §(opencode --version 2>/dev/null || echo '?')"
 """.trimStart()
 
 }(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
@@ -695,7 +695,7 @@ npm uninstall -g opencode-ai 2>/dev/null || true
 npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
 opencode --version | grep -Eq '(^|[[:space:]])v?2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
 echo "codex:    ${'(codex --version 2>/dev/null || echo '?')"
-echo "opencode: \$(opencode --version 2>/dev/null || echo '?')"
+echo "opencode: §(opencode --version 2>/dev/null || echo '?')"
 """.trimStart()
 
 }(codex --version 2>/dev/null || echo '?')"
