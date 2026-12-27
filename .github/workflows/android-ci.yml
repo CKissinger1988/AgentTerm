@@ -135,14 +135,15 @@ jobs:
 
           source = Path("app/src/main/java/dev/agentterm/env/RootfsConfigurator.kt").read_text()
           names = ["PROFILE_SETUP", "PROFILE_INIT", "DEVICE_BRIDGE", "OBD_QUERY", "SETUP_SCRIPT", "UPDATE_SCRIPT", "XDG_OPEN", "BASHRC"]
+          triple_quote = chr(34) * 3
           with tempfile.TemporaryDirectory(prefix="clydevibe-shell-check-") as directory:
               out = Path(directory)
               for name in names:
-                  marker = f"private val {name} = \\"\\"\\""
+                  marker = "private val " + name + " = " + triple_quote
                   start = source.index(marker) + len(marker)
-                  end = source.index('\\"\\"\\".trimStart()', start)
-                  script = source[start:end].lstrip("\\n").replace(chr(36) + "{'$'}", chr(36))
-                  path = out / f"{name}.sh"
+                  end = source.index(triple_quote + ".trimStart()", start)
+                  script = source[start:end].lstrip(chr(10)).replace(chr(36) + "{'$'}", chr(36))
+                  path = out / (name + ".sh")
                   path.write_text(script)
                   subprocess.run(["sh", "-n", str(path)], check=True)
           print("Embedded provisioning and login scripts pass sh -n.")
