@@ -338,8 +338,7 @@ login hooks, first-run setup script, retry logic and `xdg-open` bridge inside th
 Codex's config keys against upstream.
 
 **Not verified** (no Android SDK or device was available): the Gradle/NDK build itself, and anything that needs a real phone:
-proot running on your Android version, the live Alpine release-index download (the parser is tested on a sample and has a pinned
-fallback), `apk`/`npm` installs inside proot, Codex/OpenCode running there, rendering fidelity and touch feel, and performance.
+PRoot running on your Android version, the live Ubuntu Base release-index and SHA256SUMS downloads, `apt`/Node.js/npm installs inside PRoot, Codex/OpenCode running there, rendering fidelity and touch feel, and performance.
 Expect to fix small things on first contact with a device; `adb logcat` plus the terminal output are the places to look.
 
 ## Known limitations
