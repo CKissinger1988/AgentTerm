@@ -1204,7 +1204,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                         android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                         android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
                 } else {
-                    singleLine = true
+                    setSingleLine(true)
             }
             }
             form.addView(edit, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
