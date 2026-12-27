@@ -165,7 +165,7 @@ set -e
 say "Setting up Ubuntu 24.04 LTS developer environment"
 export DEBIAN_FRONTEND=noninteractive
 # PRoot cannot run systemd services; prevent package maintainer scripts starting daemons.
-printf '#!/bin/sh\\nexit 101\\n' > /usr/sbin/policy-rc.d
+printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
 chmod 755 /usr/sbin/policy-rc.d
 # Ensure Universe packages used by the integrated developer toolchain are enabled.
 if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
