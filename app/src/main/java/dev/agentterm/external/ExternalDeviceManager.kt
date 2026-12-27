@@ -314,7 +314,7 @@ class ExternalDeviceManager(private val context: Context) {
     }
 
     fun connectBle(address: String): Boolean {
-        val adapter = bluetoothManager.adapter ?: return false
+        val adapter = bluetoothManager?.adapter ?: return false
         val device = try { adapter.getRemoteDevice(address) } catch (_: Exception) { return false }
         disconnect()
         val displayName = try { device.name ?: device.address } catch (_: SecurityException) { device.address }
