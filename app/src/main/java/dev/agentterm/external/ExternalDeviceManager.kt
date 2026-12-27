@@ -82,15 +82,20 @@ class ExternalDeviceManager(private val context: Context) {
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context, intent: Intent) {
-            if (intent.action == UsbManager.ACTION_USB_DEVICE_DETACHED) {
-                val detached = parcelUsbDevice(intent) ?: return
-                if (activeUsbDeviceId == detached.deviceId) disconnect()
-                return
+            try {
+                if (intent.action == UsbManager.ACTION_USB_DEVICE_DETACHED) {
+                    val detached = parcelUsbDevice(intent) ?: return
+                    if (activeUsbDeviceId == detached.deviceId) disconnect()
+                    return
+                }
+                if (intent.action != ACTION_USB_PERMISSION) return
+                val device = parcelUsbDevice(intent) ?: return
+                if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) connectUsb(device)
+                else activeName = "USB permission denied"
+            } catch (e: Exception) {
+                activeName = "USB device event failed: ${e.message ?: e.javaClass.simpleName}"
+                Log.w(TAG, "USB receiver callback failed", e)
             }
-            if (intent.action != ACTION_USB_PERMISSION) return
-            val device = parcelUsbDevice(intent) ?: return
-            if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) connectUsb(device)
-            else activeName = "USB permission denied"
         }
 
         private fun parcelUsbDevice(intent: Intent): UsbDevice? =
@@ -126,11 +131,19 @@ class ExternalDeviceManager(private val context: Context) {
         tcpReady = false
     }
 
-    fun usbDevices(): List<UsbDevice> =
+    fun usbDevices(): List<UsbDevice> = try {
         UsbSerialProber.getDefaultProber().findAllDrivers(usbManager).map { it.device }
+    } catch (e: Exception) {
+        Log.w(TAG, "Could not enumerate USB serial devices", e)
+        emptyList()
+    }
 
-    fun usbDriverName(device: UsbDevice): String =
+    fun usbDriverName(device: UsbDevice): String = try {
         UsbSerialProber.getDefaultProber().probeDevice(device)?.javaClass?.simpleName ?: "Unsupported USB serial"
+    } catch (e: Exception) {
+        Log.w(TAG, "Could not inspect USB serial device", e)
+        "Unavailable USB serial"
+    }
 
     fun requestUsbPermission(device: UsbDevice) {
         if (usbManager.hasPermission(device)) {
@@ -187,10 +200,13 @@ class ExternalDeviceManager(private val context: Context) {
         }, "agentterm-usb-device").start()
     }
 
-    fun bluetoothDevices(): List<android.bluetooth.BluetoothDevice> {
+    fun bluetoothDevices(): List<android.bluetooth.BluetoothDevice> = try {
         val adapter = bluetoothManager.adapter ?: return emptyList()
         if (!adapter.isEnabled) return emptyList()
-        return try { adapter.bondedDevices.toList() } catch (_: SecurityException) { emptyList() }
+        adapter.bondedDevices.toList()
+    } catch (e: Exception) {
+        Log.w(TAG, "Could not enumerate paired Bluetooth devices", e)
+        emptyList()
     }
 
     fun connectBluetooth(address: String): Boolean {
@@ -239,8 +255,12 @@ class ExternalDeviceManager(private val context: Context) {
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val device = result.device
-                val name = result.scanRecord?.deviceName ?: try { device.name } catch (_: SecurityException) { null }
-                scanResults[device.address] = BleDeviceInfo(name ?: "BLE serial device", device.address, result.rssi)
+                try {
+                    val name = result.scanRecord?.deviceName ?: try { device.name } catch (_: SecurityException) { null }
+                    scanResults[device.address] = BleDeviceInfo(name ?: "BLE serial device", device.address, result.rssi)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not read BLE scan result", e)
+                }
             }
 
             override fun onBatchScanResults(results: MutableList<ScanResult>) {
@@ -292,7 +312,8 @@ class ExternalDeviceManager(private val context: Context) {
         val adapter = bluetoothManager.adapter ?: return false
         val device = try { adapter.getRemoteDevice(address) } catch (_: Exception) { return false }
         disconnect()
-        activeName = "Connecting BLE ${device.name ?: device.address}…"
+        val displayName = try { device.name ?: device.address } catch (_: SecurityException) { device.address }
+        activeName = "Connecting BLE $displayName…"
         val callback = object : BluetoothGattCallback() {
             override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) =
                 guardBleCallback(gatt, "BLE connection callback failed") {
