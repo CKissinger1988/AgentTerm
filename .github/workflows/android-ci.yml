@@ -58,6 +58,46 @@ jobs:
       - name: Install Android build components
         run: sdkmanager --sdk_root="$ANDROID_HOME" "platforms;android-35" "build-tools;35.0.0" "cmake;3.22.1" "ndk;27.2.12479018"
 
+      - name: Check out Termux PRoot source
+        uses: actions/checkout@v4
+        with:
+          repository: termux/proot
+          ref: 60df4f2af2497ca365502827ac1b43cbc459380c
+          path: vendor/termux-proot
+
+      - name: Check out static Android PRoot build support
+        uses: actions/checkout@v4
+        with:
+          repository: berilevi/proot-static
+          ref: 6f8ebfd8e24887dfba64c3f2d7d5fe9dc059b60e
+          path: vendor/proot-static
+
+      - name: Build Android PRoot with process_vm_readv enabled
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Use Termux's Android-patched PRoot source and the static talloc build
+          # support. API 26 exposes process_vm_readv and getifaddrs in Bionic; lower API levels
+          # silently disable this feature and fall back to broken PTRACE_PEEKDATA
+          # reads on tagged ARM64 pointers on modern Android devices.
+          cp -a vendor/termux-proot/src/. vendor/proot-static/src/
+          OUT="$RUNNER_TEMP/agentterm-proot-build"
+          ARTIFACTS="$RUNNER_TEMP/agentterm-proot-artifacts"
+          export API=26
+          export NDK="$ANDROID_HOME/ndk/27.2.12479018"
+          export OUT
+          export REPO_ARTIFACT_DIR="$ARTIFACTS"
+          bash vendor/proot-static/tools/build-static-aarch64.sh
+          if ! grep -F '#define HAVE_PROCESS_VM' vendor/proot-static/src/build.h > /dev/null; then
+            echo "::error::PRoot was built without process_vm_readv; refusing to package an incompatible runtime."
+            cat vendor/proot-static/src/build.h
+            exit 1
+          fi
+          mkdir -p app/src/main/assets/proot
+          tar -czf app/src/main/assets/proot/proot-aarch64.tar.gz -C "$OUT" root
+          test -s app/src/main/assets/proot/proot-aarch64.tar.gz
+          echo "Built Termux PRoot with HAVE_PROCESS_VM for Android API 26+."
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
