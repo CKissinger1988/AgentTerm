@@ -9,12 +9,8 @@ apk add --no-cache bash bash-completion micro neovim tmux git-lfs github-cli laz
   ripgrep fd fzf jq yq bat tree htop python3 py3-pip py3-virtualenv build-base clang cmake ninja \
   make pkgconf file zip unzip sqlite shellcheck shfmt netcat-openbsd
 npm config set update-notifier false
-npm uninstall -g opencode-ai 2>/dev/null || true
-npm install -g --no-audit --no-fund @openai/codex@latest @opencode/cli@^2.0.0
-if [ -f "$(npm root -g)/@opencode/cli/postinstall.mjs" ]; then
-  node "$(npm root -g)/@opencode/cli/postinstall.mjs"
-fi
-opencode --version | grep -Eq '^2\.' || { echo "OpenCode 2 verification failed; migration will retry next launch." >&2; exit 1; }
+npm install -g --no-audit --no-fund @openai/codex@latest
+agentterm-opencode install
 mkdir -p /root/.agents/skills /root/.config/opencode
 date > "$MARKER"
 echo "AgentTerm developer workspace upgrade complete."
