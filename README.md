@@ -113,6 +113,23 @@ requires_openai_auth = false
 
 For LM Studio, replace the URL with its reachable desktop address and select the model ID reported by its `/v1/models` endpoint. Preserve existing provider entries and model settings.
 
+## Cloud storage setup and project backups
+
+Open **Settings → Developer workspace → Cloud connections & storage** to start the guided setup. AgentTerm installs rclone on demand, opens its secure provider wizard, then lets you test the connection and optionally back up the current project. Supported backends include Google Drive, OneDrive, Dropbox, S3-compatible storage, Backblaze B2, WebDAV and SFTP.
+
+```sh
+agentterm-cloud wizard
+agentterm-cloud status
+agentterm-cloud backup drive:AgentTerm/my-project
+agentterm-cloud restore drive:AgentTerm/my-project
+```
+
+The backup command copies the current project without deleting cloud files. Restore asks for confirmation and copies into the current folder; same-named files may be overwritten. `sync` is intentionally separate and requires typing `SYNC` because it can delete destination files. Credentials are stored in rclone's private config. Use `agentterm-cloud encrypt-config` to protect that config with a password. Grant AgentTerm Android shared-storage access before using `/sdcard` paths.
+
+## Agent context compaction
+
+Open **Settings → AI context → Compact active agent chat** while an OpenCode or Codex session is active. AgentTerm sends the agent's native `/compact` command, asking it to summarize older conversation history and continue with a smaller context. You can also type `/compact` directly in either agent. Compaction is handled by the agent itself; it does not change the model's context-window size or guarantee a fixed token reduction. Agent-native automatic compaction remains responsible for handling context limits during long sessions.
+
 ## MCP servers and agent skills
 
 ```sh
