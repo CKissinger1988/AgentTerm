@@ -70,6 +70,20 @@ object RootfsConfigurator {
     private val PROFILE_SETUP = """
 # Managed by AgentTerm - first-run provisioning for login shells.
 export AGENTTERM=1
+# One-time repair for environments provisioned before OpenCode required postinstall.
+# The app's runtime migration refreshes this managed profile hook without deleting /root.
+if [ -f /root/.agentterm/setup.done ] && [ ! -f /root/.agentterm/opencode-postinstall-v1.done ]; then
+    _agentterm_opencode_package="$(npm root -g 2>/dev/null)/opencode-ai"
+    if [ -f "$_agentterm_opencode_package/postinstall.mjs" ]; then
+        echo "agentterm: completing OpenCode binary setup..."
+        if node "$_agentterm_opencode_package/postinstall.mjs" && opencode --version >/dev/null 2>&1; then
+            touch /root/.agentterm/opencode-postinstall-v1.done
+            echo "agentterm: OpenCode is ready."
+        else
+            echo "agentterm: OpenCode setup failed; run agentterm-setup to retry." >&2
+        fi
+    fi
+fi
 if [ ! -f /root/.agentterm/setup.done ] && [ -z "${'$'}AGENTTERM_SETUP_RUNNING" ]; then
     export AGENTTERM_SETUP_RUNNING=1
     agentterm-setup || echo "agentterm: setup did not finish - run 'agentterm-setup' to retry."
@@ -159,10 +173,11 @@ if [ ! -f "$OPENCODE_PACKAGE/postinstall.mjs" ]; then
 fi
 say "Finishing OpenCode binary installation"
 node "$OPENCODE_PACKAGE/postinstall.mjs"
+mkdir -p /root/.agentterm
+touch /root/.agentterm/opencode-postinstall-v1.done
 say "Verifying coding-agent commands"
 opencode --version
 codex --version
-mkdir -p /root/.agentterm
 date > /root/.agentterm/setup.done
 say "Done. Run 'opencode' (default), 'codex', or 'agentterm-device'. Upgrade tools later with 'agentterm-update'."
 """.trimStart()
@@ -183,6 +198,8 @@ if [ ! -f "$OPENCODE_PACKAGE/postinstall.mjs" ]; then
     exit 1
 fi
 node "$OPENCODE_PACKAGE/postinstall.mjs"
+mkdir -p /root/.agentterm
+touch /root/.agentterm/opencode-postinstall-v1.done
 opencode --version
 echo "codex:    ${'
 echo "opencode: ${'$'}(opencode --version 2>/dev/null || echo '?')"
