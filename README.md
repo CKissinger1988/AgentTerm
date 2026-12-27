@@ -334,7 +334,7 @@ env/LaunchBuilder.kt                   builds the proot command line
 Verified in a Linux sandbox: all Kotlin compiles against the Android API 34 `android.jar`; 46 unit tests; the PTY layer
 end to end (env, window size, controlling tty, SIGWINCH, exit codes); the emulator against live programs; the tar extractor against the
 Ubuntu Base rootfs archive and its published SHA256 checksum, plus traversal/symlink-escape archives; the
-login hooks, first-run setup script, retry logic and `xdg-open` bridge inside the Ubuntu rootfs; npm package names and
+login hooks, first-run setup script, retry logic and `xdg-open` bridge inside the Ubuntu rootfs; official OpenCode v2 native installer and version verification
 Codex's config keys against upstream.
 
 **Not verified** (no Android SDK or device was available): the Gradle/NDK build itself, and anything that needs a real phone:
