@@ -5,7 +5,7 @@ usage() { echo "agentterm-tools list | install core|web|python|native|go|rust|ja
 pkg() { agentterm-pkg install "$@"; }
 install_profile() {
   case "$1" in
-    core) pkg git git-lfs openssh-client gh neovim tmux fzf fd-find ripgrep jq yq bat tree htop ;;
+    core) pkg git git-lfs openssh-client gh micro neovim tmux fzf fd-find ripgrep jq yq bat tree htop ;;
     web) pkg nodejs; npm install -g --no-audit --no-fund pnpm typescript vite ;;
     python) pkg python3 python3-venv python3-pip; python3 -m venv /opt/agentterm/python; /opt/agentterm/python/bin/pip install --upgrade pip uv ;;
     native) pkg build-essential clang cmake ninja-build make pkg-config gdb ;;
