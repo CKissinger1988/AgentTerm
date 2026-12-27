@@ -1137,7 +1137,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 val emu = s.emulator
                 "Size: ${emu.cols}x${emu.rows}\nHistory lines: ${emu.historySize()}\nMouse mode: ${emu.mouseMode}\nAlt screen: ${emu.altScreen}"
             }
-            "Tab: ${s.title}\nKind: ${s.kind.label}\nRunning: ${s.isRunning}\nExit code: ${s.exitCode ?: "-"}\n$details\nFont size: ${"%.1f".format(env.fontSizeSp)}sp\n${svc.externalDevices.status()}"
+            "Tab: ${s.title}\nKind: ${s.kind.label}\nRunning: ${s.isRunning}\nExit code: ${s.exitCode ?: "-"}\n$details\nFont size: ${"%.1f".format(env.fontSizeSp)}sp\n${svc.externalDevices?.status() ?: "Device bridge unavailable"}"
         }
         AlertDialog.Builder(this)
             .setTitle("Session info")
