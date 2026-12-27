@@ -91,11 +91,24 @@ class TerminalSession(
             return true
         } catch (e: Exception) {
             Log.e(TAG, "Could not attach streams to PTY session $id", e)
-            try { PtyNative.signal(pid, 9 /* SIGKILL */) } catch (_: LinkageError) {}
-            try { pfd?.close() } catch (_: IOException) {}
+            // Cleanup must continue even if the native signal entry point is unavailable.
+            try { PtyNative.signal(pid, 9 /* SIGKILL */) } catch (_: Exception) {
+            } catch (_: LinkageError) {
+            }
+            try { pfd?.close() } catch (_: Exception) {}
             pfd = null
             output = null
             fd = -1
+            // Reap the child off the main thread after the failed stream setup.
+            try {
+                Thread({
+                    try { PtyNative.waitFor(pid) } catch (_: Exception) {
+                    } catch (_: LinkageError) {
+                    }
+                }, "pty-reaper-$id").apply { isDaemon = true }.start()
+            } catch (_: RuntimeException) {
+                Log.w(TAG, "Could not start PTY reaper for failed session $id")
+            }
             return false
         }
     }
@@ -117,7 +130,11 @@ class TerminalSession(
             Log.e(TAG, "Terminal parser failed in session $id", e)
         } finally {
             if (parserFailed) {
-                try { PtyNative.signal(pid, 9 /* SIGKILL */) } catch (_: LinkageError) {}
+                try { PtyNative.signal(pid, 9 /* SIGKILL */) } catch (e: Exception) {
+                    Log.w(TAG, "Could not terminate PTY child after parser failure in session $id", e)
+                } catch (e: LinkageError) {
+                    Log.e(TAG, "Native PTY signal function is unavailable after parser failure in session $id", e)
+                }
             }
             val code = try {
                 PtyNative.waitFor(pid)
