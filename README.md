@@ -151,6 +151,43 @@ Update the agents later with `agentterm-update`.
 | Settings | Tap **⋮ → Settings** for appearance, terminal, Linux, agent, device and app preferences. |
 | Quit everything | Notification -> **Exit** |
 
+## Cloud connections and storage
+
+AgentTerm provides **rclone** for cloud storage from the Android ARM64 Linux environment. It is installed on demand the first time you open Cloud connections, keeping the default Linux install smaller.
+Open **⋮ → Settings → Developer workspace → Cloud connections & storage**, or run
+`agentterm-cloud help` in a terminal.
+
+You can also install it manually with `agentterm-cloud setup` or `agentterm-tools install cloud`.
+
+Connect a provider with `agentterm-cloud connect` (the full interactive `rclone config`
+wizard). Rclone supports Google Drive, Microsoft OneDrive, Dropbox, S3-compatible storage,
+Backblaze B2, WebDAV, SFTP, and many other providers. The provider's own sign-in or
+credential flow is used; AgentTerm does not proxy cloud credentials.
+
+Common operations:
+
+```sh
+agentterm-cloud remotes
+agentterm-cloud ls gdrive:
+agentterm-cloud copy /root/projects/app gdrive:Backups/app
+agentterm-cloud copy gdrive:Shared /sdcard/Shared
+agentterm-cloud about gdrive:
+agentterm-cloud check /root/projects/app gdrive:Backups/app
+agentterm-cloud sync /root/projects/app gdrive:Backups/app
+```
+
+Run `agentterm-cloud encrypt-config` to protect the saved rclone connection file with a
+config password. Rclone prompts for that password when the encrypted config is used.
+The config is stored in the private Linux home at `/root/.config/rclone/rclone.conf`;
+do not commit it or paste credentials into project files. Resetting the Linux environment
+removes this file, so export a protected backup before resetting.
+
+**Important:** `sync` mirrors the source and can delete destination files; the helper
+requires you to type `SYNC` before it runs. Use `copy` for non-destructive uploads.
+Grant AgentTerm shared-storage access before copying to or from `/sdcard`. Cloud file
+copy, listing, verification and sync work through rclone; FUSE-based cloud mounting is
+not enabled in the Android proot environment.
+
 ## External devices
 
 * USB and Bluetooth keyboards work as Android hardware keyboards; physical modifiers combine with the app's Ctrl/Alt

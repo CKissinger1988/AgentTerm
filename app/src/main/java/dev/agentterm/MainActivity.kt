@@ -954,6 +954,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         row("Git and GitHub", "Open a shell with Git and GitHub CLI status.") {
             openSession(SessionKind.SHELL, initCommand = "git --version; gh auth status\r")
         }
+        row("Cloud connections & storage", "Connect Google Drive, OneDrive, Dropbox, S3, WebDAV, SFTP and more; browse, copy, sync and encrypt saved credentials.") {
+            openSession(SessionKind.SHELL, initCommand = "agentterm-cloud setup && agentterm-cloud help\r")
+        }
 
         section("AI agents", "Profiles and instructions are saved on this device and survive app and Linux environment updates.")
         row("Agent profiles & instructions", "Create named OpenCode, Codex or shell profiles with a project folder, model and reusable AGENTS.md instructions.") {

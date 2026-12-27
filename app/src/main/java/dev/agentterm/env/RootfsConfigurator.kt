@@ -28,6 +28,7 @@ object RootfsConfigurator {
         write(env, "usr/local/bin/agentterm-device", DEVICE_BRIDGE, executable = true)
         write(env, "usr/local/bin/agentterm-obd", OBD_QUERY, executable = true)
         writeAsset(env, "usr/local/bin/agentterm-tools", "scripts/agentterm-tools.sh")
+        writeAsset(env, "usr/local/bin/agentterm-cloud", "scripts/agentterm-cloud.sh")
         writeAsset(env, "usr/local/bin/agentterm-llm", "scripts/agentterm-llm.sh")
         writeAsset(env, "usr/local/bin/agentterm-mcp", "scripts/agentterm-mcp.sh")
         writeAsset(env, "usr/local/bin/agentterm-skill", "scripts/agentterm-skill.sh")
@@ -90,7 +91,7 @@ if [ ! -f /root/.agentterm/setup.done ] && [ -z "${'$'}AGENTTERM_SETUP_RUNNING" 
         exec /bin/bash -l
     fi
 fi
-# Upgrade existing Alpine homes once, preserving projects, credentials, and user configuration.
+# Upgrade existing Alpine homes as needed, preserving projects, credentials, and user configuration.
 if [ -f /root/.agentterm/setup.done ] && [ ! -f /root/.agentterm/workspace-v1.done ] && [ -z "${'$'}AGENTTERM_MIGRATION_RUNNING" ]; then
     export AGENTTERM_MIGRATION_RUNNING=1
     agentterm-migrate || echo "agentterm: workspace migration failed; retry with agentterm-migrate."
