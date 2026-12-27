@@ -309,6 +309,12 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         tabsScroll.addView(tabsRow)
         val prev = barButton("‹") { switchAdjacentTab(-1) }
         val next = barButton("›") { switchAdjacentTab(1) }
+        val vibe = barButton("✦") { showVibeCodingCommandCenter() }.apply {
+            textSize = 19f
+            setTextColor(0xFF9BE7C4.toInt())
+            background = roundedSurface(0xFF173329.toInt(), 12f)
+            contentDescription = "Vibe coding command center"
+        }
         val plus = barButton("+") { showNewMenu(it) }.apply {
             setTextColor(0xFF8BD5FF.toInt())
             background = roundedSurface(0xFF183044.toInt(), 12f)
@@ -321,6 +327,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         bar.addView(prev)
         bar.addView(tabsScroll, LinearLayout.LayoutParams(0, (barHeight * dp).toInt(), 1f))
         bar.addView(next)
+        bar.addView(vibe)
         bar.addView(plus)
         bar.addView(more)
         root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -1026,6 +1033,77 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             .setPositiveButton("Next") { _, _ -> findInTerminal(input.text.toString(), true) }
             .setNeutralButton("Previous") { _, _ -> findInTerminal(input.text.toString(), false) }
             .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showVibeCodingCommandCenter() {
+        val session = current
+        if (session == null || !session.isRunning ||
+            (session.kind != SessionKind.OPENCODE && session.kind != SessionKind.CODEX)
+        ) {
+            Toast.makeText(this, "Open an OpenCode or Codex session first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val templates = listOf(
+            "Plan a feature" to "Act as my senior software engineer. Inspect the current project and understand its architecture before proposing anything. Do not edit files yet. Give me a concise implementation plan, files likely to change, risks, and tests to run. Ask only essential clarifying questions.\n\nFeature request: ",
+            "Implement a feature" to "Implement the following request in the current project. First inspect the existing code and conventions, then make the smallest coherent change. Add or update regression tests, run relevant checks, fix failures, and summarize changed files and results. Preserve existing behavior unless the request requires changing it. Do not delete user data or perform destructive Git operations.\n\nRequest: ",
+            "Debug a problem" to "Debug the following problem in the current project. Inspect the relevant code and reproduce the failure where possible. Identify the root cause before changing code, implement a focused fix, add a regression test, run relevant checks, and explain the result. Do not hide errors or replace a real fix with a workaround.\n\nProblem and reproduction: ",
+            "Review code changes" to "Review the current project's uncommitted changes and recent diff as a senior engineer. Do not modify files. Prioritize concrete correctness bugs, regressions, security issues, data loss risks, and missing tests. Report findings first with file and line references; if there are no findings, say so and list remaining test gaps.",
+            "Add regression tests" to "Inspect the project's test framework and existing coverage. Identify the most important untested behavior related to the current work, add focused regression tests, run them, and fix any failures. Avoid unrelated refactoring.",
+            "Explain this project" to "Explore this repository and explain how the application is structured, its important execution paths, key modules, build and test commands, and where a developer should make common changes. Keep it concise and cite actual file paths."
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Vibe coding")
+            .setItems(templates.map { it.first }.toTypedArray()) { _, which ->
+                showVibePromptEditor(templates[which].first, templates[which].second)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showVibePromptEditor(title: String, template: String) {
+        val prompt = EditText(this).apply {
+            setText(template)
+            setSelection(text.length)
+            hint = "Describe what you want the agent to do"
+            minLines = 6
+            maxLines = 14
+            gravity = Gravity.TOP
+            textSize = 14f
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (4 * dp).toInt())
+            addView(TextView(this@MainActivity).apply {
+                text = "Review the prompt, add your details, then send it to the active AI agent session."
+                textSize = 12f
+                setTextColor(0xFF91A1B3.toInt())
+                setPadding(0, 0, 0, (8 * dp).toInt())
+            })
+            addView(prompt, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(panel)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Send to agent") { _, _ ->
+                val text = prompt.text.toString().trim()
+                val active = current
+                if (text.isBlank() || active == null || !active.isRunning ||
+                    (active.kind != SessionKind.OPENCODE && active.kind != SessionKind.CODEX)
+                ) {
+                    Toast.makeText(this, "No active AI agent session. Reopen the command center and try again.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("AgentTerm AI task", text))
+                termView.pasteFromClipboard()
+                termView.sendRaw("\r")
+                Toast.makeText(this, "Prompt sent to \${active.kind.label}", Toast.LENGTH_SHORT).show()
+            }
             .show()
     }
 
