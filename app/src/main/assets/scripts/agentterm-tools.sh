@@ -1,11 +1,32 @@
 #!/bin/sh
 # Optional Ubuntu developer tool packs. Expensive stacks are opt-in.
 set -e
-usage() { echo "agentterm-tools list | install core|web|python|native|go|rust|java|database|mcp|llama|cloud|all | update"; }
+usage() { echo "agentterm-tools list | install core|lazygit|web|python|native|go|rust|java|database|mcp|llama|cloud|all | update"; }
 pkg() { agentterm-pkg install "$@"; }
+install_lazygit() {
+  command -v lazygit >/dev/null 2>&1 && return 0
+  case "$(uname -m)" in
+    aarch64|arm64) arch=arm64 ;;
+    x86_64|amd64) arch=x86_64 ;;
+    *) echo "No lazygit release for $(uname -m)." >&2; return 1 ;;
+  esac
+  tmp="$(mktemp -d)"
+  curl -fsSL https://github.com/jesseduffield/lazygit/releases/latest/download/checksums.txt -o "$tmp/checksums.txt"
+  line="$(grep "  lazygit_.*_linux_${arch}.tar.gz$" "$tmp/checksums.txt" | head -n 1)"
+  [ -n "$line" ] || { echo "No lazygit archive for Linux ${arch}." >&2; rm -rf "$tmp"; return 1; }
+  expected="${line%% *}"
+  archive="${line##* }"
+  version="${archive#lazygit_}"
+  version="${version%%_*}"
+  curl -fsSL "https://github.com/jesseduffield/lazygit/releases/download/v${version}/${archive}" -o "$tmp/$archive"
+  printf '%s  %s\n' "$expected" "$tmp/$archive" | sha256sum -c -
+  tar -xzf "$tmp/$archive" -C "$tmp" lazygit
+  install -m 755 "$tmp/lazygit" /usr/local/bin/lazygit
+  rm -rf "$tmp"
+}
 install_profile() {
   case "$1" in
-    core) pkg git git-lfs openssh-client gh micro neovim tmux fzf fd-find ripgrep jq yq bat tree htop ;;
+    core) pkg git git-lfs openssh-client gh micro neovim tmux fzf fd-find ripgrep jq yq bat tree htop; install_lazygit ;;
     web) pkg nodejs; npm install -g --no-audit --no-fund pnpm typescript vite ;;
     python) pkg python3 python3-venv python3-pip; python3 -m venv /opt/agentterm/python; /opt/agentterm/python/bin/pip install --upgrade pip uv ;;
     native) pkg build-essential clang cmake ninja-build make pkg-config gdb ;;
@@ -37,7 +58,7 @@ case "$cmd" in
     done
     echo "Optional profiles: core web python native go rust java database mcp llama cloud"
     ;;
-  install) [ "$#" -eq 2 ] || { usage; exit 2; }; install_profile "$2" ;;
+  install) [ "$#" -eq 2 ] || { usage; exit 2; }; if [ "$2" = lazygit ]; then install_lazygit; else install_profile "$2"; fi ;;
   update) agentterm-update ;;
   help|-h|--help) usage ;;
   *) usage; exit 2 ;;
