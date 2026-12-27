@@ -44,6 +44,7 @@ import dev.agentterm.service.TerminalService
 import dev.agentterm.term.TerminalSession
 import dev.agentterm.ui.ExtraKeysView
 import dev.agentterm.ui.TerminalView
+import dev.agentterm.ui.ProjectIdeActivity
 
 class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callbacks {
     private companion object {
@@ -70,6 +71,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var current: TerminalSession? = null
     private var installing = false
     private var pendingKind: SessionKind? = null
+    private var pendingInitCommand: String? = null
     private var suppressAutoOpen = false
     private var isDesktopLayout = false
 
@@ -90,6 +92,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 if (current == null || current?.isRunning != true) current = svc.sessions.lastOrNull()
                 attachCurrent()
                 maybeStartFirstSession()
+                pendingInitCommand?.let { command ->
+                    pendingInitCommand = null
+                    openSession(SessionKind.SHELL, initCommand = command + "\r")
+                }
                 if (svc.sessions.isNotEmpty()) suppressAutoOpen = false
             } catch (e: Exception) {
                 showStartupFailure(e)
@@ -200,8 +206,18 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         kindFrom(intent)?.let { openSession(it) }
+        intent.getStringExtra(ProjectIdeActivity.EXTRA_COMMAND)?.let { command ->
+            openSession(SessionKind.SHELL, initCommand = command + "\r")
+        }
         handlePendingSendIntent(intent)
+    }
+
+    private fun openProjectIde() {
+        val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"
+        startActivity(Intent(this, ProjectIdeActivity::class.java)
+            .putExtra(ProjectIdeActivity.EXTRA_PROJECT, project))
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -223,6 +239,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             when {
                 event.keyCode == KeyEvent.KEYCODE_TAB -> {
                     switchAdjacentTab(if (shift) -1 else 1)
+                    return true
+                }
+                shift && event.keyCode == KeyEvent.KEYCODE_E -> {
+                    openProjectIde()
                     return true
                 }
                 shift && event.keyCode == KeyEvent.KEYCODE_N -> {
@@ -288,6 +308,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 "Ctrl + 1–9     Switch to session\n" +
                 "Ctrl + Shift + N     New default session\n" +
                 "Ctrl + Shift + P     Vibe coding command center\n" +
+                "Ctrl + Shift + E     Open project IDE\n" +
                 "Ctrl + Shift + S     Settings\n" +
                 "Ctrl + Shift + W     Close current session\n" +
                 "Ctrl + + / -     Increase / decrease terminal text"
@@ -713,8 +734,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     // =========================================================================================
 
     private fun openSession(kind: SessionKind, makeCurrent: Boolean = true, initCommand: String? = null) {
-        val svc = service ?: run { pendingKind = kind; return }
-        if (!env.isInstalled()) { pendingKind = kind; return }
+        val svc = service ?: run { pendingKind = kind; pendingInitCommand = initCommand; return }
+        if (!env.isInstalled()) { pendingKind = kind; pendingInitCommand = initCommand; return }
         if (makeCurrent) suppressAutoOpen = false
         val s = svc.createSession(kind, termView.gridCols, termView.gridRows)
         if (s == null) {
@@ -921,7 +942,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     private fun showMainMenu(anchor: View) {
         val m = PopupMenu(this, anchor)
-        m.menu.add(0, 37, 0, "Hardware keyboard shortcuts")
+        m.menu.add(0, 38, 0, "Open project IDE")
+        m.menu.add(0, 37, 1, "Hardware keyboard shortcuts")
         m.menu.add(0, 36, 1, "Settings")
         m.menu.add(0, 1, 1, "Paste")
         m.menu.add(0, 2, 1, "Larger text")
@@ -960,6 +982,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         m.menu.add(0, 9, 34, "About")
         m.setOnMenuItemClickListener {
             when (it.itemId) {
+                38 -> openProjectIde()
                 37 -> showKeyboardShortcuts()
                 36 -> showSettingsDialog()
                 1 -> termView.pasteFromClipboard()

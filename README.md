@@ -322,3 +322,19 @@ Expect to fix small things on first contact with a device; `adb logcat` plus the
 Kitty keyboard protocol is supported for applications that negotiate it; combining characters and emoji ZWJ sequences are
 composed; no text reflow on rotation (full-screen apps redraw themselves); IME composition text is
 shown only after it commits; box-drawing double lines use the font; only arm64-v8a and x86_64.
+
+
+## Native project IDE workspace
+
+AgentTerm includes a resizable, offline-first native project workspace for editing source files inside the PRoot Linux project tree. Open it from the terminal overflow menu (**Open project IDE**) or with **Ctrl+Shift+E**.
+
+The first IDE workspace milestone provides:
+- A project explorer with common generated/vendor directories excluded from browsing.
+- Quick Open, project-wide text search, and in-file Find.
+- Multiple open file tabs, unsaved-change indicators, save, and a cursor/line status bar.
+- Lightweight syntax coloring for common programming and configuration languages.
+- Build and Test actions that delegate to the Linux terminal, using the managed project-test helper when installed and common toolchain fallbacks otherwise.
+- A responsive split explorer/editor layout on wide windows and a compact file picker on phones.
+- Hardware keyboard shortcuts: Ctrl+S save, Ctrl+P Quick Open, Ctrl+F Find, and Ctrl+W close the IDE.
+
+The editor intentionally limits direct editing to recognized text files no larger than 2 MiB. This initial native editor is a foundation, not a claim of full VS Code or Android Studio parity: language-server completion, refactoring, integrated debugger/breakpoints, Gradle variant management, Android emulator, and graphical Git diff review remain follow-on work. Android builds/tests run in the Linux environment; installing or debugging an APK on a separate device depends on available Android tooling and device permissions.
