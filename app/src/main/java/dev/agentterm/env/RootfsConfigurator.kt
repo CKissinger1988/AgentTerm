@@ -91,8 +91,8 @@ if [ ! -f /root/.agentterm/setup.done ] && [ -z "${'$'}AGENTTERM_SETUP_RUNNING" 
         exec /bin/bash -l
     fi
 fi
-# Upgrade existing Alpine homes once, preserving projects, credentials, and user configuration.
-if [ -f /root/.agentterm/setup.done ] && { [ ! -f /root/.agentterm/workspace-v1.done ] || [ ! -f /root/.agentterm/cloud-storage-v1.done ]; } && [ -z "${'
+# Upgrade existing Alpine homes as needed, preserving projects, credentials, and user configuration.
+if [ -f /root/.agentterm/setup.done ] && { [ ! -f /root/.agentterm/workspace-v1.done ] || [ ! -f /root/.agentterm/cloud-storage-v1.done ]; } && [ -z "${'$'}AGENTTERM_MIGRATION_RUNNING" ]; then
     export AGENTTERM_MIGRATION_RUNNING=1
     agentterm-migrate || echo "agentterm: workspace migration failed; retry with agentterm-migrate."
     unset AGENTTERM_MIGRATION_RUNNING
