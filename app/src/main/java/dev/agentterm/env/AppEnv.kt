@@ -25,7 +25,7 @@ class AppEnv(val context: Context) {
     // Version 6 refreshes managed rootfs developer-workspace scripts after the ARM64 PRoot update,
     // preserving the existing Alpine rootfs, projects, and user configuration.
     private companion object {
-        const val RUNTIME_INSTALL_VERSION = "6"
+        const val RUNTIME_INSTALL_VERSION = "7"
     }
 
     val prefs = context.getSharedPreferences("agentterm", Context.MODE_PRIVATE)
