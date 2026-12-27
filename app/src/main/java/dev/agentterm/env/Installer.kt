@@ -16,7 +16,7 @@ class Installer(private val env: AppEnv) {
         val rootfsAlreadyInstalled = File(env.rootfs, "etc/alpine-release").isFile
         // Older builds defaulted PRoot seccomp acceleration off and persisted that value.
         // Changing the getter default does not update existing SharedPreferences, so migrate
-        // every pre-v5 install to the Android-compatible seccomp execution path.
+        // every pre-v6 install to the Android-compatible seccomp execution path.
         env.useSeccomp = true
         installProot(p)
         if (!rootfsAlreadyInstalled) installRootfs(p)
