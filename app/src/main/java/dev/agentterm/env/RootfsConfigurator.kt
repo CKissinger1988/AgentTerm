@@ -73,11 +73,13 @@ export AGENTTERM=1
 # Migrate OpenCode 1.x installs to the supported OpenCode 2.x CLI and complete postinstall.
 if [ -f /root/.agentterm/setup.done ] && [ ! -f /root/.agentterm/opencode-postinstall-v2.done ]; then
     echo "agentterm: migrating OpenCode to version 2..."
-    if npm uninstall -g opencode-ai @opencode/cli >/dev/null 2>&1 && npm install -g --no-audit --no-fund @opencode/cli@^2.0.0; then
-        _agentterm_opencode_package="${'
+    npm uninstall -g opencode-ai @opencode/cli >/dev/null 2>&1 || true
+    if npm install -g --no-audit --no-fund @opencode/cli@^2.0.0; then
+        _agentterm_opencode_package="${'$'}(npm root -g 2>/dev/null)/@opencode/cli"
+        if [ -f "${'$'}_agentterm_opencode_package/postinstall.mjs" ] && node "${'$'}_agentterm_opencode_package/postinstall.mjs" && opencode --version | grep -Eq '^2\.'; then
             mkdir -p /root/.agentterm
             touch /root/.agentterm/opencode-postinstall-v2.done
-            echo "agentterm: OpenCode is ready."
+            echo "agentterm: OpenCode 2 is ready."
         else
             echo "agentterm: OpenCode 2 installation could not be completed." >&2
         fi
@@ -164,8 +166,8 @@ retry apk add --no-cache bash coreutils findutils grep less nano git openssh-cli
     ca-certificates tzdata nodejs npm netcat-openbsd
 say "Installing Codex CLI and OpenCode 2 (this is the slow part)"
 npm config set update-notifier false
-retry npm uninstall -g opencode-ai @opencode/cli >/dev/null 2>&1 || true
-npm install -g --no-audit --no-fund @openai/codex @opencode/cli@^2.0.0
+npm uninstall -g opencode-ai @opencode/cli >/dev/null 2>&1 || true
+retry npm install -g --no-audit --no-fund @openai/codex @opencode/cli@^2.0.0
 # Complete OpenCode 2 binary setup even when npm suppresses package lifecycle scripts.
 OPENCODE_PACKAGE="${'$'}(npm root -g)/@opencode/cli"
 [ -f "${'$'}OPENCODE_PACKAGE/postinstall.mjs" ] || { echo "OpenCode 2 postinstall.mjs is missing." >&2; exit 1; }
@@ -185,7 +187,7 @@ set -e
 npm config set update-notifier false
 apk update
 apk upgrade --available
-npm uninstall -g @opencode/cli >/dev/null 2>&1 || true
+npm uninstall -g opencode-ai @opencode/cli >/dev/null 2>&1 || true
 npm install -g --no-audit --no-fund @openai/codex@latest @opencode/cli@^2.0.0
 OPENCODE_PACKAGE="${'$'}(npm root -g)/@opencode/cli"
 [ -f "${'$'}OPENCODE_PACKAGE/postinstall.mjs" ] || { echo "OpenCode 2 postinstall.mjs is missing." >&2; exit 1; }
