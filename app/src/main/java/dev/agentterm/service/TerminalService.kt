@@ -40,7 +40,10 @@ class TerminalService : Service(), TerminalSession.Listener {
 
     private val binder = LocalBinder()
     private lateinit var env: AppEnv
-    private lateinit var externalDevices: ExternalDeviceManager
+    private lateinit var externalDevicesInternal: ExternalDeviceManager
+    /** Read-only bridge access for the Activity; null until service initialization succeeds. */
+    val externalDevices: ExternalDeviceManager?
+        get() = if (::externalDevicesInternal.isInitialized) externalDevicesInternal else null
     private var wakeLock: PowerManager.WakeLock? = null
     /** Non-null when core service initialization failed; surfaced to the bound Activity. */
     var startupFailure: Throwable? = null
@@ -67,8 +70,8 @@ class TerminalService : Service(), TerminalSession.Listener {
             startForeground(NOTIF_ID, buildNotification())
 
             env = AppEnv(this)
-            externalDevices = ExternalDeviceManager(this)
-            externalDevices.start()
+            externalDevicesInternal = ExternalDeviceManager(this)
+            externalDevicesInternal.start()
         } catch (e: Exception) {
             startupFailure = e
             Log.e(TAG, "Terminal service initialization failed", e)
@@ -88,7 +91,7 @@ class TerminalService : Service(), TerminalSession.Listener {
     override fun onDestroy() {
         releaseWakeLock()
         try {
-            if (::externalDevices.isInitialized) externalDevices.stop()
+            if (::externalDevicesInternal.isInitialized) externalDevicesInternal.stop()
         } catch (e: Exception) {
             Log.w(TAG, "Error while stopping external-device bridge", e)
         } finally {
