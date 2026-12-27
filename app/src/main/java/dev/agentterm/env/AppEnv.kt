@@ -24,7 +24,7 @@ class AppEnv(val context: Context) {
     // Bump when the bundled PRoot runtime or its installation contract changes.
     // Version 2 forces existing installs to refresh PRoot without deleting Alpine/root data.
     private companion object {
-        const val RUNTIME_INSTALL_VERSION = "2"
+        const val RUNTIME_INSTALL_VERSION = "3"
     }
 
     val prefs = context.getSharedPreferences("agentterm", Context.MODE_PRIVATE)

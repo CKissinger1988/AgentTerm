@@ -14,6 +14,10 @@ class Installer(private val env: AppEnv) {
         // An app update may need a new Android-side PRoot binary/loader. Refresh those
         // independently so an existing Alpine installation and the user's home survive.
         val rootfsAlreadyInstalled = File(env.rootfs, "etc/alpine-release").isFile
+        // Older builds defaulted PRoot seccomp acceleration off and persisted that value.
+        // Changing the getter default does not update existing SharedPreferences, so migrate
+        // every pre-v3 install to the Android-compatible seccomp execution path.
+        env.useSeccomp = true
         installProot(p)
         if (!rootfsAlreadyInstalled) installRootfs(p)
         p.update("Configuring…", -1f)
