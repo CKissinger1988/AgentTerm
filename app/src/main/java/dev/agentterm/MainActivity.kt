@@ -734,7 +734,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     private fun openSession(kind: SessionKind, makeCurrent: Boolean = true, initCommand: String? = null) {
         val svc = service ?: run { pendingKind = kind; pendingInitCommand = initCommand; return }
-        if (!env.isInstalled()) { pendingKind = kind; return }
+        if (!env.isInstalled()) { pendingKind = kind; pendingInitCommand = initCommand; return }
         if (makeCurrent) suppressAutoOpen = false
         val s = svc.createSession(kind, termView.gridCols, termView.gridRows)
         if (s == null) {
