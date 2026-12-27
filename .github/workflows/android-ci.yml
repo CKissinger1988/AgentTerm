@@ -193,8 +193,6 @@ jobs:
         timeout-minutes: 20
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y proot
           base="https://cdimages.ubuntu.com/ubuntu-base/releases/noble/release"
           index="$(curl -fsSL "$base/")"
           sums="$(curl -fsSL "$base/SHA256SUMS")"
