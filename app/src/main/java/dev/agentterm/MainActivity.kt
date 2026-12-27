@@ -29,6 +29,7 @@ import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Switch
 import android.widget.Toast
 import android.widget.EditText
 import dev.agentterm.env.AppEnv
@@ -686,7 +687,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     private fun showMainMenu(anchor: View) {
         val m = PopupMenu(this, anchor)
-        m.menu.add(0, 1, 0, "Paste")
+        m.menu.add(0, 36, 0, "Settings")
+        m.menu.add(0, 1, 1, "Paste")
         m.menu.add(0, 2, 1, "Larger text")
         m.menu.add(0, 3, 2, "Smaller text")
         m.menu.add(0, 22, 3, "Reset text size")
@@ -723,6 +725,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         m.menu.add(0, 9, 34, "About")
         m.setOnMenuItemClickListener {
             when (it.itemId) {
+                36 -> showSettingsDialog()
                 1 -> termView.pasteFromClipboard()
                 2 -> changeFont(+1f)
                 3 -> changeFont(-1f)
@@ -765,6 +768,209 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             true
         }
         m.show()
+    }
+
+    /**
+     * Dedicated settings hub. Quick terminal actions remain in the overflow menu;
+     * persistent preferences and environment/device management live here.
+     */
+    private fun showSettingsDialog() {
+        val scroll = android.widget.ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(0xFF0D141D.toInt())
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((18 * dp).toInt(), (8 * dp).toInt(), (18 * dp).toInt(), (22 * dp).toInt())
+        }
+
+        fun section(title: String, subtitle: String? = null) {
+            content.addView(TextView(this).apply {
+                text = title.uppercase()
+                textSize = 11f
+                letterSpacing = 0.12f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(0xFF83CFFF.toInt())
+                setPadding((2 * dp).toInt(), (20 * dp).toInt(), 0, (7 * dp).toInt())
+            })
+            if (subtitle != null) content.addView(TextView(this).apply {
+                text = subtitle
+                textSize = 12f
+                setTextColor(0xFF8293A6.toInt())
+                setPadding((2 * dp).toInt(), 0, 0, (7 * dp).toInt())
+            })
+        }
+
+        fun row(title: String, description: String? = null, action: () -> Unit) {
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding((14 * dp).toInt(), (12 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
+                background = roundedSurface(0xFF151F2A.toInt(), 12f)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { action() }
+            }
+            item.addView(TextView(this).apply {
+                text = title
+                textSize = 14f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(0xFFE7EEF6.toInt())
+            })
+            if (description != null) item.addView(TextView(this).apply {
+                text = description
+                textSize = 11.5f
+                setTextColor(0xFF91A1B3.toInt())
+                setPadding(0, (3 * dp).toInt(), 0, 0)
+            })
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.bottomMargin = (7 * dp).toInt()
+            content.addView(item, lp)
+        }
+
+        fun toggle(title: String, description: String, checked: Boolean, changed: (Boolean) -> Unit) {
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding((14 * dp).toInt(), (9 * dp).toInt(), (10 * dp).toInt(), (9 * dp).toInt())
+                background = roundedSurface(0xFF151F2A.toInt(), 12f)
+            }
+            val labels = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            labels.addView(TextView(this).apply {
+                text = title
+                textSize = 14f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(0xFFE7EEF6.toInt())
+            })
+            labels.addView(TextView(this).apply {
+                text = description
+                textSize = 11f
+                setTextColor(0xFF91A1B3.toInt())
+                setPadding(0, (2 * dp).toInt(), 0, 0)
+            })
+            item.addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            item.addView(Switch(this).apply {
+                isChecked = checked
+                contentDescription = title
+                setOnCheckedChangeListener { _, value -> changed(value) }
+            })
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.bottomMargin = (7 * dp).toInt()
+            content.addView(item, lp)
+        }
+
+        section("Appearance", "Tune the terminal display.")
+        val fontRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding((14 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt())
+            background = roundedSurface(0xFF151F2A.toInt(), 12f)
+        }
+        val fontInfo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fontInfo.addView(TextView(this).apply {
+            text = "Terminal font size"
+            textSize = 14f
+            setTextColor(0xFFE7EEF6.toInt())
+        })
+        val fontValue = TextView(this).apply {
+            text = "${termView.fontSizeSp.toInt()} sp"
+            textSize = 12f
+            setTextColor(0xFF91A1B3.toInt())
+        }
+        fontInfo.addView(fontValue)
+        fontRow.addView(fontInfo, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        fun fontButton(label: String, delta: Float) = Button(this).apply {
+            text = label
+            minWidth = (44 * dp).toInt()
+            setOnClickListener {
+                if (delta == 0f) { termView.fontSizeSp = 14f; env.fontSizeSp = 14f }
+                else changeFont(delta)
+                fontValue.text = "${termView.fontSizeSp.toInt()} sp"
+            }
+        }
+        fontRow.addView(fontButton("−", -1f))
+        fontRow.addView(fontButton("+", 1f))
+        fontRow.addView(fontButton("Reset", 0f))
+        val fontLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        fontLp.bottomMargin = (7 * dp).toInt()
+        content.addView(fontRow, fontLp)
+
+        section("Terminal & input")
+        toggle("Show extra keys row", "Keep the on-screen Esc, Ctrl, Alt and navigation keys visible.", env.showExtraKeys) {
+            env.showExtraKeys = it
+            extraKeys.visibility = if (it) View.VISIBLE else View.GONE
+        }
+        toggle("Vibrate on terminal bell", "Haptic feedback when a terminal bell is received.", env.vibrateOnBell) {
+            env.vibrateOnBell = it
+        }
+        toggle("Keep screen awake", "Prevent the display from sleeping while AgentTerm is open.", env.keepScreenOn) {
+            env.keepScreenOn = it
+            applyKeepScreenOn()
+        }
+        toggle("Keep CPU awake", "Hold a wake lock while terminal sessions are running.", env.keepAwake) {
+            env.keepAwake = it
+            service?.refreshWakeLock()
+        }
+        row("Show on-screen keyboard", "Open the Android keyboard for text entry.") { termView.showKeyboard() }
+        row("Clear terminal scrollback", "Remove scrollback history for the current session.") {
+            current?.emulator?.clearScrollback()
+            Toast.makeText(this, "Scrollback cleared", Toast.LENGTH_SHORT).show()
+        }
+        row("Reset terminal state", "Reset the current terminal screen and modes.") {
+            current?.emulator?.reset()
+            Toast.makeText(this, "Terminal reset", Toast.LENGTH_SHORT).show()
+        }
+
+        section("Linux environment", "Runtime options apply to newly opened sessions.")
+        toggle("PRoot seccomp acceleration", "Experimental performance option; applies to new tabs.", env.useSeccomp) {
+            env.useSeccomp = it
+        }
+        row("Grant shared storage access", "Allow the Linux environment to access /sdcard.") { requestStorage() }
+        row("Run environment setup again", "Repair or refresh installed Linux tools without deleting your home folder.") {
+            termView.sendRaw("agentterm-setup\r")
+            Toast.makeText(this, "Environment setup started in the current terminal", Toast.LENGTH_SHORT).show()
+        }
+        row("Reset Linux environment…", "Delete the Linux environment, projects and agent sign-ins, then reinstall.") { confirmReset() }
+
+        section("AI agents", "Choose which terminal session opens by default.")
+        row("Default agent: ${runCatching { SessionKind.valueOf(env.defaultSessionKind).label }.getOrDefault("OpenCode")}", "OpenCode is recommended; Codex and Shell remain available.") {
+            val choices = arrayOf("OpenCode", "Codex", "Shell")
+            val kinds = arrayOf(SessionKind.OPENCODE, SessionKind.CODEX, SessionKind.SHELL)
+            val selected = kinds.indexOfFirst { it.name == env.defaultSessionKind }.coerceAtLeast(0)
+            AlertDialog.Builder(this)
+                .setTitle("Default session")
+                .setSingleChoiceItems(choices, selected) { dialog, which ->
+                    env.defaultSessionKind = kinds[which].name
+                    dialog.dismiss()
+                    showSettingsDialog()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+        toggle("Automatic updates", "Check for AgentTerm and Linux agent updates automatically.", env.autoUpdate) {
+            env.autoUpdate = it
+        }
+        row("Update everything now", "Update Alpine packages, OpenCode, Codex and check for an app update.") { updateEverything() }
+
+        section("Devices", "Connect external serial hardware and manage Android device settings.")
+        row("USB / Bluetooth external devices", "Connect USB serial, Bluetooth SPP or BLE UART adapters.") { showExternalDevices() }
+        row("Bluetooth & keyboard settings", "Open Android's Bluetooth and wireless settings.") { openDeviceSettings() }
+        row("Android developer settings", "Open the system developer options page.") { openAdbSettings() }
+
+        section("App & support")
+        row("Session information", "Inspect the active session and terminal dimensions.") { showSessionInfo() }
+        row("Copy diagnostics", "Copy device and runtime details without terminal output or project files.") { copyDiagnostics() }
+        row("About AgentTerm", "Version and open-source runtime information.") { showAbout() }
+        scroll.addView(content)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Settings")
+            .setView(scroll)
+            .setNegativeButton("Done", null)
+            .create()
+        dialog.show()
+        dialog.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.94f).toInt(),
+            (resources.displayMetrics.heightPixels * 0.88f).toInt(),
+        )
     }
 
     private fun showFindDialog() {

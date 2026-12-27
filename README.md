@@ -55,10 +55,11 @@ Update the agents later with `agentterm-update`.
 | Scroll history | Drag. In full-screen apps with mouse reporting the drag sends wheel events; otherwise it sends arrow keys |
 | Select + copy | Long-press (selects a word), drag to extend, tap **Copy** |
 | Paste | Selection menu, the **PASTE** key, the ⋮ menu, or Ctrl+Shift+V on a hardware keyboard |
-| Font size | Pinch, or menu |
+| Font size | Pinch, or Settings → Appearance |
 | Newline without sending | **⏎ nl** key (Ctrl+J), or Shift+Enter on a hardware keyboard. Both agents treat it as "insert newline" |
 | Open a link | Tap it, confirm the dialog |
 | Close a tab | Long-press the tab, or `exit` |
+| Settings | Tap **⋮ → Settings** for appearance, terminal, Linux, agent, device and app preferences. |
 | Quit everything | Notification -> **Exit** |
 
 ## External devices
