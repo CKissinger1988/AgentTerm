@@ -57,13 +57,15 @@ class TerminalService : Service(), TerminalSession.Listener {
 
     override fun onCreate() {
         super.onCreate()
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, getString(R.string.notif_channel), NotificationManager.IMPORTANCE_LOW),
-        )
-        // Promote before initializing optional or architecture-sensitive components.
-        startForeground(NOTIF_ID, buildNotification())
         try {
+            // Treat notification setup and foreground promotion as startup too: either can
+            // fail on an OEM build, and must not escape onCreate and kill the process.
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, getString(R.string.notif_channel), NotificationManager.IMPORTANCE_LOW),
+            )
+            startForeground(NOTIF_ID, buildNotification())
+
             env = AppEnv(this)
             externalDevices = ExternalDeviceManager(this)
             externalDevices.start()
@@ -72,7 +74,7 @@ class TerminalService : Service(), TerminalSession.Listener {
             Log.e(TAG, "Terminal service initialization failed", e)
         } catch (e: LinkageError) {
             startupFailure = e
-            Log.e(TAG, "Native component failed during terminal service initialization", e)
+            Log.e(TAG, "Native or framework component failed during service initialization", e)
         }
     }
 
