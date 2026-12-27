@@ -198,7 +198,7 @@ jobs:
           base="https://cdimages.ubuntu.com/ubuntu-base/releases/noble/release"
           index="$(curl -fsSL "$base/")"
           sums="$(curl -fsSL "$base/SHA256SUMS")"
-          file="$(printf '%s\n' "$index" | grep -oE 'ubuntu-base-24\\.04\\.[0-9]+-base-amd64\\.tar\\.gz' | sort -V | tail -n 1)"
+          file="$(printf '%s\n' "$index" | grep -oE 'ubuntu-base-24\.04\.[0-9]+-base-amd64\.tar\.gz' | sort -V | tail -n 1)"
           expected="$(printf '%s\n' "$sums" | awk -v f="$file" '$2 == "*" f || $2 == f { print $1; exit }')"
           test -n "$file" && test -n "$expected"
           mkdir -p /tmp/clydevibe-ubuntu/rootfs
