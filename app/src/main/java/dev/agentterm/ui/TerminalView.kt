@@ -10,6 +10,12 @@ import android.graphics.Typeface
 import android.text.InputType
 import android.view.ActionMode
 import android.view.GestureDetector
+import android.view.Gravity
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.widget.LinearLayout
+import android.widget.PopupWindow
+import android.widget.TextView
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.Menu
@@ -466,50 +472,86 @@ class TerminalView(context: Context) : View(context) {
         }, ActionMode.TYPE_FLOATING)
     }
 
-    /** Shows a floating clipboard menu anchored to the hardware pointer location. */
+    /** Shows a real focusable popup so hardware-mouse clicks are delivered to its actions. */
+    private var mouseContextPopup: PopupWindow? = null
+
     private fun showMouseContextMenu(x: Float, y: Float) {
-        val old = actionMode
+        mouseContextPopup?.dismiss()
+        actionMode?.finish()
         actionMode = null
-        suppressSelectionClear = true
-        old?.finish()
-        suppressSelectionClear = false
 
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val hasClipboardText = clipboard.hasPrimaryClip() &&
             (clipboard.primaryClipDescription?.hasMimeType("text/*") == true)
-        actionMode = startActionMode(object : ActionMode.Callback2() {
-            override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
-                menu.add(0, 1, 0, "Copy").isEnabled = hasSelection && selectionText().isNotEmpty()
-                menu.add(0, 2, 1, "Paste").isEnabled = hasClipboardText
-                menu.add(0, 3, 2, "Select all")
-                menu.add(0, 4, 3, "Share").isEnabled = hasSelection && selectionText().isNotEmpty()
-                return true
+        val hasSelectedText = hasSelection && selectionText().isNotEmpty()
+
+        val menu = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((6 * density).roundToInt(), (6 * density).roundToInt(),
+                (6 * density).roundToInt(), (6 * density).roundToInt())
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(38, 40, 46))
+                cornerRadius = 10f * density
+                setStroke((1 * density).roundToInt(), Color.rgb(90, 94, 104))
             }
+            elevation = 12f * density
+        }
 
-            override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
-
-            override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
-                when (item.itemId) {
-                    1 -> copySelection()
-                    2 -> pasteFromClipboard()
-                    3 -> { selectAll(); showSelectionMenu(); return true }
-                    4 -> shareSelection()
+        lateinit var popup: PopupWindow
+        fun addAction(label: String, enabled: Boolean = true, action: () -> Unit) {
+            val item = TextView(context).apply {
+                text = label
+                textSize = 14f
+                setTextColor(if (enabled) Color.WHITE else Color.GRAY)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding((16 * density).roundToInt(), 0, (24 * density).roundToInt(), 0)
+                minHeight = (44 * density).roundToInt()
+                isEnabled = enabled
+                isClickable = enabled
+                setOnClickListener {
+                    popup.dismiss()
+                    action()
                 }
-                mode.finish()
-                return true
+                if (enabled) {
+                    setBackgroundResource(android.R.drawable.list_selector_background)
+                }
             }
+            menu.addView(item, LinearLayout.LayoutParams(
+                (176 * density).roundToInt(), LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+        }
 
-            override fun onDestroyActionMode(mode: ActionMode) {
-                if (actionMode === mode) actionMode = null
-                if (!suppressSelectionClear) clearSelection()
-            }
+        addAction("Copy", hasSelectedText) { copySelection() }
+        addAction("Paste", hasClipboardText) { pasteFromClipboard() }
+        addAction("Select all") {
+            selectAll()
+            showSelectionMenu()
+        }
+        addAction("Share", hasSelectedText) { shareSelection() }
 
-            override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
-                val left = x.roundToInt().coerceIn(0, (width - 1).coerceAtLeast(0))
-                val top = y.roundToInt().coerceIn(0, (height - 1).coerceAtLeast(0))
-                outRect.set(left, top, left + 1, top + 1)
+        popup = PopupWindow(menu,
+            (188 * density).roundToInt(),
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            true
+        ).apply {
+            isOutsideTouchable = true
+            isFocusable = true
+            setBackgroundDrawable(GradientDrawable().apply {
+                setColor(Color.TRANSPARENT)
+            })
+            setOnDismissListener {
+                if (mouseContextPopup === this) mouseContextPopup = null
             }
-        }, ActionMode.TYPE_FLOATING)
+        }
+        mouseContextPopup = popup
+
+        val location = IntArray(2)
+        getLocationOnScreen(location)
+        val screenX = (location[0] + x.roundToInt()).coerceIn(0,
+            (resources.displayMetrics.widthPixels - (188 * density).roundToInt()).coerceAtLeast(0))
+        val screenY = (location[1] + y.roundToInt()).coerceIn(0,
+            (resources.displayMetrics.heightPixels - (220 * density).roundToInt()).coerceAtLeast(0))
+        popup.showAtLocation(this, Gravity.TOP or Gravity.START, screenX, screenY)
     }
 
     fun selectAll() {
