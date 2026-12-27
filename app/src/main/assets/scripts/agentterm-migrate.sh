@@ -14,7 +14,7 @@ npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@
 if [ -f "$(npm root -g)/@opencode/cli/postinstall.mjs" ]; then
   node "$(npm root -g)/@opencode/cli/postinstall.mjs"
 fi
-opencode --version | grep -Eq '^2\.' || { echo "OpenCode 2 verification failed; migration will retry next launch." >&2; exit 1; }
+opencode --version | grep -Eq '(^|[[:space:]])v?2\\.' || { echo "OpenCode 2 verification failed; migration will retry next launch." >&2; exit 1; }
 mkdir -p /root/.agents/skills /root/.config/opencode
 date > "$MARKER"
 echo "AgentTerm developer workspace upgrade complete."
