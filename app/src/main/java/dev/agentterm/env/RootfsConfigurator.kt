@@ -70,17 +70,17 @@ object RootfsConfigurator {
     private val PROFILE_SETUP = """
 # Managed by AgentTerm - first-run provisioning for login shells.
 export AGENTTERM=1
-# One-time repair for environments provisioned before OpenCode required postinstall.
-# The app's runtime migration refreshes this managed profile hook without deleting /root.
+# Repair OpenCode installations created before npm began blocking unapproved lifecycle scripts.
 if [ -f /root/.agentterm/setup.done ] && [ ! -f /root/.agentterm/opencode-postinstall-v1.done ]; then
     _agentterm_opencode_package="$(npm root -g 2>/dev/null)/opencode-ai"
     if [ -f "$_agentterm_opencode_package/postinstall.mjs" ]; then
-        echo "agentterm: completing OpenCode binary setup..."
+        echo "agentterm: finishing OpenCode installation..."
         if node "$_agentterm_opencode_package/postinstall.mjs" && opencode --version >/dev/null 2>&1; then
+            mkdir -p /root/.agentterm
             touch /root/.agentterm/opencode-postinstall-v1.done
             echo "agentterm: OpenCode is ready."
         else
-            echo "agentterm: OpenCode setup failed; run agentterm-setup to retry." >&2
+            echo "agentterm: OpenCode installation could not be completed." >&2
         fi
     fi
 fi
@@ -164,20 +164,14 @@ retry apk add --no-cache bash coreutils findutils grep less nano git openssh-cli
 say "Installing Codex CLI and OpenCode (this is the slow part)"
 npm config set update-notifier false
 retry npm install -g --no-audit --no-fund @openai/codex opencode-ai
-# OpenCode now requires its package postinstall to install the native executable.
-# Some npm versions/policies can skip lifecycle scripts without failing the install.
+# Complete OpenCode binary setup even when npm suppresses package lifecycle scripts.
 OPENCODE_PACKAGE="$(npm root -g)/opencode-ai"
-if [ ! -f "$OPENCODE_PACKAGE/postinstall.mjs" ]; then
-    echo "agentterm: OpenCode postinstall script is missing at $OPENCODE_PACKAGE." >&2
-    exit 1
-fi
-say "Finishing OpenCode binary installation"
+[ -f "$OPENCODE_PACKAGE/postinstall.mjs" ] || { echo "OpenCode postinstall.mjs is missing." >&2; exit 1; }
 node "$OPENCODE_PACKAGE/postinstall.mjs"
-mkdir -p /root/.agentterm
-touch /root/.agentterm/opencode-postinstall-v1.done
-say "Verifying coding-agent commands"
 opencode --version
 codex --version
+mkdir -p /root/.agentterm
+touch /root/.agentterm/opencode-postinstall-v1.done
 date > /root/.agentterm/setup.done
 say "Done. Run 'opencode' (default), 'codex', or 'agentterm-device'. Upgrade tools later with 'agentterm-update'."
 """.trimStart()
@@ -190,56 +184,13 @@ npm config set update-notifier false
 apk update
 apk upgrade --available
 npm install -g --no-audit --no-fund @openai/codex@latest opencode-ai@latest
-# npm may report success even when its lifecycle-script policy skips OpenCode's
-# required binary installer. Run it explicitly and verify the resulting command.
 OPENCODE_PACKAGE="$(npm root -g)/opencode-ai"
-if [ ! -f "$OPENCODE_PACKAGE/postinstall.mjs" ]; then
-    echo "agentterm-update: OpenCode postinstall script is missing at $OPENCODE_PACKAGE." >&2
-    exit 1
-fi
+[ -f "$OPENCODE_PACKAGE/postinstall.mjs" ] || { echo "OpenCode postinstall.mjs is missing." >&2; exit 1; }
 node "$OPENCODE_PACKAGE/postinstall.mjs"
+opencode --version
 mkdir -p /root/.agentterm
 touch /root/.agentterm/opencode-postinstall-v1.done
-opencode --version
-echo "codex:    ${'
-echo "opencode: ${'$'}(opencode --version 2>/dev/null || echo '?')"
-""".trimStart()
-
-    private val XDG_OPEN = """
-#!/bin/sh
-# Managed by AgentTerm: asks the app to open a URL in the Android browser (the app asks you to confirm).
-url="${'$'}1"
-if [ -z "${'$'}url" ]; then echo "usage: xdg-open URL" >&2; exit 1; fi
-case "${'$'}url" in
-    http://*|https://*) ;;
-    *) echo "xdg-open: only http(s) URLs are supported" >&2; exit 1 ;;
-esac
-case "${'$'}url" in
-    *[![:print:]]*) echo "xdg-open: refusing URL with control characters" >&2; exit 1 ;;
-esac
-{ printf '\033]9999;open;%s\007' "${'$'}url" > /dev/tty; } 2>/dev/null || printf '\033]9999;open;%s\007' "${'$'}url" >&2
-""".trimStart()
-
-    private val BASHRC = """
-# ~/.bashrc - created by AgentTerm; yours to edit.
-case ${'$'}- in *i*) ;; *) return ;; esac
-export PS1='\[\e[38;5;75m\]\u@agentterm\[\e[0m\]:\[\e[38;5;114m\]\w\[\e[0m\] \${'$'} '
-alias ls='ls --color=auto'
-alias ll='ls -lah --color=auto'
-alias grep='grep --color=auto'
-export HISTSIZE=5000
-export EDITOR=nano
-""".trimStart()
-
-    private val CODEX_CONFIG = """
-# Written once by AgentTerm; edit freely.
-# Codex's own Linux sandbox (Landlock/seccomp) cannot run inside proot, and Android already
-# sandboxes this app, so it is switched off. Command approvals still follow approval_policy
-# (the default asks before running commands).
-sandbox_mode = "danger-full-access"
-""".trimStart()
-}
-}(codex --version 2>/dev/null || echo '?')"
+echo "codex:    ${'$'}(codex --version 2>/dev/null || echo '?')"
 echo "opencode: ${'$'}(opencode --version 2>/dev/null || echo '?')"
 """.trimStart()
 
