@@ -2,6 +2,7 @@ package dev.agentterm.env
 
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
 
 /** One-time install: unpack proot, download + verify + unpack Alpine, write glue files. */
@@ -10,15 +11,18 @@ class Installer(private val env: AppEnv) {
     fun interface Progress { fun update(stage: String, fraction: Float) }
 
     fun install(p: Progress) {
+        // An app update may need a new Android-side PRoot binary/loader. Refresh those
+        // independently so an existing Alpine installation and the user's home survive.
+        val rootfsAlreadyInstalled = File(env.rootfs, "etc/alpine-release").isFile
         installProot(p)
-        installRootfs(p)
+        if (!rootfsAlreadyInstalled) installRootfs(p)
         p.update("Configuring…", -1f)
         RootfsConfigurator.apply(env)
         env.markInstalled()
     }
 
     private fun installProot(p: Progress) {
-        p.update("Unpacking proot…", -1f)
+        p.update("Refreshing device runtime…", -1f)
         val dest = File(env.home, "proot")
         FileUtil.deleteTree(dest)
         // Android may package .tar.gz assets as uncompressed .tar entries (without .gz).
@@ -30,14 +34,43 @@ class Installer(private val env: AppEnv) {
         }
         val bytes = asset.use { it.readBytes() }
         TarExtractor.extractTarGz(ByteArrayInputStream(bytes), dest, bytes.size.toLong())
+
         env.prootBin.setExecutable(true, false)
         env.loader.setExecutable(true, false)
         env.loader32.takeIf { it.isFile }?.setExecutable(true, false)
-        if (!env.prootBin.isFile || !env.prootBin.canExecute()) {
-            throw IOException("PRoot executable is missing or not executable: ${env.prootBin.absolutePath}")
+        verifyExecutableElf(env.prootBin, "PRoot")
+        verifyExecutableElf(env.loader, "PRoot ELF loader")
+    }
+
+    /** Fail installation early for a wrong-architecture, truncated, or non-ELF runtime. */
+    private fun verifyExecutableElf(file: File, label: String) {
+        if (!file.isFile || !file.canExecute()) {
+            throw IOException("$label is missing or not executable: ${file.absolutePath}")
         }
-        if (!env.loader.isFile || !env.loader.canExecute()) {
-            throw IOException("PRoot ELF loader is missing or not executable: ${env.loader.absolutePath}")
+        val header = ByteArray(20)
+        FileInputStream(file).use { input ->
+            var offset = 0
+            while (offset < header.size) {
+                val count = input.read(header, offset, header.size - offset)
+                if (count < 0) break
+                offset += count
+            }
+            if (offset != header.size) throw IOException("$label has a truncated ELF header")
+        }
+        if (header[0] != 0x7f.toByte() || header[1] != 'E'.code.toByte() ||
+            header[2] != 'L'.code.toByte() || header[3] != 'F'.code.toByte()
+        ) throw IOException("$label is not an ELF executable: ${file.absolutePath}")
+        if (header[4].toInt() != 2 || header[5].toInt() != 1) {
+            throw IOException("$label must be a 64-bit little-endian ELF file")
+        }
+        val machine = (header[18].toInt() and 0xff) or ((header[19].toInt() and 0xff) shl 8)
+        val expected = when (env.arch) {
+            "aarch64" -> 183
+            "x86_64" -> 62
+            else -> throw AppEnv.UnsupportedAbiException(env.arch)
+        }
+        if (machine != expected) {
+            throw IOException("$label architecture mismatch: expected ${env.arch}, ELF machine=$machine")
         }
     }
 
