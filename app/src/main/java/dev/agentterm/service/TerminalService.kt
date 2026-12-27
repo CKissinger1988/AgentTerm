@@ -40,8 +40,11 @@ class TerminalService : Service(), TerminalSession.Listener {
 
     private val binder = LocalBinder()
     private lateinit var env: AppEnv
+    private lateinit var externalDevices: ExternalDeviceManager
     private var wakeLock: PowerManager.WakeLock? = null
-    val externalDevices = ExternalDeviceManager(this)
+    /** Non-null when core service initialization failed; surfaced to the bound Activity. */
+    var startupFailure: Throwable? = null
+        private set
     private var nextId = 1
 
     /** Main-thread only. */
@@ -54,18 +57,22 @@ class TerminalService : Service(), TerminalSession.Listener {
 
     override fun onCreate() {
         super.onCreate()
-        env = AppEnv(this)
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.notif_channel), NotificationManager.IMPORTANCE_LOW),
         )
-        // Promote immediately; optional USB/Bluetooth setup must never delay foreground promotion.
+        // Promote before initializing optional or architecture-sensitive components.
         startForeground(NOTIF_ID, buildNotification())
         try {
+            env = AppEnv(this)
+            externalDevices = ExternalDeviceManager(this)
             externalDevices.start()
         } catch (e: Exception) {
-            // The terminal remains useful when optional USB/Bluetooth services are unavailable.
-            Log.w(TAG, "External-device bridge could not start", e)
+            startupFailure = e
+            Log.e(TAG, "Terminal service initialization failed", e)
+        } catch (e: LinkageError) {
+            startupFailure = e
+            Log.e(TAG, "Native component failed during terminal service initialization", e)
         }
     }
 
@@ -79,7 +86,7 @@ class TerminalService : Service(), TerminalSession.Listener {
     override fun onDestroy() {
         releaseWakeLock()
         try {
-            externalDevices.stop()
+            if (::externalDevices.isInitialized) externalDevices.stop()
         } catch (e: Exception) {
             Log.w(TAG, "Error while stopping external-device bridge", e)
         } finally {
