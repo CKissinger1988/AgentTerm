@@ -80,7 +80,8 @@ PLUGIN
     [ -f "$d/plugin.sh" ] || { echo "Extension not found: $2" >&2; exit 1; }
     [ -f "$d/enabled" ] || { echo "Extension is disabled: $2" >&2; exit 1; }
     shift
-    exec /bin/sh "$d/plugin.sh" "${@:2}"
+    shift
+    exec /bin/sh "$d/plugin.sh" "$@"
     ;;
   remove)
     [ "$#" -eq 2 ] && valid_name "$2" || { usage; exit 2; }
