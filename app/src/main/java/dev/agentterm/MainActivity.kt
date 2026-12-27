@@ -33,6 +33,8 @@ import android.widget.Switch
 import android.widget.Toast
 import android.widget.EditText
 import dev.agentterm.env.AppEnv
+import dev.agentterm.env.AgentProfile
+import dev.agentterm.env.AgentProfileStore
 import dev.agentterm.env.AppUpdateManager
 import dev.agentterm.env.FileUtil
 import dev.agentterm.env.Installer
@@ -50,6 +52,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     private lateinit var env: AppEnv
+    private lateinit var agentProfiles: AgentProfileStore
     private lateinit var termView: TerminalView
     private lateinit var extraKeys: ExtraKeysView
     private lateinit var tabsRow: LinearLayout
@@ -103,6 +106,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         super.onCreate(savedInstanceState)
         try {
             env = AppEnv(this)
+            agentProfiles = AgentProfileStore(this)
             buildUi()
             requestNotificationPermissionIfNeeded()
             pendingKind = kindFrom(intent)
@@ -945,6 +949,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             openSession(SessionKind.SHELL, initCommand = "git --version; gh auth status\r")
         }
 
+        section("AI agents", "Profiles and instructions are saved on this device and survive app and Linux environment updates.")
+        row("Agent profiles & instructions", "Create named OpenCode, Codex or shell profiles with a project folder, model and reusable AGENTS.md instructions.") {
+            showAgentProfilesDialog()
+        }
+
         section("AI agents", "Choose which terminal session opens by default.")
         row("Default agent: ${runCatching { SessionKind.valueOf(env.defaultSessionKind).label }.getOrDefault("OpenCode")}", "OpenCode is recommended; Codex and Shell remain available.") {
             val choices = arrayOf("OpenCode", "Codex", "Shell")
@@ -1096,6 +1105,163 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     .show()
             }
         }
+    }
+
+
+    private fun showAgentProfilesDialog() {
+        val profiles = agentProfiles.all()
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((18 * dp).toInt(), (12 * dp).toInt(), (18 * dp).toInt(), (12 * dp).toInt())
+            setBackgroundColor(0xFF0D141D.toInt())
+        }
+        if (profiles.isEmpty()) {
+            panel.addView(TextView(this).apply {
+                text = "No saved agent profiles yet. Create one to remember your agent, project folder, model and project instructions."
+                textSize = 13f
+                setTextColor(0xFFB8C6D6.toInt())
+                setPadding(0, 0, 0, (12 * dp).toInt())
+            })
+        }
+        profiles.forEach { profile ->
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding((12 * dp).toInt(), (10 * dp).toInt(), (12 * dp).toInt(), (10 * dp).toInt())
+                background = roundedSurface(0xFF151F2A.toInt(), 12f)
+            }
+            item.addView(TextView(this).apply {
+                text = profile.name
+                textSize = 15f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(0xFFE7EEF6.toInt())
+            })
+            item.addView(TextView(this).apply {
+                text = "${profile.agent}  ·  ${profile.projectPath}" + if (profile.model.isBlank()) "" else "  ·  ${profile.model}"
+                textSize = 11f
+                setTextColor(0xFF91A1B3.toInt())
+                setPadding(0, (3 * dp).toInt(), 0, (5 * dp).toInt())
+            })
+            val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            fun action(label: String, callback: () -> Unit) {
+                actions.addView(Button(this@MainActivity).apply {
+                    text = label
+                    setOnClickListener { callback() }
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            action("Launch") {
+                agentProfiles.activeId = profile.id
+                val kind = runCatching { SessionKind.valueOf(profile.agent) }.getOrDefault(SessionKind.OPENCODE)
+                openSession(kind, initCommand = profileLaunchCommand(profile))
+                Toast.makeText(this, "Launching ${profile.name}", Toast.LENGTH_SHORT).show()
+            }
+            action("Edit") { showAgentProfileEditor(profile) }
+            action("Delete") {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Delete ${profile.name}?")
+                    .setMessage("This removes the saved profile from AgentTerm. It does not delete the project or its AGENTS.md file.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Delete") { _, _ ->
+                        agentProfiles.delete(profile.id)
+                        showAgentProfilesDialog()
+                    }.show()
+            }
+            item.addView(actions)
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.bottomMargin = (8 * dp).toInt()
+            panel.addView(item, lp)
+        }
+        val scroll = android.widget.ScrollView(this).apply { addView(panel) }
+        AlertDialog.Builder(this)
+            .setTitle("Agent profiles")
+            .setView(scroll)
+            .setNeutralButton("New profile") { _, _ -> showAgentProfileEditor(null) }
+            .setNegativeButton("Done", null)
+            .show()
+    }
+
+    private fun showAgentProfileEditor(existing: AgentProfile?) {
+        val pad = (12 * dp).toInt()
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+        }
+        fun field(hintText: String, value: String, multiline: Boolean = false): EditText {
+            val edit = EditText(this).apply {
+                hint = hintText
+                setText(value)
+                textSize = 14f
+                if (multiline) {
+                    minLines = 4
+                    maxLines = 10
+                    gravity = Gravity.TOP
+                    inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                        android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                        android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                } else {
+                    singleLine = true
+            }
+            }
+            form.addView(edit, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            return edit
+        }
+        val name = field("Profile name", existing?.name.orEmpty())
+        val agent = field("Agent: OPENCODE, CODEX or SHELL", existing?.agent ?: "OPENCODE")
+        val project = field("Absolute project folder (e.g. /root/projects/app)", existing?.projectPath ?: "/root")
+        val model = field("Model (optional)", existing?.model.orEmpty())
+        val instructions = field("Persistent project instructions", existing?.instructions.orEmpty(), true)
+        AlertDialog.Builder(this)
+            .setTitle(if (existing == null) "Create agent profile" else "Edit agent profile")
+            .setView(form)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ ->
+                val profileName = name.text.toString().trim()
+                val agentName = agent.text.toString().trim().uppercase()
+                val projectPath = project.text.toString().trim()
+                if (profileName.isBlank() || agentName !in setOf("OPENCODE", "CODEX", "SHELL") ||
+                    !projectPath.startsWith("/") || projectPath.contains("\n") || projectPath.contains("\r")) {
+                    Toast.makeText(this, "Enter a name, a supported agent and an absolute project path.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val profile = AgentProfile(
+                    id = existing?.id ?: java.util.UUID.randomUUID().toString(),
+                    name = profileName,
+                    agent = agentName,
+                    projectPath = projectPath,
+                    model = model.text.toString().trim(),
+                    instructions = instructions.text.toString(),
+                )
+                agentProfiles.save(profile)
+                agentProfiles.activeId = profile.id
+                Toast.makeText(this, "Profile saved on this device", Toast.LENGTH_SHORT).show()
+                showAgentProfilesDialog()
+            }
+            .show()
+    }
+
+    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+
+    /** Applies a profile's instruction block without deleting user-authored AGENTS.md content. */
+    private fun profileLaunchCommand(profile: AgentProfile): String {
+        val begin = "<!-- AGENTTERM_PROFILE_INSTRUCTIONS_BEGIN -->"
+        val end = "<!-- AGENTTERM_PROFILE_INSTRUCTIONS_END -->"
+        val commands = ArrayList<String>()
+        commands += "cd ${shellQuote(profile.projectPath)} || { echo 'Project folder is unavailable'; exec bash -l; }"
+        commands += "mkdir -p .agentterm"
+        commands += "printf %s ${shellQuote(profile.instructions)} > .agentterm/AGENT_INSTRUCTIONS.md"
+        commands += "if [ -f AGENTS.md ]; then sed '/^$begin$/,/^$end$/d' AGENTS.md > .agentterm/AGENTS.md.tmp && mv .agentterm/AGENTS.md.tmp AGENTS.md; else : > AGENTS.md; fi"
+        if (profile.instructions.isNotBlank()) {
+            commands += "printf '\\n$begin\\n' >> AGENTS.md"
+            commands += "cat .agentterm/AGENT_INSTRUCTIONS.md >> AGENTS.md"
+            commands += "printf '\\n$end\\n' >> AGENTS.md"
+        }
+        val agentCommand = when (profile.agent) {
+            "CODEX" -> "codex"
+            "SHELL" -> "bash -l"
+            else -> "opencode"
+        }
+        val args = if (profile.model.isBlank() || profile.agent == "SHELL") "" else " --model ${shellQuote(profile.model)}"
+        commands += "exec $agentCommand$args"
+        return commands.joinToString("; ") + "\\r"
     }
 
     private fun openDeviceSettings() {
