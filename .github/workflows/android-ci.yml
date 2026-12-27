@@ -76,16 +76,24 @@ jobs:
           # Avoid grep -q in pipelines under pipefail: grep can close the pipe early
           # and make unzip/readelf report SIGPIPE even when the match exists.
           unzip -Z1 "$APK" > "$RUNNER_TEMP/apk-entries.txt"
-          for entry in \
-            "lib/arm64-v8a/libagentterm.so" \
-            "assets/proot/proot-aarch64.tar.gz"; do
-            if ! grep -Fx "$entry" "$RUNNER_TEMP/apk-entries.txt" > /dev/null; then
-              echo "::error::Required ARM64 APK entry is missing: $entry"
-              exit 1
-            fi
-          done
+          if ! grep -Fx "lib/arm64-v8a/libagentterm.so" "$RUNNER_TEMP/apk-entries.txt" > /dev/null; then
+            echo "::error::Required ARM64 PTY library is missing from the APK."
+            exit 1
+          fi
 
-          unzip -p "$APK" assets/proot/proot-aarch64.tar.gz > "$RUNNER_TEMP/proot-aarch64.tar.gz"
+          # Android's asset packager may store gzip assets without the .gz suffix.
+          # Installer.kt intentionally supports both names.
+          if grep -Fx "assets/proot/proot-aarch64.tar" "$RUNNER_TEMP/apk-entries.txt" > /dev/null; then
+            PROOT_ASSET="assets/proot/proot-aarch64.tar"
+          elif grep -Fx "assets/proot/proot-aarch64.tar.gz" "$RUNNER_TEMP/apk-entries.txt" > /dev/null; then
+            PROOT_ASSET="assets/proot/proot-aarch64.tar.gz"
+          else
+            echo "::error::ARM64 PRoot asset is missing. APK asset entries:"
+            grep '^assets/proot/' "$RUNNER_TEMP/apk-entries.txt" || true
+            exit 1
+          fi
+
+          unzip -p "$APK" "$PROOT_ASSET" > "$RUNNER_TEMP/proot-aarch64.tar.gz"
           mkdir -p "$RUNNER_TEMP/proot-arm64"
           tar -xzf "$RUNNER_TEMP/proot-aarch64.tar.gz" -C "$RUNNER_TEMP/proot-arm64"
           PROOT="$RUNNER_TEMP/proot-arm64/root/bin/proot"
