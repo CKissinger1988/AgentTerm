@@ -1182,7 +1182,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         if (s === current) {
             current = svc?.sessions?.lastOrNull()
             if (current != null) attachCurrent()
-            else if (!isFinishing && env.isInstalled() && !suppressAutoOpen && !s.userClosed) openSession(s.kind)
+            // Do not automatically respawn a session that exited. In particular, a PRoot
+            // startup error can exit immediately; retrying here creates a rapid restart loop
+            // that can make the app appear to crash. Keep the terminal visible for inspection
+            // and let the user explicitly open a new session.
         }
         refreshTabs()
     }

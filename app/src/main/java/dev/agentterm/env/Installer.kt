@@ -31,7 +31,14 @@ class Installer(private val env: AppEnv) {
         val bytes = asset.use { it.readBytes() }
         TarExtractor.extractTarGz(ByteArrayInputStream(bytes), dest, bytes.size.toLong())
         env.prootBin.setExecutable(true, false)
-        if (!env.prootBin.canExecute()) throw IOException("proot is not executable (is the data partition mounted noexec?)")
+        env.loader.setExecutable(true, false)
+        env.loader32.takeIf { it.isFile }?.setExecutable(true, false)
+        if (!env.prootBin.isFile || !env.prootBin.canExecute()) {
+            throw IOException("PRoot executable is missing or not executable: ${env.prootBin.absolutePath}")
+        }
+        if (!env.loader.isFile || !env.loader.canExecute()) {
+            throw IOException("PRoot ELF loader is missing or not executable: ${env.loader.absolutePath}")
+        }
     }
 
     private fun installRootfs(p: Progress) {
