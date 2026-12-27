@@ -126,6 +126,24 @@ agentterm-cloud restore drive:AgentTerm/my-project
 
 The backup command copies the current project without deleting cloud files. Restore asks for confirmation and copies into the current folder; same-named files may be overwritten. `sync` is intentionally separate and requires typing `SYNC` because it can delete destination files. Credentials are stored in rclone's private config. Use `agentterm-cloud encrypt-config` to protect that config with a password. Grant AgentTerm Android shared-storage access before using `/sdcard` paths.
 
+## Mobile vibe-coding command center
+
+Tap the **✦** button in the terminal toolbar while an OpenCode or Codex session is active. Choose a ready-made prompt for feature planning, implementation, debugging, code review, regression tests or project explanation. Review and customize the prompt before sending it. AgentTerm pastes the complete multi-line prompt into the active agent session; it does not silently submit tasks or run them in the background.
+
+## Safe Git checkpoints for AI coding
+
+AgentTerm includes a small Git safety helper for preserving work before an AI agent makes changes:
+
+```sh
+agentterm-git status
+agentterm-git checkpoint "Before implementing settings"
+agentterm-git diff
+agentterm-git history
+agentterm-git restore
+```
+
+A checkpoint stores tracked and untracked changes in Git stash and leaves the working tree clean for the agent. Restore asks for confirmation and reapplies the latest AgentTerm checkpoint without deleting the saved snapshot. It can produce normal Git merge conflicts if the project has changed since the checkpoint; resolve those with Git as usual. The helper never commits, resets, or force-overwrites project history.
+
 ## Agent context compaction
 
 Open **Settings → AI context → Compact active agent chat** while an OpenCode or Codex session is active. AgentTerm sends the agent's native `/compact` command, asking it to summarize older conversation history and continue with a smaller context. You can also type `/compact` directly in either agent. Compaction is handled by the agent itself; it does not change the model's context-window size or guarantee a fixed token reduction. Agent-native automatic compaction remains responsible for handling context limits during long sessions.
