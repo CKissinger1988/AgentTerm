@@ -36,7 +36,7 @@ case "$cmd" in
     echo "Optional profiles: core web python native go rust java database mcp llama"
     ;;
   install) [ "$#" -eq 2 ] || { usage; exit 2; }; install_profile "$2" ;;
-  update) apk update && apk upgrade --available; npm update -g ;;
+  update) agentterm-update ;;
   help|-h|--help) usage ;;
   *) usage; exit 2 ;;
 esac
