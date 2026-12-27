@@ -28,7 +28,13 @@ install_profile() {
 }
 cmd="$1"; [ -n "$cmd" ] || cmd=help
 case "$cmd" in
-  list) printf '%s\n' 'core web python native go rust java database mcp llama' ;;
+  list)
+    echo "Installed developer commands:"
+    for tool in git gh lazygit node npm python3 gcc clang cmake go rustc cargo java gradle sqlite uv llama-server; do
+      if command -v "$tool" >/dev/null 2>&1; then printf "  [x] %s\\n" "$tool"; else printf "  [ ] %s\\n" "$tool"; fi
+    done
+    echo "Optional profiles: core web python native go rust java database mcp llama"
+    ;;
   install) [ "$#" -eq 2 ] || { usage; exit 2; }; install_profile "$2" ;;
   update) apk update && apk upgrade --available; npm update -g ;;
   help|-h|--help) usage ;;
