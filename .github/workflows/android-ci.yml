@@ -174,7 +174,7 @@ jobs:
           curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
           version="$("$HOME/.opencode/bin/opencode" --version)"
           echo "$version"
-          printf '%s\n' "$version" | grep -Eq '(^|[[:space:]])v?2\\.'
+          printf '%s\n' "$version" | grep -Eq '(^|[[:space:]])v?2\.'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
