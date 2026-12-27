@@ -82,22 +82,25 @@ jobs:
           # reads on tagged ARM64 pointers on modern Android devices.
           cp -a vendor/termux-proot/src/. vendor/proot-static/src/
           # Bionic's ARM64 dynamic linker rejects PRoot if PT_TLS alignment is
-          # below 64 bytes. Force a 64-byte-aligned TLS object into the executable
-          # so the final ELF advertises the required PT_TLS p_align.
-          python3 - <<'PY'
-          from pathlib import Path
-          source = Path("vendor/proot-static/src/cli/cli.c")
-          content = source.read_text()
-          marker = '#include "build.h"'
-          declaration = ("\\n/* Android ARM64 Bionic requires PT_TLS alignment of at least 64 bytes. */\\n"
-                         "__thread unsigned char proot_android_tls_alignment[64] "
-                         "__attribute__((aligned(64), used));\\n")
-          if "proot_android_tls_alignment" not in content:
-              if marker not in content:
-                  raise SystemExit("Could not find cli.c insertion point for TLS alignment")
-              content = content.replace(marker, marker + "\\n" + declaration, 1)
-              source.write_text(content)
-          PY
+          # below 64 bytes. Add a dedicated TLS assembly object with an explicit
+          # 64-byte .tbss alignment; compiler-level attributes alone were not
+          # sufficient to raise the final ELF program-header alignment.
+          cat > vendor/proot-static/src/android-tls-alignment.S <<'ASM'
+          .section .tbss,"awT",%nobits
+          .balign 64
+          .globl proot_android_tls_alignment
+          .type proot_android_tls_alignment, %tls_object
+          proot_android_tls_alignment:
+          .zero 64
+          .size proot_android_tls_alignment, 64
+          ASM
+          cat >> vendor/proot-static/src/GNUmakefile <<'MAKE'
+
+          OBJECTS += android-tls-alignment.o
+          android-tls-alignment.o: android-tls-alignment.S
+          	@mkdir -p $(dir $@)
+          	$(CC) $(CPPFLAGS) $(CFLAGS) -c $(SRC)$< -o $@
+          MAKE
           OUT="$RUNNER_TEMP/agentterm-proot-build"
           ARTIFACTS="$RUNNER_TEMP/agentterm-proot-artifacts"
           export API=26
