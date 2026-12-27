@@ -872,7 +872,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             setTextColor(0xFFE7EEF6.toInt())
         })
         val fontValue = TextView(this).apply {
-            text = "\${termView.fontSizeSp.toInt()} sp"
+            text = "${termView.fontSizeSp.toInt()} sp"
             textSize = 12f
             setTextColor(0xFF91A1B3.toInt())
         }
@@ -884,7 +884,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             setOnClickListener {
                 if (delta == 0f) { termView.fontSizeSp = 14f; env.fontSizeSp = 14f }
                 else changeFont(delta)
-                fontValue.text = "\${termView.fontSizeSp.toInt()} sp"
+                fontValue.text = "${termView.fontSizeSp.toInt()} sp"
             }
         }
         fontRow.addView(fontButton("−", -1f))
@@ -932,7 +932,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         row("Reset Linux environment…", "Delete the Linux environment, projects and agent sign-ins, then reinstall.") { confirmReset() }
 
         section("AI agents", "Choose which terminal session opens by default.")
-        row("Default agent: \${runCatching { SessionKind.valueOf(env.defaultSessionKind).label }.getOrDefault("OpenCode")}", "OpenCode is recommended; Codex and Shell remain available.") {
+        row("Default agent: ${runCatching { SessionKind.valueOf(env.defaultSessionKind).label }.getOrDefault("OpenCode")}", "OpenCode is recommended; Codex and Shell remain available.") {
             val choices = arrayOf("OpenCode", "Codex", "Shell")
             val kinds = arrayOf(SessionKind.OPENCODE, SessionKind.CODEX, SessionKind.SHELL)
             val selected = kinds.indexOfFirst { it.name == env.defaultSessionKind }.coerceAtLeast(0)
