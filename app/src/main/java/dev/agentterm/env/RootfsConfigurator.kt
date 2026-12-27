@@ -164,6 +164,13 @@ retry() {
 set -e
 say "Setting up Ubuntu 24.04 LTS developer environment"
 export DEBIAN_FRONTEND=noninteractive
+# PRoot cannot run systemd services; prevent package maintainer scripts starting daemons.
+printf '#!/bin/sh\\nexit 101\\n' > /usr/sbin/policy-rc.d
+chmod 755 /usr/sbin/policy-rc.d
+# Ensure Universe packages used by the integrated developer toolchain are enabled.
+if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+    sed -i 's/^Components:.*/Components: main universe restricted multiverse/' /etc/apt/sources.list.d/ubuntu.sources
+fi
 retry apt-get update
 retry apt-get upgrade -y
 retry apt-get install -y --no-install-recommends bash bash-completion coreutils findutils grep less nano neovim tmux \
