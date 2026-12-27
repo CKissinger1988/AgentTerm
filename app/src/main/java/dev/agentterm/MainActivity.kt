@@ -70,15 +70,21 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-            val svc = (binder as TerminalService.LocalBinder).service
-            service = svc
-            svc.uiListener = this@MainActivity
-            svc.onSessionsChanged = { refreshTabs() }
-            svc.onExitRequested = { finish() }
-            if (current == null || current?.isRunning != true) current = svc.sessions.lastOrNull()
-            attachCurrent()
-            maybeStartFirstSession()
-            if (svc.sessions.isNotEmpty()) suppressAutoOpen = false
+            try {
+                val svc = (binder as TerminalService.LocalBinder).service
+                service = svc
+                svc.uiListener = this@MainActivity
+                svc.onSessionsChanged = { refreshTabs() }
+                svc.onExitRequested = { finish() }
+                if (current == null || current?.isRunning != true) current = svc.sessions.lastOrNull()
+                attachCurrent()
+                maybeStartFirstSession()
+                if (svc.sessions.isNotEmpty()) suppressAutoOpen = false
+            } catch (e: Exception) {
+                showStartupFailure(e)
+            } catch (e: LinkageError) {
+                showStartupFailure(e)
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName) { service = null }
