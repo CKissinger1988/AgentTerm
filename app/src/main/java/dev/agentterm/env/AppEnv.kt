@@ -21,6 +21,12 @@ class AppEnv(val context: Context) {
     val fakeProc = File(home, "fakeproc")
     private val marker = File(home, ".installed")
 
+    // Bump when the bundled PRoot runtime or its installation contract changes.
+    // Version 2 forces existing installs to refresh PRoot without deleting Alpine/root data.
+    private companion object {
+        const val RUNTIME_INSTALL_VERSION = "2"
+    }
+
     val prefs = context.getSharedPreferences("agentterm", Context.MODE_PRIVATE)
 
     var fontSizeSp: Float
@@ -68,14 +74,14 @@ class AppEnv(val context: Context) {
             }
         }
 
-    /** A usable PRoot install needs both the Android executable and its ELF loader. */
+    /** A usable install must match the current bundled runtime revision, not merely have old files. */
     fun isInstalled(): Boolean =
-        marker.exists() &&
+        marker.isFile && marker.readText().trim() == RUNTIME_INSTALL_VERSION &&
             prootBin.isFile && prootBin.canExecute() &&
             loader.isFile && loader.canExecute() &&
             File(rootfs, "etc/alpine-release").isFile
 
-    fun markInstalled() { marker.writeText("1\n") }
+    fun markInstalled() { marker.writeText("$RUNTIME_INSTALL_VERSION\n") }
     fun clearInstalled() { marker.delete() }
 
     fun hasBash(): Boolean = File(rootfs, "bin/bash").isFile
