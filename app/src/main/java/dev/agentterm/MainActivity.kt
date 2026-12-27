@@ -954,8 +954,19 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         row("Git and GitHub", "Open a shell with Git and GitHub CLI status.") {
             openSession(SessionKind.SHELL, initCommand = "git --version; gh auth status\r")
         }
-        row("Cloud connections & storage", "Connect Google Drive, OneDrive, Dropbox, S3, WebDAV, SFTP and more; browse, copy, sync and encrypt saved credentials.") {
-            openSession(SessionKind.SHELL, initCommand = "agentterm-cloud setup && agentterm-cloud help\r")
+        row("Cloud connections & storage", "Guided provider setup, connection checks, project backup and restore.") {
+            openSession(SessionKind.SHELL, initCommand = "agentterm-cloud wizard\r")
+        }
+
+        section("AI context", "Reduce prompt usage by summarizing older conversation history.")
+        row("Compact active agent chat", "Send /compact to the current OpenCode or Codex session. This asks the agent to summarize older context and continue with a smaller history.") {
+            when (current?.kind) {
+                SessionKind.OPENCODE, SessionKind.CODEX -> {
+                    termView.sendRaw("/compact\r")
+                    Toast.makeText(this, "Context compaction requested", Toast.LENGTH_SHORT).show()
+                }
+                else -> Toast.makeText(this, "Open an OpenCode or Codex chat first.", Toast.LENGTH_LONG).show()
+            }
         }
 
         section("AI agents", "Profiles and instructions are saved on this device and survive app and Linux environment updates.")
