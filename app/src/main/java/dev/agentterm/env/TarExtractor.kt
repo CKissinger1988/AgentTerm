@@ -40,7 +40,15 @@ object TarExtractor {
 
     fun extractTarGz(source: InputStream, dest: File, totalCompressedBytes: Long, onProgress: (Float) -> Unit = {}) {
         val counting = Counting(source.buffered(64 * 1024))
-        DataInputStream(GZIPInputStream(counting, 64 * 1024)).use { tar ->
+        // Android's asset packaging can inflate .tar.gz assets and drop the .gz suffix.
+        // Accept both the original gzip stream and the raw TAR stored in the APK.
+        counting.mark(2)
+        val first = counting.read()
+        val second = counting.read()
+        counting.reset()
+        counting.count = 0L
+        val archive = if (first == 0x1f && second == 0x8b) GZIPInputStream(counting, 64 * 1024) else counting
+        DataInputStream(archive).use { tar ->
             extract(tar, dest) { onProgress((counting.count.toFloat() / totalCompressedBytes).coerceIn(0f, 1f)) }
         }
         onProgress(1f)

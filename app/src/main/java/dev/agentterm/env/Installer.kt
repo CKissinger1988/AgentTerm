@@ -21,7 +21,14 @@ class Installer(private val env: AppEnv) {
         p.update("Unpacking proot…", -1f)
         val dest = File(env.home, "proot")
         FileUtil.deleteTree(dest)
-        val bytes = env.context.assets.open("proot/proot-${env.arch}.tar.gz").use { it.readBytes() }
+        // Android may package .tar.gz assets as uncompressed .tar entries (without .gz).
+        // Prefer that APK entry, while retaining compatibility with raw .tar.gz assets.
+        val asset = try {
+            env.context.assets.open("proot/proot-${env.arch}.tar")
+        } catch (_: IOException) {
+            env.context.assets.open("proot/proot-${env.arch}.tar.gz")
+        }
+        val bytes = asset.use { it.readBytes() }
         TarExtractor.extractTarGz(ByteArrayInputStream(bytes), dest, bytes.size.toLong())
         env.prootBin.setExecutable(true, false)
         if (!env.prootBin.canExecute()) throw IOException("proot is not executable (is the data partition mounted noexec?)")
