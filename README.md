@@ -209,7 +209,7 @@ agentterm-skill list
 
 MCP servers are user-selected processes, not blindly enabled by ClydeVibe. Review server source and requested filesystem/network permissions before connecting them. Keep secrets in environment variables and out of Git. Skills are scaffolded into both project-local `.agents/skills/NAME/SKILL.md` and `.opencode/skills/NAME/SKILL.md` directories.
 
-Existing Alpine installations are migrated to Ubuntu 24.04 on app update. User projects, home files, agent credentials, and workspace settings are copied into the new rootfs; Alpine-installed system packages and musl-linked binaries are reinstalled for Ubuntu/glibc. If migration is interrupted, run `agentterm-migrate` again.
+Existing Alpine installations are migrated to Ubuntu 24.04 on app update. User projects, home files, agent credentials, and workspace settings are copied into the new rootfs; System packages and integrated CLIs are provisioned again for Ubuntu/glibc; project-built binaries may need to be rebuilt. If migration is interrupted, run `agentterm-migrate` again.
 
 ## Authentication
 
