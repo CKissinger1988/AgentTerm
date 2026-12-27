@@ -14,20 +14,28 @@ object UbuntuResolver {
             "x86_64" -> "amd64"
             else -> throw AppEnv.UnsupportedAbiException(arch)
         }
-        val index = Downloader.fetchText("$RELEASE_BASE/")
-        val pattern = Regex("ubuntu-base-(24\\.04\\.\\d+)-base-$imageArch\\.tar\\.gz")
-        val versions = pattern.findAll(index).mapNotNull { match ->
-            val version = match.groupValues[1]
-            val patch = version.substringAfterLast('.').toIntOrNull() ?: return@mapNotNull null
-            Triple(patch, version, match.value)
-        }.toList()
-        val selected = versions.maxByOrNull { it.first }
+        val file = parseIndex(Downloader.fetchText("$RELEASE_BASE/"), imageArch)
             ?: throw IOException("Ubuntu 24.04 Base image for $imageArch was not found in the official release index.")
-        val sums = Downloader.fetchText("$RELEASE_BASE/SHA256SUMS")
-        val checksum = sums.lineSequence().mapNotNull { line ->
-            val parts = line.trim().split(Regex("\\s+"), limit = 2)
-            if (parts.size == 2 && parts[1].trimStart('*') == selected.third) parts[0] else null
-        }.firstOrNull() ?: throw IOException("Ubuntu SHA256SUMS does not contain ${selected.third}.")
-        return Release("$RELEASE_BASE/${selected.third}", selected.third, checksum)
+        val checksum = parseChecksum(Downloader.fetchText("$RELEASE_BASE/SHA256SUMS"), file)
+            ?: throw IOException("Ubuntu SHA256SUMS does not contain $file.")
+        return Release("$RELEASE_BASE/$file", file, checksum)
     }
+
+    /** Selects the newest 24.04 point-release archive for the requested Ubuntu architecture. */
+    fun parseIndex(index: String, imageArch: String): String? {
+        if (imageArch !in setOf("arm64", "amd64")) return null
+        val pattern = Regex("ubuntu-base-(24\\.04\\.\\d+)-base-$imageArch\\.tar\\.gz")
+        return pattern.findAll(index).mapNotNull { match ->
+            val patch = match.groupValues[1].substringAfterLast('.').toIntOrNull() ?: return@mapNotNull null
+            patch to match.value
+        }.maxByOrNull { it.first }?.second
+    }
+
+    /** Reads the checksum only for the exact selected archive filename. */
+    fun parseChecksum(sums: String, file: String): String? =
+        sums.lineSequence().mapNotNull { line ->
+            val parts = line.trim().split(Regex("\\s+"), limit = 2)
+            if (parts.size == 2 && parts[1].trimStart('*') == file &&
+                parts[0].matches(Regex("[a-fA-F0-9]{64}"))) parts[0] else null
+        }.firstOrNull()
 }
