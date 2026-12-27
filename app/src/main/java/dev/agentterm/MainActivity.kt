@@ -128,10 +128,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
             if (!env.isInstalled()) startInstall() else maybeStartFirstSession()
         } catch (e: Exception) {
-            android.util.Log.e("AgentTerm.Startup", "Application startup failed", e)
+            android.util.Log.e("ClydeVibe.Startup", "Application startup failed", e)
             showStartupFailure(e)
         } catch (e: LinkageError) {
-            android.util.Log.e("AgentTerm.Startup", "Native or runtime component failed during startup", e)
+            android.util.Log.e("ClydeVibe.Startup", "Native or runtime component failed during startup", e)
             showStartupFailure(e)
         }
     }
@@ -142,7 +142,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
      */
     private fun showStartupFailure(error: Throwable) {
         val details = buildString {
-            appendLine("AgentTerm could not finish starting.")
+            appendLine("ClydeVibe could not finish starting.")
             appendLine()
             appendLine("Error: ${error.javaClass.name}")
             appendLine(error.message ?: "No additional error message.")
@@ -171,7 +171,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             setBackgroundColor(0xFF0B0F14.toInt())
         }
         content.addView(TextView(this).apply {
-            text = "AgentTerm startup failed"
+            text = "ClydeVibe startup failed"
             textSize = 22f
             setTextColor(0xFFFFB86B.toInt())
             typeface = Typeface.DEFAULT_BOLD
@@ -197,7 +197,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             text = "Copy startup details"
             setOnClickListener {
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("AgentTerm startup failure", details))
+                clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe startup failure", details))
                 Toast.makeText(this@MainActivity, "Startup details copied", Toast.LENGTH_SHORT).show()
             }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -1161,7 +1161,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         toggle("Vibrate on terminal bell", "Haptic feedback when a terminal bell is received.", env.vibrateOnBell) {
             env.vibrateOnBell = it
         }
-        toggle("Keep screen awake", "Prevent the display from sleeping while AgentTerm is open.", env.keepScreenOn) {
+        toggle("Keep screen awake", "Prevent the display from sleeping while ClydeVibe is open.", env.keepScreenOn) {
             env.keepScreenOn = it
             applyKeepScreenOn()
         }
@@ -1251,7 +1251,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 .setNegativeButton("Cancel", null)
                 .show()
         }
-        toggle("Automatic updates", "Check for AgentTerm and Linux agent updates automatically.", env.autoUpdate) {
+        toggle("Automatic updates", "Check for ClydeVibe and Linux agent updates automatically.", env.autoUpdate) {
             env.autoUpdate = it
         }
         row("Update everything now", "Update Alpine packages, OpenCode, Codex and check for an app update.") { updateEverything() }
@@ -1264,7 +1264,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         section("App & support")
         row("Session information", "Inspect the active session and terminal dimensions.") { showSessionInfo() }
         row("Copy diagnostics", "Copy device and runtime details without terminal output or project files.") { copyDiagnostics() }
-        row("About AgentTerm", "Version and open-source runtime information.") { showAbout() }
+        row("About ClydeVibe", "Version and open-source runtime information.") { showAbout() }
         scroll.addView(content)
         val dialog = AlertDialog.Builder(this)
             .setTitle("Settings")
@@ -1354,7 +1354,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     return@setPositiveButton
                 }
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("AgentTerm AI task", text))
+                clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe AI task", text))
                 termView.pasteFromClipboard()
                 termView.sendRaw("\r")
                 Toast.makeText(this, "Prompt sent to ${active.kind.label}", Toast.LENGTH_SHORT).show()
@@ -1439,18 +1439,18 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     return@runOnUiThread
                 }
                 if (result == null) {
-                    if (manual) Toast.makeText(this, "AgentTerm is already up to date", Toast.LENGTH_SHORT).show()
+                    if (manual) Toast.makeText(this, "ClydeVibe is already up to date", Toast.LENGTH_SHORT).show()
                     return@runOnUiThread
                 }
                 val parts = result.split("|", limit = 2)
                 val apkUrl = parts.getOrNull(1)
                 AlertDialog.Builder(this)
-                    .setTitle("AgentTerm ${parts[0]} is available")
-                    .setMessage(if (apkUrl == null || apkUrl == "no-apk") "An update is available, but no APK asset was published." else "Download and install the latest AgentTerm APK?")
+                    .setTitle("ClydeVibe ${parts[0]} is available")
+                    .setMessage(if (apkUrl == null || apkUrl == "no-apk") "An update is available, but no APK asset was published." else "Download and install the latest ClydeVibe APK?")
                     .setPositiveButton(if (apkUrl == null || apkUrl == "no-apk") "OK" else "Download") { _, _ ->
                         if (apkUrl != null && apkUrl != "no-apk") {
                             AppUpdateManager.openInstallPermission(this)
-                            Toast.makeText(this, "Downloading AgentTerm ${parts[0]}…", Toast.LENGTH_LONG).show()
+                            Toast.makeText(this, "Downloading ClydeVibe ${parts[0]}…", Toast.LENGTH_LONG).show()
                             AppUpdateManager.downloadAndInstall(this, apkUrl) {}
                         }
                     }
@@ -1511,7 +1511,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             action("Delete") {
                 AlertDialog.Builder(this@MainActivity)
                     .setTitle("Delete ${profile.name}?")
-                    .setMessage("This removes the saved profile from AgentTerm. It does not delete the project or its AGENTS.md file.")
+                    .setMessage("This removes the saved profile from ClydeVibe. It does not delete the project or its AGENTS.md file.")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Delete") { _, _ ->
                         agentProfiles.delete(profile.id)
@@ -1848,7 +1848,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             synchronized(session.emulator.lock) { "${session.emulator.cols}x${session.emulator.rows}" }
         } ?: "none"
         val report = buildString {
-            appendLine("AgentTerm diagnostics")
+            appendLine("ClydeVibe diagnostics")
             appendLine("App version: $version")
             appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
             appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
@@ -1863,7 +1863,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             appendLine("Privacy: this report contains device/app state only; no terminal text, commands, tokens, or credentials.")
         }
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("AgentTerm diagnostics", report))
+        clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe diagnostics", report))
         Toast.makeText(this, "Privacy-safe diagnostics copied", Toast.LENGTH_SHORT).show()
     }
 
