@@ -33,6 +33,8 @@ object RootfsConfigurator {
         writeAsset(env, "usr/local/bin/agentterm-llm", "scripts/agentterm-llm.sh")
         writeAsset(env, "usr/local/bin/agentterm-mcp", "scripts/agentterm-mcp.sh")
         writeAsset(env, "usr/local/bin/agentterm-skill", "scripts/agentterm-skill.sh")
+        writeAsset(env, "usr/local/bin/agentterm-test", "scripts/agentterm-test.sh")
+        writeAsset(env, "usr/local/bin/agentterm-plugin", "scripts/agentterm-plugin.sh")
         writeAsset(env, "usr/local/bin/agentterm-migrate", "scripts/agentterm-migrate.sh")
 
         // User-owned files: create once.

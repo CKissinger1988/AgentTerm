@@ -56,9 +56,34 @@ agentterm-tools install java       # OpenJDK 21 and Gradle
 agentterm-tools install database   # SQLite and database clients
 agentterm-tools install mcp        # Node/Python MCP runtimes and uv
 agentterm-tools update
+
+# Detect, build and test the project in the current directory
+agentterm-test detect
+agentterm-test doctor
+agentterm-test test
+agentterm-test build
+
+# Create and manage opt-in project extensions
+agentterm-plugin create release-check
+agentterm-plugin list
+agentterm-plugin enable release-check
+agentterm-plugin run release-check help
+agentterm-plugin disable release-check
 ```
 
 Profiles are optional to control first-run size and storage. Package availability follows the Alpine repositories configured by the installed Alpine release. Android SDK/NDK, Flutter, Kubernetes clusters and container daemons are not assumed to run locally in PRoot.
+
+### On-device project testing
+
+Open **Settings → Developer workspace → On-device project testing** from a saved project profile, or run `agentterm-test` in that project's directory. The helper detects Node.js, Python, Go, Rust, Gradle, Maven and CMake projects, provides a toolchain check, and offers explicit `test` and `build` actions. Use `agentterm-test run "your command"` for a custom command; it displays the command and requires typing `RUN` before execution. Results and compiler/test output stay in the terminal so the AI agent can inspect failures and help fix them.
+
+This is local execution inside the app's Alpine/PRoot Linux environment, not an Android emulator or a full hardware-device farm. Android app builds may need an Android SDK/NDK and remote build host; Docker/Podman daemons, privileged containers and kernel-dependent integration tests are not assumed to work inside PRoot. Native compilation and test feasibility depend on the installed toolchain, device architecture, memory and available storage.
+
+### Plugins and extensions
+
+AgentTerm provides an opt-in local shell-extension manager. Create an extension with `agentterm-plugin create NAME`, or install a local extension directory containing `plugin.sh` with `agentterm-plugin install /path/to/extension`. Review the source before enabling it. Extensions install disabled, do not run at startup, and execute only when explicitly invoked with `agentterm-plugin run NAME [ARGS...]`. They can be disabled or removed from the manager. Custom extension code runs with the Linux environment user's privileges (root inside PRoot) and can access files available to that environment; this is not a security sandbox. Do not install untrusted extensions or store secrets in extension code.
+
+For richer integrations, AgentTerm's existing MCP and agent-skill support remains available: MCP servers expose tools to compatible agents, while Codex/OpenCode skills provide reusable workflows and instructions. These are distinct from AgentTerm shell extensions.
 
 ## Local and remote LLMs
 
