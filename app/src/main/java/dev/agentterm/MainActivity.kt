@@ -1102,7 +1102,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 clipboard.setPrimaryClip(ClipData.newPlainText("AgentTerm AI task", text))
                 termView.pasteFromClipboard()
                 termView.sendRaw("\r")
-                Toast.makeText(this, "Prompt sent to \${active.kind.label}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Prompt sent to ${active.kind.label}", Toast.LENGTH_SHORT).show()
             }
             .show()
     }
