@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenAI-compatible remote endpoint setup and local llama.cpp server.
-set -eu
+set -e
 cmd="$1"; [ -n "$cmd" ] || cmd=help
 case "$cmd" in
   status)
