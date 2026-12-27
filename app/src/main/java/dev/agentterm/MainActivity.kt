@@ -955,7 +955,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             openSession(SessionKind.SHELL, initCommand = "git --version; gh auth status\r")
         }
         row("Cloud connections & storage", "Connect Google Drive, OneDrive, Dropbox, S3, WebDAV, SFTP and more; browse, copy, sync and encrypt saved credentials.") {
-            openSession(SessionKind.SHELL, initCommand = "agentterm-cloud help\r")
+            openSession(SessionKind.SHELL, initCommand = "agentterm-cloud setup && agentterm-cloud help\r")
         }
 
         section("AI agents", "Profiles and instructions are saved on this device and survive app and Linux environment updates.")
