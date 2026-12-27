@@ -172,7 +172,7 @@ retry npm install -g --no-audit --no-fund @openai/codex
 agentterm-opencode install
 mkdir -p /root/.agentterm /root/.agents/skills /root/.config/opencode
 date > /root/.agentterm/setup.done
-date > /root/.agentterm/workspace-v1.done
+date > /root/.agentterm/workspace-v2.done
 say "Base workstation ready. Optional profiles: agentterm-tools list"
 say "LLM: agentterm-llm help | MCP: agentterm-mcp init | Skills: agentterm-skill create NAME"
 """.trimStart()
