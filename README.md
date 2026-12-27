@@ -6,7 +6,7 @@ You own the source: branding, signing and distribution are yours.
 * Own terminal emulator (xterm-compatible, truecolor, alt screen, mouse, bracketed paste, OSC 52 clipboard, ...) and
   own PTY layer (under 200 lines of C). No third-party terminal library.
 * Runs an unprivileged **Alpine Linux** inside the app using **proot** (no root needed). First launch downloads
-  Alpine (about 3.5 MB, SHA-256 verified), installs Node.js, git, ripgrep, bash and the two agents.
+  Alpine (about 3.5 MB, SHA-256 verified), then provisions a mobile developer toolchain and two AI coding agents.
 * Tabs, a foreground service so agents keep working with the screen off, an extra-keys row (Esc/Ctrl/Alt/arrows/Fn/...),
   pinch-to-zoom, text selection, tap-to-open links with confirmation, launcher shortcuts for Codex and OpenCode.
 * OpenCode is the default first agent; Codex remains available as a secondary tab.
@@ -36,14 +36,15 @@ Install with `adb install -r app/build/outputs/apk/release/app-release.apk` or c
 
 ## First run
 
-1. Launch. An overlay shows proot unpacking and Alpine downloading (needs internet).
-2. The first terminal runs `agentterm-setup` automatically: it installs the core terminal, Git, Node.js, Python, native build and quality tools, then provisions Codex and OpenCode 2. Optional language and service stacks are installed on demand with `agentterm-tools`.
+1. Launch. An overlay shows PRoot unpacking and Alpine downloading (needs internet).
+2. The first terminal runs \`agentterm-setup\` automatically. It installs core terminal, Git, Node.js, Python, native build and quality tools, then provisions Codex and OpenCode 2.
+3. OpenCode starts by default. Use **+** to open additional OpenCode tabs, Codex, or a shell.
 
 ## Developer workspace
 
-AgentTerm includes a package-profile manager inside Alpine/PRoot:
+Install optional stacks inside Alpine/PRoot:
 
-```sh
+\`\`\`sh
 agentterm-tools list
 agentterm-tools install core       # GitHub CLI, lazygit, editors, tmux and search tools
 agentterm-tools install web        # pnpm, TypeScript and Vite
@@ -52,35 +53,34 @@ agentterm-tools install native     # GCC, Clang, CMake, Ninja and GDB
 agentterm-tools install go
 agentterm-tools install rust
 agentterm-tools install java       # OpenJDK 21 and Gradle
-agentterm-tools install database  # SQLite and database clients
+agentterm-tools install database   # SQLite and database clients
 agentterm-tools install mcp        # Node/Python MCP runtimes and uv
 agentterm-tools update
-```
+\`\`\`
 
-Profiles are optional to keep first-run size and memory use reasonable. Package availability follows the Alpine repositories configured by the installed Alpine release. Android SDK/NDK, Flutter, Kubernetes clusters and container daemons are not installed as if they were guaranteed to run locally in PRoot.
+Profiles are optional to control first-run size and storage. Package availability follows the Alpine repositories configured by the installed Alpine release. Android SDK/NDK, Flutter, Kubernetes clusters and container daemons are not assumed to run locally in PRoot.
 
 ## Local and remote LLMs
 
-AgentTerm supports OpenAI-compatible inference endpoints. This covers LM Studio's desktop server, llama.cpp's server, and other compatible endpoints.
+AgentTerm supports OpenAI-compatible inference endpoints, including LM Studio's desktop server and llama.cpp:
 
-```sh
-# LM Studio: enable its local server on the computer, then use its LAN address.
+\`\`\`sh
+# On the desktop, enable LM Studio's local server and note its LAN address.
 agentterm-llm connect http://192.168.1.50:1234/v1 YOUR_API_KEY
-. /root/.agentterm/llm.env
 agentterm-llm status
 
 # Optional on-device CPU inference (builds llama.cpp; requires substantial storage/RAM).
 agentterm-tools install llama
 agentterm-llm serve /sdcard/Download/model.gguf 8080
-```
+\`\`\`
 
-LM Studio is a desktop application; AgentTerm connects to its server over a reachable network and does not pretend the desktop app itself runs on Android. The llama.cpp profile builds a generic ARM64 CPU server with native CPU tuning disabled for broader device compatibility. Actual model size, context length, speed and feasibility depend on each phone's RAM, thermals and available storage. GPU acceleration is not assumed. Keep inference servers bound to localhost unless you deliberately configure a trusted private network.
+LM Studio is a desktop application; AgentTerm connects to its server over a reachable network and does not claim the desktop app itself runs on Android. The llama.cpp profile builds a generic ARM64 CPU server with native CPU tuning disabled. Model size, context length, speed and feasibility depend on each phone's RAM, thermals and storage. GPU acceleration is not assumed. Local inference listens on 127.0.0.1 by default.
 
-Use `agentterm-llm` for help and endpoint status. Configure the resulting OpenAI-compatible base URL and key in the model provider settings of OpenCode or Codex; never commit API keys into project configuration.
+Use \`agentterm-llm\` for help and endpoint status. Configure the resulting OpenAI-compatible base URL and key in OpenCode or Codex model-provider settings; never commit API keys into project configuration.
 
 ## MCP servers and agent skills
 
-```sh
+\`\`\`sh
 agentterm-tools install mcp
 agentterm-mcp init
 agentterm-mcp list
@@ -88,22 +88,19 @@ codex mcp add my-server -- npx -y @modelcontextprotocol/server-filesystem /path/
 
 agentterm-skill create release-checklist
 agentterm-skill list
-```
+\`\`\`
 
-MCP servers are user-selected processes, not blindly enabled by AgentTerm. Review server source and requested filesystem/network permissions before connecting them. Keep secrets in environment variables and out of Git. Skills are stored in project-local `.agents/skills/NAME/SKILL.md` for Codex-compatible discovery; OpenCode projects may also use `.opencode/skills/NAME/SKILL.md`.
+MCP servers are user-selected processes, not blindly enabled by AgentTerm. Review server source and requested filesystem/network permissions before connecting them. Keep secrets in environment variables and out of Git. Skills are scaffolded into both project-local \`.agents/skills/NAME/SKILL.md\` and \`.opencode/skills/NAME/SKILL.md\` directories.
 
-Existing Alpine homes receive a one-time, non-destructive workspace migration at the next login. Project directories, home files and existing agent credentials are preserved. If migration is interrupted, run `agentterm-migrate` again.
+Existing Alpine homes receive a one-time, non-destructive workspace migration at the next login. Project directories, home files and existing agent credentials are preserved. If migration is interrupted, run \`agentterm-migrate\` again.
 
-The first terminal runs `agentterm-setup` automatically: `apk add ...`, then `npm install -g @openai/codex opencode-ai`.
-   This is the slow part (a few minutes, a few hundred MB). If it fails, run `agentterm-setup` again; it is idempotent.
-3. OpenCode starts by default. Use **+** to open additional OpenCode tabs, Codex, or a shell.
+## Authentication
 
-Authentication
-* Codex: `codex login` prints a URL; tap it (or it opens through the built-in `xdg-open` after you confirm). Or export `OPENAI_API_KEY`.
-* OpenCode: `opencode auth login`, or use `/connect` inside the TUI.
-* Credentials live inside the Linux environment (`/root/.codex`, `/root/.local/share/opencode`). "Reset Linux environment" deletes them.
+- Codex: \`codex login\` prints a URL; tap it (or use the built-in URL confirmation). Or configure an API key.
+- OpenCode: \`opencode auth login\`, or use \`/connect\` inside the TUI.
+- Credentials live inside the Linux environment (\`/root/.codex\`, \`/root/.local/share/opencode\`). "Reset Linux environment" deletes them.
 
-Update the agents later with `agentterm-update`.
+Update the agents later with \`agentterm-update\`.
 
 ## Using it
 
