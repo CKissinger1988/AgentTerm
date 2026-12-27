@@ -30,6 +30,7 @@ class ProjectIdeActivity : Activity() {
     private lateinit var explorer: LinearLayout
     private lateinit var tabStrip: LinearLayout
     private lateinit var editor: EditText
+    private lateinit var lineNumbers: TextView
     private lateinit var status: TextView
     private val openFiles = linkedMapOf<String, String>()
     private var activeFile: File? = null
@@ -53,7 +54,18 @@ class ProjectIdeActivity : Activity() {
             (resources.configuration.screenWidthDp >= 600 && resources.configuration.orientation == 2)
         buildWorkspace()
         refreshExplorer()
-        intent.getStringExtra(EXTRA_FILE)?.let { path -> openFile(File(path)) }
+        val restoredPath = savedInstanceState?.getString(STATE_ACTIVE_FILE)
+        if (restoredPath != null) {
+            openFile(File(restoredPath))
+            savedInstanceState.getString(STATE_BUFFER)?.let { buffer ->
+                editor.setText(buffer)
+                savedText = savedInstanceState.getString(STATE_SAVED_TEXT).orEmpty()
+                updateStatus()
+                refreshTabs()
+            }
+        } else {
+            intent.getStringExtra(EXTRA_FILE)?.let { path -> openFile(File(path)) }
+        }
     }
 
     private fun label(text: String, size: Float = 13f, color: Int = 0xffdce6f2.toInt()) =
@@ -120,12 +132,19 @@ class ProjectIdeActivity : Activity() {
             addView(tabStrip)
         }
         editorColumn.addView(tabsScroll, LinearLayout.LayoutParams(-1, dp(42)))
+        lineNumbers = label("1", 13f, 0xff66788c.toInt()).apply {
+            typeface = Typeface.MONOSPACE
+            gravity = android.view.Gravity.TOP or android.view.Gravity.END
+            setPadding(dp(5), dp(12), dp(9), dp(24))
+            setBackgroundColor(0xff101a26.toInt())
+        }
         editor = EditText(this).apply {
             setTextColor(0xffe5edf7.toInt())
             setHintTextColor(0xff718096.toInt())
             setHint("Open a source file from the project explorer…")
             textSize = 13f
             typeface = Typeface.MONOSPACE
+            setHorizontallyScrolling(true)
             gravity = android.view.Gravity.TOP or android.view.Gravity.START
             setPadding(dp(14), dp(12), dp(14), dp(24))
             setBackgroundColor(0xff0b1119.toInt())
@@ -137,12 +156,17 @@ class ProjectIdeActivity : Activity() {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                     updateStatus()
+                    updateLineNumbers()
                     refreshTabs()
                 }
                 override fun afterTextChanged(s: android.text.Editable?) { applySyntaxHighlighting(s) }
             })
         }
-        editorColumn.addView(editor, LinearLayout.LayoutParams(-1, 0, 1f))
+        val codeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        codeRow.addView(lineNumbers, LinearLayout.LayoutParams(dp(46), -1))
+        codeRow.addView(editor, LinearLayout.LayoutParams(0, -1, 1f))
+        editor.setOnScrollChangeListener { _, _, scrollY, _, _ -> lineNumbers.scrollTo(0, scrollY) }
+        editorColumn.addView(codeRow, LinearLayout.LayoutParams(-1, 0, 1f))
         status = label("Ready", 11f, 0xff91a4b8.toInt()).apply {
             setPadding(dp(12), dp(7), dp(12), dp(7))
             setBackgroundColor(0xff142131.toInt())
@@ -359,6 +383,12 @@ class ProjectIdeActivity : Activity() {
         paint("//[^\\n]*|#[^\\n]*", 0xff718096.toInt())
     }
 
+    private fun updateLineNumbers() {
+        if (!::lineNumbers.isInitialized || !::editor.isInitialized) return
+        val count = editor.text.count { it == '\\n' } + 1
+        lineNumbers.text = (1..count).joinToString("\\n")
+    }
+
     private fun updateStatus() {
         if (!::status.isInitialized) return
         val text = editor.text.toString()
@@ -419,6 +449,13 @@ class ProjectIdeActivity : Activity() {
         return super.onKeyDown(keyCode, event)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_ACTIVE_FILE, activeFile?.path)
+        outState.putString(STATE_BUFFER, if (::editor.isInitialized) editor.text.toString() else null)
+        outState.putString(STATE_SAVED_TEXT, savedText)
+    }
+
     override fun onBackPressed() {
         if (activeFile != null && editor.text.toString() != savedText) {
             AlertDialog.Builder(this).setTitle("Unsaved changes")
@@ -432,5 +469,8 @@ class ProjectIdeActivity : Activity() {
         const val EXTRA_FILE = "dev.agentterm.ide.FILE"
         const val EXTRA_COMMAND = "dev.agentterm.ide.COMMAND"
         private const val MAX_EDIT_BYTES = 2L * 1024 * 1024
+        private const val STATE_ACTIVE_FILE = "ide.active_file"
+        private const val STATE_BUFFER = "ide.buffer"
+        private const val STATE_SAVED_TEXT = "ide.saved_text"
     }
 }
