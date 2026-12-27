@@ -70,14 +70,25 @@ class TerminalService : Service(), TerminalSession.Listener {
             startForeground(NOTIF_ID, buildNotification())
 
             env = AppEnv(this)
+        } catch (e: Exception) {
+            startupFailure = e
+            Log.e(TAG, "Core terminal service initialization failed", e)
+            return
+        } catch (e: LinkageError) {
+            startupFailure = e
+            Log.e(TAG, "Core service dependency failed during initialization", e)
+            return
+        }
+
+        // USB/Bluetooth is optional. A broken or unsupported adapter stack must not prevent
+        // the core terminal from opening; leave the bridge unavailable and report a warning.
+        try {
             externalDevicesInternal = ExternalDeviceManager(this)
             externalDevicesInternal.start()
         } catch (e: Exception) {
-            startupFailure = e
-            Log.e(TAG, "Terminal service initialization failed", e)
+            Log.w(TAG, "External-device bridge unavailable; terminal remains usable", e)
         } catch (e: LinkageError) {
-            startupFailure = e
-            Log.e(TAG, "Native or framework component failed during service initialization", e)
+            Log.w(TAG, "External-device native dependency unavailable; terminal remains usable", e)
         }
     }
 
