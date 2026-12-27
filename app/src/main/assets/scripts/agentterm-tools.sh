@@ -1,7 +1,7 @@
 #!/bin/sh
 # Optional Alpine developer tool packs. Expensive stacks are opt-in.
 set -e
-usage() { echo "agentterm-tools list | install core|web|python|native|go|rust|java|database|mcp|llama|all | update"; }
+usage() { echo "agentterm-tools list | install core|web|python|native|go|rust|java|database|mcp|llama|cloud|all | update"; }
 install_profile() {
   case "$1" in
     core) apk add --no-cache git git-lfs openssh-client github-cli neovim micro tmux lazygit fzf fd ripgrep jq yq bat tree htop ;;
@@ -30,10 +30,10 @@ cmd="$1"; [ -n "$cmd" ] || cmd=help
 case "$cmd" in
   list)
     echo "Installed developer commands:"
-    for tool in git gh lazygit node npm python3 gcc clang cmake go rustc cargo java gradle sqlite uv llama-server; do
+    for tool in git gh lazygit node npm python3 gcc clang cmake go rustc cargo java gradle sqlite uv rclone llama-server; do
       if command -v "$tool" >/dev/null 2>&1; then printf "  [x] %s\\n" "$tool"; else printf "  [ ] %s\\n" "$tool"; fi
     done
-    echo "Optional profiles: core web python native go rust java database mcp llama"
+    echo "Optional profiles: core web python native go rust java database mcp llama cloud"
     ;;
   install) [ "$#" -eq 2 ] || { usage; exit 2; }; install_profile "$2" ;;
   update) agentterm-update ;;
