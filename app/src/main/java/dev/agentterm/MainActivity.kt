@@ -538,7 +538,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         m.menu.add(0, 11, 30, "ADB & developer settings")
         m.menu.add(0, 12, 31, "USB/Bluetooth external devices")
         m.menu.add(0, 21, 32, "Session info")
-        m.menu.add(0, 9, 33, "About")
+        m.menu.add(0, 35, 33, "Copy diagnostics")
+        m.menu.add(0, 9, 34, "About")
         m.setOnMenuItemClickListener {
             when (it.itemId) {
                 1 -> termView.pasteFromClipboard()
@@ -572,6 +573,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 11 -> openAdbSettings()
                 12 -> showExternalDevices()
                 21 -> showSessionInfo()
+                35 -> copyDiagnostics()
                 13 -> showFindDialog()
                 32 -> showSendTextDialog()
                 14 -> { termView.copyAll(); Toast.makeText(this, "Terminal text copied", Toast.LENGTH_SHORT).show() }
@@ -907,6 +909,41 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    /**
+     * Copies a privacy-safe support report. It deliberately excludes terminal output,
+     * commands, environment variables, and Linux-home contents.
+     */
+    private fun copyDiagnostics() {
+        val sessions = service?.sessions.orEmpty()
+        val active = sessions.count { it.isRunning }
+        val version = try {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "unknown"
+        } catch (_: Exception) { "unknown" }
+        val abi = try { env.arch } catch (_: Exception) { Build.SUPPORTED_ABIS.joinToString() }
+        val terminalSize = current?.let { session ->
+            synchronized(session.emulator.lock) { "${session.emulator.cols}x${session.emulator.rows}" }
+        } ?: "none"
+        val report = buildString {
+            appendLine("AgentTerm diagnostics")
+            appendLine("App version: $version")
+            appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+            appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
+            appendLine("ABI: $abi")
+            appendLine("Sessions: ${sessions.size} total, $active running")
+            appendLine("Current terminal size: $terminalSize")
+            appendLine("Current session kind: ${current?.kind?.name ?: "none"}")
+            appendLine("External devices: ${service?.externalDevices?.status() ?: "unavailable"}")
+            appendLine("Keep CPU awake: ${env.keepAwake}")
+            appendLine("Keep screen on: ${env.keepScreenOn}")
+            appendLine()
+            appendLine("Privacy: this report contains device/app state only; no terminal text, commands, tokens, or credentials.")
+        }
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("AgentTerm diagnostics", report))
+        Toast.makeText(this, "Privacy-safe diagnostics copied", Toast.LENGTH_SHORT).show()
     }
 
     private fun showSessionInfo() {
