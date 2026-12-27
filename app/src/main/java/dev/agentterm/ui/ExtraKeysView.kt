@@ -3,6 +3,7 @@ package dev.agentterm.ui
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -20,13 +21,20 @@ class ExtraKeysView(context: Context, private val term: TerminalView) : Horizont
     private var ctrlBtn: TextView? = null
     private var altBtn: TextView? = null
 
-    private val bg = 0xFF161B22.toInt()
-    private val keyBg = 0xFF21262D.toInt()
-    private val activeBg = 0xFF1F6FEB.toInt()
-    private val lockedBg = 0xFFD29922.toInt()
+    private val bg = 0xFF10151D.toInt()
+    private val keyBg = 0xFF1B2531.toInt()
+    private val activeBg = 0xFF164A68.toInt()
+    private val lockedBg = 0xFF634B1D.toInt()
+
+    private fun surface(color: Int, stroke: Int? = null) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = 9f * density
+        if (stroke != null) setStroke((1 * density).toInt(), stroke)
+    }
 
     init {
         setBackgroundColor(bg)
+        setPadding((4 * density).toInt(), (3 * density).toInt(), (4 * density).toInt(), (3 * density).toInt())
         isHorizontalScrollBarEnabled = false
         addView(row)
 
@@ -62,7 +70,10 @@ class ExtraKeysView(context: Context, private val term: TerminalView) : Horizont
     }
 
     private fun style(b: TextView?, state: Int) {
-        b?.setBackgroundColor(when (state) { 1 -> activeBg; 2 -> lockedBg; else -> keyBg })
+        b?.background = surface(
+            when (state) { 1 -> activeBg; 2 -> lockedBg; else -> keyBg },
+            if (state == 0) 0xFF2A3948.toInt() else null,
+        )
     }
 
     private fun showFnMenu(anchor: View) {
@@ -81,14 +92,15 @@ class ExtraKeysView(context: Context, private val term: TerminalView) : Horizont
         val keyHeight = if (tablet) 48 else 40
         val tv = TextView(context).apply {
             text = label
-            setTextColor(Color.WHITE)
-            textSize = 13f
+            setTextColor(0xFFD7E2EE.toInt())
+            textSize = 12f
             typeface = Typeface.MONOSPACE
             gravity = Gravity.CENTER
             minWidth = (minKeyWidth * density).toInt()
             setPadding((10 * density).toInt(), 0, (10 * density).toInt(), 0)
-            setBackgroundColor(keyBg)
+            background = surface(keyBg, 0xFF2A3948.toInt())
             isClickable = true
+            isFocusable = true
         }
         val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, (keyHeight * density).toInt())
         lp.setMargins((1 * density).toInt(), (2 * density).toInt(), (1 * density).toInt(), (2 * density).toInt())
