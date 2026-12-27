@@ -96,7 +96,7 @@ jobs:
           ASM
           cat >> vendor/proot-static/src/GNUmakefile <<'MAKE'
 
-          OBJECTS += android-tls-alignment.o
+          proot: android-tls-alignment.o
           android-tls-alignment.o: android-tls-alignment.S
           	@mkdir -p $(dir $@)
           	$(CC) $(CPPFLAGS) $(CFLAGS) -c $(SRC)$< -o $@
