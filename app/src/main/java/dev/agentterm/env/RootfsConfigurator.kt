@@ -171,7 +171,8 @@ retry apk add --no-cache bash bash-completion coreutils findutils grep less nano
     shellcheck shfmt netcat-openbsd
 say "Installing Codex CLI and OpenCode 2"
 npm config set update-notifier false
-retry npm install -g --allow-scripts=opencode-ai --no-audit --no-fund @openai/codex @opencode/cli@^2.0.0
+npm uninstall -g opencode-ai 2>/dev/null || true
+retry npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
 if [ -f "$(npm root -g)/@opencode/cli/postinstall.mjs" ]; then
     node "$(npm root -g)/@opencode/cli/postinstall.mjs"
 fi
@@ -191,7 +192,7 @@ npm config set update-notifier false
 apk update
 apk upgrade --available
 npm uninstall -g opencode-ai 2>/dev/null || true
-npm install -g --allow-scripts=opencode-ai --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
+npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
 if [ -f "$(npm root -g)/@opencode/cli/postinstall.mjs" ]; then
     node "$(npm root -g)/@opencode/cli/postinstall.mjs"
 fi
