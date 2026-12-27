@@ -15,8 +15,14 @@ case "$cmd" in
     [ "$#" -ge 2 ] || { echo "Usage: agentterm-llm connect http://HOST:1234/v1 [API_KEY]"; exit 2; }
     case "$2" in http://*|https://*) ;; *) echo "Endpoint must use http(s)"; exit 2;; esac
     mkdir -p /root/.agentterm; umask 077
-    printf "export AGENTTERM_LLM_BASE_URL='%s'\n" "$2" > /root/.agentterm/llm.env
-    [ -z "$3" ] || printf "export AGENTTERM_LLM_API_KEY='%s'\n" "$3" >> /root/.agentterm/llm.env
+    url64=$(printf '%s' "$2" | base64 | tr -d '\n')
+    {
+      printf 'export AGENTTERM_LLM_BASE_URL="$(printf %%s %s | base64 -d)"\n' "$url64"
+      if [ "$#" -ge 3 ]; then
+        key64=$(printf '%s' "$3" | base64 | tr -d '\n')
+        printf 'export AGENTTERM_LLM_API_KEY="$(printf %%s %s | base64 -d)"\n' "$key64"
+      fi
+    } > /root/.agentterm/llm.env
     echo "Saved endpoint settings in /root/.agentterm/llm.env; loaded automatically by new shells."
     echo "Configure OpenCode/Codex with this OpenAI-compatible base URL and API key."
     ;;
