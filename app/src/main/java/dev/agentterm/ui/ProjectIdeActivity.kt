@@ -101,10 +101,8 @@ class ProjectIdeActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(12), dp(12), dp(8), dp(8))
         }
-        explorer.addView(explorerHeader)
         val explorerScroll = ScrollView(this)
         explorerScroll.addView(explorer)
-        // Explorer is placed in a separate scroll host below; preserve its header and rows.
         val explorerPane = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xff101a26.toInt())
