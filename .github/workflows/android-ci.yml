@@ -224,12 +224,11 @@ jobs:
           Path("/tmp/clydevibe-ubuntu/rootfs/usr/local/bin/agentterm-setup").write_text(script)
           PY
           chmod +x /tmp/clydevibe-ubuntu/rootfs/usr/local/bin/agentterm-setup
-          proot -0 -r /tmp/clydevibe-ubuntu/rootfs -b /dev -b /proc -b /sys -w /root \
-            /usr/bin/env HOME=/root USER=root LOGNAME=root PATH=/root/.opencode/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-            /bin/sh /usr/local/bin/agentterm-setup
-          proot -0 -r /tmp/clydevibe-ubuntu/rootfs -b /dev -b /proc -b /sys -w /root \
-            /usr/bin/env HOME=/root USER=root LOGNAME=root PATH=/root/.opencode/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/bin:/sbin \
-            /bin/sh -c 'node --version && npm --version && codex --version && opencode --version && lazygit --version && test -f /root/.agentterm/setup.done'
+          proot --version
+          proot -0 -r /tmp/clydevibe-ubuntu/rootfs -b /dev -b /proc -w /root \
+            /bin/sh -c 'export HOME=/root USER=root LOGNAME=root PATH=/root/.opencode/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; /usr/local/bin/agentterm-setup'
+          proot -0 -r /tmp/clydevibe-ubuntu/rootfs -b /dev -b /proc -w /root \
+            /bin/sh -c 'export HOME=/root USER=root LOGNAME=root PATH=/root/.opencode/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; node --version && npm --version && codex --version && opencode --version && lazygit --version && test -f /root/.agentterm/setup.done'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
