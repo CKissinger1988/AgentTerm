@@ -22,9 +22,11 @@ class AppEnv(val context: Context) {
     private val marker = File(home, ".installed")
 
     // Bump when the bundled PRoot runtime or its installation contract changes.
-    // Version 2 forces existing installs to refresh PRoot without deleting Alpine/root data.
+    // Version 4 replaces the upstream PRoot binary with an Android-patched build
+    // compiled against API 23+ so process_vm_readv is available on ARM64.
+    // Existing Alpine/root data is preserved during this runtime-only refresh.
     private companion object {
-        const val RUNTIME_INSTALL_VERSION = "3"
+        const val RUNTIME_INSTALL_VERSION = "4"
     }
 
     val prefs = context.getSharedPreferences("agentterm", Context.MODE_PRIVATE)
