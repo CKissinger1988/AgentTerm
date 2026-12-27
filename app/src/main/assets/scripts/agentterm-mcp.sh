@@ -1,6 +1,6 @@
 #!/bin/sh
 # MCP bootstrap helper. MCP servers remain user-selected and project-scoped.
-set -eu
+set -e
 cmd="$1"; [ -n "$cmd" ] || cmd=help
 case "$cmd" in
   init)
