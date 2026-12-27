@@ -81,7 +81,12 @@ class AppEnv(val context: Context) {
             loader.isFile && loader.canExecute() &&
             isUbuntuRootfsInstalled()
 
-    fun isUbuntuRootfsInstalled(): Boolean {\n        val osRelease = File(rootfs, "etc/os-release")\n        return osRelease.isFile && osRelease.readText().lineSequence().any { it.trim() == "ID=ubuntu" }\n    }\n\n    fun markInstalled() { marker.writeText("$RUNTIME_INSTALL_VERSION\n") }
+    fun isUbuntuRootfsInstalled(): Boolean {
+        val osRelease = File(rootfs, "etc/os-release")
+        return osRelease.isFile && osRelease.readText().lineSequence().any { it.trim() == "ID=ubuntu" }
+    }
+
+    fun markInstalled() { marker.writeText("$RUNTIME_INSTALL_VERSION\n") }
     fun clearInstalled() { marker.delete() }
 
     fun hasBash(): Boolean = File(rootfs, "bin/bash").isFile
