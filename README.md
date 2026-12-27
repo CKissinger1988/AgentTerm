@@ -37,7 +37,64 @@ Install with `adb install -r app/build/outputs/apk/release/app-release.apk` or c
 ## First run
 
 1. Launch. An overlay shows proot unpacking and Alpine downloading (needs internet).
-2. The first terminal runs `agentterm-setup` automatically: `apk add ...`, then `npm install -g @openai/codex opencode-ai`.
+2. The first terminal runs `agentterm-setup` automatically: it installs the core terminal, Git, Node.js, Python, native build and quality tools, then provisions Codex and OpenCode 2. Optional language and service stacks are installed on demand with `agentterm-tools`.
+
+## Developer workspace
+
+AgentTerm includes a package-profile manager inside Alpine/PRoot:
+
+```sh
+agentterm-tools list
+agentterm-tools install core       # GitHub CLI, lazygit, editors, tmux and search tools
+agentterm-tools install web        # pnpm, TypeScript and Vite
+agentterm-tools install python     # isolated Python tooling and uv
+agentterm-tools install native     # GCC, Clang, CMake, Ninja and GDB
+agentterm-tools install go
+agentterm-tools install rust
+agentterm-tools install java       # OpenJDK 21 and Gradle
+agentterm-tools install database  # SQLite and database clients
+agentterm-tools install mcp        # Node/Python MCP runtimes and uv
+agentterm-tools update
+```
+
+Profiles are optional to keep first-run size and memory use reasonable. Package availability follows the Alpine repositories configured by the installed Alpine release. Android SDK/NDK, Flutter, Kubernetes clusters and container daemons are not installed as if they were guaranteed to run locally in PRoot.
+
+## Local and remote LLMs
+
+AgentTerm supports OpenAI-compatible inference endpoints. This covers LM Studio's desktop server, llama.cpp's server, and other compatible endpoints.
+
+```sh
+# LM Studio: enable its local server on the computer, then use its LAN address.
+agentterm-llm connect http://192.168.1.50:1234/v1 YOUR_API_KEY
+. /root/.agentterm/llm.env
+agentterm-llm status
+
+# Optional on-device CPU inference (builds llama.cpp; requires substantial storage/RAM).
+agentterm-tools install llama
+agentterm-llm serve /sdcard/Download/model.gguf 8080
+```
+
+LM Studio is a desktop application; AgentTerm connects to its server over a reachable network and does not pretend the desktop app itself runs on Android. The llama.cpp profile builds a generic ARM64 CPU server with native CPU tuning disabled for broader device compatibility. Actual model size, context length, speed and feasibility depend on each phone's RAM, thermals and available storage. GPU acceleration is not assumed. Keep inference servers bound to localhost unless you deliberately configure a trusted private network.
+
+Use `agentterm-llm` for help and endpoint status. Configure the resulting OpenAI-compatible base URL and key in the model provider settings of OpenCode or Codex; never commit API keys into project configuration.
+
+## MCP servers and agent skills
+
+```sh
+agentterm-tools install mcp
+agentterm-mcp init
+agentterm-mcp list
+codex mcp add my-server -- npx -y @modelcontextprotocol/server-filesystem /path/to/workspace
+
+agentterm-skill create release-checklist
+agentterm-skill list
+```
+
+MCP servers are user-selected processes, not blindly enabled by AgentTerm. Review server source and requested filesystem/network permissions before connecting them. Keep secrets in environment variables and out of Git. Skills are stored in project-local `.agents/skills/NAME/SKILL.md` for Codex-compatible discovery; OpenCode projects may also use `.opencode/skills/NAME/SKILL.md`.
+
+Existing Alpine homes receive a one-time, non-destructive workspace migration at the next login. Project directories, home files and existing agent credentials are preserved. If migration is interrupted, run `agentterm-migrate` again.
+
+The first terminal runs `agentterm-setup` automatically: `apk add ...`, then `npm install -g @openai/codex opencode-ai`.
    This is the slow part (a few minutes, a few hundred MB). If it fails, run `agentterm-setup` again; it is idempotent.
 3. OpenCode starts by default. Use **+** to open additional OpenCode tabs, Codex, or a shell.
 
