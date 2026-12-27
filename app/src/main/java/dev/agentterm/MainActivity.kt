@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -191,25 +192,38 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private fun buildUi() {
         val isTablet = (resources.configuration.screenLayout and Configuration.SCREENLAYOUT_SIZE_MASK) >=
             Configuration.SCREENLAYOUT_SIZE_LARGE
-        val barHeight = if (isTablet) 48 else 44
+        val barHeight = if (isTablet) 52 else 48
+        window.statusBarColor = 0xFF10151D.toInt()
+        window.navigationBarColor = 0xFF10151D.toInt()
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xFF0E1116.toInt())
+            setBackgroundColor(0xFF0B0F14.toInt())
             fitsSystemWindows = true
         }
 
-        // Top bar: tabs + new + menu
+        // Compact command deck: session chips stay visually distinct from controls.
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(0xFF161B22.toInt())
+            setBackgroundColor(0xFF10151D.toInt())
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding((5 * dp).toInt(), (3 * dp).toInt(), (5 * dp).toInt(), (3 * dp).toInt())
+        }
+        val tabsScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+        }
+        tabsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val tabsScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        tabsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         tabsScroll.addView(tabsRow)
         val prev = barButton("‹") { switchAdjacentTab(-1) }
         val next = barButton("›") { switchAdjacentTab(1) }
-        val plus = barButton("+") { showNewMenu(it) }
+        val plus = barButton("+") { showNewMenu(it) }.apply {
+            setTextColor(0xFF8BD5FF.toInt())
+            background = roundedSurface(0xFF183044.toInt(), 12f)
+        }
         val more = barButton("⋮") { showMainMenu(it) }
         more.contentDescription = "Menu"
         plus.contentDescription = "New tab"
@@ -221,8 +235,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         bar.addView(plus)
         bar.addView(more)
         root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(View(this).apply { setBackgroundColor(0xFF26313D.toInt()) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (1 * dp).toInt()))
 
-        // Terminal + install overlay
+        // Keep the terminal as the dominant surface; controls remain lightweight.
         val frame = FrameLayout(this)
         termView = TerminalView(this).apply {
             callbacks = this@MainActivity
@@ -242,13 +258,25 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         applyKeepScreenOn()
     }
 
+    private fun roundedSurface(color: Int, radiusDp: Float, stroke: Int? = null): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radiusDp * dp
+            if (stroke != null) setStroke((1 * dp).toInt(), stroke)
+        }
+
     private fun barButton(label: String, onClick: (View) -> Unit) = TextView(this).apply {
         text = label
-        textSize = 20f
-        setTextColor(Color.WHITE)
+        textSize = 21f
+        typeface = Typeface.DEFAULT
+        setTextColor(0xFFB8C4D2.toInt())
         gravity = Gravity.CENTER
-        minWidth = (44 * dp).toInt()
-        minHeight = (44 * dp).toInt()
+        minWidth = (38 * dp).toInt()
+        minHeight = (40 * dp).toInt()
+        background = roundedSurface(0xFF1A222D.toInt(), 11f)
+        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (40 * dp).toInt())
+        lp.setMargins((2 * dp).toInt(), 0, (2 * dp).toInt(), 0)
+        layoutParams = lp
         setOnClickListener(onClick)
     }
 
@@ -405,28 +433,38 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     SessionKind.CODEX -> "CX"
                     SessionKind.SHELL -> "SH"
                 }
-                val status = when {
-                    s.isRunning -> ""
-                    else -> " (exited ${s.exitCode ?: "?"})"
-                }
-                val label = "${i + 1} $prefix ${s.title}$status"
-                text = label
-                maxEms = 16
+                val active = s === current
+                val dot = if (s.isRunning) "●" else "○"
+                val suffix = if (s.isRunning) "" else " · exited"
+                text = "$dot  ${i + 1} $prefix  ${s.title}$suffix"
+                maxEms = 18
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
-                textSize = 14f
+                textSize = 12.5f
+                typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 gravity = Gravity.CENTER
-                val active = s === current
-                setTextColor(if (active) Color.WHITE else if (s.isRunning) 0xFF9DA7B3.toInt() else 0xFFD29922.toInt())
-                setBackgroundColor(if (active) 0xFF0E1116.toInt() else 0xFF161B22.toInt())
-                setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), 0)
-                contentDescription = "Tab ${i + 1} ${s.title}"
+                setTextColor(
+                    when {
+                        !s.isRunning -> 0xFFD5A64A.toInt()
+                        active -> 0xFFEAF6FF.toInt()
+                        else -> 0xFF9EADBD.toInt()
+                    },
+                )
+                background = roundedSurface(
+                    if (active) 0xFF1A2A38.toInt() else 0xFF151C25.toInt(),
+                    10f,
+                    if (active) 0xFF31536B.toInt() else null,
+                )
+                setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), 0)
+                contentDescription = "Tab ${i + 1} ${s.title}, ${if (s.isRunning) "running" else "exited"}"
                 setOnClickListener {
                     if (current === s) showTabMenu(s, this) else { current = s; attachCurrent() }
                 }
                 setOnLongClickListener { showTabMenu(s, it); true }
             }
-            tabsRow.addView(tab, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (44 * dp).toInt()))
+            val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (38 * dp).toInt())
+            params.setMargins((3 * dp).toInt(), 0, (3 * dp).toInt(), 0)
+            tabsRow.addView(tab, params)
         }
     }
 
