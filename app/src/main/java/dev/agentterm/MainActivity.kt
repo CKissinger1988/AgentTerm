@@ -1168,6 +1168,14 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         row("Reset Linux environment…", "Delete the Linux environment, projects and agent sign-ins, then reinstall.") { confirmReset() }
 
         section("Developer workspace", "Build software, manage source code, and connect AI tooling.")
+        row("On-device project testing", "Detect the current project's toolchain, check available build tools, and run its tests or build inside Alpine/PRoot.") {
+            val project = activeProjectPath?.let { "cd ${shellQuote(it)} && " } ?: ""
+            openSession(SessionKind.SHELL, initCommand = project + "agentterm-test detect; agentterm-test doctor\r")
+        }
+        row("Project extensions & plugins", "Create, install, enable, disable and explicitly run local extensions. Review code before enabling.") {
+            val project = activeProjectPath?.let { "cd ${shellQuote(it)} && " } ?: ""
+            openSession(SessionKind.SHELL, initCommand = project + "agentterm-plugin list\r")
+        }
         row("Open developer tool manager", "Browse and install optional language, editor, database and DevOps tool packs.") {
             openSession(SessionKind.SHELL, initCommand = "agentterm-tools list\r")
         }
