@@ -49,6 +49,11 @@ class EnvTest {
             return add("PaxHeader", 'x', (len.toString() + body).toByteArray())
         }
 
+        fun raw(): ByteArray {
+            out.write(ByteArray(1024))
+            return out.toByteArray()
+        }
+
         fun gz(): ByteArray {
             out.write(ByteArray(1024))
             val bos = ByteArrayOutputStream()
@@ -61,6 +66,15 @@ class EnvTest {
 
     private fun extract(tar: ByteArray, dest: File) =
         TarExtractor.extractTarGz(ByteArrayInputStream(tar), dest, tar.size.toLong())
+
+    @Test fun extractsRawTarAssetsAsPackagedByAndroid() {
+        val d = tmp()
+        val tar = TarBuilder().add("root/bin/proot", '0', "proot-binary".toByteArray(), mode = 493).raw()
+        extract(tar, d)
+        assertEquals("proot-binary", File(d, "root/bin/proot").readText())
+        assertTrue(File(d, "root/bin/proot").canExecute())
+        FileUtil.deleteTree(d)
+    }
 
     @Test fun extractsFilesDirsSymlinksAndModes() {
         val d = tmp()
