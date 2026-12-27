@@ -841,8 +841,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     private fun maybeCheckAppUpdate() {
-        val day = 24L * 60L * 60L * 1000L
-        if (System.currentTimeMillis() - env.lastUpdateCheckMs < day) return
+        // Run a lightweight background check on every fresh app launch.
+        // AppUpdateManager performs network work off the UI thread and only
+        // prompts when a newer public GitHub release with an APK is available.
         checkAppUpdate(manual = false)
     }
 
