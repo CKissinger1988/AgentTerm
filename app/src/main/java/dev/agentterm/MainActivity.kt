@@ -73,6 +73,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             try {
                 val svc = (binder as TerminalService.LocalBinder).service
                 service = svc
+                svc.startupFailure?.let { failure ->
+                    showStartupFailure(failure)
+                    return
+                }
                 svc.uiListener = this@MainActivity
                 svc.onSessionsChanged = { refreshTabs() }
                 svc.onExitRequested = { finish() }
