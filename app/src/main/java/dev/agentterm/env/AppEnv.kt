@@ -22,7 +22,7 @@ class AppEnv(val context: Context) {
     private val marker = File(home, ".installed")
 
     // Bump when the bundled PRoot runtime or its installation contract changes.
-    // Version 7 adds the cloud storage helper and rclone to the managed rootfs,
+    // Version 7 adds the managed cloud helper to the rootfs; rclone installs on demand,
     // preserving the existing Alpine rootfs, projects, and user configuration.
     private companion object {
         const val RUNTIME_INSTALL_VERSION = "7"
