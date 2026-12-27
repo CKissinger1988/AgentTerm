@@ -308,6 +308,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 "Ctrl + 1–9     Switch to session\n" +
                 "Ctrl + Shift + N     New default session\n" +
                 "Ctrl + Shift + P     Vibe coding command center\n" +
+                "Ctrl + Shift + E     Open project IDE\n" +
                 "Ctrl + Shift + S     Settings\n" +
                 "Ctrl + Shift + W     Close current session\n" +
                 "Ctrl + + / -     Increase / decrease terminal text"
