@@ -146,13 +146,13 @@ socket.on("error", err => {
 #!/bin/sh
 # Managed by AgentTerm. Base workstation provisioning; optional packs remain opt-in.
 B=$(printf '\033[1m'); N=$(printf '\033[0m')
-say() { printf '%s==> %s%s\n' "${' "$1" "${'; }
+say() { printf '%s==> %s%s\n' "${'$'}B" "${'$'}1" "${'$'}N"; }
 retry() {
     n=0
-    until "${'; do
+    until "${'$'}@"; do
         n=$((n + 1))
-        if [ "${' -ge 3 ]; then return 1; fi
-        echo "(attempt $n failed, retrying in 3s)"; sleep 3
+        if [ "${'$'}n" -ge 3 ]; then return 1; fi
+        echo "(attempt ${'$'}n failed, retrying in 3s)"; sleep 3
     done
 }
 say "Setting up AgentTerm's mobile development environment"
