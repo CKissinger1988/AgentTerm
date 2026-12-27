@@ -25,8 +25,7 @@ require_repo() {
   }
 }
 
-cmd="$1"
-[ -n "$cmd" ] || cmd=help
+cmd="${1:-help}"
 case "$cmd" in
   status)
     require_repo
@@ -57,16 +56,17 @@ case "$cmd" in
     ;;
   restore)
     require_repo
-    if ! git stash list --grep='AgentTerm checkpoint' | grep -q .; then
+    checkpoint_ref=$(git stash list --grep='AgentTerm checkpoint' -n 1 | sed 's/:.*//')
+    if [ -z "$checkpoint_ref" ]; then
       echo "No AgentTerm checkpoint was found." >&2
       exit 1
     fi
-    echo "Latest checkpoint:"
+    echo "Latest checkpoint: $checkpoint_ref"
     git stash list --grep='AgentTerm checkpoint' -n 1
     printf "Type RESTORE to apply it without deleting the saved checkpoint: "
     IFS= read -r answer
     [ "$answer" = "RESTORE" ] || { echo "Cancelled."; exit 1; }
-    git stash apply --index 'stash@{0}'
+    git stash apply --index "$checkpoint_ref"
     echo "Checkpoint applied. The saved snapshot remains in Git stash history."
     ;;
   diff)
