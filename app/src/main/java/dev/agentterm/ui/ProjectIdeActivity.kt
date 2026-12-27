@@ -90,7 +90,13 @@ class ProjectIdeActivity : Activity() {
             gravity = android.view.Gravity.CENTER_VERTICAL
             setPadding(dp(6), dp(4), dp(6), dp(4))
         }
-        actions.addView(label("AGENTTERM IDE", 14f, 0xff83cfff.toInt()).apply {
+        actions.addView(button("← Back") {
+            // Reuse the Activity back handler so unsaved edits always get the same guard.
+            onBackPressed()
+        }.apply {
+            contentDescription = "Back to terminal"
+        })
+        actions.addView(label("CLYDEVIBE IDE", 14f, 0xff83cfff.toInt()).apply {
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(8), 0, dp(12), 0)
         })
