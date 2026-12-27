@@ -40,8 +40,14 @@ class TerminalService : Service(), TerminalSession.Listener {
 
     private val binder = LocalBinder()
     private lateinit var env: AppEnv
+    private lateinit var externalDevicesInternal: ExternalDeviceManager
+    /** Read-only bridge access for the Activity; null until service initialization succeeds. */
+    val externalDevices: ExternalDeviceManager?
+        get() = if (::externalDevicesInternal.isInitialized) externalDevicesInternal else null
     private var wakeLock: PowerManager.WakeLock? = null
-    val externalDevices = ExternalDeviceManager(this)
+    /** Non-null when core service initialization failed; surfaced to the bound Activity. */
+    var startupFailure: Throwable? = null
+        private set
     private var nextId = 1
 
     /** Main-thread only. */
@@ -54,18 +60,35 @@ class TerminalService : Service(), TerminalSession.Listener {
 
     override fun onCreate() {
         super.onCreate()
-        env = AppEnv(this)
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, getString(R.string.notif_channel), NotificationManager.IMPORTANCE_LOW),
-        )
-        // Promote immediately; optional USB/Bluetooth setup must never delay foreground promotion.
-        startForeground(NOTIF_ID, buildNotification())
         try {
-            externalDevices.start()
+            // Treat notification setup and foreground promotion as startup too: either can
+            // fail on an OEM build, and must not escape onCreate and kill the process.
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, getString(R.string.notif_channel), NotificationManager.IMPORTANCE_LOW),
+            )
+            startForeground(NOTIF_ID, buildNotification())
+
+            env = AppEnv(this)
         } catch (e: Exception) {
-            // The terminal remains useful when optional USB/Bluetooth services are unavailable.
-            Log.w(TAG, "External-device bridge could not start", e)
+            startupFailure = e
+            Log.e(TAG, "Core terminal service initialization failed", e)
+            return
+        } catch (e: LinkageError) {
+            startupFailure = e
+            Log.e(TAG, "Core service dependency failed during initialization", e)
+            return
+        }
+
+        // USB/Bluetooth is optional. A broken or unsupported adapter stack must not prevent
+        // the core terminal from opening; leave the bridge unavailable and report a warning.
+        try {
+            externalDevicesInternal = ExternalDeviceManager(this)
+            externalDevicesInternal.start()
+        } catch (e: Exception) {
+            Log.w(TAG, "External-device bridge unavailable; terminal remains usable", e)
+        } catch (e: LinkageError) {
+            Log.w(TAG, "External-device native dependency unavailable; terminal remains usable", e)
         }
     }
 
@@ -79,7 +102,7 @@ class TerminalService : Service(), TerminalSession.Listener {
     override fun onDestroy() {
         releaseWakeLock()
         try {
-            externalDevices.stop()
+            if (::externalDevicesInternal.isInitialized) externalDevicesInternal.stop()
         } catch (e: Exception) {
             Log.w(TAG, "Error while stopping external-device bridge", e)
         } finally {

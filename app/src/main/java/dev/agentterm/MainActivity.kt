@@ -70,15 +70,25 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-            val svc = (binder as TerminalService.LocalBinder).service
-            service = svc
-            svc.uiListener = this@MainActivity
-            svc.onSessionsChanged = { refreshTabs() }
-            svc.onExitRequested = { finish() }
-            if (current == null || current?.isRunning != true) current = svc.sessions.lastOrNull()
-            attachCurrent()
-            maybeStartFirstSession()
-            if (svc.sessions.isNotEmpty()) suppressAutoOpen = false
+            try {
+                val svc = (binder as TerminalService.LocalBinder).service
+                service = svc
+                svc.startupFailure?.let { failure ->
+                    showStartupFailure(failure)
+                    return
+                }
+                svc.uiListener = this@MainActivity
+                svc.onSessionsChanged = { refreshTabs() }
+                svc.onExitRequested = { finish() }
+                if (current == null || current?.isRunning != true) current = svc.sessions.lastOrNull()
+                attachCurrent()
+                maybeStartFirstSession()
+                if (svc.sessions.isNotEmpty()) suppressAutoOpen = false
+            } catch (e: Exception) {
+                showStartupFailure(e)
+            } catch (e: LinkageError) {
+                showStartupFailure(e)
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName) { service = null }
@@ -104,9 +114,80 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
             if (!env.isInstalled()) startInstall() else maybeStartFirstSession()
         } catch (e: Exception) {
-            e.printStackTrace()
-            finish()
+            android.util.Log.e("AgentTerm.Startup", "Application startup failed", e)
+            showStartupFailure(e)
+        } catch (e: LinkageError) {
+            android.util.Log.e("AgentTerm.Startup", "Native or runtime component failed during startup", e)
+            showStartupFailure(e)
         }
+    }
+
+    /**
+     * Keep the Activity visible when initialization fails. Closing immediately hid the
+     * underlying cause and made a launch failure indistinguishable from an app that never starts.
+     */
+    private fun showStartupFailure(error: Throwable) {
+        val details = buildString {
+            appendLine("AgentTerm could not finish starting.")
+            appendLine()
+            appendLine("Error: ${error.javaClass.name}")
+            appendLine(error.message ?: "No additional error message.")
+            var cause = error.cause
+            var depth = 0
+            while (cause != null && depth < 5) {
+                appendLine()
+                appendLine("Caused by: ${cause.javaClass.name}")
+                appendLine(cause.message ?: "No additional error message.")
+                cause = cause.cause
+                depth++
+            }
+            appendLine()
+            appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+            appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
+            appendLine("Supported ABIs: ${Build.SUPPORTED_ABIS.joinToString()}")
+            appendLine()
+            appendLine("Stack trace:")
+            error.stackTrace.take(40).forEach { appendLine("  at $it") }
+        }
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((24 * resources.displayMetrics.density).toInt(), (28 * resources.displayMetrics.density).toInt(),
+                (24 * resources.displayMetrics.density).toInt(), (24 * resources.displayMetrics.density).toInt())
+            setBackgroundColor(0xFF0B0F14.toInt())
+        }
+        content.addView(TextView(this).apply {
+            text = "AgentTerm startup failed"
+            textSize = 22f
+            setTextColor(0xFFFFB86B.toInt())
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        content.addView(TextView(this).apply {
+            text = "The app stayed open so the failure can be identified. Copy the details below and share them in this chat."
+            textSize = 14f
+            setTextColor(0xFFB8C6D6.toInt())
+            setPadding(0, (12 * resources.displayMetrics.density).toInt(), 0, (16 * resources.displayMetrics.density).toInt())
+        })
+        val scroll = android.widget.ScrollView(this)
+        scroll.addView(TextView(this).apply {
+            text = details
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setTextColor(0xFFE3EAF2.toInt())
+            setTextIsSelectable(true)
+        })
+        content.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f,
+        ))
+        content.addView(Button(this).apply {
+            text = "Copy startup details"
+            setOnClickListener {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("AgentTerm startup failure", details))
+                Toast.makeText(this@MainActivity, "Startup details copied", Toast.LENGTH_SHORT).show()
+            }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        setContentView(content)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1056,7 +1137,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 val emu = s.emulator
                 "Size: ${emu.cols}x${emu.rows}\nHistory lines: ${emu.historySize()}\nMouse mode: ${emu.mouseMode}\nAlt screen: ${emu.altScreen}"
             }
-            "Tab: ${s.title}\nKind: ${s.kind.label}\nRunning: ${s.isRunning}\nExit code: ${s.exitCode ?: "-"}\n$details\nFont size: ${"%.1f".format(env.fontSizeSp)}sp\n${svc.externalDevices.status()}"
+            "Tab: ${s.title}\nKind: ${s.kind.label}\nRunning: ${s.isRunning}\nExit code: ${s.exitCode ?: "-"}\n$details\nFont size: ${"%.1f".format(env.fontSizeSp)}sp\n${svc.externalDevices?.status() ?: "Device bridge unavailable"}"
         }
         AlertDialog.Builder(this)
             .setTitle("Session info")
