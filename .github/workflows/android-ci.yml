@@ -66,6 +66,73 @@ jobs:
           chmod +x ./gradlew
           ./gradlew --no-daemon testDebugUnitTest assembleDebug assembleRelease
 
+      - name: Verify ARM64 runtime in release APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)"
+          if [ -z "$APK" ]; then echo "::error::Release APK was not produced."; exit 1; fi
+
+          # Avoid grep -q in pipelines under pipefail: grep can close the pipe early
+          # and make unzip/readelf report SIGPIPE even when the match exists.
+          unzip -Z1 "$APK" > "$RUNNER_TEMP/apk-entries.txt"
+          if ! grep -Fx "lib/arm64-v8a/libagentterm.so" "$RUNNER_TEMP/apk-entries.txt" > /dev/null; then
+            echo "::error::Required ARM64 PTY library is missing from the APK."
+            exit 1
+          fi
+
+          # Android's asset packager may store gzip assets without the .gz suffix.
+          # Installer.kt intentionally supports both names.
+          if grep -Fx "assets/proot/proot-aarch64.tar" "$RUNNER_TEMP/apk-entries.txt" > /dev/null; then
+            PROOT_ASSET="assets/proot/proot-aarch64.tar"
+          elif grep -Fx "assets/proot/proot-aarch64.tar.gz" "$RUNNER_TEMP/apk-entries.txt" > /dev/null; then
+            PROOT_ASSET="assets/proot/proot-aarch64.tar.gz"
+          else
+            echo "::error::ARM64 PRoot asset is missing. APK asset entries:"
+            grep '^assets/proot/' "$RUNNER_TEMP/apk-entries.txt" || true
+            exit 1
+          fi
+
+          unzip -p "$APK" "$PROOT_ASSET" > "$RUNNER_TEMP/proot-aarch64.tar.gz"
+          mkdir -p "$RUNNER_TEMP/proot-arm64"
+          tar -xf "$RUNNER_TEMP/proot-aarch64.tar.gz" -C "$RUNNER_TEMP/proot-arm64"
+          PROOT="$RUNNER_TEMP/proot-arm64/root/bin/proot"
+          LOADER="$RUNNER_TEMP/proot-arm64/root/libexec/proot/loader"
+          if [ ! -x "$PROOT" ]; then
+            echo "::error::Expected executable PRoot binary not found at $PROOT"
+            find "$RUNNER_TEMP/proot-arm64" -maxdepth 6 -type f -print
+            exit 1
+          fi
+          if [ ! -x "$LOADER" ]; then
+            echo "::error::Expected executable PRoot loader not found at $LOADER"
+            find "$RUNNER_TEMP/proot-arm64" -maxdepth 8 -type f -print
+            exit 1
+          fi
+
+          READELF="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          if [ ! -x "$READELF" ]; then echo "::error::NDK llvm-readelf not found: $READELF"; exit 1; fi
+          "$READELF" -h "$PROOT" > "$RUNNER_TEMP/proot-elf-header.txt"
+          "$READELF" -h "$LOADER" > "$RUNNER_TEMP/loader-elf-header.txt"
+          if ! grep -F "AArch64" "$RUNNER_TEMP/proot-elf-header.txt" > /dev/null; then
+            echo "::error::PRoot executable is not AArch64"; cat "$RUNNER_TEMP/proot-elf-header.txt"; exit 1
+          fi
+          if ! grep -F "AArch64" "$RUNNER_TEMP/loader-elf-header.txt" > /dev/null; then
+            echo "::error::PRoot loader is not AArch64"; cat "$RUNNER_TEMP/loader-elf-header.txt"; exit 1
+          fi
+
+          unzip -p "$APK" lib/arm64-v8a/libagentterm.so > "$RUNNER_TEMP/libagentterm.so"
+          "$READELF" -h "$RUNNER_TEMP/libagentterm.so" > "$RUNNER_TEMP/pty-elf-header.txt"
+          if ! grep -F "AArch64" "$RUNNER_TEMP/pty-elf-header.txt" > /dev/null; then
+            echo "::error::PTY native library is not AArch64"; cat "$RUNNER_TEMP/pty-elf-header.txt"; exit 1
+          fi
+          "$READELF" -lW "$RUNNER_TEMP/libagentterm.so" > "$RUNNER_TEMP/pty-program-headers.txt"
+          if ! awk '$1 == "LOAD" { found=1; if ($NF != "0x4000") bad=1 } END { exit !(found && !bad) }' "$RUNNER_TEMP/pty-program-headers.txt"; then
+            echo "::error::PTY native library has a PT_LOAD segment not aligned for 16 KB pages"
+            cat "$RUNNER_TEMP/pty-program-headers.txt"
+            exit 1
+          fi
+          echo "Release APK contains ARM64 PTY, AArch64 PRoot and loader, with 16 KB-compatible PTY segments."
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
