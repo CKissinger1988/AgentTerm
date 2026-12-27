@@ -70,17 +70,17 @@ object RootfsConfigurator {
     private val PROFILE_SETUP = """
 # Managed by AgentTerm - first-run provisioning for login shells.
 export AGENTTERM=1
-# Repair OpenCode installations created before npm began blocking unapproved lifecycle scripts.
-if [ -f /root/.agentterm/setup.done ] && [ ! -f /root/.agentterm/opencode-postinstall-v1.done ]; then
-    _agentterm_opencode_package="${'$'}(npm root -g 2>/dev/null)/opencode-ai"
+# Migrate OpenCode 1.x installs to the supported OpenCode 2.x CLI and complete postinstall.
+if [ -f /root/.agentterm/setup.done ] && [ ! -f /root/.agentterm/opencode-postinstall-v2.done ]; then
+    _agentterm_opencode_package="${'$'}(npm root -g 2>/dev/null)/@opencode/cli"
     if [ -f "${'$'}_agentterm_opencode_package/postinstall.mjs" ]; then
         echo "agentterm: finishing OpenCode installation..."
         if node "${'$'}_agentterm_opencode_package/postinstall.mjs" && opencode --version >/dev/null 2>&1; then
             mkdir -p /root/.agentterm
-            touch /root/.agentterm/opencode-postinstall-v1.done
+            touch /root/.agentterm/opencode-postinstall-v2.done
             echo "agentterm: OpenCode is ready."
         else
-            echo "agentterm: OpenCode installation could not be completed." >&2
+            echo "agentterm: OpenCode 2 installation could not be completed." >&2
         fi
     fi
 fi
@@ -161,17 +161,18 @@ retry apk update
 retry apk upgrade --available
 retry apk add --no-cache bash coreutils findutils grep less nano git openssh-client curl ripgrep \
     ca-certificates tzdata nodejs npm netcat-openbsd
-say "Installing Codex CLI and OpenCode (this is the slow part)"
+say "Installing Codex CLI and OpenCode 2 (this is the slow part)"
 npm config set update-notifier false
-retry npm install -g --no-audit --no-fund @openai/codex opencode-ai
-# Complete OpenCode binary setup even when npm suppresses package lifecycle scripts.
-OPENCODE_PACKAGE="${'$'}(npm root -g)/opencode-ai"
-[ -f "${'$'}OPENCODE_PACKAGE/postinstall.mjs" ] || { echo "OpenCode postinstall.mjs is missing." >&2; exit 1; }
+retry npm uninstall -g @opencode/cli >/dev/null 2>&1 || true
+npm install -g --no-audit --no-fund @openai/codex @opencode/cli@^2.0.0
+# Complete OpenCode 2 binary setup even when npm suppresses package lifecycle scripts.
+OPENCODE_PACKAGE="${'$'}(npm root -g)/@opencode/cli"
+[ -f "${'$'}OPENCODE_PACKAGE/postinstall.mjs" ] || { echo "OpenCode 2 postinstall.mjs is missing." >&2; exit 1; }
 node "${'$'}OPENCODE_PACKAGE/postinstall.mjs"
 opencode --version
 codex --version
 mkdir -p /root/.agentterm
-touch /root/.agentterm/opencode-postinstall-v1.done
+touch /root/.agentterm/opencode-postinstall-v2.done
 date > /root/.agentterm/setup.done
 say "Done. Run 'opencode' (default), 'codex', or 'agentterm-device'. Upgrade tools later with 'agentterm-update'."
 """.trimStart()
@@ -183,13 +184,14 @@ set -e
 npm config set update-notifier false
 apk update
 apk upgrade --available
-npm install -g --no-audit --no-fund @openai/codex@latest opencode-ai@latest
-OPENCODE_PACKAGE="${'$'}(npm root -g)/opencode-ai"
-[ -f "${'$'}OPENCODE_PACKAGE/postinstall.mjs" ] || { echo "OpenCode postinstall.mjs is missing." >&2; exit 1; }
+npm uninstall -g @opencode/cli >/dev/null 2>&1 || true
+npm install -g --no-audit --no-fund @openai/codex@latest @opencode/cli@^2.0.0
+OPENCODE_PACKAGE="${'$'}(npm root -g)/@opencode/cli"
+[ -f "${'$'}OPENCODE_PACKAGE/postinstall.mjs" ] || { echo "OpenCode 2 postinstall.mjs is missing." >&2; exit 1; }
 node "${'$'}OPENCODE_PACKAGE/postinstall.mjs"
 opencode --version
 mkdir -p /root/.agentterm
-touch /root/.agentterm/opencode-postinstall-v1.done
+touch /root/.agentterm/opencode-postinstall-v2.done
 echo "codex:    ${'$'}(codex --version 2>/dev/null || echo '?')"
 echo "opencode: ${'$'}(opencode --version 2>/dev/null || echo '?')"
 """.trimStart()
