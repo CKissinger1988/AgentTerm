@@ -92,7 +92,148 @@ if [ ! -f /root/.agentterm/setup.done ] && [ -z "${'$'}AGENTTERM_SETUP_RUNNING" 
     fi
 fi
 # Upgrade existing Alpine homes once, preserving projects, credentials, and user configuration.
-if [ -f /root/.agentterm/setup.done ] && [ ! -f /root/.agentterm/workspace-v1.done ] && [ -z "${'$'}AGENTTERM_MIGRATION_RUNNING" ]; then
+if [ -f /root/.agentterm/setup.done ] && { [ ! -f /root/.agentterm/workspace-v1.done ] || [ ! -f /root/.agentterm/cloud-storage-v1.done ]; } && [ -z "${'
+    export AGENTTERM_MIGRATION_RUNNING=1
+    agentterm-migrate || echo "agentterm: workspace migration failed; retry with agentterm-migrate."
+    unset AGENTTERM_MIGRATION_RUNNING
+fi
+""".trimStart()
+
+    private val PROFILE_INIT = """
+# Managed by AgentTerm - runs the command a tab was opened with (e.g. codex).
+if [ -n "${'$'}AGENTTERM_INIT_CMD" ] && [ -f /root/.agentterm/setup.done ]; then
+    _agentterm_cmd="${'$'}AGENTTERM_INIT_CMD"
+    unset AGENTTERM_INIT_CMD
+    eval "${'$'}_agentterm_cmd"
+fi
+""".trimStart()
+
+    private val DEVICE_BRIDGE = """
+#!/bin/sh
+# Raw TCP bridge to one USB or Bluetooth serial/OBDII device selected in the Android app.
+if ! command -v nc >/dev/null 2>&1; then
+    echo "agentterm-device: netcat is not installed; run agentterm-setup first." >&2
+    exit 127
+fi
+exec nc 127.0.0.1 35001
+""".trimStart()
+
+    private val OBD_QUERY = """
+#!/bin/sh
+# Send only standard adapter setup and the read-only supported-PID query.
+exec node -e '
+const net = require("net");
+const socket = net.createConnection({ host: "127.0.0.1", port: 35001 });
+let quiet;
+socket.setTimeout(30000);
+socket.on("connect", () => socket.write("ATE0\rATL0\rATSP0\r0100\r"));
+socket.on("data", data => {
+    process.stdout.write(data);
+    clearTimeout(quiet);
+    quiet = setTimeout(() => socket.end(), 2500);
+});
+socket.on("timeout", () => {
+    console.error("\nagentterm-obd: adapter response timed out");
+    process.exitCode = 1;
+    socket.destroy();
+});
+socket.on("error", err => {
+    console.error("agentterm-obd:", err.message);
+    process.exitCode = 1;
+});
+'
+""".trimStart()
+
+    private val SETUP_SCRIPT = """
+#!/bin/sh
+# Managed by AgentTerm. Base workstation provisioning; optional packs remain opt-in.
+B=${'$'}(printf '\033[1m'); N=${'$'}(printf '\033[0m')
+say() { printf '%s==> %s%s\n' "${'$'}B" "${'$'}1" "${'$'}N"; }
+retry() {
+    n=0
+    until "${'$'}@"; do
+        n=$((n + 1))
+        if [ "${'$'}n" -ge 3 ]; then return 1; fi
+        echo "(attempt ${'$'}n failed, retrying in 3s)"; sleep 3
+    done
+}
+say "Setting up AgentTerm mobile developer environment"
+set -e
+retry apk update
+retry apk upgrade --available
+retry apk add --no-cache bash bash-completion coreutils findutils grep less nano micro neovim tmux \
+    git git-lfs github-cli lazygit openssh-client curl wget ripgrep fd fzf jq yq bat tree htop \
+    ca-certificates tzdata nodejs npm python3 py3-pip py3-virtualenv rclone \
+    build-base clang cmake ninja make pkgconf file zip unzip sqlite \
+    shellcheck shfmt netcat-openbsd
+say "Installing Codex CLI and OpenCode 2"
+npm config set update-notifier false
+retry npm install -g --no-audit --no-fund @openai/codex @opencode/cli@^2.0.0
+if [ -f "$(npm root -g)/@opencode/cli/postinstall.mjs" ]; then
+    node "$(npm root -g)/@opencode/cli/postinstall.mjs"
+fi
+opencode --version | grep -Eq '^2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
+mkdir -p /root/.agentterm /root/.agents/skills /root/.config/opencode
+date > /root/.agentterm/setup.done
+date > /root/.agentterm/workspace-v1.done
+date > /root/.agentterm/cloud-storage-v1.done
+say "Base workstation ready. Optional profiles: agentterm-tools list"
+say "LLM: agentterm-llm help | MCP: agentterm-mcp init | Skills: agentterm-skill create NAME"
+""".trimStart()
+
+    private val UPDATE_SCRIPT = """
+#!/bin/sh
+# Managed by AgentTerm: update Alpine packages and supported coding agents.
+set -e
+npm config set update-notifier false
+apk update
+apk upgrade --available
+npm uninstall -g opencode-ai 2>/dev/null || true
+npm install -g --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
+if [ -f "$(npm root -g)/@opencode/cli/postinstall.mjs" ]; then
+    node "$(npm root -g)/@opencode/cli/postinstall.mjs"
+fi
+opencode --version | grep -Eq '^2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
+echo "codex:    ${'$'}(codex --version 2>/dev/null || echo '?')"
+echo "opencode: ${'$'}(opencode --version 2>/dev/null || echo '?')"
+""".trimStart()
+
+    private val XDG_OPEN = """
+#!/bin/sh
+# Managed by AgentTerm: asks the app to open a URL in the Android browser (the app asks you to confirm).
+url="${'$'}1"
+if [ -z "${'$'}url" ]; then echo "usage: xdg-open URL" >&2; exit 1; fi
+case "${'$'}url" in
+    http://*|https://*) ;;
+    *) echo "xdg-open: only http(s) URLs are supported" >&2; exit 1 ;;
+esac
+case "${'$'}url" in
+    *[![:print:]]*) echo "xdg-open: refusing URL with control characters" >&2; exit 1 ;;
+esac
+{ printf '\033]9999;open;%s\007' "${'$'}url" > /dev/tty; } 2>/dev/null || printf '\033]9999;open;%s\007' "${'$'}url" >&2
+""".trimStart()
+
+    private val BASHRC = """
+# ~/.bashrc - created by AgentTerm; yours to edit.
+case ${'$'}- in *i*) ;; *) return ;; esac
+export PS1='\[\e[38;5;75m\]\u@agentterm\[\e[0m\]:\[\e[38;5;114m\]\w\[\e[0m\] \${'$'} '
+alias ls='ls --color=auto'
+alias ll='ls -lah --color=auto'
+alias grep='grep --color=auto'
+export HISTSIZE=5000
+export EDITOR=nvim
+[ -f /root/.agentterm/llm.env ] && . /root/.agentterm/llm.env
+""".trimStart()
+
+    private val CODEX_CONFIG = """
+# Written once by AgentTerm; edit freely.
+# Codex's own Linux sandbox (Landlock/seccomp) cannot run inside proot, and Android already
+# sandboxes this app, so it is switched off. Command approvals still follow approval_policy
+# (the default asks before running commands).
+sandbox_mode = "danger-full-access"
+""".trimStart()
+}
+}AGENTTERM_MIGRATION_RUNNING" ]; then
     export AGENTTERM_MIGRATION_RUNNING=1
     agentterm-migrate || echo "agentterm: workspace migration failed; retry with agentterm-migrate."
     unset AGENTTERM_MIGRATION_RUNNING
