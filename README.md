@@ -157,7 +157,7 @@ AgentTerm includes **rclone** for cloud storage from the Android ARM64 Linux env
 Open **⋮ → Settings → Developer workspace → Cloud connections & storage**, or run
 `agentterm-cloud help` in a terminal.
 
-Connect a provider with `agentterm-cloud connect` (the full interactive `rclone config`
+Install the optional tool pack with `agentterm-tools install cloud` if needed.\n\nConnect a provider with `agentterm-cloud connect` (the full interactive `rclone config`
 wizard). Rclone supports Google Drive, Microsoft OneDrive, Dropbox, S3-compatible storage,
 Backblaze B2, WebDAV, SFTP, and many other providers. The provider's own sign-in or
 credential flow is used; AgentTerm does not proxy cloud credentials.
