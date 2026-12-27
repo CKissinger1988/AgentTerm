@@ -56,7 +56,11 @@ class KeyEncoderTest {
         assertEquals("\u001b[13u", k(KeyEvent.KEYCODE_ENTER, kittyFlags = 1))
         assertEquals("\u001b[13;5u", k(KeyEvent.KEYCODE_ENTER, KeyEncoder.CTRL, kittyFlags = 1))
         assertEquals("\u001b[57352u", k(KeyEvent.KEYCODE_DPAD_UP, kittyFlags = 1))
+        assertEquals("a", KeyEncoder.text('a'.code, 0, 1))
         assertEquals("\u001b[97;5u", KeyEncoder.text('a'.code, KeyEncoder.CTRL, 1))
+        assertEquals("\u001b[97u", KeyEncoder.text('a'.code, 0, 8))
+        assertEquals("\u001bx", KeyEncoder.text('x'.code, KeyEncoder.ALT, 0))
+        assertEquals("\u001b[120;3u", KeyEncoder.text('x'.code, KeyEncoder.ALT, 1))
         assertEquals("\u001b[13;2u", k(KeyEvent.KEYCODE_ENTER, KeyEncoder.SHIFT, kittyFlags = 1))
     }
 }
