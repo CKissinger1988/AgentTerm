@@ -1169,11 +1169,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
         section("Developer workspace", "Build software, manage source code, and connect AI tooling.")
         row("On-device project testing", "Detect the current project's toolchain, check available build tools, and run its tests or build inside Alpine/PRoot.") {
-            val project = activeProjectPath?.let { "cd ${shellQuote(it)} && " } ?: ""
+            val project = agentProfiles.active()?.projectPath?.let { "cd ${shellQuote(it)} && " } ?: ""
             openSession(SessionKind.SHELL, initCommand = project + "agentterm-test detect; agentterm-test doctor\r")
         }
         row("Project extensions & plugins", "Create, install, enable, disable and explicitly run local extensions. Review code before enabling.") {
-            val project = activeProjectPath?.let { "cd ${shellQuote(it)} && " } ?: ""
+            val project = agentProfiles.active()?.projectPath?.let { "cd ${shellQuote(it)} && " } ?: ""
             openSession(SessionKind.SHELL, initCommand = project + "agentterm-plugin list\r")
         }
         row("Open developer tool manager", "Browse and install optional language, editor, database and DevOps tool packs.") {
@@ -1188,9 +1188,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         row("Git and GitHub", "Open a shell with Git and GitHub CLI status.") {
             openSession(SessionKind.SHELL, initCommand = "git --version; gh auth status\r")
         }
-        val activeProjectPath = agentProfiles.active()?.projectPath
+        val agentProfiles.active()?.projectPath = agentProfiles.active()?.projectPath
         row("Git checkpoints & recovery", "Save a reversible snapshot before agent edits, inspect diffs and restore a checkpoint.") {
-            val cd = activeProjectPath?.let { "cd ${shellQuote(it)} && " } ?: ""
+            val cd = agentProfiles.active()?.projectPath?.let { "cd ${shellQuote(it)} && " } ?: ""
             openSession(SessionKind.SHELL, initCommand = cd + "agentterm-git status\r")
         }
         row("Cloud connections & storage", "Guided provider setup, connection checks, project backup and restore.") {
