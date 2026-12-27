@@ -31,6 +31,7 @@ object RootfsConfigurator {
         write(env, "usr/local/bin/agentterm-llm", DeveloperToolsScripts.llm, executable = true)
         write(env, "usr/local/bin/agentterm-mcp", DeveloperToolsScripts.mcp, executable = true)
         write(env, "usr/local/bin/agentterm-skill", DeveloperToolsScripts.skill, executable = true)
+        write(env, "usr/local/bin/agentterm-migrate", DeveloperToolsScripts.migrate, executable = true)
 
         // User-owned files: create once.
         writeIfMissing(env, "root/.bashrc", BASHRC)
@@ -82,6 +83,12 @@ if [ ! -f /root/.agentterm/setup.done ] && [ -z "${'$'}AGENTTERM_SETUP_RUNNING" 
         export SHELL=/bin/bash
         exec /bin/bash -l
     fi
+fi
+# Upgrade existing Alpine homes once, without touching projects, credentials, or rootfs data.
+if [ -f /root/.agentterm/setup.done ] && [ ! -f /root/.agentterm/workspace-v1.done ] && [ -z "$AGENTTERM_MIGRATION_RUNNING" ]; then
+    export AGENTTERM_MIGRATION_RUNNING=1
+    agentterm-migrate || echo "agentterm: workspace migration failed; retry with 'agentterm-migrate'."
+    unset AGENTTERM_MIGRATION_RUNNING
 fi
 """.trimStart()
 
@@ -205,7 +212,8 @@ alias ls='ls --color=auto'
 alias ll='ls -lah --color=auto'
 alias grep='grep --color=auto'
 export HISTSIZE=5000
-export EDITOR=nano
+export EDITOR=nvim
+[ -f /root/.agentterm/llm.env ] && . /root/.agentterm/llm.env
 """.trimStart()
 
     private val CODEX_CONFIG = """
