@@ -32,7 +32,7 @@ install_profile() {
     native) pkg build-essential clang cmake ninja-build make pkg-config gdb ;;
     go) pkg golang-go ;;
     rust) pkg rustc cargo ;;
-    java) pkg openjdk-21-jdk gradle ;;
+    java) pkg openjdk-21-jdk gradle maven ;;
     database) pkg sqlite3 postgresql-client mariadb-client redis-tools ;;
     mcp) pkg python3 python3-venv nodejs; python3 -m venv /opt/agentterm/mcp; /opt/agentterm/mcp/bin/pip install --upgrade pip uv mcp; mkdir -p /root/.config/opencode /root/.agents/skills ;;
     llama)
