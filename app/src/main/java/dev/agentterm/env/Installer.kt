@@ -22,7 +22,7 @@ class Installer(private val env: AppEnv) {
     }
 
     private fun installProot(p: Progress) {
-        p.update("Refreshing ARM64 runtime…", -1f)
+        p.update("Refreshing device runtime…", -1f)
         val dest = File(env.home, "proot")
         FileUtil.deleteTree(dest)
         // Android may package .tar.gz assets as uncompressed .tar entries (without .gz).
@@ -40,7 +40,6 @@ class Installer(private val env: AppEnv) {
         env.loader32.takeIf { it.isFile }?.setExecutable(true, false)
         verifyExecutableElf(env.prootBin, "PRoot")
         verifyExecutableElf(env.loader, "PRoot ELF loader")
-        if (env.loader32.exists()) verifyExecutableElf(env.loader32, "32-bit PRoot ELF loader")
     }
 
     /** Fail installation early for a wrong-architecture, truncated, or non-ELF runtime. */
