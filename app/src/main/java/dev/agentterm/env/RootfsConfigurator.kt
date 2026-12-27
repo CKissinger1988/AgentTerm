@@ -176,7 +176,7 @@ retry npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/
 if [ -f "$(npm root -g)/@opencode/cli/postinstall.mjs" ]; then
     node "$(npm root -g)/@opencode/cli/postinstall.mjs"
 fi
-opencode --version | grep -Eq '^2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
+opencode --version | grep -Eq '(^|[[:space:]])v?2\\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
 mkdir -p /root/.agentterm /root/.agents/skills /root/.config/opencode
 date > /root/.agentterm/setup.done
 date > /root/.agentterm/workspace-v2.done
@@ -196,7 +196,7 @@ npm install -g --allow-scripts=@opencode/cli --no-audit --no-fund @openai/codex@
 if [ -f "$(npm root -g)/@opencode/cli/postinstall.mjs" ]; then
     node "$(npm root -g)/@opencode/cli/postinstall.mjs"
 fi
-opencode --version | grep -Eq '^2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
+opencode --version | grep -Eq '(^|[[:space:]])v?2\\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
 echo "codex:    ${'$'}(codex --version 2>/dev/null || echo '?')"
 echo "opencode: ${'$'}(opencode --version 2>/dev/null || echo '?')"
 """.trimStart()
