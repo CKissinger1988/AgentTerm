@@ -83,9 +83,11 @@ jobs:
           cp -a vendor/termux-proot/src/. vendor/proot-static/src/
           OUT="$RUNNER_TEMP/agentterm-proot-build"
           ARTIFACTS="$RUNNER_TEMP/agentterm-proot-artifacts"
-          API=23 NDK="$ANDROID_HOME/ndk/27.2.12479018" \\
-            OUT="$OUT" REPO_ARTIFACT_DIR="$ARTIFACTS" \\
-            bash vendor/proot-static/tools/build-static-aarch64.sh
+          export API=23
+          export NDK="$ANDROID_HOME/ndk/27.2.12479018"
+          export OUT
+          export REPO_ARTIFACT_DIR="$ARTIFACTS"
+          bash vendor/proot-static/tools/build-static-aarch64.sh
           if ! grep -F '#define HAVE_PROCESS_VM' vendor/proot-static/src/build.h > /dev/null; then
             echo "::error::PRoot was built without process_vm_readv; refusing to package an incompatible runtime."
             cat vendor/proot-static/src/build.h
