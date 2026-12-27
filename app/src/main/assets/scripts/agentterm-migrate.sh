@@ -1,7 +1,7 @@
 #!/bin/sh
 # One-time non-destructive upgrade for existing AgentTerm Alpine homes.
 set -eu
-MARKER=/root/.agentterm/workspace-v1.done
+MARKER=/root/.agentterm/workspace-v2.done
 [ -f "$MARKER" ] && exit 0
 echo "AgentTerm: upgrading developer workspace; existing projects and home are preserved."
 apk update
