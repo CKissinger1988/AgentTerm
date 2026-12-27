@@ -92,7 +92,7 @@ if [ ! -f /root/.agentterm/setup.done ] && [ -z "${'$'}AGENTTERM_SETUP_RUNNING" 
     fi
 fi
 # Upgrade existing Alpine homes as needed, preserving projects, credentials, and user configuration.
-if [ -f /root/.agentterm/setup.done ] && { [ ! -f /root/.agentterm/workspace-v1.done ] || [ ! -f /root/.agentterm/cloud-storage-v1.done ]; } && [ -z "${'$'}AGENTTERM_MIGRATION_RUNNING" ]; then
+if [ -f /root/.agentterm/setup.done ] && [ ! -f /root/.agentterm/workspace-v1.done ] && [ -z "${'$'}AGENTTERM_MIGRATION_RUNNING" ]; then
     export AGENTTERM_MIGRATION_RUNNING=1
     agentterm-migrate || echo "agentterm: workspace migration failed; retry with agentterm-migrate."
     unset AGENTTERM_MIGRATION_RUNNING
@@ -163,7 +163,7 @@ retry apk update
 retry apk upgrade --available
 retry apk add --no-cache bash bash-completion coreutils findutils grep less nano micro neovim tmux \
     git git-lfs github-cli lazygit openssh-client curl wget ripgrep fd fzf jq yq bat tree htop \
-    ca-certificates tzdata nodejs npm python3 py3-pip py3-virtualenv rclone \
+    ca-certificates tzdata nodejs npm python3 py3-pip py3-virtualenv \
     build-base clang cmake ninja make pkgconf file zip unzip sqlite \
     shellcheck shfmt netcat-openbsd
 say "Installing Codex CLI and OpenCode 2"
@@ -176,7 +176,6 @@ opencode --version | grep -Eq '^2\.' || { echo "OpenCode 2 verification failed" 
 mkdir -p /root/.agentterm /root/.agents/skills /root/.config/opencode
 date > /root/.agentterm/setup.done
 date > /root/.agentterm/workspace-v1.done
-date > /root/.agentterm/cloud-storage-v1.done
 say "Base workstation ready. Optional profiles: agentterm-tools list"
 say "LLM: agentterm-llm help | MCP: agentterm-mcp init | Skills: agentterm-skill create NAME"
 """.trimStart()
