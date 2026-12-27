@@ -10,6 +10,7 @@ import android.graphics.drawable.Icon
 import android.os.Binder
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
 import dev.agentterm.MainActivity
 import dev.agentterm.R
 import dev.agentterm.env.AppEnv
@@ -34,6 +35,7 @@ class TerminalService : Service(), TerminalSession.Listener {
         private const val CHANNEL = "sessions"
         private const val NOTIF_ID = 1
         const val SCROLLBACK_LINES = 5000
+        private const val TAG = "AgentTerm.Service"
     }
 
     private val binder = LocalBinder()
@@ -53,12 +55,18 @@ class TerminalService : Service(), TerminalSession.Listener {
     override fun onCreate() {
         super.onCreate()
         env = AppEnv(this)
-        externalDevices.start()
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.notif_channel), NotificationManager.IMPORTANCE_LOW),
         )
+        // Promote immediately; optional USB/Bluetooth setup must never delay foreground promotion.
         startForeground(NOTIF_ID, buildNotification())
+        try {
+            externalDevices.start()
+        } catch (e: Exception) {
+            // The terminal remains useful when optional USB/Bluetooth services are unavailable.
+            Log.w(TAG, "External-device bridge could not start", e)
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
@@ -70,14 +78,20 @@ class TerminalService : Service(), TerminalSession.Listener {
 
     override fun onDestroy() {
         releaseWakeLock()
-        externalDevices.stop()
-        super.onDestroy()
+        try {
+            externalDevices.stop()
+        } catch (e: Exception) {
+            Log.w(TAG, "Error while stopping external-device bridge", e)
+        } finally {
+            super.onDestroy()
+        }
     }
 
     fun createSession(kind: SessionKind, cols: Int, rows: Int): TerminalSession? {
         val spec = try {
             LaunchBuilder.build(env, kind)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not build launch command for $kind", e)
             return null
         }
         val s = TerminalSession(nextId++, kind, spec, cols, rows, SCROLLBACK_LINES, this)

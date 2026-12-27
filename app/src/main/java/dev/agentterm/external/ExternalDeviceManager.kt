@@ -18,6 +18,7 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
@@ -42,6 +43,7 @@ class ExternalDeviceManager(private val context: Context) {
 
     companion object {
         const val TCP_PORT = 35001
+        private const val TAG = "AgentTerm.Devices"
         const val ACTION_USB_PERMISSION = "dev.agentterm.USB_PERMISSION"
         private val SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
         private val CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")
@@ -50,8 +52,8 @@ class ExternalDeviceManager(private val context: Context) {
         private val NUS_NOTIFY = UUID.fromString("6e400003-b5a3-f393-e0a9-e50e24dcca9e")
     }
 
-    private val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager
-    private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+    private val usbManager: UsbManager? = context.getSystemService(UsbManager::class.java)
+    private val bluetoothManager: BluetoothManager? = context.getSystemService(BluetoothManager::class.java)
     private val clients = CopyOnWriteArrayList<Socket>()
     private val activeClient = AtomicReference<Socket?>()
     private val deviceLock = Any()
@@ -80,15 +82,20 @@ class ExternalDeviceManager(private val context: Context) {
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context, intent: Intent) {
-            if (intent.action == UsbManager.ACTION_USB_DEVICE_DETACHED) {
-                val detached = parcelUsbDevice(intent) ?: return
-                if (activeUsbDeviceId == detached.deviceId) disconnect()
-                return
+            try {
+                if (intent.action == UsbManager.ACTION_USB_DEVICE_DETACHED) {
+                    val detached = parcelUsbDevice(intent) ?: return
+                    if (activeUsbDeviceId == detached.deviceId) disconnect()
+                    return
+                }
+                if (intent.action != ACTION_USB_PERMISSION) return
+                val device = parcelUsbDevice(intent) ?: return
+                if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) connectUsb(device)
+                else activeName = "USB permission denied"
+            } catch (e: Exception) {
+                activeName = "USB device event failed: ${e.message ?: e.javaClass.simpleName}"
+                Log.w(TAG, "USB receiver callback failed", e)
             }
-            if (intent.action != ACTION_USB_PERMISSION) return
-            val device = parcelUsbDevice(intent) ?: return
-            if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) connectUsb(device)
-            else activeName = "USB permission denied"
         }
 
         private fun parcelUsbDevice(intent: Intent): UsbDevice? =
@@ -124,14 +131,24 @@ class ExternalDeviceManager(private val context: Context) {
         tcpReady = false
     }
 
-    fun usbDevices(): List<UsbDevice> =
-        UsbSerialProber.getDefaultProber().findAllDrivers(usbManager).map { it.device }
+    fun usbDevices(): List<UsbDevice> = try {
+        val manager = usbManager ?: return emptyList()
+        UsbSerialProber.getDefaultProber().findAllDrivers(manager).map { it.device }
+    } catch (e: Exception) {
+        Log.w(TAG, "Could not enumerate USB serial devices", e)
+        emptyList()
+    }
 
-    fun usbDriverName(device: UsbDevice): String =
+    fun usbDriverName(device: UsbDevice): String = try {
         UsbSerialProber.getDefaultProber().probeDevice(device)?.javaClass?.simpleName ?: "Unsupported USB serial"
+    } catch (e: Exception) {
+        Log.w(TAG, "Could not inspect USB serial device", e)
+        "Unavailable USB serial"
+    }
 
     fun requestUsbPermission(device: UsbDevice) {
-        if (usbManager.hasPermission(device)) {
+        val manager = usbManager ?: run { activeName = "USB host service unavailable"; return }
+        if (manager.hasPermission(device)) {
             connectUsb(device)
             return
         }
@@ -139,10 +156,11 @@ class ExternalDeviceManager(private val context: Context) {
         else PendingIntent.FLAG_UPDATE_CURRENT
         val intent = Intent(ACTION_USB_PERMISSION).setPackage(context.packageName)
         val pi = PendingIntent.getBroadcast(context, device.deviceId, intent, flags)
-        usbManager.requestPermission(device, pi)
+        manager.requestPermission(device, pi)
     }
 
     fun connectUsb(device: UsbDevice, baudRate: Int = 115200) {
+        val manager = usbManager ?: run { activeName = "USB host service unavailable"; return }
         val driver = UsbSerialProber.getDefaultProber().probeDevice(device) ?: run {
             activeName = "${device.productName ?: "USB device"}: unsupported USB-serial chipset"
             return
@@ -152,7 +170,7 @@ class ExternalDeviceManager(private val context: Context) {
             return
         }
         disconnect()
-        val connection = usbManager.openDevice(device) ?: run {
+        val connection = manager.openDevice(device) ?: run {
             activeName = "Could not open ${device.productName ?: "USB device"}"
             return
         }
@@ -186,13 +204,18 @@ class ExternalDeviceManager(private val context: Context) {
     }
 
     fun bluetoothDevices(): List<android.bluetooth.BluetoothDevice> {
-        val adapter = bluetoothManager.adapter ?: return emptyList()
-        if (!adapter.isEnabled) return emptyList()
-        return try { adapter.bondedDevices.toList() } catch (_: SecurityException) { emptyList() }
+        return try {
+            val adapter = bluetoothManager?.adapter ?: return emptyList()
+            if (!adapter.isEnabled) return emptyList()
+            adapter.bondedDevices.toList()
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not enumerate paired Bluetooth devices", e)
+            emptyList()
+        }
     }
 
     fun connectBluetooth(address: String): Boolean {
-        val adapter = bluetoothManager.adapter ?: return false
+        val adapter = bluetoothManager?.adapter ?: return false
         val device = try { adapter.getRemoteDevice(address) } catch (_: Exception) { return false }
         Thread({
             var socket: BluetoothSocket? = null
@@ -227,7 +250,7 @@ class ExternalDeviceManager(private val context: Context) {
 
     fun scanBleDevices(onComplete: (List<BleDeviceInfo>) -> Unit) {
         cancelBleScan(notify = false)
-        val scanner = try { bluetoothManager.adapter?.bluetoothLeScanner } catch (_: SecurityException) { null }
+        val scanner = try { bluetoothManager?.adapter?.bluetoothLeScanner } catch (_: SecurityException) { null }
         if (scanner == null) {
             onComplete(emptyList())
             return
@@ -237,8 +260,12 @@ class ExternalDeviceManager(private val context: Context) {
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val device = result.device
-                val name = result.scanRecord?.deviceName ?: try { device.name } catch (_: SecurityException) { null }
-                scanResults[device.address] = BleDeviceInfo(name ?: "BLE serial device", device.address, result.rssi)
+                try {
+                    val name = result.scanRecord?.deviceName ?: try { device.name } catch (_: SecurityException) { null }
+                    scanResults[device.address] = BleDeviceInfo(name ?: "BLE serial device", device.address, result.rssi)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not read BLE scan result", e)
+                }
             }
 
             override fun onBatchScanResults(results: MutableList<ScanResult>) {
@@ -274,7 +301,7 @@ class ExternalDeviceManager(private val context: Context) {
     private fun cancelBleScan(notify: Boolean) {
         mainHandler.removeCallbacks(scanTimeout)
         scanCallback?.let { callback ->
-            try { bluetoothManager.adapter?.bluetoothLeScanner?.stopScan(callback) } catch (_: Exception) {}
+            try { bluetoothManager?.adapter?.bluetoothLeScanner?.stopScan(callback) } catch (_: Exception) {}
         }
         scanCallback = null
         if (notify) {
@@ -287,100 +314,108 @@ class ExternalDeviceManager(private val context: Context) {
     }
 
     fun connectBle(address: String): Boolean {
-        val adapter = bluetoothManager.adapter ?: return false
+        val adapter = bluetoothManager?.adapter ?: return false
         val device = try { adapter.getRemoteDevice(address) } catch (_: Exception) { return false }
         disconnect()
-        activeName = "Connecting BLE ${device.name ?: device.address}…"
+        val displayName = try { device.name ?: device.address } catch (_: SecurityException) { device.address }
+        activeName = "Connecting BLE $displayName…"
         val callback = object : BluetoothGattCallback() {
-            override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
-                if (bleGatt !== gatt) return
-                if (status != BluetoothGatt.GATT_SUCCESS) {
-                    activeName = "BLE connection failed (GATT $status)"
-                    closeGatt(gatt)
-                } else if (newState == BluetoothProfile.STATE_CONNECTED) {
-                    activeName = "Discovering BLE serial service…"
-                    gatt.discoverServices()
-                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                    activeName = "BLE device disconnected"
-                    closeGatt(gatt)
+            override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) =
+                guardBleCallback(gatt, "BLE connection callback failed") {
+                    if (bleGatt !== gatt) return@guardBleCallback
+                    if (status != BluetoothGatt.GATT_SUCCESS) {
+                        activeName = "BLE connection failed (GATT $status)"
+                        closeGatt(gatt)
+                    } else if (newState == BluetoothProfile.STATE_CONNECTED) {
+                        activeName = "Discovering BLE serial service…"
+                        gatt.discoverServices()
+                    } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                        activeName = "BLE device disconnected"
+                        closeGatt(gatt)
+                    }
                 }
-            }
 
-            override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-                if (bleGatt !== gatt) return
-                if (status != BluetoothGatt.GATT_SUCCESS) {
-                    activeName = "BLE service discovery failed (GATT $status)"
-                    closeGatt(gatt)
-                    return
+            override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) =
+                guardBleCallback(gatt, "BLE service-discovery callback failed") {
+                    if (bleGatt !== gatt) return@guardBleCallback
+                    if (status != BluetoothGatt.GATT_SUCCESS) {
+                        activeName = "BLE service discovery failed (GATT $status)"
+                        closeGatt(gatt)
+                        return@guardBleCallback
+                    }
+                    val pair = findBleSerialCharacteristics(gatt)
+                    if (pair == null) {
+                        activeName = "BLE device has no supported UART characteristics"
+                        closeGatt(gatt)
+                        return@guardBleCallback
+                    }
+                    val (writeChar, notifyChar) = pair
+                    bleWriteCharacteristic = writeChar
+                    if (!gatt.setCharacteristicNotification(notifyChar, true)) {
+                        activeName = "Could not enable BLE notifications"
+                        closeGatt(gatt)
+                        return@guardBleCallback
+                    }
+                    val descriptor = notifyChar.getDescriptor(CCCD_UUID)
+                    if (descriptor == null) {
+                        activeName = "BLE UART characteristic has no notification descriptor"
+                        closeGatt(gatt)
+                        return@guardBleCallback
+                    }
+                    val notifyValue = if (notifyChar.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0 &&
+                        notifyChar.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY == 0
+                    ) BluetoothGattDescriptor.ENABLE_INDICATION_VALUE else BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                    val started = if (Build.VERSION.SDK_INT >= 33) {
+                        gatt.writeDescriptor(descriptor, notifyValue) == android.bluetooth.BluetoothStatusCodes.SUCCESS
+                    } else {
+                        @Suppress("DEPRECATION")
+                        descriptor.value = notifyValue
+                        @Suppress("DEPRECATION")
+                        gatt.writeDescriptor(descriptor)
+                    }
+                    if (!started) {
+                        activeName = "Could not enable BLE UART notifications"
+                        closeGatt(gatt)
+                    }
                 }
-                val pair = findBleSerialCharacteristics(gatt) ?: run {
-                    activeName = "BLE device has no supported UART characteristics"
-                    closeGatt(gatt)
-                    return
-                }
-                val (writeChar, notifyChar) = pair
-                bleWriteCharacteristic = writeChar
-                if (!gatt.setCharacteristicNotification(notifyChar, true)) {
-                    activeName = "Could not enable BLE notifications"
-                    closeGatt(gatt)
-                    return
-                }
-                val descriptor = notifyChar.getDescriptor(CCCD_UUID)
-                if (descriptor == null) {
-                    activeName = "BLE UART characteristic has no notification descriptor"
-                    closeGatt(gatt)
-                    return
-                }
-                val notifyValue = if (notifyChar.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0 &&
-                    notifyChar.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY == 0
-                ) BluetoothGattDescriptor.ENABLE_INDICATION_VALUE else BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                val started = if (Build.VERSION.SDK_INT >= 33) {
-                    gatt.writeDescriptor(descriptor, notifyValue) == android.bluetooth.BluetoothStatusCodes.SUCCESS
-                } else {
-                    @Suppress("DEPRECATION")
-                    descriptor.value = notifyValue
-                    @Suppress("DEPRECATION")
-                    gatt.writeDescriptor(descriptor)
-                }
-                if (!started) {
-                    activeName = "Could not enable BLE UART notifications"
-                    closeGatt(gatt)
-                }
-            }
 
-            override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
-                if (bleGatt !== gatt || descriptor.uuid != CCCD_UUID) return
-                if (status != BluetoothGatt.GATT_SUCCESS) {
-                    activeName = "BLE notification setup failed (GATT $status)"
-                    closeGatt(gatt)
-                    return
+            override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) =
+                guardBleCallback(gatt, "BLE descriptor callback failed") {
+                    if (bleGatt !== gatt || descriptor.uuid != CCCD_UUID) return@guardBleCallback
+                    if (status != BluetoothGatt.GATT_SUCCESS) {
+                        activeName = "BLE notification setup failed (GATT $status)"
+                        closeGatt(gatt)
+                        return@guardBleCallback
+                    }
+                    activeName = "BLE UART ${device.name ?: device.address}"
+                    writeTransport = { data -> enqueueBleWrite(data) }
                 }
-                activeName = "BLE UART ${device.name ?: device.address}"
-                writeTransport = { data -> enqueueBleWrite(data) }
-            }
 
-            override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
-                if (bleGatt === gatt) characteristic.value?.let(::broadcast)
-            }
+            override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) =
+                guardBleCallback(gatt, "BLE notification callback failed") {
+                    if (bleGatt === gatt) characteristic.value?.let(::broadcast)
+                }
 
             override fun onCharacteristicChanged(
                 gatt: BluetoothGatt,
                 characteristic: BluetoothGattCharacteristic,
                 value: ByteArray,
-            ) {
+            ) = guardBleCallback(gatt, "BLE notification callback failed") {
                 if (bleGatt === gatt) broadcast(value)
             }
 
-            override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
-                if (bleGatt !== gatt || characteristic !== bleWriteCharacteristic) return
-                synchronized(bleLock) {
-                    if (characteristic.writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) return
-                    if (bleWriteQueue.isNotEmpty()) bleWriteQueue.removeFirst()
-                    bleWriteBusy = false
-                    if (status != BluetoothGatt.GATT_SUCCESS) activeName = "BLE serial write failed (GATT $status)"
-                    writeNextBleLocked(gatt)
+            override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) =
+                guardBleCallback(gatt, "BLE write callback failed") {
+                    if (bleGatt !== gatt || characteristic !== bleWriteCharacteristic) return@guardBleCallback
+                    synchronized(bleLock) {
+                        if (characteristic.writeType != BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) {
+                            if (bleWriteQueue.isNotEmpty()) bleWriteQueue.removeFirst()
+                            bleWriteBusy = false
+                            if (status != BluetoothGatt.GATT_SUCCESS) activeName = "BLE serial write failed (GATT $status)"
+                            writeNextBleLocked(gatt)
+                        }
+                    }
                 }
-            }
         }
         return try {
             bleGatt = device.connectGatt(context, false, callback, android.bluetooth.BluetoothDevice.TRANSPORT_LE)
@@ -391,6 +426,16 @@ class ExternalDeviceManager(private val context: Context) {
         } catch (e: Exception) {
             activeName = "BLE connection failed: ${e.message ?: "permission or adapter error"}"
             false
+        }
+    }
+
+    private inline fun guardBleCallback(gatt: BluetoothGatt, label: String, action: () -> Unit) {
+        try {
+            action()
+        } catch (e: Exception) {
+            Log.w(TAG, label, e)
+            activeName = "BLE operation failed: ${e.message ?: e.javaClass.simpleName}"
+            closeGatt(gatt)
         }
     }
 
@@ -434,30 +479,38 @@ class ExternalDeviceManager(private val context: Context) {
         val noResponse = characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE == 0
         val writeType = if (noResponse) BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-        val started = if (Build.VERSION.SDK_INT >= 33) {
-            gatt.writeCharacteristic(characteristic, data, writeType) == android.bluetooth.BluetoothStatusCodes.SUCCESS
-        } else {
-            @Suppress("DEPRECATION")
-            characteristic.writeType = writeType
-            @Suppress("DEPRECATION")
-            characteristic.setValue(data) && gatt.writeCharacteristic(characteristic)
-        }
-        if (started) {
-            bleWriteBusy = true
-            if (noResponse) {
-                mainHandler.postDelayed({
-                    synchronized(bleLock) {
-                        if (bleGatt === gatt && bleWriteBusy) {
-                            if (bleWriteQueue.isNotEmpty()) bleWriteQueue.removeFirst()
-                            bleWriteBusy = false
-                            writeNextBleLocked(gatt)
-                        }
-                    }
-                }, 20)
+        try {
+            val started = if (Build.VERSION.SDK_INT >= 33) {
+                gatt.writeCharacteristic(characteristic, data, writeType) == android.bluetooth.BluetoothStatusCodes.SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                characteristic.writeType = writeType
+                @Suppress("DEPRECATION")
+                characteristic.setValue(data) && gatt.writeCharacteristic(characteristic)
             }
-        } else {
-            bleWriteQueue.removeFirst()
-            activeName = "BLE serial write could not be queued"
+            if (started) {
+                bleWriteBusy = true
+                if (noResponse) {
+                    mainHandler.postDelayed({
+                        synchronized(bleLock) {
+                            if (bleGatt === gatt && bleWriteBusy) {
+                                if (bleWriteQueue.isNotEmpty()) bleWriteQueue.removeFirst()
+                                bleWriteBusy = false
+                                writeNextBleLocked(gatt)
+                            }
+                        }
+                    }, 20)
+                }
+            } else {
+                bleWriteQueue.removeFirst()
+                activeName = "BLE serial write could not be queued"
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "BLE characteristic write failed", e)
+            bleWriteQueue.clear()
+            bleWriteBusy = false
+            activeName = "BLE serial write failed: ${e.message ?: e.javaClass.simpleName}"
+            closeGatt(gatt)
         }
     }
 
@@ -504,9 +557,10 @@ class ExternalDeviceManager(private val context: Context) {
                 clients.add(socket)
                 Thread({ relayClient(socket) }, "agentterm-device-client").start()
             }
-        } catch (e: IOException) {
+        } catch (e: Exception) {
             tcpReady = false
             if (!closed) tcpError = "Unavailable: ${e.message ?: "could not bind localhost port"}"
+            Log.w(TAG, "Local device bridge could not start", e)
         }
     }
 
@@ -520,7 +574,8 @@ class ExternalDeviceManager(private val context: Context) {
                     writeTransport?.invoke(buf.copyOf(n))
                 }
             }
-        } catch (_: IOException) {
+        } catch (e: Exception) {
+            Log.w(TAG, "Local device bridge client stopped", e)
         } finally {
             clients.remove(socket)
             activeClient.compareAndSet(socket, null)
@@ -531,7 +586,7 @@ class ExternalDeviceManager(private val context: Context) {
         synchronized(deviceLock) {
             clients.toList().forEach { socket ->
                 try { socket.getOutputStream().write(data); socket.getOutputStream().flush() }
-                catch (_: IOException) { clients.remove(socket) }
+                catch (_: Exception) { clients.remove(socket) }
             }
         }
     }

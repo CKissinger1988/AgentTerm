@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -51,6 +52,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private lateinit var termView: TerminalView
     private lateinit var extraKeys: ExtraKeysView
     private lateinit var tabsRow: LinearLayout
+    private lateinit var statusDot: TextView
+    private lateinit var statusLabel: TextView
+    private lateinit var statusGrid: TextView
     private lateinit var overlay: LinearLayout
     private lateinit var overlayStage: TextView
     private lateinit var overlayBar: ProgressBar
@@ -130,9 +134,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     override fun onDestroy() {
         service?.let {
-            if (it.uiListener === this) it.uiListener = null
-            it.onSessionsChanged = null
-            it.onExitRequested = null
+            // A replacement Activity may already be bound after configuration recreation.
+            // Only clear callbacks if this instance still owns the service UI connection.
+            if (it.uiListener === this) {
+                it.uiListener = null
+                it.onSessionsChanged = null
+                it.onExitRequested = null
+            }
         }
         try { unbindService(connection) } catch (_: IllegalArgumentException) {}
         super.onDestroy()
@@ -187,25 +195,38 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private fun buildUi() {
         val isTablet = (resources.configuration.screenLayout and Configuration.SCREENLAYOUT_SIZE_MASK) >=
             Configuration.SCREENLAYOUT_SIZE_LARGE
-        val barHeight = if (isTablet) 48 else 44
+        val barHeight = if (isTablet) 52 else 48
+        window.statusBarColor = 0xFF10151D.toInt()
+        window.navigationBarColor = 0xFF10151D.toInt()
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xFF0E1116.toInt())
+            setBackgroundColor(0xFF0B0F14.toInt())
             fitsSystemWindows = true
         }
 
-        // Top bar: tabs + new + menu
+        // Compact command deck: session chips stay visually distinct from controls.
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(0xFF161B22.toInt())
+            setBackgroundColor(0xFF10151D.toInt())
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding((5 * dp).toInt(), (3 * dp).toInt(), (5 * dp).toInt(), (3 * dp).toInt())
+        }
+        val tabsScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+        }
+        tabsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val tabsScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        tabsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         tabsScroll.addView(tabsRow)
         val prev = barButton("‹") { switchAdjacentTab(-1) }
         val next = barButton("›") { switchAdjacentTab(1) }
-        val plus = barButton("+") { showNewMenu(it) }
+        val plus = barButton("+") { showNewMenu(it) }.apply {
+            setTextColor(0xFF8BD5FF.toInt())
+            background = roundedSurface(0xFF183044.toInt(), 12f)
+        }
         val more = barButton("⋮") { showMainMenu(it) }
         more.contentDescription = "Menu"
         plus.contentDescription = "New tab"
@@ -217,8 +238,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         bar.addView(plus)
         bar.addView(more)
         root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(View(this).apply { setBackgroundColor(0xFF26313D.toInt()) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (1 * dp).toInt()))
 
-        // Terminal + install overlay
+        // Keep the terminal as the dominant surface; controls remain lightweight.
         val frame = FrameLayout(this)
         termView = TerminalView(this).apply {
             callbacks = this@MainActivity
@@ -230,21 +253,90 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         frame.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
+        // A quiet, information-dense footer gives the terminal a finished command-console feel.
+        val statusBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0xFF101720.toInt())
+            setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), 0)
+            minimumHeight = (30 * dp).toInt()
+            isClickable = true
+            setOnClickListener { showSessionInfo() }
+            contentDescription = "Current session status. Tap for session details."
+        }
+        statusDot = TextView(this).apply {
+            text = "●"
+            textSize = 10f
+            setTextColor(0xFF64748B.toInt())
+            setPadding(0, 0, (8 * dp).toInt(), 0)
+        }
+        statusLabel = TextView(this).apply {
+            text = "NO SESSION"
+            textSize = 10.5f
+            letterSpacing = 0.06f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(0xFFB8C6D6.toInt())
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        statusGrid = TextView(this).apply {
+            text = "— × —"
+            textSize = 10f
+            typeface = Typeface.MONOSPACE
+            setTextColor(0xFF8293A6.toInt())
+            setPadding((8 * dp).toInt(), 0, 0, 0)
+        }
+        statusBar.addView(statusDot)
+        statusBar.addView(statusLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        statusBar.addView(statusGrid)
         extraKeys = ExtraKeysView(this, termView)
         extraKeys.visibility = if (env.showExtraKeys) View.VISIBLE else View.GONE
         root.addView(extraKeys, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // Keep session telemetry at the very bottom, beneath the optional extra-key deck.
+        root.addView(View(this).apply { setBackgroundColor(0xFF26313D.toInt()) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (1 * dp).toInt()))
+        root.addView(statusBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (30 * dp).toInt()))
 
         setContentView(root)
         applyKeepScreenOn()
     }
 
+    private fun updateStatusBar() {
+        if (!::statusDot.isInitialized) return
+        val session = current
+        val running = session?.isRunning == true
+        statusDot.setTextColor(when {
+            session == null -> 0xFF64748B.toInt()
+            running -> 0xFF55D6A7.toInt()
+            else -> 0xFFE3B45B.toInt()
+        })
+        statusLabel.text = when {
+            session == null -> "NO SESSION"
+            else -> "${session.kind.label.uppercase()}  ·  ${session.title.uppercase()}"
+        }
+        statusLabel.setTextColor(if (running) 0xFFB8C6D6.toInt() else 0xFFE3B45B.toInt())
+        statusGrid.text = session?.let { "${it.emulator.cols} × ${it.emulator.rows}" } ?: "— × —"
+    }
+
+    private fun roundedSurface(color: Int, radiusDp: Float, stroke: Int? = null): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radiusDp * dp
+            if (stroke != null) setStroke((1 * dp).toInt(), stroke)
+        }
+
     private fun barButton(label: String, onClick: (View) -> Unit) = TextView(this).apply {
         text = label
-        textSize = 20f
-        setTextColor(Color.WHITE)
+        textSize = 21f
+        typeface = Typeface.DEFAULT
+        setTextColor(0xFFB8C4D2.toInt())
         gravity = Gravity.CENTER
-        minWidth = (44 * dp).toInt()
-        minHeight = (44 * dp).toInt()
+        minWidth = (38 * dp).toInt()
+        minHeight = (40 * dp).toInt()
+        background = roundedSurface(0xFF1A222D.toInt(), 11f)
+        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (40 * dp).toInt())
+        lp.setMargins((2 * dp).toInt(), 0, (2 * dp).toInt(), 0)
+        layoutParams = lp
         setOnClickListener(onClick)
     }
 
@@ -374,6 +466,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     private fun attachCurrent() {
         termView.session = current
+        updateStatusBar()
         refreshTabs()
         termView.requestFocus()
         val physicalKeyboard = resources.configuration.keyboard != Configuration.KEYBOARD_NOKEYS
@@ -391,6 +484,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     private fun refreshTabs() {
+        updateStatusBar()
         val svc = service
         tabsRow.removeAllViews()
         val list = svc?.sessions ?: return
@@ -401,28 +495,38 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     SessionKind.CODEX -> "CX"
                     SessionKind.SHELL -> "SH"
                 }
-                val status = when {
-                    s.isRunning -> ""
-                    else -> " (exited ${s.exitCode ?: "?"})"
-                }
-                val label = "${i + 1} $prefix ${s.title}$status"
-                text = label
-                maxEms = 16
+                val active = s === current
+                val dot = if (s.isRunning) "●" else "○"
+                val suffix = if (s.isRunning) "" else " · exited"
+                text = "$dot  ${i + 1} $prefix  ${s.title}$suffix"
+                maxEms = 18
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
-                textSize = 14f
+                textSize = 12.5f
+                typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 gravity = Gravity.CENTER
-                val active = s === current
-                setTextColor(if (active) Color.WHITE else if (s.isRunning) 0xFF9DA7B3.toInt() else 0xFFD29922.toInt())
-                setBackgroundColor(if (active) 0xFF0E1116.toInt() else 0xFF161B22.toInt())
-                setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), 0)
-                contentDescription = "Tab ${i + 1} ${s.title}"
+                setTextColor(
+                    when {
+                        !s.isRunning -> 0xFFD5A64A.toInt()
+                        active -> 0xFFEAF6FF.toInt()
+                        else -> 0xFF9EADBD.toInt()
+                    },
+                )
+                background = roundedSurface(
+                    if (active) 0xFF1A2A38.toInt() else 0xFF151C25.toInt(),
+                    10f,
+                    if (active) 0xFF31536B.toInt() else null,
+                )
+                setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), 0)
+                contentDescription = "Tab ${i + 1} ${s.title}, ${if (s.isRunning) "running" else "exited"}"
                 setOnClickListener {
                     if (current === s) showTabMenu(s, this) else { current = s; attachCurrent() }
                 }
                 setOnLongClickListener { showTabMenu(s, it); true }
             }
-            tabsRow.addView(tab, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (44 * dp).toInt()))
+            val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (38 * dp).toInt())
+            params.setMargins((3 * dp).toInt(), 0, (3 * dp).toInt(), 0)
+            tabsRow.addView(tab, params)
         }
     }
 
@@ -534,7 +638,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         m.menu.add(0, 11, 30, "ADB & developer settings")
         m.menu.add(0, 12, 31, "USB/Bluetooth external devices")
         m.menu.add(0, 21, 32, "Session info")
-        m.menu.add(0, 9, 33, "About")
+        m.menu.add(0, 35, 33, "Copy diagnostics")
+        m.menu.add(0, 9, 34, "About")
         m.setOnMenuItemClickListener {
             when (it.itemId) {
                 1 -> termView.pasteFromClipboard()
@@ -568,6 +673,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 11 -> openAdbSettings()
                 12 -> showExternalDevices()
                 21 -> showSessionInfo()
+                35 -> copyDiagnostics()
                 13 -> showFindDialog()
                 32 -> showSendTextDialog()
                 14 -> { termView.copyAll(); Toast.makeText(this, "Terminal text copied", Toast.LENGTH_SHORT).show() }
@@ -803,10 +909,23 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     private fun requestStorage() {
         if (Build.VERSION.SDK_INT >= 30) {
-            try {
-                startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
-            } catch (_: Exception) {
-                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            val settingsIntents = listOf(
+                Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")),
+                Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+            )
+            var opened = false
+            for (settingsIntent in settingsIntents) {
+                try {
+                    startActivity(settingsIntent)
+                    opened = true
+                    break
+                } catch (_: Exception) {
+                    // OEM builds may omit either settings screen; try the next supported action.
+                }
+            }
+            if (!opened) {
+                Toast.makeText(this, "This device does not provide the storage-permission settings screen.", Toast.LENGTH_LONG).show()
+                return
             }
         } else {
             requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), 1)
@@ -892,6 +1011,41 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             .show()
     }
 
+    /**
+     * Copies a privacy-safe support report. It deliberately excludes terminal output,
+     * commands, environment variables, and Linux-home contents.
+     */
+    private fun copyDiagnostics() {
+        val sessions = service?.sessions.orEmpty()
+        val active = sessions.count { it.isRunning }
+        val version = try {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "unknown"
+        } catch (_: Exception) { "unknown" }
+        val abi = try { env.arch } catch (_: Exception) { Build.SUPPORTED_ABIS.joinToString() }
+        val terminalSize = current?.let { session ->
+            synchronized(session.emulator.lock) { "${session.emulator.cols}x${session.emulator.rows}" }
+        } ?: "none"
+        val report = buildString {
+            appendLine("AgentTerm diagnostics")
+            appendLine("App version: $version")
+            appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+            appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
+            appendLine("ABI: $abi")
+            appendLine("Sessions: ${sessions.size} total, $active running")
+            appendLine("Current terminal size: $terminalSize")
+            appendLine("Current session kind: ${current?.kind?.name ?: "none"}")
+            appendLine("External devices: ${service?.externalDevices?.status() ?: "unavailable"}")
+            appendLine("Keep CPU awake: ${env.keepAwake}")
+            appendLine("Keep screen on: ${env.keepScreenOn}")
+            appendLine()
+            appendLine("Privacy: this report contains device/app state only; no terminal text, commands, tokens, or credentials.")
+        }
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("AgentTerm diagnostics", report))
+        Toast.makeText(this, "Privacy-safe diagnostics copied", Toast.LENGTH_SHORT).show()
+    }
+
     private fun showSessionInfo() {
         val s = current
         val svc = service
@@ -920,7 +1074,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     // =========================================================================================
 
     override fun onSessionChanged(s: TerminalSession) {
-        if (s === current) termView.onSessionChanged()
+        if (s === current) {
+            termView.onSessionChanged()
+            updateStatusBar()
+        }
     }
 
     override fun onSessionTitle(s: TerminalSession) = refreshTabs()
