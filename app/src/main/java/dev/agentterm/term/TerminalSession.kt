@@ -74,7 +74,7 @@ class TerminalSession(
         }
         if (master < 0 || pidOut[0] <= 0) {
             if (master >= 0) {
-                try { android.system.Os.close(master) } catch (_: Exception) {}
+                try { ParcelFileDescriptor.adoptFd(master).close() } catch (_: Exception) {}
             }
             Log.e(TAG, "Native PTY spawn failed (fd=$master, pid=${pidOut[0]})")
             return false
@@ -157,7 +157,15 @@ class TerminalSession(
     fun resize(cols: Int, rows: Int, xpix: Int, ypix: Int) {
         if (cols < 2 || rows < 1) return
         emulator.resize(cols, rows)
-        if (fd >= 0 && !closed.get()) PtyNative.setSize(fd, rows, cols, xpix, ypix)
+        if (fd >= 0 && !closed.get()) {
+            try {
+                PtyNative.setSize(fd, rows, cols, xpix, ypix)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Could not resize PTY for session $id", e)
+            } catch (e: LinkageError) {
+                Log.e(TAG, "Native PTY resize function is unavailable for session $id", e)
+            }
+        }
     }
 
     /** Politely hangs up, then force-kills if the process lingers. */
@@ -175,6 +183,8 @@ class TerminalSession(
             }, 1500)
         } catch (e: LinkageError) {
             Log.e(TAG, "Native PTY signal function is unavailable for session $id", e)
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Could not signal PTY child for session $id", e)
         }
     }
 
