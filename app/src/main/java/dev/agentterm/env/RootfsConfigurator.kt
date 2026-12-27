@@ -173,7 +173,7 @@ if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
 fi
 retry apt-get update
 retry apt-get upgrade -y
-retry apt-get install -y --no-install-recommends bash bash-completion coreutils findutils grep less nano neovim tmux \
+retry apt-get install -y --no-install-recommends bash bash-completion coreutils findutils grep less nano micro neovim tmux \
     git git-lfs gh openssh-client curl wget ripgrep fd-find fzf jq yq bat tree htop \
     ca-certificates tzdata python3 python3-pip python3-venv python3-dev build-essential clang cmake ninja-build \
     make pkg-config file zip unzip sqlite3 shellcheck shfmt netcat-openbsd gnupg
