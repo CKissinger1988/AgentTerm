@@ -371,7 +371,10 @@ class ProjectIdeActivity : Activity() {
         }
         val intent = Intent().setClassName(this, "dev.agentterm.MainActivity")
             .putExtra(EXTRA_PROJECT, "/${projectRoot.relativeTo(env.rootfs).path}")
-        if (command != null) intent.putExtra(EXTRA_COMMAND, "cd '${projectRoot.absolutePath.replace("'", "'\\''")}' && $command")
+        if (command != null) {
+            val linuxPath = "/" + projectRoot.relativeTo(env.rootfs).path
+            intent.putExtra(EXTRA_COMMAND, "cd '${linuxPath.replace("'", "'\\''")}' && $command")
+        }
         startActivity(intent)
     }
 
