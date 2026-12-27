@@ -941,7 +941,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         row("MCP servers and agent skills", "Configure MCP tools and create reusable project skills.") {
             openSession(SessionKind.SHELL, initCommand = "agentterm-mcp list; agentterm-skill list\r")
         }
-        row("Project profiles", "Save and restore reusable project toolsets and workspace preferences.") {
+        row("Project profiles", "Save and restore reusable project tool selections for each workspace.") {
             openSession(SessionKind.SHELL, initCommand = "agentterm-profile help\r")
         }
         row("Git and GitHub", "Open a shell with Git and GitHub CLI status.") {
