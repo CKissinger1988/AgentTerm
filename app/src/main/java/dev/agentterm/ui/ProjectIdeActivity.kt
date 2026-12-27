@@ -85,6 +85,7 @@ class ProjectIdeActivity : Activity() {
         actions.addView(button("Files") { refreshExplorer() })
         actions.addView(button("Open") { showQuickOpen() })
         actions.addView(button("Find") { showFind() })
+        actions.addView(button("Search") { showProjectSearch() })
         actions.addView(button("Save") { saveCurrent() })
         actions.addView(button("Build") { launchTask("build") })
         actions.addView(button("Test") { launchTask("test") })
@@ -128,7 +129,6 @@ class ProjectIdeActivity : Activity() {
             gravity = android.view.Gravity.TOP or android.view.Gravity.START
             setPadding(dp(14), dp(12), dp(14), dp(24))
             setBackgroundColor(0xff0b1119.toInt())
-            setTextIsSelectable(true)
             isSingleLine = false
             inputType = android.text.InputType.TYPE_CLASS_TEXT or
                 android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
@@ -139,7 +139,7 @@ class ProjectIdeActivity : Activity() {
                     updateStatus()
                     refreshTabs()
                 }
-                override fun afterTextChanged(s: android.text.Editable?) = Unit
+                override fun afterTextChanged(s: android.text.Editable?) { applySyntaxHighlighting(s) }
             })
         }
         editorColumn.addView(editor, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -343,6 +343,22 @@ class ProjectIdeActivity : Activity() {
         }.onFailure { Toast.makeText(this, "Save failed: ${it.message}", Toast.LENGTH_LONG).show() }
     }
 
+    private fun applySyntaxHighlighting(editable: android.text.Editable?) {
+        val text = editable ?: return
+        val extension = activeFile?.extension?.lowercase().orEmpty()
+        if (extension !in setOf("kt", "kts", "java", "js", "jsx", "ts", "tsx", "py", "rs", "go", "json", "xml", "html", "css", "sh")) return
+        text.getSpans(0, text.length, android.text.style.ForegroundColorSpan::class.java).forEach { text.removeSpan(it) }
+        fun paint(pattern: String, color: Int) {
+            Regex(pattern).findAll(text).forEach { match ->
+                text.setSpan(android.text.style.ForegroundColorSpan(color), match.range.first,
+                    match.range.last + 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        paint(""(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'", 0xffb8d7a8.toInt())
+        paint("\\b(?:fun|val|var|class|object|interface|enum|return|if|else|when|for|while|try|catch|throw|import|package|public|private|protected|static|final|new|const|let|async|await|def|from|as|true|false|null|None|self|extends|implements)\\b", 0xff82b6ff.toInt())
+        paint("//[^\\n]*|#[^\\n]*", 0xff718096.toInt())
+    }
+
     private fun updateStatus() {
         if (!::status.isInitialized) return
         val text = editor.text.toString()
@@ -365,8 +381,8 @@ class ProjectIdeActivity : Activity() {
 
     private fun startTask(task: String) {
         val command = when (task) {
-            "build" -> "agentterm-test build"
-            "test" -> "agentterm-test test"
+            "build" -> "if command -v agentterm-test >/dev/null 2>&1; then agentterm-test build; elif [ -x ./gradlew ]; then ./gradlew assembleDebug; elif [ -f package.json ]; then npm run build; elif [ -f Cargo.toml ]; then cargo build; elif [ -f go.mod ]; then go build ./...; elif [ -f CMakeLists.txt ]; then cmake -S . -B build && cmake --build build; else echo 'No supported build target detected'; fi"
+            "test" -> "if command -v agentterm-test >/dev/null 2>&1; then agentterm-test test; elif [ -x ./gradlew ]; then ./gradlew test; elif [ -f package.json ]; then npm test; elif [ -f pyproject.toml ] || [ -d tests ]; then python -m pytest; elif [ -f Cargo.toml ]; then cargo test; elif [ -f go.mod ]; then go test ./...; else echo 'No supported test target detected'; fi"
             else -> null
         }
         val intent = Intent().setClassName(this, "dev.agentterm.MainActivity")
