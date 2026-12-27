@@ -160,7 +160,7 @@ set -e
 retry apk update
 retry apk upgrade --available
 retry apk add --no-cache bash bash-completion coreutils findutils grep less nano micro neovim tmux \
-    git git-lfs openssh-client curl wget ripgrep fd fzf jq yq bat tree htop \
+    git git-lfs github-cli lazygit openssh-client curl wget ripgrep fd fzf jq yq bat tree htop \
     ca-certificates tzdata nodejs npm python3 py3-pip py3-virtualenv \
     build-base clang cmake ninja make pkgconf file zip unzip sqlite \
     shellcheck shfmt netcat-openbsd
