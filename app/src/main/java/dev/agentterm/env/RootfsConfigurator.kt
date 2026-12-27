@@ -72,10 +72,10 @@ object RootfsConfigurator {
 export AGENTTERM=1
 # Repair OpenCode installations created before npm began blocking unapproved lifecycle scripts.
 if [ -f /root/.agentterm/setup.done ] && [ ! -f /root/.agentterm/opencode-postinstall-v1.done ]; then
-    _agentterm_opencode_package="$(npm root -g 2>/dev/null)/opencode-ai"
-    if [ -f "$_agentterm_opencode_package/postinstall.mjs" ]; then
+    _agentterm_opencode_package="${'$'}(npm root -g 2>/dev/null)/opencode-ai"
+    if [ -f "${'$'}_agentterm_opencode_package/postinstall.mjs" ]; then
         echo "agentterm: finishing OpenCode installation..."
-        if node "$_agentterm_opencode_package/postinstall.mjs" && opencode --version >/dev/null 2>&1; then
+        if node "${'$'}_agentterm_opencode_package/postinstall.mjs" && opencode --version >/dev/null 2>&1; then
             mkdir -p /root/.agentterm
             touch /root/.agentterm/opencode-postinstall-v1.done
             echo "agentterm: OpenCode is ready."
@@ -165,9 +165,9 @@ say "Installing Codex CLI and OpenCode (this is the slow part)"
 npm config set update-notifier false
 retry npm install -g --no-audit --no-fund @openai/codex opencode-ai
 # Complete OpenCode binary setup even when npm suppresses package lifecycle scripts.
-OPENCODE_PACKAGE="$(npm root -g)/opencode-ai"
-[ -f "$OPENCODE_PACKAGE/postinstall.mjs" ] || { echo "OpenCode postinstall.mjs is missing." >&2; exit 1; }
-node "$OPENCODE_PACKAGE/postinstall.mjs"
+OPENCODE_PACKAGE="${'$'}(npm root -g)/opencode-ai"
+[ -f "${'$'}OPENCODE_PACKAGE/postinstall.mjs" ] || { echo "OpenCode postinstall.mjs is missing." >&2; exit 1; }
+node "${'$'}OPENCODE_PACKAGE/postinstall.mjs"
 opencode --version
 codex --version
 mkdir -p /root/.agentterm
@@ -184,9 +184,9 @@ npm config set update-notifier false
 apk update
 apk upgrade --available
 npm install -g --no-audit --no-fund @openai/codex@latest opencode-ai@latest
-OPENCODE_PACKAGE="$(npm root -g)/opencode-ai"
-[ -f "$OPENCODE_PACKAGE/postinstall.mjs" ] || { echo "OpenCode postinstall.mjs is missing." >&2; exit 1; }
-node "$OPENCODE_PACKAGE/postinstall.mjs"
+OPENCODE_PACKAGE="${'$'}(npm root -g)/opencode-ai"
+[ -f "${'$'}OPENCODE_PACKAGE/postinstall.mjs" ] || { echo "OpenCode postinstall.mjs is missing." >&2; exit 1; }
+node "${'$'}OPENCODE_PACKAGE/postinstall.mjs"
 opencode --version
 mkdir -p /root/.agentterm
 touch /root/.agentterm/opencode-postinstall-v1.done
