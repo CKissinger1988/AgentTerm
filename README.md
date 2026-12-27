@@ -126,6 +126,28 @@ agentterm-cloud restore drive:AgentTerm/my-project
 
 The backup command copies the current project without deleting cloud files. Restore asks for confirmation and copies into the current folder; same-named files may be overwritten. `sync` is intentionally separate and requires typing `SYNC` because it can delete destination files. Credentials are stored in rclone's private config. Use `agentterm-cloud encrypt-config` to protect that config with a password. Grant AgentTerm Android shared-storage access before using `/sdcard` paths.
 
+## DeX, tablet and external-display workstation
+
+AgentTerm adapts its terminal workspace to the available Android window width. At 720dp and wider (or 600dp in landscape), it switches to a desktop layout with a persistent workspace/session rail, a larger terminal canvas, and a compact toolbar. Smaller windows keep the phone-style tab strip. The layout responds when the Android window is resized, including supported DeX and multi-window configurations.
+
+The activity is explicitly resizable for desktop windowing. The desktop layout shows the active saved agent profile/project and lets you switch or create sessions without sacrificing terminal width.
+
+### Hardware keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl + Tab / Ctrl + Shift + Tab | Next / previous session |
+| Ctrl + 1–9 | Switch to session 1–9 |
+| Ctrl + Shift + N | New session using the default agent |
+| Ctrl + Shift + P | Open the AI vibe-coding command center |
+| Ctrl + Shift + S | Open Settings |
+| Ctrl + Shift + W | Close current session after confirmation |
+| Ctrl + Plus / Minus | Increase / decrease terminal font size |
+
+The main menu also includes a keyboard-shortcuts reference. Standard terminal key combinations continue to be handled by the terminal when they are not reserved above. Hardware mouse and trackpad selection/context-menu support remains available.
+
+The responsive layout is based on Android window size and orientation rather than Samsung-specific APIs, so it is intended to work on Samsung DeX, Android tablets, and other resizable external-display environments. Actual behavior still depends on the device manufacturer's desktop/windowing implementation.
+
 ## Mobile vibe-coding command center
 
 Tap the **✦** button in the terminal toolbar while an OpenCode or Codex session is active. Choose a ready-made prompt for feature planning, implementation, debugging, code review, regression tests or project explanation. Review and customize the prompt before sending it. AgentTerm pastes the complete multi-line prompt into the active agent session; it does not silently submit tasks or run them in the background.
