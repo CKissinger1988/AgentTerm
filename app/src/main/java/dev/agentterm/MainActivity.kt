@@ -1267,7 +1267,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
         val args = if (profile.model.isBlank() || profile.agent == "SHELL") "" else " --model ${shellQuote(profile.model)}"
         commands += "exec $agentCommand$args"
-        return commands.joinToString("; ") + "\\r"
+        return commands.joinToString("; ") + "\r"
     }
 
     private fun openDeviceSettings() {
