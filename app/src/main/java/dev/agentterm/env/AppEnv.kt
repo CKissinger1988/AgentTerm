@@ -22,7 +22,7 @@ class AppEnv(val context: Context) {
     private val marker = File(home, ".installed")
 
     // Bump when the bundled PRoot runtime or its installation contract changes.
-    // Version 6 refreshes managed rootfs developer-workspace scripts after the ARM64 PRoot update,
+    // Version 7 refreshes managed rootfs developer-workspace scripts after the ARM64 PRoot update,
     // preserving the existing Alpine rootfs, projects, and user configuration.
     private companion object {
         const val RUNTIME_INSTALL_VERSION = "7"
