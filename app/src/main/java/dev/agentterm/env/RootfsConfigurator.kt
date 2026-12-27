@@ -72,10 +72,477 @@ object RootfsConfigurator {
 export AGENTTERM=1
 # Migrate OpenCode 1.x installs to the supported OpenCode 2.x CLI and complete postinstall.
 if [ -f /root/.agentterm/setup.done ] && [ ! -f /root/.agentterm/opencode-postinstall-v2.done ]; then
-    _agentterm_opencode_package="${'$'}(npm root -g 2>/dev/null)/@opencode/cli"
-    if [ -f "${'$'}_agentterm_opencode_package/postinstall.mjs" ]; then
-        echo "agentterm: finishing OpenCode installation..."
-        if node "${'$'}_agentterm_opencode_package/postinstall.mjs" && opencode --version >/dev/null 2>&1; then
+    echo "agentterm: migrating OpenCode to version 2..."
+    if npm uninstall -g opencode-ai @opencode/cli >/dev/null 2>&1 && npm install -g --no-audit --no-fund @opencode/cli@^2.0.0; then
+        _agentterm_opencode_package="${'
+            mkdir -p /root/.agentterm
+            touch /root/.agentterm/opencode-postinstall-v2.done
+            echo "agentterm: OpenCode is ready."
+        else
+            echo "agentterm: OpenCode 2 installation could not be completed." >&2
+        fi
+    else
+        echo "agentterm: OpenCode 2 migration failed; it will retry next launch." >&2
+    fi
+fi
+if [ ! -f /root/.agentterm/setup.done ] && [ -z "${'$'}AGENTTERM_SETUP_RUNNING" ]; then
+    export AGENTTERM_SETUP_RUNNING=1
+    agentterm-setup || echo "agentterm: setup did not finish - run 'agentterm-setup' to retry."
+    unset AGENTTERM_SETUP_RUNNING
+    if [ -f /root/.agentterm/setup.done ] && [ -x /bin/bash ] && [ -z "${'$'}BASH_VERSION" ]; then
+        export SHELL=/bin/bash
+        exec /bin/bash -l
+    fi
+fi
+""".trimStart()
+
+    private val PROFILE_INIT = """
+# Managed by AgentTerm - runs the command a tab was opened with (e.g. codex).
+if [ -n "${'$'}AGENTTERM_INIT_CMD" ] && [ -f /root/.agentterm/setup.done ]; then
+    _agentterm_cmd="${'$'}AGENTTERM_INIT_CMD"
+    unset AGENTTERM_INIT_CMD
+    eval "${'$'}_agentterm_cmd"
+fi
+""".trimStart()
+
+    private val DEVICE_BRIDGE = """
+#!/bin/sh
+# Raw TCP bridge to one USB or Bluetooth serial/OBDII device selected in the Android app.
+if ! command -v nc >/dev/null 2>&1; then
+    echo "agentterm-device: netcat is not installed; run agentterm-setup first." >&2
+    exit 127
+fi
+exec nc 127.0.0.1 35001
+""".trimStart()
+
+    private val OBD_QUERY = """
+#!/bin/sh
+# Send only standard adapter setup and the read-only supported-PID query.
+exec node -e '
+const net = require("net");
+const socket = net.createConnection({ host: "127.0.0.1", port: 35001 });
+let quiet;
+socket.setTimeout(30000);
+socket.on("connect", () => socket.write("ATE0\rATL0\rATSP0\r0100\r"));
+socket.on("data", data => {
+    process.stdout.write(data);
+    clearTimeout(quiet);
+    quiet = setTimeout(() => socket.end(), 2500);
+});
+socket.on("timeout", () => {
+    console.error("\nagentterm-obd: adapter response timed out");
+    process.exitCode = 1;
+    socket.destroy();
+});
+socket.on("error", err => {
+    console.error("agentterm-obd:", err.message);
+    process.exitCode = 1;
+});
+'
+""".trimStart()
+
+    private val SETUP_SCRIPT = """
+#!/bin/sh
+# Managed by AgentTerm. Provisioning and package refresh; safe to re-run.
+B=${'$'}(printf '\033[1m'); N=${'$'}(printf '\033[0m')
+say() { printf '%s==> %s%s\n' "${'$'}B" "${'$'}1" "${'$'}N"; }
+retry() {
+    n=0
+    until "${'$'}@"; do
+        n=${'$'}((n + 1))
+        if [ "${'$'}n" -ge 3 ]; then return 1; fi
+        echo "(attempt ${'$'}n failed, retrying in 3s)"; sleep 3
+    done
+}
+
+say "Setting up your coding-agent environment (one time, needs internet)"
+set -e
+say "Installing system packages"
+retry apk update
+retry apk upgrade --available
+retry apk add --no-cache bash coreutils findutils grep less nano git openssh-client curl ripgrep \
+    ca-certificates tzdata nodejs npm netcat-openbsd
+say "Installing Codex CLI and OpenCode 2 (this is the slow part)"
+npm config set update-notifier false
+retry npm uninstall -g opencode-ai @opencode/cli >/dev/null 2>&1 || true
+npm install -g --no-audit --no-fund @openai/codex @opencode/cli@^2.0.0
+# Complete OpenCode 2 binary setup even when npm suppresses package lifecycle scripts.
+OPENCODE_PACKAGE="${'$'}(npm root -g)/@opencode/cli"
+[ -f "${'$'}OPENCODE_PACKAGE/postinstall.mjs" ] || { echo "OpenCode 2 postinstall.mjs is missing." >&2; exit 1; }
+node "${'$'}OPENCODE_PACKAGE/postinstall.mjs"
+opencode --version | grep -Eq '^2\.' || { echo "OpenCode 2 is required but was not installed." >&2; exit 1; }
+codex --version
+mkdir -p /root/.agentterm
+touch /root/.agentterm/opencode-postinstall-v2.done
+date > /root/.agentterm/setup.done
+say "Done. Run 'opencode' (default), 'codex', or 'agentterm-device'. Upgrade tools later with 'agentterm-update'."
+""".trimStart()
+
+    private val UPDATE_SCRIPT = """
+#!/bin/sh
+# Managed by AgentTerm: upgrade Alpine, Codex CLI and OpenCode to the latest releases.
+set -e
+npm config set update-notifier false
+apk update
+apk upgrade --available
+npm uninstall -g @opencode/cli >/dev/null 2>&1 || true
+npm install -g --no-audit --no-fund @openai/codex@latest @opencode/cli@^2.0.0
+OPENCODE_PACKAGE="${'$'}(npm root -g)/@opencode/cli"
+[ -f "${'$'}OPENCODE_PACKAGE/postinstall.mjs" ] || { echo "OpenCode 2 postinstall.mjs is missing." >&2; exit 1; }
+node "${'$'}OPENCODE_PACKAGE/postinstall.mjs"
+opencode --version | grep -Eq '^2\.' || { echo "OpenCode 2 is required but was not installed." >&2; exit 1; }
+mkdir -p /root/.agentterm
+touch /root/.agentterm/opencode-postinstall-v2.done
+echo "codex:    ${'$'}(codex --version 2>/dev/null || echo '?')"
+echo "opencode: ${'$'}(opencode --version 2>/dev/null || echo '?')"
+""".trimStart()
+
+    private val XDG_OPEN = """
+#!/bin/sh
+# Managed by AgentTerm: asks the app to open a URL in the Android browser (the app asks you to confirm).
+url="${'$'}1"
+if [ -z "${'$'}url" ]; then echo "usage: xdg-open URL" >&2; exit 1; fi
+case "${'$'}url" in
+    http://*|https://*) ;;
+    *) echo "xdg-open: only http(s) URLs are supported" >&2; exit 1 ;;
+esac
+case "${'$'}url" in
+    *[![:print:]]*) echo "xdg-open: refusing URL with control characters" >&2; exit 1 ;;
+esac
+{ printf '\033]9999;open;%s\007' "${'$'}url" > /dev/tty; } 2>/dev/null || printf '\033]9999;open;%s\007' "${'$'}url" >&2
+""".trimStart()
+
+    private val BASHRC = """
+# ~/.bashrc - created by AgentTerm; yours to edit.
+case ${'$'}- in *i*) ;; *) return ;; esac
+export PS1='\[\e[38;5;75m\]\u@agentterm\[\e[0m\]:\[\e[38;5;114m\]\w\[\e[0m\] \${'$'} '
+alias ls='ls --color=auto'
+alias ll='ls -lah --color=auto'
+alias grep='grep --color=auto'
+export HISTSIZE=5000
+export EDITOR=nano
+""".trimStart()
+
+    private val CODEX_CONFIG = """
+# Written once by AgentTerm; edit freely.
+# Codex's own Linux sandbox (Landlock/seccomp) cannot run inside proot, and Android already
+# sandboxes this app, so it is switched off. Command approvals still follow approval_policy
+# (the default asks before running commands).
+sandbox_mode = "danger-full-access"
+""".trimStart()
+}
+}(npm root -g 2>/dev/null)/@opencode/cli"
+        if [ -f "${'
+            mkdir -p /root/.agentterm
+            touch /root/.agentterm/opencode-postinstall-v2.done
+            echo "agentterm: OpenCode is ready."
+        else
+            echo "agentterm: OpenCode 2 installation could not be completed." >&2
+        fi
+    fi
+fi
+if [ ! -f /root/.agentterm/setup.done ] && [ -z "${'$'}AGENTTERM_SETUP_RUNNING" ]; then
+    export AGENTTERM_SETUP_RUNNING=1
+    agentterm-setup || echo "agentterm: setup did not finish - run 'agentterm-setup' to retry."
+    unset AGENTTERM_SETUP_RUNNING
+    if [ -f /root/.agentterm/setup.done ] && [ -x /bin/bash ] && [ -z "${'$'}BASH_VERSION" ]; then
+        export SHELL=/bin/bash
+        exec /bin/bash -l
+    fi
+fi
+""".trimStart()
+
+    private val PROFILE_INIT = """
+# Managed by AgentTerm - runs the command a tab was opened with (e.g. codex).
+if [ -n "${'$'}AGENTTERM_INIT_CMD" ] && [ -f /root/.agentterm/setup.done ]; then
+    _agentterm_cmd="${'$'}AGENTTERM_INIT_CMD"
+    unset AGENTTERM_INIT_CMD
+    eval "${'$'}_agentterm_cmd"
+fi
+""".trimStart()
+
+    private val DEVICE_BRIDGE = """
+#!/bin/sh
+# Raw TCP bridge to one USB or Bluetooth serial/OBDII device selected in the Android app.
+if ! command -v nc >/dev/null 2>&1; then
+    echo "agentterm-device: netcat is not installed; run agentterm-setup first." >&2
+    exit 127
+fi
+exec nc 127.0.0.1 35001
+""".trimStart()
+
+    private val OBD_QUERY = """
+#!/bin/sh
+# Send only standard adapter setup and the read-only supported-PID query.
+exec node -e '
+const net = require("net");
+const socket = net.createConnection({ host: "127.0.0.1", port: 35001 });
+let quiet;
+socket.setTimeout(30000);
+socket.on("connect", () => socket.write("ATE0\rATL0\rATSP0\r0100\r"));
+socket.on("data", data => {
+    process.stdout.write(data);
+    clearTimeout(quiet);
+    quiet = setTimeout(() => socket.end(), 2500);
+});
+socket.on("timeout", () => {
+    console.error("\nagentterm-obd: adapter response timed out");
+    process.exitCode = 1;
+    socket.destroy();
+});
+socket.on("error", err => {
+    console.error("agentterm-obd:", err.message);
+    process.exitCode = 1;
+});
+'
+""".trimStart()
+
+    private val SETUP_SCRIPT = """
+#!/bin/sh
+# Managed by AgentTerm. Provisioning and package refresh; safe to re-run.
+B=${'$'}(printf '\033[1m'); N=${'$'}(printf '\033[0m')
+say() { printf '%s==> %s%s\n' "${'$'}B" "${'$'}1" "${'$'}N"; }
+retry() {
+    n=0
+    until "${'$'}@"; do
+        n=${'$'}((n + 1))
+        if [ "${'$'}n" -ge 3 ]; then return 1; fi
+        echo "(attempt ${'$'}n failed, retrying in 3s)"; sleep 3
+    done
+}
+
+say "Setting up your coding-agent environment (one time, needs internet)"
+set -e
+say "Installing system packages"
+retry apk update
+retry apk upgrade --available
+retry apk add --no-cache bash coreutils findutils grep less nano git openssh-client curl ripgrep \
+    ca-certificates tzdata nodejs npm netcat-openbsd
+say "Installing Codex CLI and OpenCode 2 (this is the slow part)"
+npm config set update-notifier false
+retry npm uninstall -g @opencode/cli >/dev/null 2>&1 || true
+npm install -g --no-audit --no-fund @openai/codex @opencode/cli@^2.0.0
+# Complete OpenCode 2 binary setup even when npm suppresses package lifecycle scripts.
+OPENCODE_PACKAGE="${'$'}(npm root -g)/@opencode/cli"
+[ -f "${'$'}OPENCODE_PACKAGE/postinstall.mjs" ] || { echo "OpenCode 2 postinstall.mjs is missing." >&2; exit 1; }
+node "${'$'}OPENCODE_PACKAGE/postinstall.mjs"
+opencode --version
+codex --version
+mkdir -p /root/.agentterm
+touch /root/.agentterm/opencode-postinstall-v2.done
+date > /root/.agentterm/setup.done
+say "Done. Run 'opencode' (default), 'codex', or 'agentterm-device'. Upgrade tools later with 'agentterm-update'."
+""".trimStart()
+
+    private val UPDATE_SCRIPT = """
+#!/bin/sh
+# Managed by AgentTerm: upgrade Alpine, Codex CLI and OpenCode to the latest releases.
+set -e
+npm config set update-notifier false
+apk update
+apk upgrade --available
+npm uninstall -g @opencode/cli >/dev/null 2>&1 || true
+npm install -g --no-audit --no-fund @openai/codex@latest @opencode/cli@^2.0.0
+OPENCODE_PACKAGE="${'$'}(npm root -g)/@opencode/cli"
+[ -f "${'$'}OPENCODE_PACKAGE/postinstall.mjs" ] || { echo "OpenCode 2 postinstall.mjs is missing." >&2; exit 1; }
+node "${'$'}OPENCODE_PACKAGE/postinstall.mjs"
+opencode --version
+mkdir -p /root/.agentterm
+touch /root/.agentterm/opencode-postinstall-v2.done
+echo "codex:    ${'$'}(codex --version 2>/dev/null || echo '?')"
+echo "opencode: ${'$'}(opencode --version 2>/dev/null || echo '?')"
+""".trimStart()
+
+    private val XDG_OPEN = """
+#!/bin/sh
+# Managed by AgentTerm: asks the app to open a URL in the Android browser (the app asks you to confirm).
+url="${'$'}1"
+if [ -z "${'$'}url" ]; then echo "usage: xdg-open URL" >&2; exit 1; fi
+case "${'$'}url" in
+    http://*|https://*) ;;
+    *) echo "xdg-open: only http(s) URLs are supported" >&2; exit 1 ;;
+esac
+case "${'$'}url" in
+    *[![:print:]]*) echo "xdg-open: refusing URL with control characters" >&2; exit 1 ;;
+esac
+{ printf '\033]9999;open;%s\007' "${'$'}url" > /dev/tty; } 2>/dev/null || printf '\033]9999;open;%s\007' "${'$'}url" >&2
+""".trimStart()
+
+    private val BASHRC = """
+# ~/.bashrc - created by AgentTerm; yours to edit.
+case ${'$'}- in *i*) ;; *) return ;; esac
+export PS1='\[\e[38;5;75m\]\u@agentterm\[\e[0m\]:\[\e[38;5;114m\]\w\[\e[0m\] \${'$'} '
+alias ls='ls --color=auto'
+alias ll='ls -lah --color=auto'
+alias grep='grep --color=auto'
+export HISTSIZE=5000
+export EDITOR=nano
+""".trimStart()
+
+    private val CODEX_CONFIG = """
+# Written once by AgentTerm; edit freely.
+# Codex's own Linux sandbox (Landlock/seccomp) cannot run inside proot, and Android already
+# sandboxes this app, so it is switched off. Command approvals still follow approval_policy
+# (the default asks before running commands).
+sandbox_mode = "danger-full-access"
+""".trimStart()
+}
+}_agentterm_opencode_package/postinstall.mjs" ] && node "${'
+            mkdir -p /root/.agentterm
+            touch /root/.agentterm/opencode-postinstall-v2.done
+            echo "agentterm: OpenCode is ready."
+        else
+            echo "agentterm: OpenCode 2 installation could not be completed." >&2
+        fi
+    fi
+fi
+if [ ! -f /root/.agentterm/setup.done ] && [ -z "${'$'}AGENTTERM_SETUP_RUNNING" ]; then
+    export AGENTTERM_SETUP_RUNNING=1
+    agentterm-setup || echo "agentterm: setup did not finish - run 'agentterm-setup' to retry."
+    unset AGENTTERM_SETUP_RUNNING
+    if [ -f /root/.agentterm/setup.done ] && [ -x /bin/bash ] && [ -z "${'$'}BASH_VERSION" ]; then
+        export SHELL=/bin/bash
+        exec /bin/bash -l
+    fi
+fi
+""".trimStart()
+
+    private val PROFILE_INIT = """
+# Managed by AgentTerm - runs the command a tab was opened with (e.g. codex).
+if [ -n "${'$'}AGENTTERM_INIT_CMD" ] && [ -f /root/.agentterm/setup.done ]; then
+    _agentterm_cmd="${'$'}AGENTTERM_INIT_CMD"
+    unset AGENTTERM_INIT_CMD
+    eval "${'$'}_agentterm_cmd"
+fi
+""".trimStart()
+
+    private val DEVICE_BRIDGE = """
+#!/bin/sh
+# Raw TCP bridge to one USB or Bluetooth serial/OBDII device selected in the Android app.
+if ! command -v nc >/dev/null 2>&1; then
+    echo "agentterm-device: netcat is not installed; run agentterm-setup first." >&2
+    exit 127
+fi
+exec nc 127.0.0.1 35001
+""".trimStart()
+
+    private val OBD_QUERY = """
+#!/bin/sh
+# Send only standard adapter setup and the read-only supported-PID query.
+exec node -e '
+const net = require("net");
+const socket = net.createConnection({ host: "127.0.0.1", port: 35001 });
+let quiet;
+socket.setTimeout(30000);
+socket.on("connect", () => socket.write("ATE0\rATL0\rATSP0\r0100\r"));
+socket.on("data", data => {
+    process.stdout.write(data);
+    clearTimeout(quiet);
+    quiet = setTimeout(() => socket.end(), 2500);
+});
+socket.on("timeout", () => {
+    console.error("\nagentterm-obd: adapter response timed out");
+    process.exitCode = 1;
+    socket.destroy();
+});
+socket.on("error", err => {
+    console.error("agentterm-obd:", err.message);
+    process.exitCode = 1;
+});
+'
+""".trimStart()
+
+    private val SETUP_SCRIPT = """
+#!/bin/sh
+# Managed by AgentTerm. Provisioning and package refresh; safe to re-run.
+B=${'$'}(printf '\033[1m'); N=${'$'}(printf '\033[0m')
+say() { printf '%s==> %s%s\n' "${'$'}B" "${'$'}1" "${'$'}N"; }
+retry() {
+    n=0
+    until "${'$'}@"; do
+        n=${'$'}((n + 1))
+        if [ "${'$'}n" -ge 3 ]; then return 1; fi
+        echo "(attempt ${'$'}n failed, retrying in 3s)"; sleep 3
+    done
+}
+
+say "Setting up your coding-agent environment (one time, needs internet)"
+set -e
+say "Installing system packages"
+retry apk update
+retry apk upgrade --available
+retry apk add --no-cache bash coreutils findutils grep less nano git openssh-client curl ripgrep \
+    ca-certificates tzdata nodejs npm netcat-openbsd
+say "Installing Codex CLI and OpenCode 2 (this is the slow part)"
+npm config set update-notifier false
+retry npm uninstall -g @opencode/cli >/dev/null 2>&1 || true
+npm install -g --no-audit --no-fund @openai/codex @opencode/cli@^2.0.0
+# Complete OpenCode 2 binary setup even when npm suppresses package lifecycle scripts.
+OPENCODE_PACKAGE="${'$'}(npm root -g)/@opencode/cli"
+[ -f "${'$'}OPENCODE_PACKAGE/postinstall.mjs" ] || { echo "OpenCode 2 postinstall.mjs is missing." >&2; exit 1; }
+node "${'$'}OPENCODE_PACKAGE/postinstall.mjs"
+opencode --version
+codex --version
+mkdir -p /root/.agentterm
+touch /root/.agentterm/opencode-postinstall-v2.done
+date > /root/.agentterm/setup.done
+say "Done. Run 'opencode' (default), 'codex', or 'agentterm-device'. Upgrade tools later with 'agentterm-update'."
+""".trimStart()
+
+    private val UPDATE_SCRIPT = """
+#!/bin/sh
+# Managed by AgentTerm: upgrade Alpine, Codex CLI and OpenCode to the latest releases.
+set -e
+npm config set update-notifier false
+apk update
+apk upgrade --available
+npm uninstall -g @opencode/cli >/dev/null 2>&1 || true
+npm install -g --no-audit --no-fund @openai/codex@latest @opencode/cli@^2.0.0
+OPENCODE_PACKAGE="${'$'}(npm root -g)/@opencode/cli"
+[ -f "${'$'}OPENCODE_PACKAGE/postinstall.mjs" ] || { echo "OpenCode 2 postinstall.mjs is missing." >&2; exit 1; }
+node "${'$'}OPENCODE_PACKAGE/postinstall.mjs"
+opencode --version
+mkdir -p /root/.agentterm
+touch /root/.agentterm/opencode-postinstall-v2.done
+echo "codex:    ${'$'}(codex --version 2>/dev/null || echo '?')"
+echo "opencode: ${'$'}(opencode --version 2>/dev/null || echo '?')"
+""".trimStart()
+
+    private val XDG_OPEN = """
+#!/bin/sh
+# Managed by AgentTerm: asks the app to open a URL in the Android browser (the app asks you to confirm).
+url="${'$'}1"
+if [ -z "${'$'}url" ]; then echo "usage: xdg-open URL" >&2; exit 1; fi
+case "${'$'}url" in
+    http://*|https://*) ;;
+    *) echo "xdg-open: only http(s) URLs are supported" >&2; exit 1 ;;
+esac
+case "${'$'}url" in
+    *[![:print:]]*) echo "xdg-open: refusing URL with control characters" >&2; exit 1 ;;
+esac
+{ printf '\033]9999;open;%s\007' "${'$'}url" > /dev/tty; } 2>/dev/null || printf '\033]9999;open;%s\007' "${'$'}url" >&2
+""".trimStart()
+
+    private val BASHRC = """
+# ~/.bashrc - created by AgentTerm; yours to edit.
+case ${'$'}- in *i*) ;; *) return ;; esac
+export PS1='\[\e[38;5;75m\]\u@agentterm\[\e[0m\]:\[\e[38;5;114m\]\w\[\e[0m\] \${'$'} '
+alias ls='ls --color=auto'
+alias ll='ls -lah --color=auto'
+alias grep='grep --color=auto'
+export HISTSIZE=5000
+export EDITOR=nano
+""".trimStart()
+
+    private val CODEX_CONFIG = """
+# Written once by AgentTerm; edit freely.
+# Codex's own Linux sandbox (Landlock/seccomp) cannot run inside proot, and Android already
+# sandboxes this app, so it is switched off. Command approvals still follow approval_policy
+# (the default asks before running commands).
+sandbox_mode = "danger-full-access"
+""".trimStart()
+}
+}_agentterm_opencode_package/postinstall.mjs" && opencode --version | grep -Eq '^2\.'; then
             mkdir -p /root/.agentterm
             touch /root/.agentterm/opencode-postinstall-v2.done
             echo "agentterm: OpenCode is ready."
