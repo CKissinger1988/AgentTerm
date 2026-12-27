@@ -13,6 +13,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -84,22 +85,38 @@ class ProjectIdeActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xff0b1119.toInt())
         }
-        val toolbar = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        val actions = LinearLayout(this).apply {
+        // Keep app-level navigation pinned while the editor actions scroll independently.
+        val navigation = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding(dp(6), dp(4), dp(6), dp(4))
+            setPadding(dp(6), dp(3), dp(6), dp(3))
+            setBackgroundColor(0xff101a26.toInt())
         }
-        actions.addView(button("← Back") {
+        navigation.addView(button("← Back") {
             // Reuse the Activity back handler so unsaved edits always get the same guard.
             onBackPressed()
         }.apply {
             contentDescription = "Back to terminal"
         })
-        actions.addView(label("CLYDEVIBE IDE", 14f, 0xff83cfff.toInt()).apply {
+        navigation.addView(label("CLYDEVIBE IDE", 14f, 0xff83cfff.toInt()).apply {
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(8), 0, dp(12), 0)
+            setPadding(dp(8), 0, dp(8), 0)
+        }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        navigation.addView(button("⋮") { showIdeMenu(it) }.apply {
+            contentDescription = "IDE navigation and menu"
+            textSize = 20f
         })
+        root.addView(navigation, LinearLayout.LayoutParams(-1, dp(48)))
+
+        val toolbar = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setBackgroundColor(0xff0e1722.toInt())
+        }
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+        }
         actions.addView(button("Files") { refreshExplorer() })
         actions.addView(button("Open") { showQuickOpen() })
         actions.addView(button("Find") { showFind() })
@@ -109,7 +126,7 @@ class ProjectIdeActivity : Activity() {
         actions.addView(button("Test") { launchTask("test") })
         actions.addView(button("Terminal") { launchTask("shell") })
         toolbar.addView(actions)
-        root.addView(toolbar, LinearLayout.LayoutParams(-1, dp(48)))
+        root.addView(toolbar, LinearLayout.LayoutParams(-1, dp(42)))
 
         val body = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         explorer = LinearLayout(this).apply {
@@ -193,6 +210,36 @@ class ProjectIdeActivity : Activity() {
         }
         setContentView(root)
         if (!wide) refreshExplorer()
+    }
+
+    private fun showIdeMenu(anchor: View) {
+        val menu = PopupMenu(this, anchor)
+        menu.menu.add("Back to terminal")
+        menu.menu.add("Project files")
+        menu.menu.add("Quick open")
+        menu.menu.add("Search project")
+        menu.menu.add("Find in file")
+        menu.menu.add("Save current file")
+        menu.menu.add("Build project")
+        menu.menu.add("Test project")
+        menu.menu.add("Open terminal")
+        menu.menu.add("Close IDE")
+        menu.setOnMenuItemClickListener { item ->
+            when (item.title.toString()) {
+                "Back to terminal" -> onBackPressed()
+                "Project files" -> showFilePicker()
+                "Quick open" -> showQuickOpen()
+                "Search project" -> showProjectSearch()
+                "Find in file" -> showFind()
+                "Save current file" -> saveCurrent()
+                "Build project" -> launchTask("build")
+                "Test project" -> launchTask("test")
+                "Open terminal" -> launchTask("shell")
+                "Close IDE" -> onBackPressed()
+            }
+            true
+        }
+        menu.show()
     }
 
     private fun refreshExplorer() {
