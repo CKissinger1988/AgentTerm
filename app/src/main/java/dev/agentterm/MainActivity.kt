@@ -52,6 +52,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private lateinit var termView: TerminalView
     private lateinit var extraKeys: ExtraKeysView
     private lateinit var tabsRow: LinearLayout
+    private lateinit var statusDot: TextView
+    private lateinit var statusLabel: TextView
+    private lateinit var statusGrid: TextView
     private lateinit var overlay: LinearLayout
     private lateinit var overlayStage: TextView
     private lateinit var overlayBar: ProgressBar
@@ -250,12 +253,69 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         frame.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
+        // A quiet, information-dense footer gives the terminal a finished command-console feel.
+        val statusBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0xFF101720.toInt())
+            setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), 0)
+            minimumHeight = (30 * dp).toInt()
+            isClickable = true
+            setOnClickListener { showSessionInfo() }
+            contentDescription = "Current session status. Tap for session details."
+        }
+        statusDot = TextView(this).apply {
+            text = "●"
+            textSize = 10f
+            setTextColor(0xFF64748B.toInt())
+            setPadding(0, 0, (8 * dp).toInt(), 0)
+        }
+        statusLabel = TextView(this).apply {
+            text = "NO SESSION"
+            textSize = 10.5f
+            letterSpacing = 0.06f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(0xFFB8C6D6.toInt())
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        statusGrid = TextView(this).apply {
+            text = "— × —"
+            textSize = 10f
+            typeface = Typeface.MONOSPACE
+            setTextColor(0xFF8293A6.toInt())
+            setPadding((8 * dp).toInt(), 0, 0, 0)
+        }
+        statusBar.addView(statusDot)
+        statusBar.addView(statusLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        statusBar.addView(statusGrid)
+        root.addView(View(this).apply { setBackgroundColor(0xFF26313D.toInt()) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (1 * dp).toInt()))
+        root.addView(statusBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (30 * dp).toInt()))
+
         extraKeys = ExtraKeysView(this, termView)
         extraKeys.visibility = if (env.showExtraKeys) View.VISIBLE else View.GONE
         root.addView(extraKeys, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         setContentView(root)
         applyKeepScreenOn()
+    }
+
+    private fun updateStatusBar() {
+        if (!::statusDot.isInitialized) return
+        val session = current
+        val running = session?.isRunning == true
+        statusDot.setTextColor(when {
+            session == null -> 0xFF64748B.toInt()
+            running -> 0xFF55D6A7.toInt()
+            else -> 0xFFE3B45B.toInt()
+        })
+        statusLabel.text = when {
+            session == null -> "NO SESSION"
+            else -> "${session.kind.label.uppercase()}  ·  ${session.title.uppercase()}"
+        }
+        statusLabel.setTextColor(if (running) 0xFFB8C6D6.toInt() else 0xFFE3B45B.toInt())
+        statusGrid.text = session?.let { "${it.emulator.cols} × ${it.emulator.rows}" } ?: "— × —"
     }
 
     private fun roundedSurface(color: Int, radiusDp: Float, stroke: Int? = null): GradientDrawable =
@@ -406,6 +466,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     private fun attachCurrent() {
         termView.session = current
+        updateStatusBar()
         refreshTabs()
         termView.requestFocus()
         val physicalKeyboard = resources.configuration.keyboard != Configuration.KEYBOARD_NOKEYS
@@ -423,6 +484,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     private fun refreshTabs() {
+        updateStatusBar()
         val svc = service
         tabsRow.removeAllViews()
         val list = svc?.sessions ?: return
@@ -1012,7 +1074,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     // =========================================================================================
 
     override fun onSessionChanged(s: TerminalSession) {
-        if (s === current) termView.onSessionChanged()
+        if (s === current) {
+            termView.onSessionChanged()
+            updateStatusBar()
+        }
     }
 
     override fun onSessionTitle(s: TerminalSession) = refreshTabs()
