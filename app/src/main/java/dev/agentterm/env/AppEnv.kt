@@ -29,9 +29,9 @@ class AppEnv(val context: Context) {
     var keepAwake: Boolean
         get() = prefs.getBoolean("keep_awake", true)
         set(v) { prefs.edit().putBoolean("keep_awake", v).apply() }
-    /** proot's seccomp fast path: quicker, but misbehaves on some devices, so off by default. */
+    /** PRoot seccomp acceleration is required on Android builds where the non-seccomp path can return ENOSYS. */
     var useSeccomp: Boolean
-        get() = prefs.getBoolean("seccomp", false)
+        get() = prefs.getBoolean("seccomp", true)
         set(v) { prefs.edit().putBoolean("seccomp", v).apply() }
     var autoUpdate: Boolean
         get() = prefs.getBoolean("auto_update", true)
