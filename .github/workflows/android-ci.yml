@@ -188,7 +188,7 @@ jobs:
           HOME=/tmp/opencode-arm64-home PATH="/tmp/fake-arm64-bin:$PATH" bash -c 'curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path'
           readelf -h /tmp/opencode-arm64-home/.opencode/bin/opencode | grep -q 'Machine:.*AArch64'
 
-      - name: Smoke-test Ubuntu provisioning inside PRoot
+      - name: Smoke-test Ubuntu provisioning in a chroot
         shell: bash
         timeout-minutes: 20
         run: |
@@ -201,16 +201,17 @@ jobs:
           file="$(printf '%s\n' "$index" | grep -oE 'ubuntu-base-24\.04\.[0-9]+-base-amd64\.tar\.gz' | sort -V | tail -n 1)"
           expected="$(printf '%s\n' "$sums" | awk -v f="$file" '$2 == "*" f || $2 == f { print $1; exit }')"
           test -n "$file" && test -n "$expected"
-          mkdir -p /tmp/clydevibe-ubuntu/rootfs
+          rootfs=/tmp/clydevibe-ubuntu/rootfs
+          mkdir -p "$rootfs"
           curl -fsSL "$base/$file" -o /tmp/ubuntu-base.tar.gz
           printf '%s  %s\n' "$expected" /tmp/ubuntu-base.tar.gz | sha256sum -c -
-          tar -xzf /tmp/ubuntu-base.tar.gz -C /tmp/clydevibe-ubuntu/rootfs
-          rm -f /tmp/clydevibe-ubuntu/rootfs/etc/resolv.conf
-          cp /etc/resolv.conf /tmp/clydevibe-ubuntu/rootfs/etc/resolv.conf
-          mkdir -p /tmp/clydevibe-ubuntu/rootfs/usr/local/bin
-          cp app/src/main/assets/scripts/agentterm-pkg.sh /tmp/clydevibe-ubuntu/rootfs/usr/local/bin/agentterm-pkg
-          cp app/src/main/assets/scripts/agentterm-tools.sh /tmp/clydevibe-ubuntu/rootfs/usr/local/bin/agentterm-tools
-          chmod +x /tmp/clydevibe-ubuntu/rootfs/usr/local/bin/agentterm-{pkg,tools}
+          sudo tar -xzf /tmp/ubuntu-base.tar.gz -C "$rootfs"
+          sudo rm -f "$rootfs/etc/resolv.conf"
+          sudo cp /etc/resolv.conf "$rootfs/etc/resolv.conf"
+          sudo mkdir -p "$rootfs/usr/local/bin"
+          sudo cp app/src/main/assets/scripts/agentterm-pkg.sh "$rootfs/usr/local/bin/agentterm-pkg"
+          sudo cp app/src/main/assets/scripts/agentterm-tools.sh "$rootfs/usr/local/bin/agentterm-tools"
+          sudo chmod +x "$rootfs/usr/local/bin/agentterm-pkg" "$rootfs/usr/local/bin/agentterm-tools"
           python3 - <<'PY'
           from pathlib import Path
           source = Path("app/src/main/java/dev/agentterm/env/RootfsConfigurator.kt").read_text()
@@ -221,14 +222,20 @@ jobs:
           end = source.index(triple_quote + ".trimStart()", start)
           escaped_dollar = chr(36) + "{" + chr(39) + chr(36) + chr(39) + "}"
           script = source[start:end].lstrip(chr(10)).replace(escaped_dollar, chr(36))
-          Path("/tmp/clydevibe-ubuntu/rootfs/usr/local/bin/agentterm-setup").write_text(script)
+          Path("/tmp/agentterm-setup.sh").write_text(script)
           PY
-          chmod +x /tmp/clydevibe-ubuntu/rootfs/usr/local/bin/agentterm-setup
-          proot --version
-          proot -0 -r /tmp/clydevibe-ubuntu/rootfs -b /dev -b /proc -w /root \
-            /bin/sh -c 'export HOME=/root USER=root LOGNAME=root PATH=/root/.opencode/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; /usr/local/bin/agentterm-setup'
-          proot -0 -r /tmp/clydevibe-ubuntu/rootfs -b /dev -b /proc -w /root \
-            /bin/sh -c 'export HOME=/root USER=root LOGNAME=root PATH=/root/.opencode/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; node --version && npm --version && codex --version && opencode --version && lazygit --version && test -f /root/.agentterm/setup.done'
+          sudo install -m 755 /tmp/agentterm-setup.sh "$rootfs/usr/local/bin/agentterm-setup"
+          sudo mount --bind /dev "$rootfs/dev"
+          sudo mount --bind /proc "$rootfs/proc"
+          sudo mount --bind /sys "$rootfs/sys"
+          cleanup() {
+            sudo umount "$rootfs/sys" 2>/dev/null || true
+            sudo umount "$rootfs/proc" 2>/dev/null || true
+            sudo umount "$rootfs/dev" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          sudo chroot "$rootfs" /bin/sh -c 'export HOME=/root USER=root LOGNAME=root PATH=/root/.opencode/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; /usr/local/bin/agentterm-setup'
+          sudo chroot "$rootfs" /bin/sh -c 'export HOME=/root PATH=/root/.opencode/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; node --version && npm --version && codex --version && opencode --version && lazygit --version && test -f /root/.agentterm/setup.done'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
