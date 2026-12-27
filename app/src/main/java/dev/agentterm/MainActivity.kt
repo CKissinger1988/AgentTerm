@@ -1188,9 +1188,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         row("Git and GitHub", "Open a shell with Git and GitHub CLI status.") {
             openSession(SessionKind.SHELL, initCommand = "git --version; gh auth status\r")
         }
-        val agentProfiles.active()?.projectPath = agentProfiles.active()?.projectPath
+        val activeProjectPath = agentProfiles.active()?.projectPath
         row("Git checkpoints & recovery", "Save a reversible snapshot before agent edits, inspect diffs and restore a checkpoint.") {
-            val cd = agentProfiles.active()?.projectPath?.let { "cd ${shellQuote(it)} && " } ?: ""
+            val cd = activeProjectPath?.let { "cd ${shellQuote(it)} && " } ?: ""
             openSession(SessionKind.SHELL, initCommand = cd + "agentterm-git status\r")
         }
         row("Cloud connections & storage", "Guided provider setup, connection checks, project backup and restore.") {
