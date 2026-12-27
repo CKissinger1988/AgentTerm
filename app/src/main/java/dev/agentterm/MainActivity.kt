@@ -394,6 +394,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     // UI construction
     // =========================================================================================
 
+    private fun shouldShowPhoneExtraKeys(): Boolean =
+        !isDesktopLayout && resources.configuration.smallestScreenWidthDp < 600
+
     private fun buildUi() {
         val widthDp = resources.configuration.screenWidthDp
         isDesktopLayout = widthDp >= 720 ||
@@ -577,7 +580,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         statusBar.addView(statusLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         statusBar.addView(statusGrid)
         extraKeys = ExtraKeysView(this, termView)
-        extraKeys.visibility = if (env.showExtraKeys) View.VISIBLE else View.GONE
+        extraKeys.visibility = if (shouldShowPhoneExtraKeys() && env.showExtraKeys) View.VISIBLE else View.GONE
         root.addView(extraKeys, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         // Keep session telemetry at the very bottom, beneath the optional extra-key deck.
         root.addView(View(this).apply { setBackgroundColor(0xFF26313D.toInt()) },
@@ -961,7 +964,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         m.menu.add(0, 16, 13, "Scroll to bottom")
         m.menu.add(0, 4, 14, "Keep CPU awake while sessions run").apply { isCheckable = true; isChecked = env.keepAwake }
         m.menu.add(0, 26, 15, "Keep screen on").apply { isCheckable = true; isChecked = env.keepScreenOn }
-        m.menu.add(0, 27, 16, "Show extra keys row").apply { isCheckable = true; isChecked = env.showExtraKeys }
+        m.menu.add(0, 27, 16, "Show extra keys row").apply { isCheckable = true; isChecked = env.showExtraKeys; isEnabled = shouldShowPhoneExtraKeys() }
         m.menu.add(0, 28, 17, "Vibrate on bell").apply { isCheckable = true; isChecked = env.vibrateOnBell }
         m.menu.add(0, 31, 18, "Show keyboard")
         m.menu.add(0, 5, 19, "Faster proot (seccomp, experimental)").apply { isCheckable = true; isChecked = env.useSeccomp }
@@ -995,7 +998,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 24 -> shareTerminalText()
                 4 -> { env.keepAwake = !env.keepAwake; service?.refreshWakeLock() }
                 26 -> { env.keepScreenOn = !env.keepScreenOn; applyKeepScreenOn() }
-                27 -> { env.showExtraKeys = !env.showExtraKeys; extraKeys.visibility = if (env.showExtraKeys) View.VISIBLE else View.GONE }
+                27 -> { env.showExtraKeys = !env.showExtraKeys; extraKeys.visibility = if (shouldShowPhoneExtraKeys() && env.showExtraKeys) View.VISIBLE else View.GONE }
                 28 -> { env.vibrateOnBell = !env.vibrateOnBell; Toast.makeText(this, if (env.vibrateOnBell) "Bell vibration on" else "Bell vibration off", Toast.LENGTH_SHORT).show() }
                 31 -> termView.showKeyboard()
                 5 -> {
@@ -1154,9 +1157,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         content.addView(fontRow, fontLp)
 
         section("Terminal & input")
-        toggle("Show extra keys row", "Keep the on-screen Esc, Ctrl, Alt and navigation keys visible.", env.showExtraKeys) {
+        toggle("Show extra keys row", "Phone-only on-screen Esc, Ctrl, Alt and navigation keys.", env.showExtraKeys) {
             env.showExtraKeys = it
-            extraKeys.visibility = if (it) View.VISIBLE else View.GONE
+            extraKeys.visibility = if (shouldShowPhoneExtraKeys() && it) View.VISIBLE else View.GONE
         }
         toggle("Vibrate on terminal bell", "Haptic feedback when a terminal bell is received.", env.vibrateOnBell) {
             env.vibrateOnBell = it
