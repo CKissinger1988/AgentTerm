@@ -354,7 +354,7 @@ class ProjectIdeActivity : Activity() {
                     match.range.last + 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
         }
-        paint(""(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'", 0xffb8d7a8.toInt())
+        paint("\\"(?:\\\\\\\\.|[^\"\\\\\\\\])*\\"|'(?:\\\\\\\\.|[^'\\\\\\\\])*'", 0xffb8d7a8.toInt())
         paint("\\b(?:fun|val|var|class|object|interface|enum|return|if|else|when|for|while|try|catch|throw|import|package|public|private|protected|static|final|new|const|let|async|await|def|from|as|true|false|null|None|self|extends|implements)\\b", 0xff82b6ff.toInt())
         paint("//[^\\n]*|#[^\\n]*", 0xff718096.toInt())
     }
