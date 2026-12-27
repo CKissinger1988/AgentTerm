@@ -27,6 +27,10 @@ object RootfsConfigurator {
         write(env, "usr/local/bin/xdg-open", XDG_OPEN, executable = true)
         write(env, "usr/local/bin/agentterm-device", DEVICE_BRIDGE, executable = true)
         write(env, "usr/local/bin/agentterm-obd", OBD_QUERY, executable = true)
+        write(env, "usr/local/bin/agentterm-tools", DeveloperToolsScripts.tools, executable = true)
+        write(env, "usr/local/bin/agentterm-llm", DeveloperToolsScripts.llm, executable = true)
+        write(env, "usr/local/bin/agentterm-mcp", DeveloperToolsScripts.mcp, executable = true)
+        write(env, "usr/local/bin/agentterm-skill", DeveloperToolsScripts.skill, executable = true)
 
         // User-owned files: create once.
         writeIfMissing(env, "root/.bashrc", BASHRC)
@@ -145,14 +149,22 @@ set -e
 say "Installing system packages"
 retry apk update
 retry apk upgrade --available
-retry apk add --no-cache bash coreutils findutils grep less nano git openssh-client curl ripgrep \
-    ca-certificates tzdata nodejs npm netcat-openbsd
-say "Installing Codex CLI and OpenCode (this is the slow part)"
+retry apk add --no-cache bash bash-completion coreutils findutils grep less nano micro neovim tmux \
+    git git-lfs openssh-client curl wget ripgrep fd fzf jq yq bat tree htop \
+    ca-certificates tzdata nodejs npm python3 py3-pip py3-virtualenv \
+    build-base clang cmake ninja make pkgconf file zip unzip sqlite \
+    shellcheck shfmt netcat-openbsd
+say "Installing Codex CLI and OpenCode 2"
 npm config set update-notifier false
-retry npm install -g --no-audit --no-fund @openai/codex opencode-ai
-mkdir -p /root/.agentterm
+retry npm install -g --no-audit --no-fund @openai/codex @opencode/cli@^2.0.0
+if [ -f "$(npm root -g)/@opencode/cli/postinstall.mjs" ]; then
+    node "$(npm root -g)/@opencode/cli/postinstall.mjs"
+fi
+opencode --version | grep -Eq '^2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
+mkdir -p /root/.agentterm /root/.agents/skills /root/.config/opencode
 date > /root/.agentterm/setup.done
-say "Done. Run 'opencode' (default), 'codex', or 'agentterm-device'. Upgrade tools later with 'agentterm-update'."
+say "Base environment ready. Use 'agentterm-tools list' for optional tool packs."
+say "Use 'agentterm-llm help', 'agentterm-mcp init', and 'agentterm-skill create NAME'."
 """.trimStart()
 
     private val UPDATE_SCRIPT = """
@@ -162,8 +174,51 @@ set -e
 npm config set update-notifier false
 apk update
 apk upgrade --available
-npm install -g --no-audit --no-fund @openai/codex@latest opencode-ai@latest
-echo "codex:    ${'$'}(codex --version 2>/dev/null || echo '?')"
+npm uninstall -g opencode-ai 2>/dev/null || true
+npm install -g --no-audit --no-fund @openai/codex@latest @opencode/cli@latest
+if [ -f "$(npm root -g)/@opencode/cli/postinstall.mjs" ]; then
+    node "$(npm root -g)/@opencode/cli/postinstall.mjs"
+fi
+opencode --version | grep -Eq '^2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
+echo "codex:    \${'
+echo "opencode: ${'$'}(opencode --version 2>/dev/null || echo '?')"
+""".trimStart()
+
+    private val XDG_OPEN = """
+#!/bin/sh
+# Managed by AgentTerm: asks the app to open a URL in the Android browser (the app asks you to confirm).
+url="${'$'}1"
+if [ -z "${'$'}url" ]; then echo "usage: xdg-open URL" >&2; exit 1; fi
+case "${'$'}url" in
+    http://*|https://*) ;;
+    *) echo "xdg-open: only http(s) URLs are supported" >&2; exit 1 ;;
+esac
+case "${'$'}url" in
+    *[![:print:]]*) echo "xdg-open: refusing URL with control characters" >&2; exit 1 ;;
+esac
+{ printf '\033]9999;open;%s\007' "${'$'}url" > /dev/tty; } 2>/dev/null || printf '\033]9999;open;%s\007' "${'$'}url" >&2
+""".trimStart()
+
+    private val BASHRC = """
+# ~/.bashrc - created by AgentTerm; yours to edit.
+case ${'$'}- in *i*) ;; *) return ;; esac
+export PS1='\[\e[38;5;75m\]\u@agentterm\[\e[0m\]:\[\e[38;5;114m\]\w\[\e[0m\] \${'$'} '
+alias ls='ls --color=auto'
+alias ll='ls -lah --color=auto'
+alias grep='grep --color=auto'
+export HISTSIZE=5000
+export EDITOR=nano
+""".trimStart()
+
+    private val CODEX_CONFIG = """
+# Written once by AgentTerm; edit freely.
+# Codex's own Linux sandbox (Landlock/seccomp) cannot run inside proot, and Android already
+# sandboxes this app, so it is switched off. Command approvals still follow approval_policy
+# (the default asks before running commands).
+sandbox_mode = "danger-full-access"
+""".trimStart()
+}
+}(codex --version 2>/dev/null || echo '?')"
 echo "opencode: ${'$'}(opencode --version 2>/dev/null || echo '?')"
 """.trimStart()
 
