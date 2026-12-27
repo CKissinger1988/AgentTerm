@@ -47,9 +47,9 @@ object FileUtil {
                 Files.createDirectories(target.parent)
                 if (Files.isSymbolicLink(file)) {
                     Files.createSymbolicLink(target, Files.readSymbolicLink(file))
-                } else {
+                } else if (attrs.isRegularFile) {
                     Files.copy(file, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.COPY_ATTRIBUTES)
-                }
+                } // Skip sockets, FIFOs and device nodes; they are not portable user data.
                 return FileVisitResult.CONTINUE
             }
         })
