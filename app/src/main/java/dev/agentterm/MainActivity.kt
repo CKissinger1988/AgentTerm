@@ -931,6 +931,20 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
         row("Reset Linux environment…", "Delete the Linux environment, projects and agent sign-ins, then reinstall.") { confirmReset() }
 
+        section("Developer workspace", "Build software, manage source code, and connect AI tooling.")
+        row("Open developer tool manager", "Browse and install optional language, editor, database and DevOps tool packs.") {
+            openSession(SessionKind.SHELL, initCommand = "agentterm-tools list\\r")
+        }
+        row("Local and remote LLM setup", "Connect LM Studio or run a local llama.cpp model.") {
+            openSession(SessionKind.SHELL, initCommand = "agentterm-llm help\\r")
+        }
+        row("MCP servers and agent skills", "Configure MCP tools and create reusable project skills.") {
+            openSession(SessionKind.SHELL, initCommand = "agentterm-mcp list; agentterm-skill list\\r")
+        }
+        row("Git and GitHub", "Open a shell with Git and GitHub CLI status.") {
+            openSession(SessionKind.SHELL, initCommand = "git --version; gh auth status\\r")
+        }
+
         section("AI agents", "Choose which terminal session opens by default.")
         row("Default agent: ${runCatching { SessionKind.valueOf(env.defaultSessionKind).label }.getOrDefault("OpenCode")}", "OpenCode is recommended; Codex and Shell remain available.") {
             val choices = arrayOf("OpenCode", "Codex", "Shell")
