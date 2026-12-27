@@ -29,6 +29,7 @@ object RootfsConfigurator {
         write(env, "usr/local/bin/agentterm-obd", OBD_QUERY, executable = true)
         writeAsset(env, "usr/local/bin/agentterm-tools", "scripts/agentterm-tools.sh")
         writeAsset(env, "usr/local/bin/agentterm-cloud", "scripts/agentterm-cloud.sh")
+        writeAsset(env, "usr/local/bin/agentterm-git", "scripts/agentterm-git.sh")
         writeAsset(env, "usr/local/bin/agentterm-llm", "scripts/agentterm-llm.sh")
         writeAsset(env, "usr/local/bin/agentterm-mcp", "scripts/agentterm-mcp.sh")
         writeAsset(env, "usr/local/bin/agentterm-skill", "scripts/agentterm-skill.sh")
