@@ -102,7 +102,7 @@ class Installer(private val env: AppEnv) {
         TarExtractor.extractTarGz(tgz, partial) { p.update("Unpacking Linux files…", it) }
         // Carry user-owned data across the Alpine -> Ubuntu transition. System package
         // directories are rebuilt from Ubuntu repositories; user-built binaries may need rebuilding.
-        for (relative in listOf("root", "home", "workspace", "opt/agentterm")) {
+        for (relative in listOf("root", "home", "workspace", "workspaces", "projects", "opt/agentterm")) {
             val oldData = File(env.rootfs, relative)
             if (oldData.isDirectory) {
                 val newData = File(partial, relative)
