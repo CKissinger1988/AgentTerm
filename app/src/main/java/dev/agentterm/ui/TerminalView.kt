@@ -381,6 +381,7 @@ class TerminalView(context: Context) : View(context) {
     }
 
     private var mouseSelecting = false
+    private var secondaryMouseDownHandled = false
 
     private fun startMouseSelection(x: Float, y: Float) {
         val emu = session?.emulator ?: return
@@ -704,6 +705,21 @@ class TerminalView(context: Context) : View(context) {
     })
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        // Some Android mouse drivers deliver secondary clicks as touch DOWN/UP
+        // instead of ACTION_BUTTON_PRESS. Handle both dispatch styles.
+        if (ev.isFromSource(android.view.InputDevice.SOURCE_MOUSE)) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> if (ev.buttonState and MotionEvent.BUTTON_SECONDARY != 0) {
+                    secondaryMouseDownHandled = true
+                    if ((ev.metaState and KeyEvent.META_SHIFT_ON) == 0) showMouseContextMenu(ev.x, ev.y)
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (secondaryMouseDownHandled) {
+                    secondaryMouseDownHandled = false
+                    return true
+                }
+            }
+        }
         if (ev.isFromSource(android.view.InputDevice.SOURCE_MOUSE) &&
             session?.emulator?.mouseMode == 0) {
             when (ev.actionMasked) {
@@ -776,7 +792,7 @@ class TerminalView(context: Context) : View(context) {
                     // Secondary click opens clipboard actions; Shift+right-click is
                     // passed through to terminal applications that use mouse reporting.
                     if (!release && button == 2 && (ev.metaState and KeyEvent.META_SHIFT_ON) == 0) {
-                        showMouseContextMenu(ev.x, ev.y)
+                        if (!secondaryMouseDownHandled) showMouseContextMenu(ev.x, ev.y)
                         return true
                     }
                     if (emu != null && emu.mouseMode != 0 && button >= 0) {
