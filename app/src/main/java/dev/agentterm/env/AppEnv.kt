@@ -25,7 +25,7 @@ class AppEnv(val context: Context) {
     // Version 7 adds the managed cloud helper to the rootfs; rclone installs on demand,
     // preserving the existing Alpine rootfs, projects, and user configuration.
     private companion object {
-        const val RUNTIME_INSTALL_VERSION = "8"
+        const val RUNTIME_INSTALL_VERSION = "9"
     }
 
     val prefs = context.getSharedPreferences("agentterm", Context.MODE_PRIVATE)
@@ -80,7 +80,7 @@ class AppEnv(val context: Context) {
         marker.isFile && marker.readText().trim() == RUNTIME_INSTALL_VERSION &&
             prootBin.isFile && prootBin.canExecute() &&
             loader.isFile && loader.canExecute() &&
-            File(rootfs, "etc/alpine-release").isFile
+            isUbuntuRootfsInstalled()
 
     fun markInstalled() { marker.writeText("$RUNTIME_INSTALL_VERSION\n") }
     fun clearInstalled() { marker.delete() }
