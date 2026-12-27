@@ -233,4 +233,3 @@ export EDITOR=nvim
 sandbox_mode = "danger-full-access"
 """.trimStart()
 }
-}
