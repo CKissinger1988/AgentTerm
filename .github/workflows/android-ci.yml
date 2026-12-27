@@ -149,6 +149,33 @@ jobs:
           print("Embedded provisioning and login scripts pass sh -n.")
           PY
 
+      - name: Verify official Ubuntu Base archives and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://cdimages.ubuntu.com/ubuntu-base/releases/noble/release"
+          index="$(curl -fsSL "$base/")"
+          sums="$(curl -fsSL "$base/SHA256SUMS")"
+          for arch in arm64 amd64; do
+            file="$(printf '%s\n' "$index" | grep -oE "ubuntu-base-24\\.04\\.[0-9]+-base-${arch}\\.tar\\.gz" | sort -V | tail -n 1)"
+            test -n "$file"
+            expected="$(printf '%s\n' "$sums" | awk -v f="$file" '$2 == "*" f || $2 == f { print $1; exit }')"
+            test -n "$expected"
+            curl -fsSL "$base/$file" -o "/tmp/$file"
+            printf '%s  %s\n' "$expected" "/tmp/$file" | sha256sum -c -
+            tar -tzf "/tmp/$file" >/dev/null
+            rm -f "/tmp/$file"
+          done
+
+      - name: Verify official OpenCode v2 native installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
+          version="$("$HOME/.opencode/bin/opencode" --version)"
+          echo "$version"
+          printf '%s\n' "$version" | grep -Eq '(^|[[:space:]])v?2\\.'
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
