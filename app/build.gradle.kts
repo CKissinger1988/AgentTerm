@@ -59,6 +59,13 @@ android {
     // tools/build-native.sh). Desktop Linux hosts keep the normal CMake build.
     val prebuiltNative = project.hasProperty("agentterm.prebuiltNative") ||
         file("/system/build.prop").exists()
+
+    // Never package the checked-in fallback .so files alongside CMake outputs.
+    // Android/Termux uses the prebuilt libraries; desktop CI/build hosts use CMake.
+    sourceSets.getByName("main").jniLibs.setSrcDirs(
+        if (prebuiltNative) listOf("src/main/jniLibs") else emptyList<String>(),
+    )
+
     if (!prebuiltNative) {
         externalNativeBuild {
             cmake {
