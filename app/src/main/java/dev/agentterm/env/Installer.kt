@@ -112,8 +112,16 @@ class Installer(private val env: AppEnv) {
         }
         // Force Ubuntu-native provisioning while keeping projects, credentials, and settings.
         File(partial, "root/.agentterm/setup.done").delete()
-        FileUtil.deleteTree(env.rootfs)
-        if (!partial.renameTo(env.rootfs)) throw IOException("Could not move the Ubuntu root filesystem into place")
+        val previous = File(env.home, "rootfs.previous")
+        FileUtil.deleteTree(previous)
+        if (env.rootfs.exists() && !env.rootfs.renameTo(previous)) {
+            throw IOException("Could not stage the previous Linux rootfs safely")
+        }
+        if (!partial.renameTo(env.rootfs)) {
+            if (previous.exists()) previous.renameTo(env.rootfs)
+            throw IOException("Could not move the Ubuntu root filesystem into place")
+        }
+        FileUtil.deleteTree(previous)
         tgz.delete()
     }
 }
