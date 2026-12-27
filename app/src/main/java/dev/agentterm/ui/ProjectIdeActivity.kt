@@ -383,7 +383,7 @@ class ProjectIdeActivity : Activity() {
         val command = when (task) {
             "build" -> "if command -v agentterm-test >/dev/null 2>&1; then agentterm-test build; elif [ -x ./gradlew ]; then ./gradlew assembleDebug; elif [ -f package.json ]; then npm run build; elif [ -f Cargo.toml ]; then cargo build; elif [ -f go.mod ]; then go build ./...; elif [ -f CMakeLists.txt ]; then cmake -S . -B build && cmake --build build; else echo 'No supported build target detected'; fi"
             "test" -> "if command -v agentterm-test >/dev/null 2>&1; then agentterm-test test; elif [ -x ./gradlew ]; then ./gradlew test; elif [ -f package.json ]; then npm test; elif [ -f pyproject.toml ] || [ -d tests ]; then python -m pytest; elif [ -f Cargo.toml ]; then cargo test; elif [ -f go.mod ]; then go test ./...; else echo 'No supported test target detected'; fi"
-            else -> null
+            else -> "pwd"
         }
         val intent = Intent().setClassName(this, "dev.agentterm.MainActivity")
             .putExtra(EXTRA_PROJECT, "/${projectRoot.relativeTo(env.rootfs).path}")
