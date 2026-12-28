@@ -982,13 +982,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private fun maybeStartFirstSession() {
         val svc = service ?: return
         if (!env.isInstalled() || installing) return
-        // Existing installations that already completed Linux provisioning keep their
-        // current startup behavior. Fresh installs get the guided configuration first.
-        if (!env.firstRunComplete && !env.setupDone()) {
+        // Show onboarding after Ubuntu provisioning on the first app launch.
+        // setupDone() is already true by this point for a fresh install, so it must
+        // not be used to suppress the first-run workspace wizard.
+        if (!env.firstRunComplete) {
             showFirstRunSetup()
             return
         }
-        if (!env.firstRunComplete) env.firstRunComplete = true
         val defaultKind = runCatching { SessionKind.valueOf(env.defaultSessionKind) }.getOrDefault(SessionKind.OPENCODE)
         if (svc.sessions.isEmpty()) {
             val savedProfile = if (pendingKind == null) agentProfiles.active() else null
