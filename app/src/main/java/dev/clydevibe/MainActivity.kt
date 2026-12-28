@@ -1083,7 +1083,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             .setTitle("Welcome to ClydeVibe")
             .setView(scroll)
             .setCancelable(false)
-            .setNegativeButton("Configure later") { _, _ ->\n                Toast.makeText(this, "Workspace setup will appear again next time you open ClydeVibe.", Toast.LENGTH_LONG).show()\n            }
+            .setNegativeButton("Configure later") { _, _ ->
+                Toast.makeText(this, "Workspace setup will appear again next time you open ClydeVibe.", Toast.LENGTH_LONG).show()
+            }
             .setPositiveButton("Save and launch", null)
             .create()
         dialog.setOnDismissListener { firstRunWizardShowing = false }
