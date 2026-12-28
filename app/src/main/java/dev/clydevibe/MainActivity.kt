@@ -376,6 +376,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         if (::termView.isInitialized && useDesktop != isDesktopLayout) {
             buildUi()
             attachCurrent()
+            gitSidebar.refreshStatus()
         } else {
             refreshExtraKeys()
         }
@@ -1893,6 +1894,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 agentProfiles.activeId = profile.id
                 val kind = runCatching { SessionKind.valueOf(profile.agent) }.getOrDefault(SessionKind.OPENCODE)
                 openSession(kind, initCommand = profileLaunchCommand(profile))
+                gitSidebar.refreshStatus()
                 Toast.makeText(this, "Launching ${profile.name}", Toast.LENGTH_SHORT).show()
             }
             action("Edit") { showAgentProfileEditor(profile) }
