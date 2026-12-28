@@ -682,7 +682,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             })
             addView(EditText(this@MainActivity).apply {
                 hint = "Search files and symbols"
-                singleLine = true
+                setSingleLine(true)
                 textSize = 13f
                 setTextColor(0xFFE3EAF2.toInt())
                 setHintTextColor(0xFF718096.toInt())
