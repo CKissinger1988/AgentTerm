@@ -1083,7 +1083,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             .setTitle("Welcome to ClydeVibe")
             .setView(scroll)
             .setCancelable(false)
-            .setNegativeButton("Exit setup", null)
+            .setNegativeButton("Configure later") { _, _ ->\n                Toast.makeText(this, "Workspace setup will appear again next time you open ClydeVibe.", Toast.LENGTH_LONG).show()\n            }
             .setPositiveButton("Save and launch", null)
             .create()
         dialog.setOnDismissListener { firstRunWizardShowing = false }
@@ -1565,6 +1565,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             lp.bottomMargin = (7 * dp).toInt()
             content.addView(item, lp)
+        }
+
+        section("Getting started", "Reopen the guided workspace configuration at any time.")
+        row("Workspace setup", "Configure your default agent, project directory, model, reusable instructions and update preferences.") {
+            showFirstRunSetup()
         }
 
         section("Appearance", "Tune the terminal display.")
