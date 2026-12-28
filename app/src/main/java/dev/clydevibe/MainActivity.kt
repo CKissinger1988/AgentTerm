@@ -699,7 +699,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         if (isDex) {
             rail.addView(gitSidebar, LinearLayout.LayoutParams(80, ViewGroup.LayoutParams.MATCH_PARENT))  // DeX collapsed width
         } else {
-            root.addView(gitSidebar, LinearLayout.LayoutParams(52, ViewGroup.LayoutParams.MATCH_PARENT))  // Phone collapsed width
+            workspace.addView(gitSidebar, LinearLayout.LayoutParams(52, ViewGroup.LayoutParams.MATCH_PARENT))  // Phone collapsed width
         }
 
         workspace.addView(frame, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
