@@ -128,7 +128,7 @@ if [ ! -f /root/.clydevibe/setup.done ] && [ -z "${'$'}CLYDEVIBE_SETUP_RUNNING" 
     fi
 fi
 # Upgrade existing developer homes as needed, preserving projects, credentials, and user configuration.
-if [ -f /root/.clydevibe/setup.done ] && [ ! -f /root/.clydevibe/workspace-v3.done ] && [ -z "${'$'}CLYDEVIBE_MIGRATION_RUNNING" ]; then
+if [ -f /root/.clydevibe/setup.done ] && [ ! -f /root/.clydevibe/workspace-v4.done ] && [ -z "${'$'}CLYDEVIBE_MIGRATION_RUNNING" ]; then
     export CLYDEVIBE_MIGRATION_RUNNING=1
     clydevibe-migrate || echo "clydevibe: workspace migration failed; retry with clydevibe-migrate."
     unset CLYDEVIBE_MIGRATION_RUNNING
