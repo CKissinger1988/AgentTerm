@@ -36,6 +36,7 @@ object RootfsConfigurator {
         writeAsset(env, "usr/local/bin/clydevibe-skill", "scripts/clydevibe-skill.sh")
         writeAsset(env, "usr/local/bin/clydevibe-test", "scripts/clydevibe-test.sh")
         writeAsset(env, "usr/local/bin/clydevibe-plugin", "scripts/clydevibe-plugin.sh")
+        writeAsset(env, "usr/local/bin/clydevibe-profile", "scripts/clydevibe-profile.sh")
         writeAsset(env, "usr/local/bin/clydevibe-migrate", "scripts/clydevibe-migrate.sh")
 
         // User-owned files: create once.

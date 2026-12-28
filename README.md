@@ -82,6 +82,20 @@ This is local execution inside the app's Ubuntu/PRoot Linux environment, not an 
 
 **Update everything now** upgrades Ubuntu packages and only advances Codex/OpenCode when their update commands report a newer version. ClydeVibe checks the latest published GitHub release and only downloads an APK with a higher version; Android still asks you to confirm installation. Main-branch builds publish a unique increasing app version so the updater can distinguish them from the already-installed APK.
 
+### Reusable project tool profiles
+
+Save named tool-pack selections in the Linux environment and link them to a project so its required toolchain can be restored later. Profiles are stored under `~/.local/share/clydevibe/profiles` and the current project link lives at `.clydevibe/profile`:
+
+```
+clydevibe-profile save mobile-web web,native
+clydevibe-profile list
+clydevibe-profile show
+clydevibe-profile apply mobile-web
+clydevibe-profile delete mobile-web
+```
+
+Supported packs are the same as `clydevibe-tools install`: `core`, `lazygit`, `web`, `python`, `native`, `go`, `rust`, `java`, `database`, `mcp`, `llama` and `cloud`. Profiles contain only tool-pack names; API keys and credentials are never stored. `apply` installs the selected packs explicitly and links the current project; `delete` removes the saved template without changing existing project links. Open **Settings → Developer workspace → Project profiles** for a shortcut. These reusable tool profiles are separate from the Android-side **Agent profiles & instructions** that remember an agent, project folder, model and `AGENTS.md` instructions.
+
 ### Plugins and extensions
 
 ClydeVibe provides an opt-in local shell-extension manager. Create an extension with `clydevibe-plugin create NAME`, or install a local extension directory containing `plugin.sh` with `clydevibe-plugin install /path/to/extension`. Review the source before enabling it. Extensions install disabled, do not run at startup, and execute only when explicitly invoked with `clydevibe-plugin run NAME [ARGS...]`. They can be disabled or removed from the manager. Custom extension code runs with the Linux environment user's privileges (root inside PRoot) and can access files available to that environment; this is not a security sandbox. Do not install untrusted extensions or store secrets in extension code.
