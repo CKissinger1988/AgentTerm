@@ -632,91 +632,101 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             setBackgroundColor(0xFF0B0F14.toInt())
         }
         gitSidebar = GitSidebar(this)
-        if (isDesktopLayout) {
-            rail = LinearLayout(this).apply {
+        sessionRail = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val workspaceSidebar = WorkspaceSidebar(this)
+
+        fun sectionContent(title: String, detail: String, actionLabel: String? = null, action: (() -> Unit)? = null): LinearLayout {
+            return LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundColor(0xFF101720.toInt())
-                setPadding((10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (8 * dp).toInt())
-            }
-            rail.addView(TextView(this).apply {
-                text = "WORKSPACE"
-                textSize = 10f
-                letterSpacing = 0.14f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(0xFF83CFFF.toInt())
-                setPadding((5 * dp).toInt(), (5 * dp).toInt(), 0, (10 * dp).toInt())
-            })
-            val activeProfile = agentProfiles.active()
-            if (activeProfile != null) {
-                rail.addView(TextView(this).apply {
-                    text = activeProfile.name + (activeProfile.projectPath?.let { "\n" + it } ?: "")
-                    textSize = 11f
-                    maxLines = 3
-                    setTextColor(0xFF9EADBD.toInt())
-                    setPadding((5 * dp).toInt(), 0, (5 * dp).toInt(), (10 * dp).toInt())
+                setPadding((16 * dp).toInt(), (16 * dp).toInt(), (16 * dp).toInt(), 0)
+                addView(TextView(this@MainActivity).apply {
+                    text = title
+                    textSize = 15f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    setTextColor(0xFFE3EAF2.toInt())
                 })
+                addView(TextView(this@MainActivity).apply {
+                    text = detail
+                    textSize = 12f
+                    setTextColor(0xFF91A2B5.toInt())
+                    setPadding(0, (8 * dp).toInt(), 0, (16 * dp).toInt())
+                })
+                if (actionLabel != null && action != null) {
+                    addView(TextView(this@MainActivity).apply {
+                        text = actionLabel
+                        textSize = 13f
+                        setTextColor(0xFF8BD5FF.toInt())
+                        minHeight = (40 * dp).toInt()
+                        gravity = Gravity.CENTER_VERTICAL
+                        isClickable = true
+                        isFocusable = true
+                        tooltipText = actionLabel
+                        setOnClickListener { action() }
+                    })
+                }
             }
-            val newSession = TextView(this).apply {
-                text = "+  New session"
-                textSize = 13f
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER_VERTICAL
-                setTextColor(0xFF8BD5FF.toInt())
-                background = roundedSurface(0xFF183044.toInt(), 10f)
-                setPadding((12 * dp).toInt(), 0, (8 * dp).toInt(), 0)
-                minHeight = (42 * dp).toInt()
-                isClickable = true
-                isFocusable = true
-                tooltipText = "Start a new shell, OpenCode, Codex, or Claude Code session."
-                setOnClickListener { showNewMenu(this) }
-            }
-            rail.addView(newSession)
-            rail.addView(TextView(this).apply {
-                text = "SESSIONS"
-                textSize = 10f
-                letterSpacing = 0.12f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(0xFF8293A6.toInt())
-                setPadding((5 * dp).toInt(), (16 * dp).toInt(), 0, (7 * dp).toInt())
-            })
-            val railScroll = android.widget.ScrollView(this).apply {
-                isFillViewport = true
-                isVerticalScrollBarEnabled = true
-            }
-            sessionRail = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-            }
-            railScroll.addView(sessionRail)
-            // Keep sessions in the upper portion and place the Git tree in the
-            // remaining lower portion of this same left workspace column.
-            rail.addView(railScroll, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.42f,
-            ))
-            rail.addView(gitSidebar, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.58f,
-            ))
-            rail.addView(TextView(this).apply {
-                text = "Ctrl+Tab  ·  switch session\nCtrl+Shift+P  ·  AI tasks"
-                textSize = 10f
-                setTextColor(0xFF64748B.toInt())
-                setPadding((5 * dp).toInt(), (10 * dp).toInt(), (5 * dp).toInt(), 0)
-            })
-            workspace.addView(rail, LinearLayout.LayoutParams((224 * dp).toInt(), ViewGroup.LayoutParams.MATCH_PARENT))
-        } else {
-            sessionRail = LinearLayout(this)
         }
 
-        // On phones the Git panel remains a collapsible workspace pane.
-        // In DeX it is embedded below Sessions in the far-left workspace column.
-        if (!isDesktopLayout) {
-            workspace.addView(gitSidebar, LinearLayout.LayoutParams(
-                (GitSidebar.COLLAPSED_PHONE * dp).toInt(), ViewGroup.LayoutParams.MATCH_PARENT,
-            ))
+        val explorerContent = sectionContent(
+            "Project explorer",
+            "Browse the active workspace and open the project IDE for files, editing, and on-device testing.",
+            "Open project IDE",
+        ) { openProjectIde() }
+        val searchContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (16 * dp).toInt(), (16 * dp).toInt(), 0)
+            addView(TextView(this@MainActivity).apply {
+                text = "Search workspace"
+                textSize = 15f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(0xFFE3EAF2.toInt())
+            })
+            addView(EditText(this@MainActivity).apply {
+                hint = "Search files and symbols"
+                singleLine = true
+                textSize = 13f
+                setTextColor(0xFFE3EAF2.toInt())
+                setHintTextColor(0xFF718096.toInt())
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = (12 * dp).toInt()
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "Search is ready for the workspace search integration."
+                textSize = 11f
+                setTextColor(0xFF8293A6.toInt())
+                setPadding(0, (8 * dp).toInt(), 0, 0)
+            })
         }
-        gitSidebar.configure(isDesktopLayout, embeddedInRail = isDesktopLayout)
+        val extensionsContent = sectionContent(
+            "Extensions",
+            "Manage installed plugins and extensions from workspace settings.",
+            "Open extension settings",
+        ) { showSettingsDialog() }
+        val agentsContent = sectionContent(
+            "AI agents",
+            "Choose OpenCode, Codex CLI, Claude Code CLI, or Shell and manage persistent agent profiles.",
+            "Manage agent profiles",
+        ) { showSettingsDialog() }
+
+        gitSidebar.configure(desktopLayout = true, embeddedInRail = true)
         gitSidebar.onRefresh = { runGitOperation("status") }
         gitSidebar.onCommit = { message -> runGitOperation("commit", message) }
         gitSidebar.onPush = { runGitOperation("push") }
+
+        workspaceSidebar.addSection("Explorer", "▤", "Explorer", explorerContent)
+        workspaceSidebar.addSection("Search", "⌕", "Search", searchContent)
+        workspaceSidebar.addSection("Git", "⑂", "Source Control", gitSidebar)
+        workspaceSidebar.addSection("Sessions", "◷", "Sessions", sessionRail)
+        workspaceSidebar.addSection("Extensions", "◇", "Extensions", extensionsContent)
+        workspaceSidebar.addSection("Agents", "✧", "Agents", agentsContent)
+        if (isDesktopLayout) workspaceSidebar.showSection("Sessions") else workspaceSidebar.collapsePanel()
+        workspace.addView(
+            workspaceSidebar,
+            LinearLayout.LayoutParams(
+                (if (isDesktopLayout) 316 else 48) * dp.toInt(),
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
 
         workspace.addView(frame, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
 
