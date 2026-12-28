@@ -918,7 +918,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
         val guestOutput = "/root/.clydevibe/git-operation.out"
         val guestExit = "/root/.clydevibe/git-operation.exit"
-        val script = "mkdir -p /root/.clydevibe; ( $target ) > ${shellQuote(guestOutput)} 2>&1; result=\$?; printf '%s' \"\$result\" > ${shellQuote(guestExit)}"
+        val script = "mkdir -p /root/.clydevibe; ( $target ) > ${shellQuote(guestOutput)} 2>&1; result=\$?; printf '%s' \"\$result\" > ${shellQuote(guestExit)}; exit"
 
         val session = svc.createSession(SessionKind.SHELL, termView.gridCols, termView.gridRows)
         if (session == null) {
