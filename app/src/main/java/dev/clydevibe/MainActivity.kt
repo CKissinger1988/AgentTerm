@@ -850,9 +850,12 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             try {
                 Installer(env).install { stage, fraction ->
                     runOnUiThread {
-                        overlayStage.text = stage
+                        overlayStage.text = if (fraction < 0f) stage else "$stage — ${(fraction * 100).toInt().coerceIn(0, 100)}%"
                         if (fraction < 0f) overlayBar.isIndeterminate = true
-                        else { overlayBar.isIndeterminate = false; overlayBar.progress = (fraction * 1000).toInt() }
+                        else {
+                            overlayBar.isIndeterminate = false
+                            overlayBar.progress = (fraction * 1000f).toInt().coerceIn(0, 1000)
+                        }
                     }
                 }
                 runOnUiThread {
@@ -1731,13 +1734,15 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             .setCancelable(false)
             .create()
         dialog.show()
-        AppUpdateManager.downloadAndInstall(this, apkUrl, { fraction ->
+        AppUpdateManager.downloadAndInstall(this, apkUrl, { stage, fraction ->
             runOnUiThread {
-                if (fraction < 0f) progress.isIndeterminate = true
-                else {
+                if (fraction < 0f) {
+                    progress.isIndeterminate = true
+                    message.text = stage
+                } else {
                     progress.isIndeterminate = false
-                    progress.progress = (fraction * 1000).toInt().coerceIn(0, 1000)
-                    message.text = "Downloading ClydeVibe… ${(fraction * 100).toInt()}%"
+                    progress.progress = (fraction * 1000f).toInt().coerceIn(0, 1000)
+                    message.text = if (fraction >= 1f) stage else "$stage — ${(fraction * 100).toInt().coerceIn(0, 100)}%"
                 }
             }
         }) { error ->
