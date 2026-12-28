@@ -104,7 +104,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 svc.uiListener = this@MainActivity
                 svc.onSessionsChanged = { refreshTabs() }
                 svc.onExitRequested = { finish() }
-                if (current == null || current?.isRunning != true) current = svc.sessions.lastOrNull()
+                if (current == null || current?.isRunning != true) current = svc.sessions.lastOrNull { !it.userClosed }
                 attachCurrent()
                 maybeStartFirstSession()
                 pendingInitCommand?.let { command ->
@@ -427,7 +427,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 }
                 event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {
                     val index = event.keyCode - KeyEvent.KEYCODE_1
-                    val target = service?.sessions?.getOrNull(index)
+                    val target = service?.sessions?.filterNot { it.userClosed }?.getOrNull(index)
                     if (target != null) {
                         current = target
                         attachCurrent()
@@ -995,7 +995,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         if (System.currentTimeMillis() - env.lastEnvironmentUpdateMs < day) return
         // Only run when an agent session is active (not during setup-only shell use).
         val svc = service ?: return
-        if (svc.sessions.none { it.kind != SessionKind.SHELL }) return
+        if (svc.sessions.none { it.kind != SessionKind.SHELL && !it.userClosed }) return
         env.lastEnvironmentUpdateMs = System.currentTimeMillis()
         // Run quietly in a background shell tab without stealing focus.
         openSession(SessionKind.SHELL, makeCurrent = false, initCommand = "clydevibe-update; exit\r")
