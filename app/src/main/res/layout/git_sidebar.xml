@@ -19,7 +19,7 @@
 
     <LinearLayout
         android:id="@+id/git_content"
-        android:layout_width="264dp"
+        android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_gravity="top"
         android:layout_marginTop="42dp"
