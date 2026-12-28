@@ -45,17 +45,26 @@ object AppUpdateManager {
     fun downloadAndInstall(
         context: Context,
         apkUrl: String,
-        onProgress: (Float) -> Unit,
+        onProgress: (String, Float) -> Unit,
         onFinished: (Exception?) -> Unit,
     ) {
         Thread({
             try {
                 val apk = File(context.cacheDir, "ClydeVibe-update.apk")
                 apk.delete()
+                onProgress("Connecting to update server…", -1f)
                 Downloader.download(apkUrl, apk) { done, total ->
-                    onProgress(if (total > 0) done.toFloat() / total else -1f)
+                    val fraction = if (total > 0) done.toFloat() / total else -1f
+                    val detail = if (total > 0) {
+                        "Downloading update (%.1f / %.1f MB)".format(done / 1_048_576f, total / 1_048_576f)
+                    } else {
+                        "Downloading update (%.1f MB)".format(done / 1_048_576f)
+                    }
+                    onProgress(detail, fraction)
                 }
+                onProgress("Verifying downloaded APK and signing certificate…", -1f)
                 validateUpdateApk(context, apk)
+                onProgress("Opening Android package installer…", 1f)
                 val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apk)
                 val intent = Intent(Intent.ACTION_VIEW)
                     .setDataAndType(uri, "application/vnd.android.package-archive")
