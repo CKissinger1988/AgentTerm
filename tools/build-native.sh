@@ -32,5 +32,9 @@ clang -target x86_64-linux-android26 --sysroot="$NDK/sysroot" \
     "-L$RT/x86_64" -Wl,-z,max-page-size=16384 \
     "$src" -o "$out/x86_64/libclydevibe.so"
 
+if command -v llvm-strip >/dev/null 2>&1; then
+    llvm-strip --strip-unneeded "$out/arm64-v8a/libclydevibe.so" "$out/x86_64/libclydevibe.so"
+fi
+
 echo "Built:"
 file "$out/arm64-v8a/libclydevibe.so" "$out/x86_64/libclydevibe.so"

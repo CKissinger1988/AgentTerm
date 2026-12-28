@@ -2,11 +2,14 @@ ClydeVibe bundles and downloads third-party software. This file lists it and whe
 
 proot  (bundled in app/src/main/assets/proot/)
   License: GPL-2.0-or-later
-  Binaries: https://github.com/green-green-avk/build-proot-android  (packages/proot-android-<arch>.tar.gz)
-  Source:   https://github.com/green-green-avk/proot  (fork of https://github.com/proot-me/proot)
-  SHA-256 of the archives as bundled:
-    9629eb30cdf86e95c6ba681f8ab89c6fdaa9eca093d5577163513c99af5ca281  proot-aarch64.tar.gz
-    f7ecbd4ee1041eefc2d843aa9c080a583fd6c3bb010b3bb7b7522ba05e06bf95  proot-x86_64.tar.gz
+  ARM64: built in CI from https://github.com/termux/proot (ref 60df4f2af2497ca365502827ac1b43cbc459380c)
+         with static talloc support from https://github.com/berilevi/proot-static (ref 6f8ebfd8e24887dfba64c3f2d7d5fe9dc059b60e),
+         with process_vm_readv and 64-byte PT_TLS alignment for modern Android ARM64.
+         Original PRoot: https://github.com/proot-me/proot
+         SHA-256 of the checked-in archive: b569d50cfb609d83dd1b8a28c78171fed3c75a757cd4766bf6ea8c122ad7d778  proot-aarch64.tar.gz
+  x86_64: binaries from https://github.com/green-green-avk/build-proot-android  (packages/proot-android-x86_64.tar.gz)
+          source: https://github.com/green-green-avk/proot
+          SHA-256 of the archive: f7ecbd4ee1041eefc2d843aa9c080a583fd6c3bb010b3bb7b7522ba05e06bf95  proot-x86_64.tar.gz
   If you distribute an APK containing proot, you must also offer the corresponding source (the links
   above satisfy this if you keep them in your distribution) and keep this notice.
 
