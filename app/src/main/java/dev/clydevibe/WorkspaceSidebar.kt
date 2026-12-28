@@ -10,7 +10,7 @@ import android.widget.TextView
 
 /**
  * IDE-style sidebar: a slim icon activity bar and one collapsible section panel.
- * Activity items are text/icon surfaces, not raised Android buttons.
+ * Activity items are text/icon surfaces, not raised Android buttons.\n * The active section is shown in a single shared panel; tapping it again collapses the panel.
  */
 class WorkspaceSidebar(context: Context) : LinearLayout(context) {
     private val activityBar = LinearLayout(context)
