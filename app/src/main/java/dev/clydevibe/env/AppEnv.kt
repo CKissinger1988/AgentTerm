@@ -23,8 +23,9 @@ class AppEnv(val context: Context) {
 
     // Bump when the bundled PRoot runtime or its installation contract changes.
     // Version 9 moves the Linux userland to Ubuntu 24.04 LTS with glibc.
+    // Version 10 refreshes managed assets and PRoot-safe APT configuration for optional installs.
     private companion object {
-        const val RUNTIME_INSTALL_VERSION = "9"
+        const val RUNTIME_INSTALL_VERSION = "10"
     }
 
     // Keep the installed preference file name so app updates retain user settings.

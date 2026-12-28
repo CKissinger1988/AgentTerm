@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -15,7 +16,9 @@ import android.widget.Toast
 import dev.clydevibe.env.AppEnv
 import dev.clydevibe.env.LaunchBuilder
 import dev.clydevibe.env.SessionKind
-import java.io.BufferedReader
+import dev.clydevibe.term.PtyNative
+import java.io.FileInputStream
+import java.io.IOException
 import java.io.InputStreamReader
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -160,29 +163,17 @@ class LinuxDesktopActivity : Activity() {
 
     private fun installDesktop() {
         if (runtime.isRunning) return
+        if (!env.isInstalled()) {
+            status.text = "Finish the initial Ubuntu setup before installing LXQt."
+            appendLog("Linux runtime is not ready yet (PRoot not found). Complete Ubuntu setup on the main screen first.\n")
+            return
+        }
         installButton.isEnabled = false
         startButton.isEnabled = false
         status.text = "Installing LXQt and the local desktop viewer…"
         appendLog("Installing LXQt, SSH, FreeRDP, TigerVNC and noVNC…\n")
         runtime.run(
-            "export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y --no-install-recommends " +
-                "lxqt-core openbox pcmanfm-qt qterminal dbus-x11 tigervnc-standalone-server " +
-                "novnc websockify xterm x11-utils fonts-dejavu-core xdg-utils openssh-client freerdp2-x11 && " +
-                "install -d -m 0755 /usr/local/bin /root/Desktop && " +
-                "cat > /usr/local/bin/clydevibe-ssh-connect <<'EOF'\n" +
-                "#!/bin/sh\nexec xterm -title 'SSH connection' -e bash -lc 'read -r -p \"Host (user@host): \" target; " +
-                "[ -n \"\$target\" ] || exit 0; read -r -p \"Port [22]: \" port; " +
-                "[ -n \"\$port\" ] || port=22; exec ssh -p \"\$port\" -- \"\$target\"'\nEOF\n" +
-                "cat > /usr/local/bin/clydevibe-rdp-connect <<'EOF'\n" +
-                "#!/bin/sh\nexec xterm -title 'RDP connection' -e bash -lc 'read -r -p \"Server (host[:port]): \" host; " +
-                "[ -n \"\$host\" ] || exit 0; read -r -p \"Username: \" user; " +
-                "[ -n \"\$user\" ] || exit 0; exec xfreerdp /v:\"\$host\" /u:\"\$user\" /dynamic-resolution /cert:tofu'\nEOF\n" +
-                "chmod 0755 /usr/local/bin/clydevibe-ssh-connect /usr/local/bin/clydevibe-rdp-connect && " +
-                "cat > /root/Desktop/SSH-Connect.desktop <<'EOF'\n" +
-                "[Desktop Entry]\nType=Application\nName=SSH connection\nComment=Connect to a host using OpenSSH\nExec=/usr/local/bin/clydevibe-ssh-connect\nIcon=utilities-terminal\nTerminal=false\nCategories=Network;\nEOF\n" +
-                "cat > /root/Desktop/RDP-Connect.desktop <<'EOF'\n" +
-                "[Desktop Entry]\nType=Application\nName=RDP connection\nComment=Connect to a Windows or RDP host using FreeRDP\nExec=/usr/local/bin/clydevibe-rdp-connect\nIcon=computer\nTerminal=false\nCategories=Network;\nEOF\n" +
-                "chmod 0755 /root/Desktop/SSH-Connect.desktop /root/Desktop/RDP-Connect.desktop",
+            "clydevibe-desktop install",
             object : DesktopRuntime.Listener {
                 override fun onOutput(text: String) = appendLog(text)
                 override fun onFinished(code: Int?, error: String?) {
@@ -194,12 +185,18 @@ class LinuxDesktopActivity : Activity() {
                         else status.text = "LXQt installed. Select Start to open the desktop."
                         Toast.makeText(this@LinuxDesktopActivity, "LXQt installation complete", Toast.LENGTH_SHORT).show()
                     } else {
-                        status.text = "Installation stopped${error?.let { ": $it" } ?: " (exit $code)"}."
-                        appendLog("\nInstallation failed.\n")
+                        status.text = "Installation stopped${error?.let { ": $it" } ?: formatExit(code)}."
+                        appendLog("\nInstallation failed. Check Ubuntu setup and network access, then try again.\n")
                     }
                 }
             },
         )
+    }
+
+    private fun formatExit(code: Int?): String = when {
+        code == null -> " (no exit status)"
+        code < 0 -> " (signal ${-code})"
+        else -> " (exit $code)"
     }
 
     private fun startDesktop(remoteCommand: String? = null) {
@@ -233,7 +230,7 @@ class LinuxDesktopActivity : Activity() {
                 web.loadUrl("about:blank")
                 updateInstalledState()
                 if (error != null) status.text = "Desktop stopped: $error"
-                else if (code != 0) status.text = "Desktop stopped (exit $code)."
+                else if (code != 0) status.text = "Desktop stopped${formatExit(code)}."
             }
         })
         updateInstalledState()
@@ -292,7 +289,11 @@ class LinuxDesktopActivity : Activity() {
     }
 }
 
-/** A process rooted in the app's existing Ubuntu/PRoot filesystem. */
+/**
+ * A process rooted in the app's existing Ubuntu/PRoot filesystem.
+ * Uses the same native PTY launch path as terminals and project commands: Android's
+ * Java ProcessBuilder cannot execute PRoot from the app's private data directory.
+ */
 private class DesktopRuntime(private val env: AppEnv) : AutoCloseable {
     interface Listener {
         fun onOutput(text: String)
@@ -302,52 +303,83 @@ private class DesktopRuntime(private val env: AppEnv) : AutoCloseable {
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "clydevibe-linux-desktop").apply { isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
     private val generation = AtomicInteger(0)
-    @Volatile private var process: Process? = null
+    @Volatile private var activePid = 0
     @Volatile private var active = false
     val isRunning: Boolean get() = active
 
     fun run(command: String, listener: Listener) {
         stop()
+        if (!env.isInstalled()) {
+            listener.onFinished(null, "Linux runtime is not installed yet; complete Ubuntu setup first")
+            return
+        }
         val runId = generation.incrementAndGet()
         active = true
         worker.execute {
+            var childPid = 0
+            var descriptor: ParcelFileDescriptor? = null
             try {
                 val launch = LaunchBuilder.build(env, SessionKind.SHELL)
                 val args = launch.args.dropLast(1) + listOf("--noprofile", "--norc", "-c", command)
-                val builder = ProcessBuilder(listOf(launch.cmd) + args)
-                    .directory(java.io.File(launch.cwd))
-                    .redirectErrorStream(true)
-                launch.env.forEach { entry ->
-                    val split = entry.indexOf('=')
-                    if (split > 0) builder.environment()[entry.substring(0, split)] = entry.substring(split + 1)
+                val pidOut = IntArray(1)
+                val fd = PtyNative.open(
+                    launch.cmd, launch.cwd, args.toTypedArray(), launch.env.toTypedArray(), 32, 160, pidOut,
+                )
+                if (fd < 0 || pidOut[0] <= 0) {
+                    active = false
+                    main.post { if (generation.get() == runId) listener.onFinished(null, "Could not start the Linux runtime") }
+                    return@execute
                 }
-                if (generation.get() != runId) return@execute
-                val child = builder.start()
-                process = child
-                BufferedReader(InputStreamReader(child.inputStream, Charsets.UTF_8)).use { reader ->
-                    val buffer = CharArray(4096)
-                    while (true) {
-                        val count = reader.read(buffer)
-                        if (count < 0) break
-                        if (count > 0) {
-                            val text = String(buffer, 0, count)
-                            main.post { if (generation.get() == runId) listener.onOutput(text) }
+                childPid = pidOut[0]
+                activePid = childPid
+                if (generation.get() != runId) {
+                    PtyNative.signal(childPid, 15)
+                    PtyNative.waitFor(childPid)
+                    return@execute
+                }
+                val pfd = ParcelFileDescriptor.adoptFd(fd)
+                descriptor = pfd
+                FileInputStream(pfd.fileDescriptor).use { stream ->
+                    InputStreamReader(stream, Charsets.UTF_8).use { reader ->
+                        val buffer = CharArray(4096)
+                        while (true) {
+                            val count = reader.read(buffer)
+                            if (count < 0) break
+                            if (count > 0) {
+                                val text = String(buffer, 0, count)
+                                    .replace(ANSI_CONTROL, "")
+                                    .replace("\r\n", "\n")
+                                    .replace('\r', '\n')
+                                main.post { if (generation.get() == runId) listener.onOutput(text) }
+                            }
                         }
                     }
                 }
-                val code = child.waitFor()
-                if (process === child) process = null
+                val code = PtyNative.waitFor(childPid)
+                if (activePid == childPid) activePid = 0
                 if (generation.get() == runId) {
                     active = false
                     main.post { if (generation.get() == runId) listener.onFinished(code, null) }
                 }
             } catch (failure: Exception) {
-                process = null
+                if (childPid > 0) {
+                    try { PtyNative.signal(childPid, 9) } catch (_: Exception) {}
+                    try { PtyNative.waitFor(childPid) } catch (_: Exception) {}
+                }
+                if (activePid == childPid) activePid = 0
                 if (generation.get() == runId) {
                     active = false
                     val message = failure.message ?: "Linux process failed"
                     main.post { if (generation.get() == runId) listener.onFinished(null, message) }
                 }
+            } catch (failure: LinkageError) {
+                if (activePid == childPid) activePid = 0
+                if (generation.get() == runId) {
+                    active = false
+                    main.post { if (generation.get() == runId) listener.onFinished(null, "Linux runtime is unavailable") }
+                }
+            } finally {
+                try { descriptor?.close() } catch (_: IOException) {}
             }
         }
     }
@@ -355,18 +387,22 @@ private class DesktopRuntime(private val env: AppEnv) : AutoCloseable {
     fun stop() {
         generation.incrementAndGet()
         active = false
-        process?.let { child ->
-            child.destroy()
+        val pid = activePid
+        activePid = 0
+        if (pid > 0) {
+            try { PtyNative.signal(pid, 15) } catch (_: Exception) {}
             Thread({
-                try { if (!child.waitFor(1500, java.util.concurrent.TimeUnit.MILLISECONDS)) child.destroyForcibly() }
-                catch (_: InterruptedException) { child.destroyForcibly(); Thread.currentThread().interrupt() }
+                try { PtyNative.waitFor(pid) } catch (_: Exception) {}
             }, "clydevibe-desktop-stop").start()
         }
-        process = null
     }
 
     override fun close() {
         stop()
         worker.shutdownNow()
+    }
+
+    private companion object {
+        val ANSI_CONTROL = Regex("\\u001B(?:\\[[0-?]*[ -/]*[@-~]|\\][^\\u0007]*(?:\\u0007|\\u001B\\\\))")
     }
 }

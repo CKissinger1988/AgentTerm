@@ -2,6 +2,16 @@ package dev.clydevibe.env
 
 import java.io.File
 
+/** APT settings required for package installs inside Android's PRoot container. */
+object AptConfig {
+    const val PROOT_CONF = "APT::Sandbox::User \"root\";\nAPT::Sandbox::Verify \"0\";\n"
+    const val POLICY_RC = "#!/bin/sh\nexit 101\n"
+
+    /** Ubuntu Base ships with main only; desktop and developer tools need universe. */
+    fun withUniverse(sources: String): String =
+        sources.replace(Regex("(?m)^Components:.*"), "Components: main universe restricted multiverse")
+}
+
 /**
  * Writes the small amount of glue the Linux environment needs: DNS, fake /proc files,
  * login-shell hooks that run first-time setup, an xdg-open shim, and default tool config.
@@ -37,7 +47,19 @@ object RootfsConfigurator {
         writeAsset(env, "usr/local/bin/clydevibe-test", "scripts/clydevibe-test.sh")
         writeAsset(env, "usr/local/bin/clydevibe-plugin", "scripts/clydevibe-plugin.sh")
         writeAsset(env, "usr/local/bin/clydevibe-profile", "scripts/clydevibe-profile.sh")
+        writeAsset(env, "usr/local/bin/clydevibe-desktop", "scripts/clydevibe-desktop.sh")
         writeAsset(env, "usr/local/bin/clydevibe-migrate", "scripts/clydevibe-migrate.sh")
+
+        // PRoot's unprivileged user translation breaks APT's _apt download sandbox,
+        // and migrated workspaces may still lack universe or the service-start guard.
+        write(env, "etc/apt/apt.conf.d/99-clydevibe-proot", AptConfig.PROOT_CONF)
+        write(env, "usr/sbin/policy-rc.d", AptConfig.POLICY_RC, executable = true)
+        val sources = File(env.rootfs, "etc/apt/sources.list.d/ubuntu.sources")
+        if (sources.isFile) {
+            val original = sources.readText()
+            val updated = AptConfig.withUniverse(original)
+            if (updated != original) sources.writeText(updated)
+        }
 
         // User-owned files: create once.
         writeIfMissing(env, "root/.bashrc", BASHRC)
