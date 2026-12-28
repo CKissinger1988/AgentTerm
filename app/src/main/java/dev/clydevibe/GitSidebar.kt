@@ -31,6 +31,7 @@ class GitSidebar @JvmOverloads constructor(
     var onPush: (() -> Unit)? = null
 
     private var collapsedWidthDp = COLLAPSED_PHONE
+    private var embeddedInRail = false
 
     companion object {
         const val COLLAPSED_PHONE = 52
@@ -63,7 +64,8 @@ class GitSidebar @JvmOverloads constructor(
     }
 
     /** DeX starts expanded; phone starts as a narrow Git tab. */
-    fun configure(desktopLayout: Boolean) {
+    fun configure(desktopLayout: Boolean, embeddedInRail: Boolean = false) {
+        this.embeddedInRail = embeddedInRail
         collapsedWidthDp = if (desktopLayout) COLLAPSED_DEX else COLLAPSED_PHONE
         isCollapsed = !desktopLayout
         toggleBtn.isChecked = desktopLayout
@@ -73,7 +75,7 @@ class GitSidebar @JvmOverloads constructor(
     fun updateLayout() {
         contentView.visibility = if (isCollapsed) GONE else VISIBLE
         val params = layoutParams
-        if (params != null) {
+        if (params != null && !embeddedInRail) {
             val widthDp = if (isCollapsed) collapsedWidthDp else FULL_WIDTH
             params.width = (widthDp * resources.displayMetrics.density).toInt()
             layoutParams = params
