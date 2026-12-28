@@ -74,6 +74,7 @@ class WorkspaceSidebar(context: Context) : LinearLayout(context) {
         activeSection = key
         isPanelVisible = true
         panel.visibility = VISIBLE
+        updateOuterWidth(dp(316))
         panelTitle.text = key.uppercase()
         panelBody.removeAllViews()
         (content.parent as? ViewGroup)?.removeView(content)
@@ -85,6 +86,7 @@ class WorkspaceSidebar(context: Context) : LinearLayout(context) {
     fun collapsePanel() {
         isPanelVisible = false
         panel.visibility = GONE
+        updateOuterWidth(dp(48))
         updateActivityItems()
         requestLayout()
     }
@@ -102,5 +104,5 @@ class WorkspaceSidebar(context: Context) : LinearLayout(context) {
         }
     }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    private fun updateOuterWidth(width: Int) {\n        layoutParams?.let { params -> if (params.width != width) { params.width = width; layoutParams = params } }\n    }\n\n    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }
