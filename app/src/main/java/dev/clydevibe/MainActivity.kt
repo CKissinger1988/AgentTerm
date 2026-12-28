@@ -702,6 +702,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             root.addView(gitSidebar, LinearLayout.LayoutParams(52, ViewGroup.LayoutParams.MATCH_PARENT))  // Phone collapsed width
         }
 
+        workspace.addView(frame, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+
         root.addView(workspace, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         // A quiet, information-dense footer gives the terminal a finished command-console feel.
