@@ -4,5 +4,6 @@ package dev.clydevibe.env
 enum class SessionKind(val label: String, val initCmd: String?) {
     SHELL("shell", null),
     CODEX("codex", "codex"),
+    CLAUDE("claude", "claude"),
     OPENCODE("opencode", "opencode"),
 }
