@@ -239,7 +239,7 @@ curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
 opencode --version | grep -Eq '(^|[[:space:]])v?2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
 mkdir -p /root/.clydevibe /root/.agents/skills /root/.config/opencode
 date > /root/.clydevibe/setup.done
-date > /root/.clydevibe/workspace-v3.done
+date > /root/.clydevibe/workspace-v4.done
 say "Ubuntu workstation ready. Optional profiles: clydevibe-tools list"
 say "LLM: clydevibe-llm help | MCP: clydevibe-mcp init | Skills: clydevibe-skill create NAME"
 """.trimStart()
