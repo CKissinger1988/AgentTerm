@@ -2,7 +2,6 @@ package dev.clydevibe
 
 import android.content.Context
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -95,11 +94,8 @@ class WorkspaceSidebar(context: Context) : LinearLayout(context) {
         activityItems.forEach { (key, item) ->
             val selected = key == activeSection && isPanelVisible
             item.setTextColor(if (selected) 0xFF8BD5FF.toInt() else 0xFF8293A6.toInt())
-            item.background = if (selected) GradientDrawable().apply {
-                setColor(0xFF172633.toInt())
-                setStroke(dp(1), 0xFF31536B.toInt())
-                cornerRadius = dp(8).toFloat()
-            } else null
+            item.background = null
+            item.typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             item.alpha = if (selected) 1f else .82f
         }
     }
