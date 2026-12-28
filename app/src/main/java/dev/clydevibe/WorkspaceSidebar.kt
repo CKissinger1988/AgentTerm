@@ -100,5 +100,5 @@ class WorkspaceSidebar(context: Context) : LinearLayout(context) {
         }
     }
 
-    private fun updateOuterWidth(width: Int) {\n        layoutParams?.let { params -> if (params.width != width) { params.width = width; layoutParams = params } }\n    }\n\n    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    private fun updateOuterWidth(width: Int) {\n        layoutParams?.let { params ->\n            if (params.width != width) {\n                params.width = width\n                layoutParams = params\n            }\n        }\n    }\n\n    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }
