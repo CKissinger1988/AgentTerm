@@ -125,6 +125,9 @@ jobs:
             sh -n "$script"
           done
 
+      - name: Run shell helper tests
+        run: ./tools/test-scripts.sh
+
       - name: Validate embedded Ubuntu provisioning scripts
         shell: bash
         run: |

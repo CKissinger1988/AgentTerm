@@ -15,7 +15,7 @@ open(sys.argv[2], 'w').write(m.group(1).replace("${'$'}", "$"))
 PY
 KOTLIN_LIB="$(dirname "$(readlink -f "$(which kotlinc)")")/../lib/kotlin-stdlib.jar"
 LD_PRELOAD_ARG=()
-if [ -f "$PREFIX/lib/libtermux-exec.so" ]; then
+if [ -n "${PREFIX:-}" ] && [ -f "$PREFIX/lib/libtermux-exec.so" ]; then
     LD_PRELOAD_ARG=(-Dtest.ldpreload="$PREFIX/lib/libtermux-exec.so")
 fi
 java -Dxdgopen="$out/xdg-open" -Dtest.path="$PATH" "${LD_PRELOAD_ARG[@]}" --add-opens java.base/java.io=ALL-UNNAMED -Djava.library.path="$out" -cp "$out/classes:$KOTLIN_LIB" EmulatorLiveTestKt
