@@ -8,8 +8,8 @@ plugins {
 // ---- Branding knobs ---------------------------------------------------------
 // Change these (and app_name in res/values/strings.xml) to rebrand the app.
 val brandApplicationId = "dev.clydevibe"
-val clydevibeVersionName = providers.gradleProperty("clydevibeVersionName").orElse("1.0.0").get()
-val clydevibeVersionCode = providers.gradleProperty("clydevibeVersionCode").orElse("20000").get().toInt()
+val clydevibeVersionName = providers.gradleProperty("clydevibeVersionName").orElse("1.0.1").get()
+val clydevibeVersionCode = providers.gradleProperty("clydevibeVersionCode").orElse("20001").get().toInt()
 // -----------------------------------------------------------------------------
 
 val keystoreProps = Properties().apply {
