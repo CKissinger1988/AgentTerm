@@ -19,6 +19,7 @@ import android.os.IBinder
 import android.provider.Settings
 import android.content.res.Configuration
 import android.view.Gravity
+import dev.clydevibe.GitSidebar
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
@@ -65,6 +66,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private lateinit var statusLabel: TextView
     private lateinit var statusGrid: TextView
     private lateinit var overlay: LinearLayout
+    private lateinit var gitSidebar: GitSidebar
+    private lateinit var rail: LinearLayout
     private lateinit var overlayStage: TextView
     private lateinit var overlayBar: ProgressBar
     private lateinit var overlayRetry: Button
@@ -619,7 +622,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             setBackgroundColor(0xFF0B0F14.toInt())
         }
         if (isDesktopLayout) {
-            val rail = LinearLayout(this).apply {
+            rail = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundColor(0xFF101720.toInt())
                 setPadding((10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (8 * dp).toInt())
@@ -687,6 +690,19 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             sessionRail = LinearLayout(this)
         }
         workspace.addView(frame, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+
+        // Git sidebar - collapsible panel on left side of UI
+        gitSidebar = GitSidebar(this)
+        // Initially expanded (showing Git info) for desktop, collapsed for phone
+        val isDex = isDesktopLayout
+        gitSidebar.isCollapsed = !isDex  // Phone: start collapsed; DeX: start expanded
+        gitSidebar.updateLayout()
+        if (isDex) {
+            rail.addView(gitSidebar, LinearLayout.LayoutParams(80, ViewGroup.LayoutParams.MATCH_PARENT))  // DeX collapsed width
+        } else {
+            root.addView(gitSidebar, LinearLayout.LayoutParams(52, ViewGroup.LayoutParams.MATCH_PARENT))  // Phone collapsed width
+        }
+
         root.addView(workspace, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         // A quiet, information-dense footer gives the terminal a finished command-console feel.
