@@ -185,14 +185,16 @@ class EmulatorTest {
         assertEquals("\u001b[?0u", fx.sent())
 
         t.feed("\u001b[>3u")
-        assertEquals(3, t.keyboardProtocol)
+        assertEquals(1, t.keyboardProtocol) // Only implemented flags are reported as active.
         t.feed("\u001b[?u")
-        assertEquals("\u001b[?0u\u001b[?3u", fx.sent())
+        assertEquals("\u001b[?0u\u001b[?1u", fx.sent())
 
-        t.feed("\u001b[=7u")
-        assertEquals(7, t.keyboardProtocol)
+        t.feed("\u001b[=9u")
+        assertEquals(9, t.keyboardProtocol)
+        t.feed("\u001b[=8;3u")
+        assertEquals(1, t.keyboardProtocol)
         t.feed("\u001b[<1u")
-        assertEquals(3, t.keyboardProtocol)
+        assertEquals(0, t.keyboardProtocol)
     }
 
     @Test fun cursorPositionReport() {

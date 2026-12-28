@@ -1,4 +1,4 @@
-AgentTerm bundles and downloads third-party software. This file lists it and where its source lives.
+ClydeVibe bundles and downloads third-party software. This file lists it and where its source lives.
 
 proot  (bundled in app/src/main/assets/proot/)
   License: GPL-2.0-or-later

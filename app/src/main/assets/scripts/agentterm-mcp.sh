@@ -7,7 +7,7 @@ case "$cmd" in
     mkdir -p .opencode /root/.config/opencode /root/.agents/skills
     if [ ! -f .opencode/README-MCP.md ]; then
       cat > .opencode/README-MCP.md <<'HELP'
-AgentTerm MCP notes:
+ClydeVibe MCP notes:
 - OpenCode: add MCP servers to opencode.json under the mcp object.
 - Codex: use codex mcp add NAME -- COMMAND ARG... or [mcp_servers.NAME] in ~/.codex/config.toml.
 - Node servers can run with npx; Python servers can run with /opt/agentterm/mcp/bin/uvx.

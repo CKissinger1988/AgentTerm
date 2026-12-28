@@ -547,11 +547,18 @@ class TerminalEmulator(
             '>'.code -> when (f) {
                 'c'.code -> reply("\u001b[>1;10;0c")
                 'q'.code -> reply("\u001bP>|agentterm(1.0)\u001b\\")
-                'u'.code -> keyboardProtocol = arg(0, 0).coerceIn(0, 0x7FFFFFFF)
+                'u'.code -> {
+                    keyboardProtocolStack.add(keyboardProtocol)
+                    keyboardProtocol = supportedKeyboardFlags(arg(0, 0))
+                }
             }
             '='.code -> if (f == 'u'.code) {
-                keyboardProtocolStack.add(keyboardProtocol)
-                keyboardProtocol = arg(0, 0).coerceIn(0, 0x7FFFFFFF)
+                val flags = supportedKeyboardFlags(arg(0, 0))
+                keyboardProtocol = when (arg(1, 1)) {
+                    2 -> keyboardProtocol or flags
+                    3 -> keyboardProtocol and flags.inv()
+                    else -> flags
+                }
             }
             '<'.code -> if (f == 'u'.code) {
                 val count = arg(0, 1).coerceIn(1, Int.MAX_VALUE)
@@ -561,6 +568,10 @@ class TerminalEmulator(
             }
         }
     }
+
+    // ClydeVibe currently encodes disambiguation and report-all keys. It does
+    // not send key-up/repeat events or alternate/associated text codepoints.
+    private fun supportedKeyboardFlags(flags: Int): Int = flags and (1 or 8)
 
     private fun csiPlain(f: Int) {
         when (f) {

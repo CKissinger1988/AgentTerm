@@ -1,5 +1,6 @@
 package dev.agentterm.external
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
@@ -38,12 +39,13 @@ import java.util.concurrent.atomic.AtomicReference
  * Bridges one USB serial or Bluetooth SPP device to localhost port 35001.
  * AI and shell tools can connect with: nc 127.0.0.1 35001
  */
+@SuppressLint("MissingPermission") // Bluetooth calls are guarded by runtime checks or SecurityException handling.
 class ExternalDeviceManager(private val context: Context) {
     data class BleDeviceInfo(val name: String, val address: String, val rssi: Int)
 
     companion object {
         const val TCP_PORT = 35001
-        private const val TAG = "AgentTerm.Devices"
+        private const val TAG = "ClydeVibe.Devices"
         const val ACTION_USB_PERMISSION = "dev.agentterm.USB_PERMISSION"
         private val SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
         private val CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")

@@ -6,7 +6,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object Downloader {
-    private const val UA = "AgentTerm/0.1 (Android)"
+    private const val UA = "ClydeVibe/Android"
 
     private fun open(url: String): HttpURLConnection {
         var u = url

@@ -51,6 +51,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         const val REQUEST_BLUETOOTH_CONNECT = 2
         const val REQUEST_BLE_SCAN = 3
         const val REQUEST_NOTIFICATION_PERMISSION = 4
+        const val REQUEST_APP_INSTALL_PERMISSION = 5
     }
 
     private lateinit var env: AppEnv
@@ -72,6 +73,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var installing = false
     private var pendingKind: SessionKind? = null
     private var pendingInitCommand: String? = null
+    private var pendingCommandCenter = false
+    private var pendingAppUpdateUrl: String? = null
     private var suppressAutoOpen = false
     private var isDesktopLayout = false
 
@@ -96,6 +99,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     pendingInitCommand = null
                     openSession(SessionKind.SHELL, initCommand = command + "\r")
                 }
+                if (pendingCommandCenter) {
+                    pendingCommandCenter = false
+                    showVibeCodingCommandCenter()
+                }
                 if (svc.sessions.isNotEmpty()) suppressAutoOpen = false
             } catch (e: Exception) {
                 showStartupFailure(e)
@@ -119,6 +126,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             buildUi()
             requestNotificationPermissionIfNeeded()
             pendingKind = kindFrom(intent)
+            pendingCommandCenter = intent.getBooleanExtra(ProjectIdeActivity.EXTRA_OPEN_COMMAND_CENTER, false)
             handlePendingSendIntent(intent)
             if (env.autoUpdate) maybeCheckAppUpdate()
 
@@ -128,10 +136,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
             if (!env.isInstalled()) startInstall() else maybeStartFirstSession()
         } catch (e: Exception) {
-            android.util.Log.e("AgentTerm.Startup", "Application startup failed", e)
+            android.util.Log.e("ClydeVibe.Startup", "Application startup failed", e)
             showStartupFailure(e)
         } catch (e: LinkageError) {
-            android.util.Log.e("AgentTerm.Startup", "Native or runtime component failed during startup", e)
+            android.util.Log.e("ClydeVibe.Startup", "Native or runtime component failed during startup", e)
             showStartupFailure(e)
         }
     }
@@ -142,7 +150,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
      */
     private fun showStartupFailure(error: Throwable) {
         val details = buildString {
-            appendLine("AgentTerm could not finish starting.")
+            appendLine("ClydeVibe could not finish starting.")
             appendLine()
             appendLine("Error: ${error.javaClass.name}")
             appendLine(error.message ?: "No additional error message.")
@@ -171,7 +179,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             setBackgroundColor(0xFF0B0F14.toInt())
         }
         content.addView(TextView(this).apply {
-            text = "AgentTerm startup failed"
+            text = "ClydeVibe startup failed"
             textSize = 22f
             setTextColor(0xFFFFB86B.toInt())
             typeface = Typeface.DEFAULT_BOLD
@@ -197,7 +205,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             text = "Copy startup details"
             setOnClickListener {
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("AgentTerm startup failure", details))
+                clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe startup failure", details))
                 Toast.makeText(this@MainActivity, "Startup details copied", Toast.LENGTH_SHORT).show()
             }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -211,13 +219,140 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         intent.getStringExtra(ProjectIdeActivity.EXTRA_COMMAND)?.let { command ->
             openSession(SessionKind.SHELL, initCommand = command + "\r")
         }
+        if (intent.getBooleanExtra(ProjectIdeActivity.EXTRA_OPEN_COMMAND_CENTER, false)) {
+            if (service == null) pendingCommandCenter = true else showVibeCodingCommandCenter()
+        }
         handlePendingSendIntent(intent)
+    }
+
+    @Deprecated("Uses the system package installer permission activity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_APP_INSTALL_PERMISSION) return
+        val apkUrl = pendingAppUpdateUrl
+        pendingAppUpdateUrl = null
+        if (apkUrl == null) return
+        if (Build.VERSION.SDK_INT < 26 || packageManager.canRequestPackageInstalls()) {
+            downloadAppUpdate(apkUrl)
+        } else {
+            Toast.makeText(this, "Install permission wasn’t granted. ClydeVibe wasn’t updated.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun openProjectIde() {
         val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"
         startActivity(Intent(this, ProjectIdeActivity::class.java)
             .putExtra(ProjectIdeActivity.EXTRA_PROJECT, project))
+    }
+
+    private fun openLinuxDesktop() {
+        startActivity(Intent(this, dev.agentterm.ui.LinuxDesktopActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    private fun showSshConnectionDialog() {
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (16 * dp).toInt()
+            setPadding(pad, pad, pad, 0)
+        }
+        val destination = EditText(this).apply {
+            hint = "user@host or host"
+            isSingleLine = true
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val port = EditText(this).apply {
+            hint = "Port (22)"
+            setText("22")
+            isSingleLine = true
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        form.addView(destination)
+        form.addView(port)
+        AlertDialog.Builder(this)
+            .setTitle("SSH connection")
+            .setView(form)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Connect", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val host = destination.text.toString().trim()
+                        val portNumber = port.text.toString().trim().toIntOrNull()
+                        if (host.isBlank() || portNumber == null || portNumber !in 1..65535) {
+                            Toast.makeText(this, "Enter a host and a valid port.", Toast.LENGTH_SHORT).show()
+                            return@setOnClickListener
+                        }
+                        if (!linuxClientInstalled("/usr/bin/ssh")) {
+                            dialog.dismiss()
+                            showDesktopInstallNeeded("SSH")
+                            return@setOnClickListener
+                        }
+                        dialog.dismiss()
+                        openSession(SessionKind.SHELL, initCommand = "ssh -p $portNumber -- ${shellQuote(host)}\r")
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun showRdpConnectionDialog() {
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (16 * dp).toInt()
+            setPadding(pad, pad, pad, 0)
+        }
+        val host = EditText(this).apply {
+            hint = "RDP server (host or host:port)"
+            isSingleLine = true
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val user = EditText(this).apply {
+            hint = "Username"
+            isSingleLine = true
+        }
+        form.addView(host)
+        form.addView(user)
+        AlertDialog.Builder(this)
+            .setTitle("RDP connection")
+            .setView(form)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Connect", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val server = host.text.toString().trim()
+                        val username = user.text.toString().trim()
+                        if (server.isBlank() || username.isBlank()) {
+                            Toast.makeText(this, "Enter the server and username.", Toast.LENGTH_SHORT).show()
+                            return@setOnClickListener
+                        }
+                        if (!linuxClientInstalled("/usr/bin/xfreerdp")) {
+                            dialog.dismiss()
+                            showDesktopInstallNeeded("RDP")
+                            return@setOnClickListener
+                        }
+                        dialog.dismiss()
+                        val command = "xfreerdp /v:${shellQuote(server)} /u:${shellQuote(username)} /dynamic-resolution /cert:tofu"
+                        startActivity(Intent(this, dev.agentterm.ui.LinuxDesktopActivity::class.java)
+                            .putExtra(dev.agentterm.ui.LinuxDesktopActivity.EXTRA_RDP_COMMAND, command)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun linuxClientInstalled(path: String): Boolean =
+        java.io.File(env.rootfs, path.removePrefix("/")).isFile
+
+    private fun showDesktopInstallNeeded(client: String) {
+        AlertDialog.Builder(this)
+            .setTitle("Install $client access")
+            .setMessage("Install the optional LXQt desktop tools once. The $client client will remain installed and available from ClydeVibe after the desktop window closes.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Open desktop setup") { _, _ -> openLinuxDesktop() }
+            .show()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -505,6 +640,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 minHeight = (42 * dp).toInt()
                 isClickable = true
                 isFocusable = true
+                tooltipText = "Start a new shell, OpenCode, or Codex session."
                 setOnClickListener { showNewMenu(this) }
             }
             rail.addView(newSession)
@@ -550,6 +686,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             isClickable = true
             setOnClickListener { showSessionInfo() }
             contentDescription = "Current session status. Tap for session details."
+            tooltipText = "Show details for the active terminal session."
         }
         statusDot = TextView(this).apply {
             text = "●"
@@ -621,6 +758,14 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         minWidth = (38 * dp).toInt()
         minHeight = (40 * dp).toInt()
         background = roundedSurface(0xFF1A222D.toInt(), 11f)
+        tooltipText = when (label) {
+            "‹" -> "Switch to the previous session tab."
+            "›" -> "Switch to the next session tab."
+            "✦" -> "Open the AI coding command center."
+            "+" -> "Create a shell, OpenCode, or Codex session."
+            "⋮" -> "Open ClydeVibe menu and settings."
+            else -> label
+        }
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (40 * dp).toInt())
         lp.setMargins((2 * dp).toInt(), 0, (2 * dp).toInt(), 0)
         layoutParams = lp
@@ -812,6 +957,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 )
                 setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), 0)
                 contentDescription = "Tab ${i + 1} ${s.title}, ${if (s.isRunning) "running" else "exited"}"
+                tooltipText = "${s.kind.label}: ${s.title}${if (s.isRunning) " (running)" else " (exited)"}. Click to switch; long-press for tab actions."
                 setOnClickListener {
                     if (current === s) showTabMenu(s, this) else { current = s; attachCurrent() }
                 }
@@ -855,6 +1001,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 setPadding((10 * dp).toInt(), (9 * dp).toInt(), (7 * dp).toInt(), (9 * dp).toInt())
                 isClickable = true
                 isFocusable = true
+                tooltipText = "$kind session: ${session.title}${if (session.isRunning) " (running)" else " (exited)"}. Click to switch; long-press for tab actions."
                 setOnClickListener {
                     current = session
                     attachCurrent()
@@ -943,6 +1090,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private fun showMainMenu(anchor: View) {
         val m = PopupMenu(this, anchor)
         m.menu.add(0, 38, 0, "Open project IDE")
+        m.menu.add(0, 39, 0, "Open LXQt desktop")
+        m.menu.add(0, 40, 0, "Connect via SSH")
+        m.menu.add(0, 41, 0, "Connect via RDP")
         m.menu.add(0, 37, 1, "Hardware keyboard shortcuts")
         m.menu.add(0, 36, 1, "Settings")
         m.menu.add(0, 1, 1, "Paste")
@@ -983,6 +1133,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         m.setOnMenuItemClickListener {
             when (it.itemId) {
                 38 -> openProjectIde()
+                39 -> openLinuxDesktop()
+                40 -> showSshConnectionDialog()
+                41 -> showRdpConnectionDialog()
                 37 -> showKeyboardShortcuts()
                 36 -> showSettingsDialog()
                 1 -> termView.pasteFromClipboard()
@@ -1067,6 +1220,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 background = roundedSurface(0xFF151F2A.toInt(), 12f)
                 isClickable = true
                 isFocusable = true
+                tooltipText = description ?: title
                 setOnClickListener { action() }
             }
             item.addView(TextView(this).apply {
@@ -1110,6 +1264,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             item.addView(Switch(this).apply {
                 isChecked = checked
                 contentDescription = title
+                tooltipText = description
                 setOnCheckedChangeListener { _, value -> changed(value) }
             })
             val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -1140,6 +1295,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         fun fontButton(label: String, delta: Float) = Button(this).apply {
             text = label
             minWidth = (44 * dp).toInt()
+            tooltipText = when (label) {
+                "−" -> "Decrease terminal font size."
+                "+" -> "Increase terminal font size."
+                else -> "Reset terminal font size."
+            }
             setOnClickListener {
                 if (delta == 0f) { termView.fontSizeSp = 14f; env.fontSizeSp = 14f }
                 else changeFont(delta)
@@ -1161,7 +1321,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         toggle("Vibrate on terminal bell", "Haptic feedback when a terminal bell is received.", env.vibrateOnBell) {
             env.vibrateOnBell = it
         }
-        toggle("Keep screen awake", "Prevent the display from sleeping while AgentTerm is open.", env.keepScreenOn) {
+        toggle("Keep screen awake", "Prevent the display from sleeping while ClydeVibe is open.", env.keepScreenOn) {
             env.keepScreenOn = it
             applyKeepScreenOn()
         }
@@ -1251,10 +1411,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 .setNegativeButton("Cancel", null)
                 .show()
         }
-        toggle("Automatic updates", "Check for AgentTerm and Linux agent updates automatically.", env.autoUpdate) {
+        toggle("Automatic updates", "Check for ClydeVibe and Linux agent updates automatically.", env.autoUpdate) {
             env.autoUpdate = it
         }
-        row("Update everything now", "Update Alpine packages, OpenCode, Codex and check for an app update.") { updateEverything() }
+        row("Update everything now", "Update Ubuntu packages, OpenCode and Codex when newer versions are available, and check for a ClydeVibe update.") { updateEverything() }
 
         section("Devices", "Connect external serial hardware and manage Android device settings.")
         row("USB / Bluetooth external devices", "Connect USB serial, Bluetooth SPP or BLE UART adapters.") { showExternalDevices() }
@@ -1264,7 +1424,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         section("App & support")
         row("Session information", "Inspect the active session and terminal dimensions.") { showSessionInfo() }
         row("Copy diagnostics", "Copy device and runtime details without terminal output or project files.") { copyDiagnostics() }
-        row("About AgentTerm", "Version and open-source runtime information.") { showAbout() }
+        row("About ClydeVibe", "Version and open-source runtime information.") { showAbout() }
         scroll.addView(content)
         val dialog = AlertDialog.Builder(this)
             .setTitle("Settings")
@@ -1292,12 +1452,21 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     private fun showVibeCodingCommandCenter() {
-        val session = current
-        if (session == null || !session.isRunning ||
-            (session.kind != SessionKind.OPENCODE && session.kind != SessionKind.CODEX)
-        ) {
-            Toast.makeText(this, "Open an OpenCode or Codex session first.", Toast.LENGTH_LONG).show()
+        val session = current?.takeIf(::isAgentSession)
+            ?: service?.sessions?.lastOrNull(::isAgentSession)
+        if (session == null) {
+            AlertDialog.Builder(this)
+                .setTitle("Vibe coding")
+                .setMessage("Start an AI session to send it a project prompt.")
+                .setPositiveButton("Open OpenCode") { _, _ -> openSession(SessionKind.OPENCODE) }
+                .setNeutralButton("Open Codex") { _, _ -> openSession(SessionKind.CODEX) }
+                .setNegativeButton("Cancel", null)
+                .show()
             return
+        }
+        if (session !== current) {
+            current = session
+            attachCurrent()
         }
         val templates = listOf(
             "Plan a feature" to "Act as my senior software engineer. Inspect the current project and understand its architecture before proposing anything. Do not edit files yet. Give me a concise implementation plan, files likely to change, risks, and tests to run. Ask only essential clarifying questions.\n\nFeature request: ",
@@ -1317,6 +1486,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     private fun showVibePromptEditor(title: String, template: String) {
+        val target = current?.takeIf(::isAgentSession)
         val prompt = EditText(this).apply {
             setText(template)
             setSelection(text.length)
@@ -1346,21 +1516,25 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Send to agent") { _, _ ->
                 val text = prompt.text.toString().trim()
-                val active = current
-                if (text.isBlank() || active == null || !active.isRunning ||
-                    (active.kind != SessionKind.OPENCODE && active.kind != SessionKind.CODEX)
-                ) {
-                    Toast.makeText(this, "No active AI agent session. Reopen the command center and try again.", Toast.LENGTH_LONG).show()
+                if (text.isBlank() || target == null || !target.isRunning) {
+                    Toast.makeText(this, "The agent session is no longer available. Open the command center again.", Toast.LENGTH_LONG).show()
                     return@setPositiveButton
                 }
+                if (current !== target) {
+                    current = target
+                    attachCurrent()
+                }
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("AgentTerm AI task", text))
+                clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe AI task", text))
                 termView.pasteFromClipboard()
                 termView.sendRaw("\r")
-                Toast.makeText(this, "Prompt sent to ${active.kind.label}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Prompt sent to ${target.kind.label}", Toast.LENGTH_SHORT).show()
             }
             .show()
     }
+
+    private fun isAgentSession(session: TerminalSession): Boolean =
+        session.isRunning && (session.kind == SessionKind.OPENCODE || session.kind == SessionKind.CODEX)
 
     private fun showSendTextDialog() {
         val input = EditText(this).apply {
@@ -1412,13 +1586,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     private fun updateEverything() {
-        if (!env.isInstalled()) {
-            Toast.makeText(this, "Linux environment is still installing", Toast.LENGTH_LONG).show()
-            return
+        if (env.isInstalled()) {
+            openSession(SessionKind.SHELL, makeCurrent = true, initCommand = "agentterm-update\r")
+            env.lastEnvironmentUpdateMs = System.currentTimeMillis()
+            Toast.makeText(this, "Updating Ubuntu packages and newer coding-agent versions…", Toast.LENGTH_LONG).show()
+        } else {
+            Toast.makeText(this, "Linux update skipped; checking ClydeVibe for an app update.", Toast.LENGTH_LONG).show()
         }
-        openSession(SessionKind.SHELL, makeCurrent = true, initCommand = "agentterm-update\r")
-        env.lastEnvironmentUpdateMs = System.currentTimeMillis()
-        Toast.makeText(this, "Updating Alpine packages and coding agents…", Toast.LENGTH_LONG).show()
         checkAppUpdate(manual = true)
     }
 
@@ -1439,23 +1613,65 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     return@runOnUiThread
                 }
                 if (result == null) {
-                    if (manual) Toast.makeText(this, "AgentTerm is already up to date", Toast.LENGTH_SHORT).show()
+                    if (manual) Toast.makeText(this, "ClydeVibe is already up to date", Toast.LENGTH_SHORT).show()
                     return@runOnUiThread
                 }
                 val parts = result.split("|", limit = 2)
                 val apkUrl = parts.getOrNull(1)
                 AlertDialog.Builder(this)
-                    .setTitle("AgentTerm ${parts[0]} is available")
-                    .setMessage(if (apkUrl == null || apkUrl == "no-apk") "An update is available, but no APK asset was published." else "Download and install the latest AgentTerm APK?")
+                    .setTitle("ClydeVibe ${parts[0]} is available")
+                    .setMessage(if (apkUrl == null || apkUrl == "no-apk") "An update is available, but no APK asset was published." else "Download and install the latest ClydeVibe APK?")
                     .setPositiveButton(if (apkUrl == null || apkUrl == "no-apk") "OK" else "Download") { _, _ ->
                         if (apkUrl != null && apkUrl != "no-apk") {
-                            AppUpdateManager.openInstallPermission(this)
-                            Toast.makeText(this, "Downloading AgentTerm ${parts[0]}…", Toast.LENGTH_LONG).show()
-                            AppUpdateManager.downloadAndInstall(this, apkUrl) {}
+                            val permissionIntent = AppUpdateManager.installPermissionIntent(this)
+                            if (permissionIntent != null) {
+                                pendingAppUpdateUrl = apkUrl
+                                try {
+                                    startActivityForResult(permissionIntent, REQUEST_APP_INSTALL_PERMISSION)
+                                } catch (e: Exception) {
+                                    pendingAppUpdateUrl = null
+                                    Toast.makeText(this, "Could not open install permission: ${e.message}", Toast.LENGTH_LONG).show()
+                                }
+                            } else downloadAppUpdate(apkUrl)
                         }
                     }
                     .setNegativeButton("Later", null)
                     .show()
+            }
+        }
+    }
+
+    private fun downloadAppUpdate(apkUrl: String) {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((20 * dp).toInt(), (12 * dp).toInt(), (20 * dp).toInt(), (4 * dp).toInt())
+        }
+        val message = TextView(this).apply { text = "Downloading the ClydeVibe APK…" }
+        val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            max = 1000
+        }
+        content.addView(message)
+        content.addView(progress)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Updating ClydeVibe")
+            .setView(content)
+            .setCancelable(false)
+            .create()
+        dialog.show()
+        AppUpdateManager.downloadAndInstall(this, apkUrl, { fraction ->
+            runOnUiThread {
+                if (fraction < 0f) progress.isIndeterminate = true
+                else {
+                    progress.isIndeterminate = false
+                    progress.progress = (fraction * 1000).toInt().coerceIn(0, 1000)
+                    message.text = "Downloading ClydeVibe… ${(fraction * 100).toInt()}%"
+                }
+            }
+        }) { error ->
+            runOnUiThread {
+                dialog.dismiss()
+                if (error != null) Toast.makeText(this, "ClydeVibe download failed: ${error.message}", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -1511,7 +1727,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             action("Delete") {
                 AlertDialog.Builder(this@MainActivity)
                     .setTitle("Delete ${profile.name}?")
-                    .setMessage("This removes the saved profile from AgentTerm. It does not delete the project or its AGENTS.md file.")
+                    .setMessage("This removes the saved profile from ClydeVibe. It does not delete the project or its AGENTS.md file.")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Delete") { _, _ ->
                         agentProfiles.delete(profile.id)
@@ -1848,7 +2064,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             synchronized(session.emulator.lock) { "${session.emulator.cols}x${session.emulator.rows}" }
         } ?: "none"
         val report = buildString {
-            appendLine("AgentTerm diagnostics")
+            appendLine("ClydeVibe diagnostics")
             appendLine("App version: $version")
             appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
             appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
@@ -1863,7 +2079,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             appendLine("Privacy: this report contains device/app state only; no terminal text, commands, tokens, or credentials.")
         }
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("AgentTerm diagnostics", report))
+        clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe diagnostics", report))
         Toast.makeText(this, "Privacy-safe diagnostics copied", Toast.LENGTH_SHORT).show()
     }
 

@@ -9,6 +9,7 @@ You own the source: branding, signing and distribution are yours.
   the official Ubuntu Base archive (about 30 MB, SHA-256 verified), then provisions a mobile developer toolchain and two AI coding agents.
 * Tabs, a foreground service so agents keep working with the screen off, an extra-keys row (Esc/Ctrl/Alt/arrows/Fn/...),
   pinch-to-zoom, text selection, tap-to-open links with confirmation, launcher shortcuts for Codex and OpenCode.
+* Mouse-over tooltips for terminal controls, extra keys, IDE actions, and desktop controls in DeX.
 * OpenCode is the default first agent; Codex remains available as a secondary tab.
 * USB CDC-ACM and paired Bluetooth SPP serial devices can be exposed to the Linux environment through `agentterm-device`.
 
@@ -31,7 +32,7 @@ cp keystore.properties.example keystore.properties     # then edit the 4 values
 ./gradlew assembleRelease
 ```
 
-Without `keystore.properties`, release builds are signed with the debug key (fine for personal use).
+Without `keystore.properties`, local release builds use the local debug key and can only update an install signed by that same key. GitHub Actions publishes a release only when the repository has these Actions secrets configured: `CLYDEVIBE_KEYSTORE_BASE64`, `CLYDEVIBE_KEYSTORE_PASSWORD`, `CLYDEVIBE_KEY_ALIAS`, and `CLYDEVIBE_KEY_PASSWORD`. Keep the keystore and its passwords backed up; Android requires the same signing key for in-place app updates.
 Install with `adb install -r app/build/outputs/apk/release/app-release.apk` or copy the APK to the phone.
 
 ## First run
@@ -78,6 +79,8 @@ Profiles are optional to control first-run size and storage. Package availabilit
 Open **Settings → Developer workspace → On-device project testing** from a saved project profile, or run `agentterm-test` in that project's directory. The helper detects Node.js, Python, Go, Rust, Gradle, Maven and CMake projects, provides a toolchain check, and offers explicit `test` and `build` actions. Use `agentterm-test run "your command"` for a custom command; it displays the command and requires typing `RUN` before execution. Results and compiler/test output stay in the terminal so the AI agent can inspect failures and help fix them.
 
 This is local execution inside the app's Ubuntu/PRoot Linux environment, not an Android emulator or a full hardware-device farm. Android app builds may need an Android SDK/NDK and remote build host; Docker/Podman daemons, privileged containers and kernel-dependent integration tests are not assumed to work inside PRoot. Native compilation and test feasibility depend on the installed toolchain, device architecture, memory and available storage.
+
+**Update everything now** upgrades Ubuntu packages and only advances Codex/OpenCode when their update commands report a newer version. ClydeVibe checks the latest published GitHub release and only downloads an APK with a higher version; Android still asks you to confirm installation. Main-branch builds publish a unique increasing app version so the updater can distinguish them from the already-installed APK.
 
 ### Plugins and extensions
 
@@ -156,6 +159,8 @@ The backup command copies the current project without deleting cloud files. Rest
 ClydeVibe adapts its terminal workspace to the available Android window width. At 720dp and wider (or 600dp in landscape), it switches to a desktop layout with a persistent workspace/session rail, a larger terminal canvas, and a compact toolbar. Smaller windows keep the phone-style tab strip. The layout responds when the Android window is resized, including supported DeX and multi-window configurations.
 
 The activity is explicitly resizable for desktop windowing. The desktop layout shows the active saved agent profile/project and lets you switch or create sessions without sacrificing terminal width.
+
+Open **⋮ → Open LXQt desktop** to install and run a minimal LXQt session in its own resizable app window. It installs LXQt core, Openbox, a file manager and terminal, OpenSSH and FreeRDP clients, plus a loopback-only TigerVNC/noVNC bridge inside the existing Ubuntu environment. SSH and RDP desktop launchers prompt for the destination and credentials as needed. The viewer is embedded in ClydeVibe; the desktop server is stopped when its window closes. This is an optional graphical environment and is not included in the default Linux setup.
 
 ### Hardware keyboard shortcuts
 
@@ -329,17 +334,11 @@ env/LaunchBuilder.kt                   builds the proot command line
 * `tools/test-live.sh` runs the emulator against real programs on a PTY (shell, Python curses, tput, the xdg-open shim).
   Both scripts need gcc, a JDK, `kotlinc`, and (for the second) python3.
 
-### What was and was not verified when this was generated
+### Verification
 
-Verified in a Linux sandbox: all Kotlin compiles against the Android API 34 `android.jar`; 46 unit tests; the PTY layer
-end to end (env, window size, controlling tty, SIGWINCH, exit codes); the emulator against live programs; the tar extractor against the
-Ubuntu Base rootfs archive and its published SHA256 checksum, plus traversal/symlink-escape archives; the
-login hooks, first-run setup script, retry logic and `xdg-open` bridge inside the Ubuntu rootfs; official OpenCode v2 native installer and version verification
-Codex's config keys against upstream.
+The latest Linux ARM64 workspace run passed 56 JUnit tests, `tools/test-pty.sh`, `tools/test-live.sh`, Android Lint, and Gradle debug/release APK builds. AAPT2 ran through QEMU x86_64 emulation and the APKs included both ARM64 and x86_64 native libraries. The local release artifact uses this workspace's debug signing key; configure `keystore.properties` for a stable release signer before distributing updates.
 
-**Not verified** (no Android SDK or device was available): the Gradle/NDK build itself, and anything that needs a real phone:
-PRoot running on your Android version, the live Ubuntu Base release-index and SHA256SUMS downloads, `apt`/Node.js/npm installs inside PRoot, Codex/OpenCode running there, rendering fidelity and touch feel, and performance.
-Expect to fix small things on first contact with a device; `adb logcat` plus the terminal output are the places to look.
+Physical-device behavior remains unverified here, including PRoot, LXQt rendering and input, RDP/SSH sessions, Android installer flows, and USB/Bluetooth hardware. Run these checks on the target Galaxy/DeX device before publishing a release.
 
 ## Known limitations
 
@@ -357,8 +356,10 @@ The first IDE workspace milestone provides:
 - Quick Open, project-wide text search, and in-file Find.
 - Multiple open file tabs, unsaved-change indicators, save, and a cursor/line status bar.
 - Lightweight syntax coloring for common programming and configuration languages.
-- Build and Test actions that delegate to the Linux terminal, using the managed project-test helper when installed and common toolchain fallbacks otherwise.
-- A responsive split explorer/editor layout on wide windows and a compact file picker on phones.
-- Hardware keyboard shortcuts: Ctrl+S save, Ctrl+P Quick Open, Ctrl+F Find, and Ctrl+W close the IDE.
+- In-IDE Build and Test output, with a Stop action, using the managed project-test helper when installed and common toolchain fallbacks otherwise.
+- A Git Changes panel with per-file diffs and access to safe checkpoints and restore.
+- A project preview panel that can connect to an existing localhost HTTP or HTTPS server, or start an editable project command inside Ubuntu/PRoot. Common `package.json` dev/start scripts and static `index.html` projects get a suggested command.
+- A responsive explorer/editor layout on wide windows and a compact file picker on phones. DeX and wide windows can show the editor beside the preview, Git Changes or task output, with a draggable divider.
+- Hardware keyboard shortcuts: Ctrl+S save, Ctrl+P Quick Open, Ctrl+F Find, Ctrl+W close the IDE, and Ctrl+Shift+P open the command center.
 
-The editor intentionally limits direct editing to recognized text files no larger than 2 MiB. This initial native editor is a foundation, not a claim of full VS Code or Android Studio parity: language-server completion, refactoring, integrated debugger/breakpoints, Gradle variant management, Android emulator, and graphical Git diff review remain follow-on work. Android builds/tests run in the Linux environment; installing or debugging an APK on a separate device depends on available Android tooling and device permissions.
+The editor intentionally limits direct editing to recognized text files no larger than 2 MiB. This native editor is a foundation, not a claim of full VS Code or Android Studio parity: language-server completion, refactoring, integrated debugger/breakpoints, Gradle variant management and Android emulator support remain follow-on work. Android builds/tests run in the Linux environment; installing or debugging an APK on a separate device depends on available Android tooling and device permissions. A preview server started from the IDE runs while the IDE is open and is stopped when the IDE closes.

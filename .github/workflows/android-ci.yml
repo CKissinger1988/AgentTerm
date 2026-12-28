@@ -238,10 +238,39 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Configure stable ClydeVibe release signing
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          CLYDEVIBE_KEYSTORE_BASE64: ${{ secrets.CLYDEVIBE_KEYSTORE_BASE64 }}
+          CLYDEVIBE_KEYSTORE_PASSWORD: ${{ secrets.CLYDEVIBE_KEYSTORE_PASSWORD }}
+          CLYDEVIBE_KEY_ALIAS: ${{ secrets.CLYDEVIBE_KEY_ALIAS }}
+          CLYDEVIBE_KEY_PASSWORD: ${{ secrets.CLYDEVIBE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CLYDEVIBE_KEYSTORE_BASE64" ] || [ -z "$CLYDEVIBE_KEYSTORE_PASSWORD" ] || \
+             [ -z "$CLYDEVIBE_KEY_ALIAS" ] || [ -z "$CLYDEVIBE_KEY_PASSWORD" ]; then
+            echo "CV_RELEASE_SIGNED=false" >> "$GITHUB_ENV"
+            echo "::warning::Skipping GitHub release publication: stable ClydeVibe signing secrets are not configured."
+            exit 0
+          fi
+          KEYSTORE="$RUNNER_TEMP/clydevibe-release.jks"
+          printf '%s' "$CLYDEVIBE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          cat > keystore.properties <<EOF
+          storeFile=$KEYSTORE
+          storePassword=$CLYDEVIBE_KEYSTORE_PASSWORD
+          keyAlias=$CLYDEVIBE_KEY_ALIAS
+          keyPassword=$CLYDEVIBE_KEY_PASSWORD
+          EOF
+          echo "CV_RELEASE_SIGNED=true" >> "$GITHUB_ENV"
+
       - name: Run unit tests and build debug and release APKs
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon testDebugUnitTest assembleDebug assembleRelease
+          CV_VERSION="0.2.${GITHUB_RUN_NUMBER}"
+          CV_VERSION_CODE="$((10000 + GITHUB_RUN_NUMBER))"
+          echo "CV_VERSION=$CV_VERSION" >> "$GITHUB_ENV"
+          ./gradlew --no-daemon -PclydevibeVersionName="$CV_VERSION" -PclydevibeVersionCode="$CV_VERSION_CODE" testDebugUnitTest assembleDebug assembleRelease
 
       - name: Verify ARM64 runtime in release APK
         shell: bash
@@ -325,7 +354,7 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: agentterm-debug-apk
+          name: clydevibe-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
@@ -333,29 +362,29 @@ jobs:
       - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: agentterm-release-apk
+          name: clydevibe-release-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14
 
       - name: Prepare ClydeVibe release asset
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.CV_RELEASE_SIGNED == 'true'
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p release-assets
           APK="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)"
           test -n "$APK"
-          cp "$APK" release-assets/ClydeVibe-0.1.0-release.apk
+          cp "$APK" "release-assets/ClydeVibe-${CV_VERSION}-release.apk"
 
       - name: Publish ClydeVibe GitHub release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.CV_RELEASE_SIGNED == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.0
-          name: ClydeVibe v0.1.0
+          tag_name: v${{ env.CV_VERSION }}
+          name: ClydeVibe v${{ env.CV_VERSION }}
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
-          files: release-assets/ClydeVibe-0.1.0-release.apk
+          files: release-assets/ClydeVibe-${{ env.CV_VERSION }}-release.apk
           overwrite_files: true
           fail_on_unmatched_files: true

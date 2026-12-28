@@ -1026,7 +1026,12 @@ class TerminalView(context: Context) : View(context) {
     fun sendKey(keyCode: Int, extraMods: Int = 0) {
         val s = session ?: return
         snapToBottom()
-        val seq = KeyEncoder.special(keyCode, stickyMods() or extraMods, s.emulator.appCursorKeys) ?: return
+        val seq = KeyEncoder.special(
+            keyCode,
+            stickyMods() or extraMods,
+            s.emulator.appCursorKeys,
+            s.emulator.keyboardProtocol,
+        ) ?: return
         s.write(seq)
         consumeSticky()
     }
