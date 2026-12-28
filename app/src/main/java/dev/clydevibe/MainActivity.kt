@@ -2146,6 +2146,15 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             commands += "cat .clydevibe/AGENT_INSTRUCTIONS.md >> AGENTS.md"
             commands += "printf '\\n$end\\n' >> AGENTS.md"
         }
+        // Claude Code reads CLAUDE.md; keep its generated block separate from user-authored text.
+        val claudeBegin = "<!-- CLYDEVIBE_CLAUDE_INSTRUCTIONS_BEGIN -->"
+        val claudeEnd = "<!-- CLYDEVIBE_CLAUDE_INSTRUCTIONS_END -->"
+        commands += "if [ -f CLAUDE.md ]; then sed '/^$claudeBegin$/,/^$claudeEnd$/d' CLAUDE.md > .clydevibe/CLAUDE.md.tmp && mv .clydevibe/CLAUDE.md.tmp CLAUDE.md; else : > CLAUDE.md; fi"
+        if (profile.agent == "CLAUDE" && profile.instructions.isNotBlank()) {
+            commands += "printf '\\n$claudeBegin\\n' >> CLAUDE.md"
+            commands += "cat .clydevibe/AGENT_INSTRUCTIONS.md >> CLAUDE.md"
+            commands += "printf '\\n$claudeEnd\\n' >> CLAUDE.md"
+        }
         val agentCommand = when (profile.agent) {
             "CODEX" -> "codex"
             "CLAUDE" -> "claude"
