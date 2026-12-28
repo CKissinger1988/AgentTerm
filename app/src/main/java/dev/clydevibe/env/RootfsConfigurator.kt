@@ -9,7 +9,7 @@ import java.io.File
  * created if missing.
  */
 object RootfsConfigurator {
-    const val CONFIG_VERSION = 3
+    const val CONFIG_VERSION = 4
 
     fun apply(env: AppEnv) {
         env.tmpDir.mkdirs()
@@ -109,6 +109,17 @@ if [ -f /root/.clydevibe/setup.done ] && [ ! -f /root/.clydevibe/workspace-v3.do
     export CLYDEVIBE_MIGRATION_RUNNING=1
     clydevibe-migrate || echo "clydevibe: workspace migration failed; retry with clydevibe-migrate."
     unset CLYDEVIBE_MIGRATION_RUNNING
+fi
+# OpenCode 2's default managed-service port (49374) falls inside the ephemeral loopback
+# port range shared with Android and other apps, so another client can hold it and make
+# 'opencode' exit with EADDRINUSE. Pin ClydeVibe to a dedicated port once; keep any
+# port the user chose themselves.
+if [ -f /root/.clydevibe/setup.done ] && [ ! -f /root/.clydevibe/opencode-port.done ] && command -v opencode >/dev/null 2>&1; then
+    if grep -q '"port"' /root/.config/opencode/service.json 2>/dev/null; then
+        date > /root/.clydevibe/opencode-port.done
+    elif opencode service set port 19474 >/dev/null 2>&1; then
+        date > /root/.clydevibe/opencode-port.done
+    fi
 fi
 """.trimStart()
 
