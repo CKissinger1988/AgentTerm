@@ -630,6 +630,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0xFF0B0F14.toInt())
         }
+        gitSidebar = GitSidebar(this)
         if (isDesktopLayout) {
             rail = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -685,8 +686,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 orientation = LinearLayout.VERTICAL
             }
             railScroll.addView(sessionRail)
+            // Keep sessions in the upper portion and place the Git tree in the
+            // remaining lower portion of this same left workspace column.
             rail.addView(railScroll, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f,
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.42f,
+            ))
+            rail.addView(gitSidebar, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.58f,
             ))
             rail.addView(TextView(this).apply {
                 text = "Ctrl+Tab  ·  switch session\nCtrl+Shift+P  ·  AI tasks"
@@ -699,14 +705,14 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             sessionRail = LinearLayout(this)
         }
 
-        // Git is a sibling of the session rail and terminal, not nested inside the rail.
-        // DeX starts expanded; phone starts as a narrow tab.
-        gitSidebar = GitSidebar(this)
-        val gitWidthDp = if (isDesktopLayout) GitSidebar.FULL_WIDTH else GitSidebar.COLLAPSED_PHONE
-        workspace.addView(gitSidebar, LinearLayout.LayoutParams(
-            (gitWidthDp * dp).toInt(), ViewGroup.LayoutParams.MATCH_PARENT,
-        ))
-        gitSidebar.configure(isDesktopLayout)
+        // On phones the Git panel remains a collapsible workspace pane.
+        // In DeX it is embedded below Sessions in the far-left workspace column.
+        if (!isDesktopLayout) {
+            workspace.addView(gitSidebar, LinearLayout.LayoutParams(
+                (GitSidebar.COLLAPSED_PHONE * dp).toInt(), ViewGroup.LayoutParams.MATCH_PARENT,
+            ))
+        }
+        gitSidebar.configure(isDesktopLayout, embeddedInRail = isDesktopLayout)
         gitSidebar.onRefresh = { runGitOperation("status") }
         gitSidebar.onCommit = { message -> runGitOperation("commit", message) }
         gitSidebar.onPush = { runGitOperation("push") }
