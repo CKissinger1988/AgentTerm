@@ -83,14 +83,17 @@ class LinuxDesktopActivity : Activity() {
         }, LinearLayout.LayoutParams(0, px(48), 1f))
         installButton = Button(this).apply {
             text = "Install"
+            tooltipText = "Install LXQt, VNC, SSH, and RDP tools into Ubuntu."
             setOnClickListener { installDesktop() }
         }
         startButton = Button(this).apply {
             text = "Start"
+            tooltipText = "Start the separate LXQt desktop window."
             setOnClickListener { startDesktop() }
         }
         stopButton = Button(this).apply {
             text = "Stop"
+            tooltipText = "Stop the desktop and its local display server."
             setOnClickListener { stopDesktop() }
             isEnabled = false
         }

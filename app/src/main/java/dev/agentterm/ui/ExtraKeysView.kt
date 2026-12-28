@@ -101,6 +101,30 @@ class ExtraKeysView(context: Context, private val term: TerminalView) : Horizont
             background = surface(keyBg, 0xFF2A3948.toInt())
             isClickable = true
             isFocusable = true
+            tooltipText = when (label) {
+                "ESC" -> "Send the Escape key."
+                "CTRL" -> "Cycle Ctrl off, one-shot, and locked."
+                "ALT" -> "Cycle Alt off, one-shot, and locked."
+                "TAB" -> "Send Tab."
+                "←" -> "Send Left Arrow."
+                "↓" -> "Send Down Arrow."
+                "↑" -> "Send Up Arrow."
+                "→" -> "Send Right Arrow."
+                "Ctrl+A" -> "Send Ctrl+A to the terminal application."
+                "Ctrl+C" -> "Send Ctrl+C, usually interrupting the foreground process."
+                "Ctrl+D" -> "Send Ctrl+D, usually end-of-input."
+                "Ctrl+E" -> "Send Ctrl+E to the terminal application."
+                "Ctrl+Z" -> "Send Ctrl+Z, usually suspend the foreground process."
+                "⏎ nl" -> "Send a newline without pressing Enter."
+                "⌫" -> "Send Backspace."
+                "HOME" -> "Send Home."
+                "END" -> "Send End."
+                "PGUP" -> "Send Page Up."
+                "PGDN" -> "Send Page Down."
+                "Fn" -> "Choose a function key from F1 through F12."
+                "PASTE" -> "Paste clipboard text into the terminal."
+                else -> "Type $label."
+            }
         }
         val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, (keyHeight * density).toInt())
         lp.setMargins((1 * density).toInt(), (2 * density).toInt(), (1 * density).toInt(), (2 * density).toInt())

@@ -9,6 +9,7 @@ You own the source: branding, signing and distribution are yours.
   the official Ubuntu Base archive (about 30 MB, SHA-256 verified), then provisions a mobile developer toolchain and two AI coding agents.
 * Tabs, a foreground service so agents keep working with the screen off, an extra-keys row (Esc/Ctrl/Alt/arrows/Fn/...),
   pinch-to-zoom, text selection, tap-to-open links with confirmation, launcher shortcuts for Codex and OpenCode.
+* Mouse-over tooltips for terminal controls, extra keys, IDE actions, and desktop controls in DeX.
 * OpenCode is the default first agent; Codex remains available as a secondary tab.
 * USB CDC-ACM and paired Bluetooth SPP serial devices can be exposed to the Linux environment through `agentterm-device`.
 

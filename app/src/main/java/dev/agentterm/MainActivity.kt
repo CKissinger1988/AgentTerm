@@ -640,6 +640,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 minHeight = (42 * dp).toInt()
                 isClickable = true
                 isFocusable = true
+                tooltipText = "Start a new shell, OpenCode, or Codex session."
                 setOnClickListener { showNewMenu(this) }
             }
             rail.addView(newSession)
@@ -685,6 +686,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             isClickable = true
             setOnClickListener { showSessionInfo() }
             contentDescription = "Current session status. Tap for session details."
+            tooltipText = "Show details for the active terminal session."
         }
         statusDot = TextView(this).apply {
             text = "●"
@@ -756,6 +758,14 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         minWidth = (38 * dp).toInt()
         minHeight = (40 * dp).toInt()
         background = roundedSurface(0xFF1A222D.toInt(), 11f)
+        tooltipText = when (label) {
+            "‹" -> "Switch to the previous session tab."
+            "›" -> "Switch to the next session tab."
+            "✦" -> "Open the AI coding command center."
+            "+" -> "Create a shell, OpenCode, or Codex session."
+            "⋮" -> "Open ClydeVibe menu and settings."
+            else -> label
+        }
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (40 * dp).toInt())
         lp.setMargins((2 * dp).toInt(), 0, (2 * dp).toInt(), 0)
         layoutParams = lp
@@ -947,6 +957,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 )
                 setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), 0)
                 contentDescription = "Tab ${i + 1} ${s.title}, ${if (s.isRunning) "running" else "exited"}"
+                tooltipText = "${s.kind.label}: ${s.title}${if (s.isRunning) " (running)" else " (exited)"}. Click to switch; long-press for tab actions."
                 setOnClickListener {
                     if (current === s) showTabMenu(s, this) else { current = s; attachCurrent() }
                 }
@@ -990,6 +1001,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 setPadding((10 * dp).toInt(), (9 * dp).toInt(), (7 * dp).toInt(), (9 * dp).toInt())
                 isClickable = true
                 isFocusable = true
+                tooltipText = "$kind session: ${session.title}${if (session.isRunning) " (running)" else " (exited)"}. Click to switch; long-press for tab actions."
                 setOnClickListener {
                     current = session
                     attachCurrent()
@@ -1208,6 +1220,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 background = roundedSurface(0xFF151F2A.toInt(), 12f)
                 isClickable = true
                 isFocusable = true
+                tooltipText = description ?: title
                 setOnClickListener { action() }
             }
             item.addView(TextView(this).apply {
@@ -1251,6 +1264,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             item.addView(Switch(this).apply {
                 isChecked = checked
                 contentDescription = title
+                tooltipText = description
                 setOnCheckedChangeListener { _, value -> changed(value) }
             })
             val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -1281,6 +1295,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         fun fontButton(label: String, delta: Float) = Button(this).apply {
             text = label
             minWidth = (44 * dp).toInt()
+            tooltipText = when (label) {
+                "−" -> "Decrease terminal font size."
+                "+" -> "Increase terminal font size."
+                else -> "Reset terminal font size."
+            }
             setOnClickListener {
                 if (delta == 0f) { termView.fontSizeSp = 14f; env.fontSizeSp = 14f }
                 else changeFont(delta)

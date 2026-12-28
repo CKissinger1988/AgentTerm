@@ -108,6 +108,31 @@ class ProjectIdeActivity : Activity() {
         isAllCaps = false
         textSize = 12f
         setPadding(dp(8), 0, dp(8), 0)
+        tooltipText = when (text) {
+            "← Back", "Back" -> "Return to the ClydeVibe terminal."
+            "⋮" -> "Open IDE navigation and workspace actions."
+            "Editor" -> "Show the source editor."
+            "Files", "Project files" -> "Browse files in this project."
+            "Open" -> "Quick-open a project file."
+            "Find" -> "Find text in the current file."
+            "Search", "Search files" -> "Search across project files."
+            "Save" -> "Save the current file."
+            "Build" -> "Build this project and show output."
+            "Test" -> "Run this project's tests and show output."
+            "Changes" -> "Review Git changes and file diffs."
+            "Tasks" -> "View task output or stop a running task."
+            "Preview" -> "Open the project's browser preview."
+            "Split" -> "Toggle the editor and side panel split."
+            "Terminal" -> "Open a shell in this project."
+            "Refresh" -> "Refresh Git status and changed files."
+            "Checkpoint" -> "Save a safe Git checkpoint."
+            "Restore" -> "Restore a saved Git checkpoint."
+            "Start server" -> "Start the preview command in this project."
+            "Stop" -> "Stop the running project command."
+            "Reload" -> "Reload the preview page."
+            "Clear" -> "Clear the task output."
+            else -> text
+        }
         setOnClickListener { action() }
     }
 
