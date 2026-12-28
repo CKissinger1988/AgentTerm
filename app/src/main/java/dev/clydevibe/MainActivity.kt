@@ -399,6 +399,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 shift && event.keyCode == KeyEvent.KEYCODE_N -> {
                     val kind = when (env.defaultSessionKind) {
                         SessionKind.CODEX.name -> SessionKind.CODEX
+                        SessionKind.CLAUDE.name -> SessionKind.CLAUDE
                         SessionKind.SHELL.name -> SessionKind.SHELL
                         else -> SessionKind.OPENCODE
                     }
@@ -666,7 +667,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 minHeight = (42 * dp).toInt()
                 isClickable = true
                 isFocusable = true
-                tooltipText = "Start a new shell, OpenCode, or Codex session."
+                tooltipText = "Start a new shell, OpenCode, Codex, or Claude Code session."
                 setOnClickListener { showNewMenu(this) }
             }
             rail.addView(newSession)
@@ -807,7 +808,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             "‹" -> "Switch to the previous session tab."
             "›" -> "Switch to the next session tab."
             "✦" -> "Open the AI coding command center."
-            "+" -> "Create a shell, OpenCode, or Codex session."
+            "+" -> "Create a shell, OpenCode, Codex, or Claude Code session."
             "⋮" -> "Open ClydeVibe menu and settings."
             else -> label
         }
@@ -1055,7 +1056,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         })
         val agent = android.widget.Spinner(this).apply {
             adapter = android.widget.ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
-                arrayOf("OpenCode 2 (recommended)", "Codex CLI", "Shell only"))
+                arrayOf("OpenCode 2 (recommended)", "Codex CLI", "Claude Code CLI", "Shell only"))
             setSelection(0)
         }
         panel.addView(agent, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -1099,7 +1100,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 }
                 val kind = when (agent.selectedItemPosition) {
                     1 -> SessionKind.CODEX
-                    2 -> SessionKind.SHELL
+                    2 -> SessionKind.CLAUDE
+                    3 -> SessionKind.SHELL
                     else -> SessionKind.OPENCODE
                 }
                 env.defaultSessionKind = kind.name
@@ -1196,6 +1198,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 val prefix = when (s.kind) {
                     SessionKind.OPENCODE -> "OC"
                     SessionKind.CODEX -> "CX"
+                    SessionKind.CLAUDE -> "CL"
                     SessionKind.SHELL -> "SH"
                 }
                 val active = s === current
@@ -1244,6 +1247,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             val kind = when (session.kind) {
                 SessionKind.OPENCODE -> "OPENCODE"
                 SessionKind.CODEX -> "CODEX"
+                SessionKind.CLAUDE -> "CLAUDE"
                 SessionKind.SHELL -> "SHELL"
             }
             val item = TextView(this).apply {
@@ -1334,17 +1338,21 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         val m = PopupMenu(this, anchor)
         m.menu.add(0, 3, 0, "New OpenCode tab")
         m.menu.add(0, 2, 1, "New Codex tab")
-        m.menu.add(0, 1, 2, "New shell")
-        m.menu.add(0, 4, 3, "Set OpenCode as default")
-        m.menu.add(0, 5, 4, "Set Codex as default")
-        m.menu.add(0, 6, 5, "Set Shell as default")
+        m.menu.add(0, 7, 2, "New Claude Code tab")
+        m.menu.add(0, 1, 3, "New shell")
+        m.menu.add(0, 4, 4, "Set OpenCode as default")
+        m.menu.add(0, 5, 5, "Set Codex as default")
+        m.menu.add(0, 8, 6, "Set Claude Code as default")
+        m.menu.add(0, 6, 7, "Set Shell as default")
         m.setOnMenuItemClickListener {
             when (it.itemId) {
                 1 -> openSession(SessionKind.SHELL)
                 2 -> openSession(SessionKind.CODEX)
                 3 -> openSession(SessionKind.OPENCODE)
+                7 -> openSession(SessionKind.CLAUDE)
                 4 -> { env.defaultSessionKind = SessionKind.OPENCODE.name; Toast.makeText(this, "Default: OpenCode", Toast.LENGTH_SHORT).show() }
                 5 -> { env.defaultSessionKind = SessionKind.CODEX.name; Toast.makeText(this, "Default: Codex", Toast.LENGTH_SHORT).show() }
+                8 -> { env.defaultSessionKind = SessionKind.CLAUDE.name; Toast.makeText(this, "Default: Claude Code", Toast.LENGTH_SHORT).show() }
                 6 -> { env.defaultSessionKind = SessionKind.SHELL.name; Toast.makeText(this, "Default: Shell", Toast.LENGTH_SHORT).show() }
             }
             true
@@ -1693,25 +1701,25 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
 
         section("AI context", "Reduce prompt usage by summarizing older conversation history.")
-        row("Compact active agent chat", "Send /compact to the current OpenCode or Codex session. This asks the agent to summarize older context and continue with a smaller history.") {
+        row("Compact active agent chat", "Send /compact to the current OpenCode, Codex or Claude Code session. This asks the agent to summarize older context and continue with a smaller history.") {
             when (current?.kind) {
-                SessionKind.OPENCODE, SessionKind.CODEX -> {
+                SessionKind.OPENCODE, SessionKind.CODEX, SessionKind.CLAUDE -> {
                     termView.sendRaw("/compact\r")
                     Toast.makeText(this, "Context compaction requested", Toast.LENGTH_SHORT).show()
                 }
-                else -> Toast.makeText(this, "Open an OpenCode or Codex chat first.", Toast.LENGTH_LONG).show()
+                else -> Toast.makeText(this, "Open an OpenCode, Codex or Claude Code chat first.", Toast.LENGTH_LONG).show()
             }
         }
 
         section("AI agents", "Profiles and instructions are saved on this device and survive app and Linux environment updates.")
-        row("Agent profiles & instructions", "Create named OpenCode, Codex or shell profiles with a project folder, model and reusable AGENTS.md instructions.") {
+        row("Agent profiles & instructions", "Create named OpenCode, Codex, Claude Code or shell profiles with a project folder, model and reusable AGENTS.md instructions.") {
             showAgentProfilesDialog()
         }
 
         section("AI agents", "Choose which terminal session opens by default.")
-        row("Default agent: ${runCatching { SessionKind.valueOf(env.defaultSessionKind).label }.getOrDefault("OpenCode")}", "OpenCode is recommended; Codex and Shell remain available.") {
-            val choices = arrayOf("OpenCode", "Codex", "Shell")
-            val kinds = arrayOf(SessionKind.OPENCODE, SessionKind.CODEX, SessionKind.SHELL)
+        row("Default agent: ${runCatching { SessionKind.valueOf(env.defaultSessionKind).label }.getOrDefault("OpenCode")}", "OpenCode is recommended; Codex, Claude Code and Shell remain available.") {
+            val choices = arrayOf("OpenCode", "Codex", "Claude Code", "Shell")
+            val kinds = arrayOf(SessionKind.OPENCODE, SessionKind.CODEX, SessionKind.CLAUDE, SessionKind.SHELL)
             val selected = kinds.indexOfFirst { it.name == env.defaultSessionKind }.coerceAtLeast(0)
             AlertDialog.Builder(this)
                 .setTitle("Default session")
@@ -1726,7 +1734,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         toggle("Automatic updates", "Check for ClydeVibe and Linux agent updates automatically.", env.autoUpdate) {
             env.autoUpdate = it
         }
-        row("Update everything now", "Update Ubuntu packages, OpenCode and Codex when newer versions are available, and check for a ClydeVibe update.") { updateEverything() }
+        row("Update everything now", "Update Ubuntu packages, OpenCode, Codex and Claude Code when newer versions are available, and check for a ClydeVibe update.") { updateEverything() }
 
         section("Devices", "Connect external serial hardware and manage Android device settings.")
         row("USB / Bluetooth external devices", "Connect USB serial, Bluetooth SPP or BLE UART adapters.") { showExternalDevices() }
@@ -1846,7 +1854,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     private fun isAgentSession(session: TerminalSession): Boolean =
-        session.isRunning && (session.kind == SessionKind.OPENCODE || session.kind == SessionKind.CODEX)
+        session.isRunning && (session.kind == SessionKind.OPENCODE || session.kind == SessionKind.CODEX || session.kind == SessionKind.CLAUDE)
 
     private fun showSendTextDialog() {
         val input = EditText(this).apply {
@@ -2089,7 +2097,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             return edit
         }
         val name = field("Profile name", existing?.name.orEmpty())
-        val agent = field("Agent: OPENCODE, CODEX or SHELL", existing?.agent ?: "OPENCODE")
+        val agent = field("Agent: OPENCODE, CODEX, CLAUDE or SHELL", existing?.agent ?: "OPENCODE")
         val project = field("Absolute project folder (e.g. /root/projects/app)", existing?.projectPath ?: "/root")
         val model = field("Model (optional)", existing?.model.orEmpty())
         val instructions = field("Persistent project instructions", existing?.instructions.orEmpty(), true)
@@ -2101,7 +2109,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 val profileName = name.text.toString().trim()
                 val agentName = agent.text.toString().trim().uppercase()
                 val projectPath = project.text.toString().trim()
-                if (profileName.isBlank() || agentName !in setOf("OPENCODE", "CODEX", "SHELL") ||
+                if (profileName.isBlank() || agentName !in setOf("OPENCODE", "CODEX", "CLAUDE", "SHELL") ||
                     !projectPath.startsWith("/") || projectPath.contains("\n") || projectPath.contains("\r")) {
                     Toast.makeText(this, "Enter a name, a supported agent and an absolute project path.", Toast.LENGTH_LONG).show()
                     return@setPositiveButton
@@ -2140,6 +2148,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
         val agentCommand = when (profile.agent) {
             "CODEX" -> "codex"
+            "CLAUDE" -> "claude"
             "SHELL" -> "bash -l"
             else -> "opencode"
         }
@@ -2312,7 +2321,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             .setMessage(
                 "A terminal for coding agents.\n\n" +
                     "Runs Ubuntu Linux in an unprivileged proot container inside this app, with Node.js, " +
-                    "Codex CLI and OpenCode installed on first launch.\n\n" +
+                    "Codex CLI, Claude Code and OpenCode installed on first launch.\n\n" +
                     "proot is GPL-2.0-or-later; see NOTICE in the source.",
             )
             .setPositiveButton("OK", null)
