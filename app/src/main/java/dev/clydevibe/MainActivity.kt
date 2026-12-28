@@ -43,6 +43,7 @@ import dev.clydevibe.env.SessionKind
 import dev.clydevibe.service.TerminalService
 import dev.clydevibe.term.TerminalSession
 import dev.clydevibe.ui.ExtraKeysView
+import dev.clydevibe.ui.LayoutPolicy
 import dev.clydevibe.ui.TerminalView
 import dev.clydevibe.ui.ProjectIdeActivity
 
@@ -357,12 +358,15 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        val widthDp = newConfig.screenWidthDp
-        val useDesktop = widthDp >= 720 ||
-            (widthDp >= 600 && newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE)
+        val useDesktop = LayoutPolicy.isDesktopLayout(
+            newConfig.screenWidthDp,
+            newConfig.orientation,
+        )
         if (::termView.isInitialized && useDesktop != isDesktopLayout) {
             buildUi()
             attachCurrent()
+        } else {
+            refreshExtraKeys()
         }
     }
 
@@ -529,10 +533,19 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     // UI construction
     // =========================================================================================
 
+    /** The extra-key deck is a phone layout affordance; tablets and DeX use hardware keyboards. */
+    private fun shouldShowPhoneExtraKeys(): Boolean =
+        LayoutPolicy.showPhoneExtraKeys(isDesktopLayout, resources.configuration.smallestScreenWidthDp)
+
+    private fun refreshExtraKeys() {
+        if (::extraKeys.isInitialized) {
+            extraKeys.visibility = if (shouldShowPhoneExtraKeys() && env.showExtraKeys) View.VISIBLE else View.GONE
+        }
+    }
+
     private fun buildUi() {
-        val widthDp = resources.configuration.screenWidthDp
-        isDesktopLayout = widthDp >= 720 ||
-            (widthDp >= 600 && resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
+        val config = resources.configuration
+        isDesktopLayout = LayoutPolicy.isDesktopLayout(config.screenWidthDp, config.orientation)
         val barHeight = if (isDesktopLayout) 52 else 48
         window.statusBarColor = 0xFF10151D.toInt()
         window.navigationBarColor = 0xFF10151D.toInt()
@@ -714,7 +727,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         statusBar.addView(statusLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         statusBar.addView(statusGrid)
         extraKeys = ExtraKeysView(this, termView)
-        extraKeys.visibility = if (env.showExtraKeys) View.VISIBLE else View.GONE
+        refreshExtraKeys()
         root.addView(extraKeys, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         // Keep session telemetry at the very bottom, beneath the optional extra-key deck.
         root.addView(View(this).apply { setBackgroundColor(0xFF26313D.toInt()) },
@@ -1270,29 +1283,31 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             content.addView(item, lp)
         }
 
-        fun toggle(title: String, description: String, checked: Boolean, changed: (Boolean) -> Unit) {
+        fun toggle(title: String, description: String, checked: Boolean, enabled: Boolean = true, changed: (Boolean) -> Unit) {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding((14 * dp).toInt(), (9 * dp).toInt(), (10 * dp).toInt(), (9 * dp).toInt())
                 background = roundedSurface(0xFF151F2A.toInt(), 12f)
+                isEnabled = enabled
             }
             val labels = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             labels.addView(TextView(this).apply {
                 text = title
                 textSize = 14f
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                setTextColor(0xFFE7EEF6.toInt())
+                setTextColor(if (enabled) 0xFFE7EEF6.toInt() else 0xFF7A8A9B.toInt())
             })
             labels.addView(TextView(this).apply {
                 text = description
                 textSize = 11f
-                setTextColor(0xFF91A1B3.toInt())
+                setTextColor(if (enabled) 0xFF91A1B3.toInt() else 0xFF667789.toInt())
                 setPadding(0, (2 * dp).toInt(), 0, 0)
             })
             item.addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             item.addView(Switch(this).apply {
                 isChecked = checked
+                isEnabled = enabled
                 contentDescription = title
                 tooltipText = description
                 setOnCheckedChangeListener { _, value -> changed(value) }
@@ -1344,9 +1359,15 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         content.addView(fontRow, fontLp)
 
         section("Terminal & input")
-        toggle("Show extra keys row", "Keep the on-screen Esc, Ctrl, Alt and navigation keys visible.", env.showExtraKeys) {
+        toggle(
+            "Show extra keys row",
+            if (shouldShowPhoneExtraKeys()) "Keep the on-screen Esc, Ctrl, Alt and navigation keys visible."
+            else "Available on phone layouts; tablets and DeX use hardware keys.",
+            env.showExtraKeys,
+            enabled = shouldShowPhoneExtraKeys(),
+        ) {
             env.showExtraKeys = it
-            extraKeys.visibility = if (it) View.VISIBLE else View.GONE
+            refreshExtraKeys()
         }
         toggle("Vibrate on terminal bell", "Haptic feedback when a terminal bell is received.", env.vibrateOnBell) {
             env.vibrateOnBell = it
@@ -1391,6 +1412,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
         row("Open developer tool manager", "Browse and install optional language, editor, database and DevOps tool packs.") {
             openSession(SessionKind.SHELL, initCommand = "clydevibe-tools list\r")
+        }
+        row("Project profiles", "Save and apply reusable tool-pack profiles per project without storing credentials.") {
+            val project = agentProfiles.active()?.projectPath?.let { "cd ${shellQuote(it)} && " } ?: ""
+            openSession(SessionKind.SHELL, initCommand = project + "clydevibe-profile help\r")
         }
         row("Local and remote LLM setup", "Connect LM Studio or run a local llama.cpp model.") {
             openSession(SessionKind.SHELL, initCommand = "clydevibe-llm help\r")
