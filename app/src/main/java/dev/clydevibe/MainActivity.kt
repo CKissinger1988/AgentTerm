@@ -56,6 +56,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         const val REQUEST_APP_INSTALL_PERMISSION = 5
     }
 
+    private data class GitOperation(
+        val session: TerminalSession,
+        val action: String,
+        val outputFile: java.io.File,
+        val exitFile: java.io.File,
+    )
+
     private lateinit var env: AppEnv
     private lateinit var agentProfiles: AgentProfileStore
     private lateinit var termView: TerminalView
@@ -81,6 +88,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var pendingAppUpdateUrl: String? = null
     private var suppressAutoOpen = false
     private var isDesktopLayout = false
+    private var pendingGitOperation: GitOperation? = null
 
     private val dp get() = resources.displayMetrics.density
 
@@ -690,17 +698,17 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             sessionRail = LinearLayout(this)
         }
 
-        // Git sidebar - collapsible panel on left side of UI
+        // Git is a sibling of the session rail and terminal, not nested inside the rail.
+        // DeX starts expanded; phone starts as a narrow tab.
         gitSidebar = GitSidebar(this)
-        // Initially expanded (showing Git info) for desktop, collapsed for phone
-        val isDex = isDesktopLayout
-        gitSidebar.isCollapsed = !isDex  // Phone: start collapsed; DeX: start expanded
-        gitSidebar.updateLayout()
-        if (isDex) {
-            rail.addView(gitSidebar, LinearLayout.LayoutParams(80, ViewGroup.LayoutParams.MATCH_PARENT))  // DeX collapsed width
-        } else {
-            workspace.addView(gitSidebar, LinearLayout.LayoutParams(52, ViewGroup.LayoutParams.MATCH_PARENT))  // Phone collapsed width
-        }
+        val gitWidthDp = if (isDesktopLayout) GitSidebar.FULL_WIDTH else GitSidebar.COLLAPSED_PHONE
+        workspace.addView(gitSidebar, LinearLayout.LayoutParams(
+            (gitWidthDp * dp).toInt(), ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
+        gitSidebar.configure(isDesktopLayout)
+        gitSidebar.onRefresh = { runGitOperation("status") }
+        gitSidebar.onCommit = { message -> runGitOperation("commit", message) }
+        gitSidebar.onPush = { runGitOperation("push") }
 
         workspace.addView(frame, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
 
@@ -875,6 +883,92 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }, "installer").start()
     }
 
+    private fun runGitOperation(action: String, commitMessage: String? = null) {
+        if (!env.isInstalled()) {
+            gitSidebar.showStatusMessage("Linux environment is not installed")
+            return
+        }
+        val svc = service ?: run {
+            gitSidebar.showStatusMessage("Terminal service is unavailable")
+            return
+        }
+        if (pendingGitOperation?.session?.isRunning == true) {
+            Toast.makeText(this, "A Git operation is already running", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val projectPath = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"
+        val outputFile = java.io.File(env.rootfs, "root/.clydevibe/git-operation.out")
+        val exitFile = java.io.File(env.rootfs, "root/.clydevibe/git-operation.exit")
+        outputFile.parentFile?.mkdirs()
+        outputFile.delete()
+        exitFile.delete()
+
+        val target = when (action) {
+            "commit" -> {
+                val message = commitMessage?.trim().orEmpty()
+                if (message.isBlank()) {
+                    gitSidebar.showStatusMessage("Enter a commit message first")
+                    return
+                }
+                "git -C ${shellQuote(projectPath)} add -A && git -C ${shellQuote(projectPath)} commit -m ${shellQuote(message)}"
+            }
+            "push" -> "git -C ${shellQuote(projectPath)} push"
+            else -> "git -C ${shellQuote(projectPath)} status --short --branch"
+        }
+        val guestOutput = "/root/.clydevibe/git-operation.out"
+        val guestExit = "/root/.clydevibe/git-operation.exit"
+        val script = "mkdir -p /root/.clydevibe; ( $target ) > ${shellQuote(guestOutput)} 2>&1; result=\$?; printf '%s' \"\$result\" > ${shellQuote(guestExit)}"
+
+        val session = svc.createSession(SessionKind.SHELL, termView.gridCols, termView.gridRows)
+        if (session == null) {
+            gitSidebar.showStatusMessage("Could not start Git operation")
+            return
+        }
+        session.userClosed = true
+        pendingGitOperation = GitOperation(session, action, outputFile, exitFile)
+        gitSidebar.showStatusMessage(when (action) {
+            "commit" -> "Creating commit…"
+            "push" -> "Pushing to remote…"
+            else -> "Refreshing Git status…"
+        })
+        refreshTabs()
+        termView.postDelayed({
+            if (session.isRunning) session.write(script + "\r")
+        }, 750)
+    }
+
+    private fun finishGitOperation(session: TerminalSession, exitCode: Int) {
+        val operation = pendingGitOperation?.takeIf { it.session === session } ?: return
+        pendingGitOperation = null
+        val output = runCatching { operation.outputFile.takeIf { it.isFile }?.readText()?.trim().orEmpty() }
+            .getOrDefault("")
+        val commandExit = runCatching { operation.exitFile.readText().trim().toInt() }.getOrDefault(exitCode)
+
+        if (operation.action == "status") {
+            if (commandExit == 0) {
+                val lines = output.lines()
+                val branch = lines.firstOrNull()?.removePrefix("## ")?.substringBefore("...")?.ifBlank { "detached HEAD" }
+                    ?: "no branch"
+                val changes = lines.drop(1).filter { it.length >= 2 }
+                val staged = changes.count { it[0] != ' ' && it[0] != '?' }
+                val modified = changes.count { it[1] != ' ' || it.startsWith("??") }
+                gitSidebar.updateStatus(branch, modified, staged)
+            } else {
+                gitSidebar.showStatusMessage(output.ifBlank { "Not a Git repository" }.take(180))
+            }
+            return
+        }
+
+        if (commandExit == 0) {
+            Toast.makeText(this, if (operation.action == "commit") "Git commit created" else "Git push completed", Toast.LENGTH_SHORT).show()
+            if (operation.action == "commit") gitSidebar.setCommitText("")
+        } else {
+            Toast.makeText(this, "Git ${operation.action} failed: ${output.take(160)}", Toast.LENGTH_LONG).show()
+        }
+        runGitOperation("status")
+    }
+
     private fun maybeStartFirstSession() {
         val svc = service ?: return
         if (!env.isInstalled() || installing) return
@@ -892,6 +986,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             pendingKind?.let { openSession(it); pendingKind = null }
         }
         maybeStartAutomaticEnvironmentUpdate()
+        gitSidebar.refreshStatus()
     }
 
     private fun maybeStartAutomaticEnvironmentUpdate() {
@@ -945,7 +1040,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     private fun switchAdjacentTab(delta: Int) {
-        val list = service?.sessions ?: return
+        val list = service?.sessions?.filterNot { it.userClosed } ?: return
         if (list.isEmpty()) return
         val idx = list.indexOf(current).let { if (it < 0) 0 else it }
         val size = list.size
@@ -958,7 +1053,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         updateStatusBar()
         val svc = service
         tabsRow.removeAllViews()
-        val list = svc?.sessions ?: return
+        val list = svc?.sessions?.filterNot { it.userClosed } ?: return
         for ((i, s) in list.withIndex()) {
             val tab = TextView(this).apply {
                 val prefix = when (s.kind) {
@@ -1006,7 +1101,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private fun refreshSessionRail() {
         if (!isDesktopLayout || !::sessionRail.isInitialized) return
         sessionRail.removeAllViews()
-        val sessions = service?.sessions ?: return
+        val sessions = service?.sessions?.filterNot { it.userClosed } ?: return
         sessions.forEachIndexed { index, session ->
             val active = session === current
             val kind = when (session.kind) {
@@ -2209,10 +2304,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     override fun onSessionOpenUrl(s: TerminalSession, url: String) = confirmOpenUrl(url)
 
     override fun onSessionFinished(s: TerminalSession, exitCode: Int) {
+        finishGitOperation(s, exitCode)
         val svc = service
         if (s === current) Toast.makeText(this, "${s.title} exited ($exitCode)", Toast.LENGTH_SHORT).show()
         if (s === current) {
-            current = svc?.sessions?.lastOrNull()
+            current = svc?.sessions?.lastOrNull { !it.userClosed }
             if (current != null) attachCurrent()
             // Do not automatically respawn a session that exited. In particular, a PRoot
             // startup error can exit immediately; retrying here creates a rapid restart loop
