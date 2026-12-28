@@ -149,7 +149,12 @@ jobs:
                   path = out / (name + ".sh")
                   path.write_text(script)
                   subprocess.run(["sh", "-n", str(path)], check=True)
-          print("Embedded provisioning and login scripts pass sh -n.")
+          assert "@anthropic-ai/claude-code@latest" in source, "Fresh setup must install Claude Code"
+          assert "claude --version" in source or "command -v claude" in source, "Fresh setup must verify Claude Code"
+          migration = Path("app/src/main/assets/scripts/clydevibe-migrate.sh").read_text()
+          assert "@anthropic-ai/claude-code@latest" in migration, "Existing workspaces must receive Claude Code"
+          assert "workspace-v4.done" in migration, "Claude migration must have its own completion marker"
+          print("Embedded provisioning scripts pass syntax and Claude Code integration checks.")
           PY
 
       - name: Verify official Ubuntu Base archives and checksums
