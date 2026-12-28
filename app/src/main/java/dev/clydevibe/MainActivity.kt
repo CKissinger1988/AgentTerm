@@ -723,7 +723,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         workspace.addView(
             workspaceSidebar,
             LinearLayout.LayoutParams(
-                (if (isDesktopLayout) 316 else 48) * dp.toInt(),
+                ((if (isDesktopLayout) 316 else 48) * dp).toInt(),
                 ViewGroup.LayoutParams.MATCH_PARENT,
             ),
         )
