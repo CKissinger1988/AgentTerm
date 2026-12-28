@@ -4,7 +4,7 @@ set -eu
 
 usage() {
   cat <<'HELP'
-AgentTerm project testing
+ClydeVibe project testing
   agentterm-test detect       Detect the project and show suggested commands
   agentterm-test doctor       Check locally available build/test tools
   agentterm-test test         Run the detected project's test suite

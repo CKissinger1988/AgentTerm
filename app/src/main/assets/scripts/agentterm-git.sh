@@ -4,7 +4,7 @@ set -eu
 
 usage() {
   cat <<'EOF'
-AgentTerm Git safety helper
+ClydeVibe Git safety helper
 
   agentterm-git status                 Show branch and working-tree state
   agentterm-git checkpoint [MESSAGE]   Save tracked + untracked changes in a Git stash
@@ -34,7 +34,7 @@ case "$cmd" in
     echo "Latest commit:"
     git log -1 --oneline
     echo
-    echo "Saved AgentTerm checkpoints:"
+    echo "Saved ClydeVibe checkpoints:"
     git stash list --grep='AgentTerm checkpoint' || true
     ;;
   checkpoint)
@@ -58,7 +58,7 @@ case "$cmd" in
     require_repo
     checkpoint_ref=$(git stash list --grep='AgentTerm checkpoint' -n 1 | sed 's/:.*//')
     if [ -z "$checkpoint_ref" ]; then
-      echo "No AgentTerm checkpoint was found." >&2
+      echo "No ClydeVibe checkpoint was found." >&2
       exit 1
     fi
     echo "Latest checkpoint: $checkpoint_ref"

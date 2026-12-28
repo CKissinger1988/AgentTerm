@@ -1,5 +1,5 @@
 /*
- * Minimal pseudo-terminal helper for AgentTerm.
+ * Minimal pseudo-terminal helper for ClydeVibe.
  *
  * pty_spawn() forks a child attached to a fresh PTY and returns the master fd.
  * Everything below the JNI section is plain POSIX so it can be unit-tested on

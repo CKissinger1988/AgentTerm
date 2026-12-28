@@ -35,7 +35,7 @@ class TerminalService : Service(), TerminalSession.Listener {
         private const val CHANNEL = "sessions"
         private const val NOTIF_ID = 1
         const val SCROLLBACK_LINES = 5000
-        private const val TAG = "AgentTerm.Service"
+        private const val TAG = "ClydeVibe.Service"
     }
 
     private val binder = LocalBinder()
@@ -146,7 +146,7 @@ class TerminalService : Service(), TerminalSession.Listener {
         if (!env.keepAwake || sessions.isEmpty()) return
         if (wakeLock?.isHeld == true) return
         val pm = getSystemService(PowerManager::class.java)
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AgentTerm:sessions").apply {
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ClydeVibe:sessions").apply {
             setReferenceCounted(false)
             acquire()
         }

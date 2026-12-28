@@ -46,11 +46,11 @@ class ExtraKeysView(context: Context, private val term: TerminalView) : Horizont
         key("↓", repeat = true) { term.sendKey(KeyEvent.KEYCODE_DPAD_DOWN) }
         key("↑", repeat = true) { term.sendKey(KeyEvent.KEYCODE_DPAD_UP) }
         key("→", repeat = true) { term.sendKey(KeyEvent.KEYCODE_DPAD_RIGHT) }
-        key("^A") { term.sendRaw("\u0001") }
-        key("^C") { term.sendRaw("\u0003") }
-        key("^D") { term.sendRaw("\u0004") }
-        key("^E") { term.sendRaw("\u0005") }
-        key("^Z") { term.sendRaw("\u001a") }
+        key("Ctrl+A") { term.sendRaw("\u0001") }
+        key("Ctrl+C") { term.sendRaw("\u0003") }
+        key("Ctrl+D") { term.sendRaw("\u0004") }
+        key("Ctrl+E") { term.sendRaw("\u0005") }
+        key("Ctrl+Z") { term.sendRaw("\u001a") }
         key("⏎ nl") { term.sendRaw("\n") }          // newline without submitting (Ctrl+J)
         key("⌫", repeat = true) { term.sendKey(KeyEvent.KEYCODE_DEL) }
         key("HOME") { term.sendKey(KeyEvent.KEYCODE_MOVE_HOME) }

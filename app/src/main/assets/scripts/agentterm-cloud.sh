@@ -1,11 +1,11 @@
 #!/bin/sh
-# AgentTerm cloud storage helper backed by rclone.
+# ClydeVibe cloud storage helper backed by rclone.
 # Credentials remain in rclone's private config under /root/.config/rclone.
 set -eu
 
 usage() {
   cat <<'EOF'
-AgentTerm Cloud Storage
+ClydeVibe Cloud Storage
 
   agentterm-cloud wizard                  Guided first-time setup and connection test
   agentterm-cloud setup                   Install/update rclone

@@ -240,6 +240,6 @@ class TerminalSession(
     override fun onOpenUrl(url: String) { mainHandler.post { listener.onSessionOpenUrl(this, url) } }
 
     private companion object {
-        const val TAG = "AgentTerm.Session"
+        const val TAG = "ClydeVibe.Session"
     }
 }

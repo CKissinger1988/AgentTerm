@@ -8,6 +8,8 @@ plugins {
 // ---- Branding knobs ---------------------------------------------------------
 // Change these (and app_name in res/values/strings.xml) to rebrand the app.
 val brandApplicationId = "dev.clydevibe"
+val clydevibeVersionName = providers.gradleProperty("clydevibeVersionName").orElse("0.2.0").get()
+val clydevibeVersionCode = providers.gradleProperty("clydevibeVersionCode").orElse("2").get().toInt()
 // -----------------------------------------------------------------------------
 
 val keystoreProps = Properties().apply {
@@ -27,8 +29,8 @@ android {
         // must exec proot from there (same trade-off Termux makes). The APK is
         // meant to be side-loaded, not published on Google Play.
         targetSdk = 28
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = clydevibeVersionCode
+        versionName = clydevibeVersionName
 
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }

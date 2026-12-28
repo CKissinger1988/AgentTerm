@@ -1,10 +1,10 @@
 #!/bin/sh
-# Explicit, project-local AgentTerm extension manager.
+# Explicit, project-local ClydeVibe extension manager.
 set -eu
 ROOT="${AGENTTERM_PLUGIN_HOME:-$HOME/.local/share/agentterm/plugins}"
 usage() {
   cat <<'HELP'
-AgentTerm extensions
+ClydeVibe extensions
   agentterm-plugin list
   agentterm-plugin create NAME
   agentterm-plugin install LOCAL_DIRECTORY

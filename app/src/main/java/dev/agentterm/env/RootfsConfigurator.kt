@@ -84,7 +84,7 @@ object RootfsConfigurator {
     // ------------------------------------------------------------------------------------
 
     private val PROFILE_SETUP = """
-# Managed by AgentTerm - first-run provisioning for login shells.
+# Managed by ClydeVibe - first-run provisioning for login shells.
 export AGENTTERM=1
 if [ ! -f /root/.agentterm/setup.done ] && [ -z "${'$'}AGENTTERM_SETUP_RUNNING" ]; then
     export AGENTTERM_SETUP_RUNNING=1
@@ -104,7 +104,7 @@ fi
 """.trimStart()
 
     private val PROFILE_INIT = """
-# Managed by AgentTerm - runs the command a tab was opened with (e.g. codex).
+# Managed by ClydeVibe - runs the command a tab was opened with (e.g. codex).
 if [ -n "${'$'}AGENTTERM_INIT_CMD" ] && [ -f /root/.agentterm/setup.done ]; then
     _agentterm_cmd="${'$'}AGENTTERM_INIT_CMD"
     unset AGENTTERM_INIT_CMD
@@ -201,23 +201,37 @@ say "LLM: agentterm-llm help | MCP: agentterm-mcp init | Skills: agentterm-skill
 
     private val UPDATE_SCRIPT = """
 #!/bin/sh
-# Managed by ClydeVibe: update Ubuntu packages and coding agents.
+# Managed by ClydeVibe: update Ubuntu packages and newer coding-agent releases.
 set -e
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get upgrade -y
 npm config set update-notifier false
-npm uninstall -g opencode-ai @opencode/cli 2>/dev/null || true
-npm install -g --no-audit --no-fund @openai/codex@latest
-curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
-opencode --version | grep -Eq '(^|[[:space:]])v?2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
+if command -v codex >/dev/null 2>&1 && npm list -g --depth=0 --json @openai/codex >/dev/null 2>&1; then
+    installed_codex="${'$'}(npm list -g --depth=0 --json @openai/codex 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(JSON.parse(s).dependencies["@openai/codex"].version)}catch{process.exit(1)}})')"
+    latest_codex="${'$'}(npm view @openai/codex version 2>/dev/null || true)"
+    if [ -n "${'$'}latest_codex" ] && dpkg --compare-versions "${'$'}latest_codex" gt "${'$'}installed_codex"; then
+        echo "Updating Codex ${'$'}installed_codex -> ${'$'}latest_codex"
+        npm install -g --no-audit --no-fund "@openai/codex@${'$'}latest_codex"
+    else
+        echo "Codex ${'$'}installed_codex is current; no reinstall needed."
+    fi
+else
+    echo "Codex is not installed with npm; skipping its update."
+fi
+if command -v opencode >/dev/null 2>&1; then
+    echo "Checking OpenCode for a newer release…"
+    opencode upgrade
+else
+    echo "OpenCode is not installed; skipping its update."
+fi
 echo "codex:    ${'$'}(codex --version 2>/dev/null || echo '?')"
 echo "opencode: ${'$'}(opencode --version 2>/dev/null || echo '?')"
 """.trimStart()
 
     private val XDG_OPEN = """
 #!/bin/sh
-# Managed by AgentTerm: asks the app to open a URL in the Android browser (the app asks you to confirm).
+# Managed by ClydeVibe: asks the app to open a URL in the Android browser (the app asks you to confirm).
 url="${'$'}1"
 if [ -z "${'$'}url" ]; then echo "usage: xdg-open URL" >&2; exit 1; fi
 case "${'$'}url" in
@@ -231,7 +245,7 @@ esac
 """.trimStart()
 
     private val BASHRC = """
-# ~/.bashrc - created by AgentTerm; yours to edit.
+# ~/.bashrc - created by ClydeVibe; yours to edit.
 case ${'$'}- in *i*) ;; *) return ;; esac
 export PS1='\[\e[38;5;75m\]\u@agentterm\[\e[0m\]:\[\e[38;5;114m\]\w\[\e[0m\] \${'$'} '
 alias ls='ls --color=auto'
@@ -243,7 +257,7 @@ export EDITOR=nvim
 """.trimStart()
 
     private val CODEX_CONFIG = """
-# Written once by AgentTerm; edit freely.
+# Written once by ClydeVibe; edit freely.
 # Codex's own Linux sandbox (Landlock/seccomp) cannot run inside proot, and Android already
 # sandboxes this app, so it is switched off. Command approvals still follow approval_policy
 # (the default asks before running commands).
