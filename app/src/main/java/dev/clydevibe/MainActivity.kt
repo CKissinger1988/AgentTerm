@@ -976,9 +976,18 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         runGitOperation("status")
     }
 
+    private var firstRunWizardShowing = false
+
     private fun maybeStartFirstSession() {
         val svc = service ?: return
         if (!env.isInstalled() || installing) return
+        // Existing installations that already completed Linux provisioning keep their
+        // current startup behavior. Fresh installs get the guided configuration first.
+        if (!env.firstRunComplete && !env.setupDone()) {
+            showFirstRunSetup()
+            return
+        }
+        if (!env.firstRunComplete) env.firstRunComplete = true
         val defaultKind = runCatching { SessionKind.valueOf(env.defaultSessionKind) }.getOrDefault(SessionKind.OPENCODE)
         if (svc.sessions.isEmpty()) {
             val savedProfile = if (pendingKind == null) agentProfiles.active() else null
@@ -994,6 +1003,125 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
         maybeStartAutomaticEnvironmentUpdate()
         gitSidebar.refreshStatus()
+    }
+
+    /** First-launch configuration is completed before the first agent session is launched. */
+    private fun showFirstRunSetup() {
+        if (firstRunWizardShowing || isFinishing) return
+        firstRunWizardShowing = true
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), (4 * dp).toInt())
+            setBackgroundColor(0xFF0D141D.toInt())
+        }
+        fun field(label: String, value: String, hint: String, multiline: Boolean = false): EditText {
+            panel.addView(TextView(this).apply {
+                text = label
+                textSize = 12f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(0xFF9BCFF0.toInt())
+                setPadding(0, (10 * dp).toInt(), 0, (4 * dp).toInt())
+            })
+            return EditText(this).apply {
+                setText(value)
+                this.hint = hint
+                textSize = 14f
+                setSingleLine(!multiline)
+                if (multiline) {
+                    minLines = 3
+                    maxLines = 5
+                    gravity = Gravity.TOP
+                    inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                }
+                setPadding((10 * dp).toInt(), (9 * dp).toInt(), (10 * dp).toInt(), (9 * dp).toInt())
+                background = roundedSurface(0xFF151F2A.toInt(), 9f)
+                setTextColor(0xFFE7EEF6.toInt())
+            }.also { panel.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
+        }
+
+        panel.addView(TextView(this).apply {
+            text = "Configure your development workspace before opening the terminal. You can change these choices later in Settings."
+            textSize = 13f
+            setTextColor(0xFFB8C6D6.toInt())
+        })
+        val profileName = field("PROFILE NAME", "My workspace", "e.g. Android projects")
+        val projectPath = field("PROJECT DIRECTORY", "/root/projects", "Absolute Linux path")
+        panel.addView(TextView(this).apply {
+            text = "DEFAULT CODING AGENT"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFF9BCFF0.toInt())
+            setPadding(0, (12 * dp).toInt(), 0, (4 * dp).toInt())
+        })
+        val agent = android.widget.Spinner(this).apply {
+            adapter = android.widget.ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                arrayOf("OpenCode 2 (recommended)", "Codex CLI", "Shell only"))
+            setSelection(0)
+        }
+        panel.addView(agent, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val model = field("MODEL (OPTIONAL)", "", "Leave blank to use the agent default")
+        val instructions = field("PROJECT INSTRUCTIONS (OPTIONAL)", "", "Shared instructions for this profile", multiline = true)
+        val autoUpdates = android.widget.CheckBox(this).apply {
+            text = "Automatically check for app and Linux tool updates"
+            isChecked = env.autoUpdate
+            setTextColor(0xFFD8E3EF.toInt())
+            buttonTintList = android.content.res.ColorStateList.valueOf(0xFF69BFF0.toInt())
+            setPadding(0, (10 * dp).toInt(), 0, 0)
+        }
+        panel.addView(autoUpdates)
+        panel.addView(TextView(this).apply {
+            text = "Cloud storage and provider sign-in are optional and can be connected later from Settings → Cloud connections & storage. Your projects and agent profiles remain on this device."
+            textSize = 11f
+            setTextColor(0xFF8293A6.toInt())
+            setPadding(0, (8 * dp).toInt(), 0, (6 * dp).toInt())
+        })
+        val scroll = android.widget.ScrollView(this).apply {
+            isFillViewport = true
+            addView(panel)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Welcome to ClydeVibe")
+            .setView(scroll)
+            .setCancelable(false)
+            .setNegativeButton("Exit setup", null)
+            .setPositiveButton("Save and launch", null)
+            .create()
+        dialog.setOnDismissListener { firstRunWizardShowing = false }
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val name = profileName.text.toString().trim().ifBlank { "My workspace" }
+                val pathValue = projectPath.text.toString().trim()
+                if (!pathValue.startsWith("/") || pathValue.contains("\n") || pathValue.contains("\r")) {
+                    projectPath.error = "Enter an absolute Linux path, such as /root/projects"
+                    return@setOnClickListener
+                }
+                val kind = when (agent.selectedItemPosition) {
+                    1 -> SessionKind.CODEX
+                    2 -> SessionKind.SHELL
+                    else -> SessionKind.OPENCODE
+                }
+                env.defaultSessionKind = kind.name
+                env.autoUpdate = autoUpdates.isChecked
+                val profile = AgentProfile(
+                    name = name,
+                    agent = kind.name,
+                    projectPath = pathValue,
+                    model = model.text.toString().trim(),
+                    instructions = instructions.text.toString().trim(),
+                )
+                agentProfiles.save(profile)
+                agentProfiles.activeId = profile.id
+                env.firstRunComplete = true
+                dialog.dismiss()
+                Toast.makeText(this, "Workspace configuration saved", Toast.LENGTH_SHORT).show()
+                maybeStartFirstSession()
+            }
+        }
+        dialog.show()
+        dialog.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.92f).toInt(),
+            (resources.displayMetrics.heightPixels * 0.88f).toInt(),
+        )
     }
 
     private fun maybeStartAutomaticEnvironmentUpdate() {
