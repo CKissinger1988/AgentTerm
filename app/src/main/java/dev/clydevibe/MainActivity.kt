@@ -74,7 +74,6 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private lateinit var statusGrid: TextView
     private lateinit var overlay: LinearLayout
     private lateinit var gitSidebar: GitSidebar
-    private lateinit var rail: LinearLayout
     private lateinit var overlayStage: TextView
     private lateinit var overlayBar: ProgressBar
     private lateinit var overlayRetry: Button
