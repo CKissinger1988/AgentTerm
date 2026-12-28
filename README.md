@@ -11,7 +11,7 @@ You own the source: branding, signing and distribution are yours.
   pinch-to-zoom, text selection, tap-to-open links with confirmation, launcher shortcuts for Codex and OpenCode.
 * Mouse-over tooltips for terminal controls, extra keys, IDE actions, and desktop controls in DeX.
 * OpenCode is the default first agent; Codex remains available as a secondary tab.
-* USB CDC-ACM and paired Bluetooth SPP serial devices can be exposed to the Linux environment through `agentterm-device`.
+* USB CDC-ACM and paired Bluetooth SPP serial devices can be exposed to the Linux environment through `clydevibe-device`.
 
 ## Build
 
@@ -27,7 +27,7 @@ Command line: `./gradlew assembleRelease` (needs `ANDROID_HOME` set) -> `app/bui
 ### Sign it with your key
 
 ```
-keytool -genkeypair -v -keystore agentterm.jks -alias agentterm -keyalg RSA -keysize 4096 -validity 36500
+keytool -genkeypair -v -keystore clydevibe.jks -alias clydevibe -keyalg RSA -keysize 4096 -validity 36500
 cp keystore.properties.example keystore.properties     # then edit the 4 values
 ./gradlew assembleRelease
 ```
@@ -38,7 +38,7 @@ Install with `adb install -r app/build/outputs/apk/release/app-release.apk` or c
 ## First run
 
 1. Launch. An overlay shows PRoot unpacking and Ubuntu Base downloading (needs internet).
-2. The first terminal runs `agentterm-setup` automatically. It installs core terminal, Git, Node.js, Python, native build and quality tools, then provisions Codex and OpenCode 2.
+2. The first terminal runs `clydevibe-setup` automatically. It installs core terminal, Git, Node.js, Python, native build and quality tools, then provisions Codex and OpenCode 2.
 3. OpenCode starts by default. Use **+** to open additional OpenCode tabs, Codex, or a shell.
 
 ## Developer workspace
@@ -46,37 +46,37 @@ Install with `adb install -r app/build/outputs/apk/release/app-release.apk` or c
 Install optional stacks inside Ubuntu/PRoot:
 
 ```sh
-agentterm-tools list
-agentterm-tools install core       # GitHub CLI, lazygit, editors, tmux and search tools
-agentterm-tools install web        # pnpm, TypeScript and Vite
-agentterm-tools install python     # isolated Python tooling and uv
-agentterm-tools install native     # GCC, Clang, CMake, Ninja and GDB
-agentterm-tools install go
-agentterm-tools install rust
-agentterm-tools install java       # OpenJDK 21 and Gradle
-agentterm-tools install database   # SQLite and database clients
-agentterm-tools install mcp        # Node/Python MCP runtimes and uv
-agentterm-tools update
+clydevibe-tools list
+clydevibe-tools install core       # GitHub CLI, lazygit, editors, tmux and search tools
+clydevibe-tools install web        # pnpm, TypeScript and Vite
+clydevibe-tools install python     # isolated Python tooling and uv
+clydevibe-tools install native     # GCC, Clang, CMake, Ninja and GDB
+clydevibe-tools install go
+clydevibe-tools install rust
+clydevibe-tools install java       # OpenJDK 21 and Gradle
+clydevibe-tools install database   # SQLite and database clients
+clydevibe-tools install mcp        # Node/Python MCP runtimes and uv
+clydevibe-tools update
 
 # Detect, build and test the project in the current directory
-agentterm-test detect
-agentterm-test doctor
-agentterm-test test
-agentterm-test build
+clydevibe-test detect
+clydevibe-test doctor
+clydevibe-test test
+clydevibe-test build
 
 # Create and manage opt-in project extensions
-agentterm-plugin create release-check
-agentterm-plugin list
-agentterm-plugin enable release-check
-agentterm-plugin run release-check help
-agentterm-plugin disable release-check
+clydevibe-plugin create release-check
+clydevibe-plugin list
+clydevibe-plugin enable release-check
+clydevibe-plugin run release-check help
+clydevibe-plugin disable release-check
 ```
 
 Profiles are optional to control first-run size and storage. Package availability follows the Ubuntu 24.04 repositories and the optional toolchain sources configured by ClydeVibe. Android SDK/NDK, Flutter, Kubernetes clusters and container daemons are not assumed to run locally in PRoot.
 
 ### On-device project testing
 
-Open **Settings → Developer workspace → On-device project testing** from a saved project profile, or run `agentterm-test` in that project's directory. The helper detects Node.js, Python, Go, Rust, Gradle, Maven and CMake projects, provides a toolchain check, and offers explicit `test` and `build` actions. Use `agentterm-test run "your command"` for a custom command; it displays the command and requires typing `RUN` before execution. Results and compiler/test output stay in the terminal so the AI agent can inspect failures and help fix them.
+Open **Settings → Developer workspace → On-device project testing** from a saved project profile, or run `clydevibe-test` in that project's directory. The helper detects Node.js, Python, Go, Rust, Gradle, Maven and CMake projects, provides a toolchain check, and offers explicit `test` and `build` actions. Use `clydevibe-test run "your command"` for a custom command; it displays the command and requires typing `RUN` before execution. Results and compiler/test output stay in the terminal so the AI agent can inspect failures and help fix them.
 
 This is local execution inside the app's Ubuntu/PRoot Linux environment, not an Android emulator or a full hardware-device farm. Android app builds may need an Android SDK/NDK and remote build host; Docker/Podman daemons, privileged containers and kernel-dependent integration tests are not assumed to work inside PRoot. Native compilation and test feasibility depend on the installed toolchain, device architecture, memory and available storage.
 
@@ -84,7 +84,7 @@ This is local execution inside the app's Ubuntu/PRoot Linux environment, not an 
 
 ### Plugins and extensions
 
-ClydeVibe provides an opt-in local shell-extension manager. Create an extension with `agentterm-plugin create NAME`, or install a local extension directory containing `plugin.sh` with `agentterm-plugin install /path/to/extension`. Review the source before enabling it. Extensions install disabled, do not run at startup, and execute only when explicitly invoked with `agentterm-plugin run NAME [ARGS...]`. They can be disabled or removed from the manager. Custom extension code runs with the Linux environment user's privileges (root inside PRoot) and can access files available to that environment; this is not a security sandbox. Do not install untrusted extensions or store secrets in extension code.
+ClydeVibe provides an opt-in local shell-extension manager. Create an extension with `clydevibe-plugin create NAME`, or install a local extension directory containing `plugin.sh` with `clydevibe-plugin install /path/to/extension`. Review the source before enabling it. Extensions install disabled, do not run at startup, and execute only when explicitly invoked with `clydevibe-plugin run NAME [ARGS...]`. They can be disabled or removed from the manager. Custom extension code runs with the Linux environment user's privileges (root inside PRoot) and can access files available to that environment; this is not a security sandbox. Do not install untrusted extensions or store secrets in extension code.
 
 For richer integrations, ClydeVibe's existing MCP and agent-skill support remains available: MCP servers expose tools to compatible agents, while Codex/OpenCode skills provide reusable workflows and instructions. These are distinct from ClydeVibe shell extensions.
 
@@ -94,17 +94,17 @@ ClydeVibe supports OpenAI-compatible inference endpoints, including LM Studio's 
 
 ```sh
 # On the desktop, enable LM Studio's local server and note its LAN address.
-agentterm-llm connect http://192.168.1.50:1234/v1 YOUR_API_KEY
-agentterm-llm status
+clydevibe-llm connect http://192.168.1.50:1234/v1 YOUR_API_KEY
+clydevibe-llm status
 
 # Optional on-device CPU inference (builds llama.cpp; requires substantial storage/RAM).
-agentterm-tools install llama
-agentterm-llm serve /sdcard/Download/model.gguf 8080
+clydevibe-tools install llama
+clydevibe-llm serve /sdcard/Download/model.gguf 8080
 ```
 
 LM Studio is a desktop application; ClydeVibe connects to its server over a reachable network and does not claim the desktop app itself runs on Android. The llama.cpp profile builds a generic ARM64 CPU server with native CPU tuning disabled. Model size, context length, speed and feasibility depend on each phone's RAM, thermals and storage. GPU acceleration is not assumed. Local inference listens on 127.0.0.1 by default.
 
-Use `agentterm-llm` for help and endpoint status. Configure the resulting OpenAI-compatible base URL and key in OpenCode or Codex model-provider settings; never commit API keys into project configuration.
+Use `clydevibe-llm` for help and endpoint status. Configure the resulting OpenAI-compatible base URL and key in OpenCode or Codex model-provider settings; never commit API keys into project configuration.
 
 Example OpenCode provider entry (merge it into your existing `opencode.json`, replacing the model ID and URL):
 
@@ -112,7 +112,7 @@ Example OpenCode provider entry (merge it into your existing `opencode.json`, re
 {
   "$schema": "https://opencode.ai/config.json",
   "provider": {
-    "agentterm-local": {
+    "clydevibe-local": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "ClydeVibe local / LM Studio",
       "options": {
@@ -124,15 +124,15 @@ Example OpenCode provider entry (merge it into your existing `opencode.json`, re
       }
     }
   },
-  "model": "agentterm-local/your-model-id"
+  "model": "clydevibe-local/your-model-id"
 }
 ```
 
 For Codex, merge a provider section into `~/.codex/config.toml`:
 
 ```toml
-model_provider = "agentterm-local"
-[model_providers.agentterm-local]
+model_provider = "clydevibe-local"
+[model_providers.clydevibe-local]
 name = "ClydeVibe local / LM Studio"
 base_url = "http://127.0.0.1:8080/v1"
 wire_api = "responses"
@@ -146,13 +146,13 @@ For LM Studio, replace the URL with its reachable desktop address and select the
 Open **Settings → Developer workspace → Cloud connections & storage** to start the guided setup. ClydeVibe installs rclone on demand, opens its secure provider wizard, then lets you test the connection and optionally back up the current project. Supported backends include Google Drive, OneDrive, Dropbox, S3-compatible storage, Backblaze B2, WebDAV and SFTP.
 
 ```sh
-agentterm-cloud wizard
-agentterm-cloud status
-agentterm-cloud backup drive:ClydeVibe/my-project
-agentterm-cloud restore drive:ClydeVibe/my-project
+clydevibe-cloud wizard
+clydevibe-cloud status
+clydevibe-cloud backup drive:ClydeVibe/my-project
+clydevibe-cloud restore drive:ClydeVibe/my-project
 ```
 
-The backup command copies the current project without deleting cloud files. Restore asks for confirmation and copies into the current folder; same-named files may be overwritten. `sync` is intentionally separate and requires typing `SYNC` because it can delete destination files. Credentials are stored in rclone's private config. Use `agentterm-cloud encrypt-config` to protect that config with a password. Grant ClydeVibe Android shared-storage access before using `/sdcard` paths.
+The backup command copies the current project without deleting cloud files. Restore asks for confirmation and copies into the current folder; same-named files may be overwritten. `sync` is intentionally separate and requires typing `SYNC` because it can delete destination files. Credentials are stored in rclone's private config. Use `clydevibe-cloud encrypt-config` to protect that config with a password. Grant ClydeVibe Android shared-storage access before using `/sdcard` paths.
 
 ## DeX, tablet and external-display workstation
 
@@ -187,11 +187,11 @@ Tap the **✦** button in the terminal toolbar while an OpenCode or Codex sessio
 ClydeVibe includes a small Git safety helper for preserving work before an AI agent makes changes:
 
 ```sh
-agentterm-git status
-agentterm-git checkpoint "Before implementing settings"
-agentterm-git diff
-agentterm-git history
-agentterm-git restore
+clydevibe-git status
+clydevibe-git checkpoint "Before implementing settings"
+clydevibe-git diff
+clydevibe-git history
+clydevibe-git restore
 ```
 
 A checkpoint stores tracked and untracked changes in Git stash and leaves the working tree clean for the agent. Restore asks for confirmation and reapplies the latest ClydeVibe checkpoint without deleting the saved snapshot. It can produce normal Git merge conflicts if the project has changed since the checkpoint; resolve those with Git as usual. The helper never commits, resets, or force-overwrites project history.
@@ -203,18 +203,18 @@ Open **Settings → AI context → Compact active agent chat** while an OpenCode
 ## MCP servers and agent skills
 
 ```sh
-agentterm-tools install mcp
-agentterm-mcp init
-agentterm-mcp list
+clydevibe-tools install mcp
+clydevibe-mcp init
+clydevibe-mcp list
 codex mcp add my-server -- npx -y @modelcontextprotocol/server-filesystem /path/to/workspace
 
-agentterm-skill create release-checklist
-agentterm-skill list
+clydevibe-skill create release-checklist
+clydevibe-skill list
 ```
 
 MCP servers are user-selected processes, not blindly enabled by ClydeVibe. Review server source and requested filesystem/network permissions before connecting them. Keep secrets in environment variables and out of Git. Skills are scaffolded into both project-local `.agents/skills/NAME/SKILL.md` and `.opencode/skills/NAME/SKILL.md` directories.
 
-Existing Alpine installations are migrated to Ubuntu 24.04 on app update. User projects, home files, agent credentials, and workspace settings are copied into the new rootfs; System packages and integrated CLIs are provisioned again for Ubuntu/glibc; project-built binaries may need to be rebuilt. If migration is interrupted, run `agentterm-migrate` again.
+App updates refresh the Android PRoot runtime while preserving the Ubuntu userland, projects, home files, agent credentials, and workspace settings. Required developer workspace upgrades run inside the existing Ubuntu environment; project-built binaries may need to be rebuilt. If a workspace upgrade is interrupted, run `clydevibe-migrate` again.
 
 ## Authentication
 
@@ -222,7 +222,7 @@ Existing Alpine installations are migrated to Ubuntu 24.04 on app update. User p
 - OpenCode: `opencode auth login`, or use `/connect` inside the TUI.
 - Credentials live inside the Linux environment (`/root/.codex`, `/root/.local/share/opencode`). "Reset Linux environment" deletes them.
 
-Update the agents later with `agentterm-update`.
+Update the agents later with `clydevibe-update`.
 
 ## Using it
 
@@ -242,11 +242,11 @@ Update the agents later with `agentterm-update`.
 
 ClydeVibe provides **rclone** for cloud storage from the Android ARM64 Linux environment. It is installed on demand the first time you open Cloud connections, keeping the default Linux install smaller.
 Open **⋮ → Settings → Developer workspace → Cloud connections & storage**, or run
-`agentterm-cloud help` in a terminal.
+`clydevibe-cloud help` in a terminal.
 
-You can also install it manually with `agentterm-cloud setup` or `agentterm-tools install cloud`.
+You can also install it manually with `clydevibe-cloud setup` or `clydevibe-tools install cloud`.
 
-Connect a provider with `agentterm-cloud connect` (the full interactive `rclone config`
+Connect a provider with `clydevibe-cloud connect` (the full interactive `rclone config`
 wizard). Rclone supports Google Drive, Microsoft OneDrive, Dropbox, S3-compatible storage,
 Backblaze B2, WebDAV, SFTP, and many other providers. The provider's own sign-in or
 credential flow is used; ClydeVibe does not proxy cloud credentials.
@@ -254,16 +254,16 @@ credential flow is used; ClydeVibe does not proxy cloud credentials.
 Common operations:
 
 ```sh
-agentterm-cloud remotes
-agentterm-cloud ls gdrive:
-agentterm-cloud copy /root/projects/app gdrive:Backups/app
-agentterm-cloud copy gdrive:Shared /sdcard/Shared
-agentterm-cloud about gdrive:
-agentterm-cloud check /root/projects/app gdrive:Backups/app
-agentterm-cloud sync /root/projects/app gdrive:Backups/app
+clydevibe-cloud remotes
+clydevibe-cloud ls gdrive:
+clydevibe-cloud copy /root/projects/app gdrive:Backups/app
+clydevibe-cloud copy gdrive:Shared /sdcard/Shared
+clydevibe-cloud about gdrive:
+clydevibe-cloud check /root/projects/app gdrive:Backups/app
+clydevibe-cloud sync /root/projects/app gdrive:Backups/app
 ```
 
-Run `agentterm-cloud encrypt-config` to protect the saved rclone connection file with a
+Run `clydevibe-cloud encrypt-config` to protect the saved rclone connection file with a
 config password. Rclone prompts for that password when the encrypted config is used.
 The config is stored in the private Linux home at `/root/.config/rclone/rclone.conf`;
 do not commit it or paste credentials into project files. Resetting the Linux environment
@@ -284,12 +284,12 @@ not enabled in the Android proot environment.
 * Pair Bluetooth serial adapters in Android Settings, then select them from **⋮ -> USB/Bluetooth external devices**.
   USB adapters are permissioned when selected.
 * Tablets use larger top-bar and extra-key controls and hide the soft keyboard while a physical keyboard is available.
-* `agentterm-device` is a raw serial stream on localhost port 35001. USB drivers cover common FTDI, CP210x, CH34x,
+* `clydevibe-device` is a raw serial stream on localhost port 35001. USB drivers cover common FTDI, CP210x, CH34x,
   PL2303, CDC-ACM, and related chipsets. Bluetooth supports SPP and BLE UART-style adapters using Nordic UART,
   HM-10/FFE0, or compatible write/notify characteristics.
   Proprietary BLE adapters without a UART-like GATT service are not supported. The bridge does not interpret OBD-II
   protocols; use your own client and take care not to send commands that could affect vehicle operation.
-* `agentterm-obd` sends the standard adapter setup commands and queries supported OBD-II PIDs (`0100`); it does not
+* `clydevibe-obd` sends the standard adapter setup commands and queries supported OBD-II PIDs (`0100`); it does not
   send vehicle-control commands. Select an adapter in the app first. An ELM327-compatible OBD-II adapter is required.
 
 `/sdcard`: menu -> *Grant storage access*, then open a new tab.
@@ -309,8 +309,8 @@ not enabled in the Android proot environment.
 ## Rebranding
 
 1. `app/src/main/res/values/strings.xml` -> `app_name`; colors in `colors.xml`; icon in `res/drawable/ic_launcher_foreground.xml`.
-2. `applicationId` in `app/build.gradle.kts`. If you change it, also change `targetPackage` in `res/xml/shortcuts.xml`.
-   (The Kotlin package `dev.agentterm` and `namespace` can stay as they are.)
+2. `applicationId` and `namespace` in `app/build.gradle.kts`. If you change the application ID, also change
+   `targetPackage` and `targetClass` in `res/xml/shortcuts.xml`.
 3. Terminal theme: `term/Palette.kt`. Shell prompt and aliases: `BASHRC` in `env/RootfsConfigurator.kt`.
 4. What gets installed on first run: `SETUP_SCRIPT` in the same file.
 

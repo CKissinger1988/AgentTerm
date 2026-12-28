@@ -1,5 +1,5 @@
-import dev.agentterm.term.PtyNative
-import dev.agentterm.term.TerminalEmulator
+import dev.clydevibe.term.PtyNative
+import dev.clydevibe.term.TerminalEmulator
 import java.io.FileDescriptor
 import java.io.FileInputStream
 import java.io.FileOutputStream

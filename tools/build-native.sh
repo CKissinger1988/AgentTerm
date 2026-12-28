@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds libagentterm.so for both ABIs using a Termux clang + Android NDK sysroot.
+# Builds libclydevibe.so for both ABIs using a Termux clang + Android NDK sysroot.
 # Needed when building the APK on-device (Android/Termux), where Google's x86_64
 # CMake/NDK binaries cannot run. Desktop Linux hosts use the CMake build instead.
 set -euo pipefail
@@ -18,7 +18,7 @@ mkdir -p "$out/arm64-v8a" "$out/x86_64"
 clang -shared -fPIC -O2 -Wall -Wextra \
     -I"$JH/include" -I"$JH/include/linux" \
     -Wl,-z,max-page-size=16384 \
-    "$src" -o "$out/arm64-v8a/libagentterm.so"
+    "$src" -o "$out/arm64-v8a/libclydevibe.so"
 
 # x86_64: cross-compile using the NDK sysroot and compiler-rt archives.
 RT="$NDK/lib/clang/18/lib/linux"
@@ -30,7 +30,7 @@ clang -target x86_64-linux-android26 --sysroot="$NDK/sysroot" \
     -shared -fPIC -O2 -Wall -Wextra \
     -I"$JH/include" -I"$JH/include/linux" \
     "-L$RT/x86_64" -Wl,-z,max-page-size=16384 \
-    "$src" -o "$out/x86_64/libagentterm.so"
+    "$src" -o "$out/x86_64/libclydevibe.so"
 
 echo "Built:"
-file "$out/arm64-v8a/libagentterm.so" "$out/x86_64/libagentterm.so"
+file "$out/arm64-v8a/libclydevibe.so" "$out/x86_64/libclydevibe.so"

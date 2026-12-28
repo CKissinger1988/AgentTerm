@@ -1,4 +1,4 @@
-import dev.agentterm.term.PtyNative
+import dev.clydevibe.term.PtyNative
 import java.io.FileDescriptor
 import java.io.FileInputStream
 
@@ -22,7 +22,7 @@ fun main() {
         "/bin/sh", "/tmp",
         arrayOf("sh", "-c", "echo hello-\$FOO; stty size; tty | grep -q /dev/ && echo has-tty; test -t 0 && echo t0; exit 7"),
         arrayOf("FOO=bar", "PATH=/usr/bin:/bin"),
-        24, 80, pid,
+        24, 80, pid
     )
     check(fd >= 0 && pid[0] > 0, "spawn returned fd=$fd pid=${pid[0]}")
     val input = FileInputStream(fdOf(fd))

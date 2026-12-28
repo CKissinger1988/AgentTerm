@@ -4,9 +4,9 @@
         android:enabled="true"
         android:shortcutShortLabel="@string/shortcut_codex">
         <intent
-            android:action="dev.agentterm.OPEN_SESSION"
-            android:targetPackage="dev.agentterm"
-            android:targetClass="dev.agentterm.MainActivity">
+            android:action="dev.clydevibe.OPEN_SESSION"
+            android:targetPackage="dev.clydevibe"
+            android:targetClass="dev.clydevibe.MainActivity">
             <extra android:name="kind" android:value="CODEX" />
         </intent>
     </shortcut>
@@ -15,9 +15,9 @@
         android:enabled="true"
         android:shortcutShortLabel="@string/shortcut_opencode">
         <intent
-            android:action="dev.agentterm.OPEN_SESSION"
-            android:targetPackage="dev.agentterm"
-            android:targetClass="dev.agentterm.MainActivity">
+            android:action="dev.clydevibe.OPEN_SESSION"
+            android:targetPackage="dev.clydevibe"
+            android:targetClass="dev.clydevibe.MainActivity">
             <extra android:name="kind" android:value="OPENCODE" />
         </intent>
     </shortcut>

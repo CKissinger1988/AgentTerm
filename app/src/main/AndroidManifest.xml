@@ -40,7 +40,7 @@
             android:name=".ui.LinuxDesktopActivity"
             android:exported="false"
             android:launchMode="singleTask"
-            android:taskAffinity="dev.agentterm.lxqt"
+            android:taskAffinity="dev.clydevibe.lxqt"
             android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection"
             android:windowSoftInputMode="adjustResize" />

@@ -8,8 +8,8 @@ plugins {
 // ---- Branding knobs ---------------------------------------------------------
 // Change these (and app_name in res/values/strings.xml) to rebrand the app.
 val brandApplicationId = "dev.clydevibe"
-val clydevibeVersionName = providers.gradleProperty("clydevibeVersionName").orElse("0.2.0").get()
-val clydevibeVersionCode = providers.gradleProperty("clydevibeVersionCode").orElse("2").get().toInt()
+val clydevibeVersionName = providers.gradleProperty("clydevibeVersionName").orElse("1.0.0").get()
+val clydevibeVersionCode = providers.gradleProperty("clydevibeVersionCode").orElse("20000").get().toInt()
 // -----------------------------------------------------------------------------
 
 val keystoreProps = Properties().apply {
@@ -18,7 +18,7 @@ val keystoreProps = Properties().apply {
 }
 
 android {
-    namespace = "dev.agentterm"
+    namespace = "dev.clydevibe"
     compileSdk = 35
 
     defaultConfig {
@@ -57,8 +57,8 @@ android {
 
     // On Android/Termux hosts the official CMake/NDK toolchains are x86_64 Linux
     // binaries and cannot run natively. In that case use the checked-in prebuilt
-    // libagentterm.so files under src/main/jniLibs (rebuild with tools/build-native.sh).
-    val prebuiltNative = project.hasProperty("agentterm.prebuiltNative") ||
+    // libclydevibe.so files under src/main/jniLibs (rebuild with tools/build-native.sh).
+    val prebuiltNative = project.hasProperty("clydevibe.prebuiltNative") ||
         file("/system/build.prop").exists()
 
     // Never package the checked-in fallback .so files alongside CMake outputs.

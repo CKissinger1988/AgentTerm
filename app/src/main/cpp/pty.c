@@ -17,7 +17,7 @@
 #include <termios.h>
 #include <unistd.h>
 
-#ifndef AGENTTERM_NO_JNI
+#ifndef CLYDEVIBE_NO_JNI
 #include <jni.h>
 #endif
 
@@ -74,12 +74,12 @@ int pty_spawn(const char *cmd, const char *cwd, char *const argv[], char *const 
         for (int fd = 3; fd < maxfd; fd++) close(fd);
 
         if (cwd && chdir(cwd) != 0) {
-            const char *m = "agentterm: chdir failed\r\n";
+            const char *m = "clydevibe: chdir failed\r\n";
             ssize_t r = write(2, m, strlen(m)); (void) r;
         }
         execve(cmd, argv, envp);
         {
-            const char *m = "agentterm: exec failed: ";
+            const char *m = "clydevibe: exec failed: ";
             ssize_t r = write(2, m, strlen(m));
             const char *e = strerror(errno);
             r = write(2, e, strlen(e));
@@ -112,7 +112,7 @@ int pty_wait(pid_t pid) {
     return -1;
 }
 
-#ifndef AGENTTERM_NO_JNI
+#ifndef CLYDEVIBE_NO_JNI
 /* ------------------------------ JNI glue ------------------------------ */
 
 static char **to_c_array(JNIEnv *env, jobjectArray arr, jsize *out_len) {
@@ -137,7 +137,7 @@ static void free_c_array(char **v, jsize n) {
 }
 
 JNIEXPORT jint JNICALL
-Java_dev_agentterm_term_PtyNative_open(JNIEnv *env, jclass clazz, jstring jcmd, jstring jcwd,
+Java_dev_clydevibe_term_PtyNative_open(JNIEnv *env, jclass clazz, jstring jcmd, jstring jcwd,
                                        jobjectArray jargs, jobjectArray jenvs,
                                        jint rows, jint cols, jintArray jpid) {
     (void) clazz;
@@ -164,21 +164,21 @@ Java_dev_agentterm_term_PtyNative_open(JNIEnv *env, jclass clazz, jstring jcmd, 
 }
 
 JNIEXPORT void JNICALL
-Java_dev_agentterm_term_PtyNative_setSize(JNIEnv *env, jclass clazz, jint fd, jint rows,
+Java_dev_clydevibe_term_PtyNative_setSize(JNIEnv *env, jclass clazz, jint fd, jint rows,
                                           jint cols, jint xpix, jint ypix) {
     (void) env; (void) clazz;
     pty_set_size(fd, rows, cols, xpix, ypix);
 }
 
 JNIEXPORT jint JNICALL
-Java_dev_agentterm_term_PtyNative_waitFor(JNIEnv *env, jclass clazz, jint pid) {
+Java_dev_clydevibe_term_PtyNative_waitFor(JNIEnv *env, jclass clazz, jint pid) {
     (void) env; (void) clazz;
     return pty_wait((pid_t) pid);
 }
 
 /* Signals the child's whole process group, then the child itself. */
 JNIEXPORT void JNICALL
-Java_dev_agentterm_term_PtyNative_signal(JNIEnv *env, jclass clazz, jint pid, jint sig) {
+Java_dev_clydevibe_term_PtyNative_signal(JNIEnv *env, jclass clazz, jint pid, jint sig) {
     (void) env; (void) clazz;
     if (pid <= 1) return;
     kill(-(pid_t) pid, sig);

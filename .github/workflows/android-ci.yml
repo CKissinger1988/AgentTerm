@@ -101,8 +101,8 @@ jobs:
           	@mkdir -p $(dir $@)
           	$(CC) $(CPPFLAGS) $(CFLAGS) -c $(SRC)$< -o $@
           MAKE
-          OUT="$RUNNER_TEMP/agentterm-proot-build"
-          ARTIFACTS="$RUNNER_TEMP/agentterm-proot-artifacts"
+          OUT="$RUNNER_TEMP/clydevibe-proot-build"
+          ARTIFACTS="$RUNNER_TEMP/clydevibe-proot-artifacts"
           export API=26
           export NDK="$ANDROID_HOME/ndk/27.2.12479018"
           export OUT
@@ -133,7 +133,7 @@ jobs:
           import subprocess
           import tempfile
 
-          source = Path("app/src/main/java/dev/agentterm/env/RootfsConfigurator.kt").read_text()
+          source = Path("app/src/main/java/dev/clydevibe/env/RootfsConfigurator.kt").read_text()
           names = ["PROFILE_SETUP", "PROFILE_INIT", "DEVICE_BRIDGE", "OBD_QUERY", "SETUP_SCRIPT", "UPDATE_SCRIPT", "XDG_OPEN", "BASHRC"]
           triple_quote = chr(34) * 3
           with tempfile.TemporaryDirectory(prefix="clydevibe-shell-check-") as directory:
@@ -207,12 +207,12 @@ jobs:
           sudo rm -f "$rootfs/etc/resolv.conf"
           sudo cp /etc/resolv.conf "$rootfs/etc/resolv.conf"
           sudo mkdir -p "$rootfs/usr/local/bin"
-          sudo cp app/src/main/assets/scripts/agentterm-pkg.sh "$rootfs/usr/local/bin/agentterm-pkg"
-          sudo cp app/src/main/assets/scripts/agentterm-tools.sh "$rootfs/usr/local/bin/agentterm-tools"
-          sudo chmod +x "$rootfs/usr/local/bin/agentterm-pkg" "$rootfs/usr/local/bin/agentterm-tools"
+          sudo cp app/src/main/assets/scripts/clydevibe-pkg.sh "$rootfs/usr/local/bin/clydevibe-pkg"
+          sudo cp app/src/main/assets/scripts/clydevibe-tools.sh "$rootfs/usr/local/bin/clydevibe-tools"
+          sudo chmod +x "$rootfs/usr/local/bin/clydevibe-pkg" "$rootfs/usr/local/bin/clydevibe-tools"
           python3 - <<'PY'
           from pathlib import Path
-          source = Path("app/src/main/java/dev/agentterm/env/RootfsConfigurator.kt").read_text()
+          source = Path("app/src/main/java/dev/clydevibe/env/RootfsConfigurator.kt").read_text()
           name = "SETUP_SCRIPT"
           triple_quote = chr(34) * 3
           marker = "private val " + name + " = " + triple_quote
@@ -220,9 +220,9 @@ jobs:
           end = source.index(triple_quote + ".trimStart()", start)
           escaped_dollar = chr(36) + "{" + chr(39) + chr(36) + chr(39) + "}"
           script = source[start:end].lstrip(chr(10)).replace(escaped_dollar, chr(36))
-          Path("/tmp/agentterm-setup.sh").write_text(script)
+          Path("/tmp/clydevibe-setup.sh").write_text(script)
           PY
-          sudo install -m 755 /tmp/agentterm-setup.sh "$rootfs/usr/local/bin/agentterm-setup"
+          sudo install -m 755 /tmp/clydevibe-setup.sh "$rootfs/usr/local/bin/clydevibe-setup"
           sudo mount --bind /dev "$rootfs/dev"
           sudo mount --bind /proc "$rootfs/proc"
           sudo mount --bind /sys "$rootfs/sys"
@@ -232,8 +232,8 @@ jobs:
             sudo umount "$rootfs/dev" 2>/dev/null || true
           }
           trap cleanup EXIT
-          sudo chroot "$rootfs" /bin/sh -c 'export HOME=/root USER=root LOGNAME=root PATH=/root/.opencode/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; /usr/local/bin/agentterm-setup'
-          sudo chroot "$rootfs" /bin/sh -c 'export HOME=/root PATH=/root/.opencode/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; node --version && npm --version && codex --version && opencode --version && lazygit --version && test -f /root/.agentterm/setup.done'
+          sudo chroot "$rootfs" /bin/sh -c 'export HOME=/root USER=root LOGNAME=root PATH=/root/.opencode/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; /usr/local/bin/clydevibe-setup'
+          sudo chroot "$rootfs" /bin/sh -c 'export HOME=/root PATH=/root/.opencode/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; node --version && npm --version && codex --version && opencode --version && lazygit --version && test -f /root/.clydevibe/setup.done'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -267,8 +267,8 @@ jobs:
       - name: Run unit tests and build debug and release APKs
         run: |
           chmod +x ./gradlew
-          CV_VERSION="0.2.${GITHUB_RUN_NUMBER}"
-          CV_VERSION_CODE="$((10000 + GITHUB_RUN_NUMBER))"
+          CV_VERSION="1.0.0"
+          CV_VERSION_CODE="20000"
           echo "CV_VERSION=$CV_VERSION" >> "$GITHUB_ENV"
           ./gradlew --no-daemon -PclydevibeVersionName="$CV_VERSION" -PclydevibeVersionCode="$CV_VERSION_CODE" testDebugUnitTest assembleDebug assembleRelease
 
@@ -282,7 +282,7 @@ jobs:
           # Avoid grep -q in pipelines under pipefail: grep can close the pipe early
           # and make unzip/readelf report SIGPIPE even when the match exists.
           unzip -Z1 "$APK" > "$RUNNER_TEMP/apk-entries.txt"
-          if ! grep -Fx "lib/arm64-v8a/libagentterm.so" "$RUNNER_TEMP/apk-entries.txt" > /dev/null; then
+          if ! grep -Fx "lib/arm64-v8a/libclydevibe.so" "$RUNNER_TEMP/apk-entries.txt" > /dev/null; then
             echo "::error::Required ARM64 PTY library is missing from the APK."
             exit 1
           fi
@@ -338,12 +338,18 @@ jobs:
             echo "::error::PRoot loader is not AArch64"; cat "$RUNNER_TEMP/loader-elf-header.txt"; exit 1
           fi
 
-          unzip -p "$APK" lib/arm64-v8a/libagentterm.so > "$RUNNER_TEMP/libagentterm.so"
-          "$READELF" -h "$RUNNER_TEMP/libagentterm.so" > "$RUNNER_TEMP/pty-elf-header.txt"
+          unzip -p "$APK" lib/arm64-v8a/libclydevibe.so > "$RUNNER_TEMP/libclydevibe.so"
+          "$READELF" -h "$RUNNER_TEMP/libclydevibe.so" > "$RUNNER_TEMP/pty-elf-header.txt"
           if ! grep -F "AArch64" "$RUNNER_TEMP/pty-elf-header.txt" > /dev/null; then
             echo "::error::PTY native library is not AArch64"; cat "$RUNNER_TEMP/pty-elf-header.txt"; exit 1
           fi
-          "$READELF" -lW "$RUNNER_TEMP/libagentterm.so" > "$RUNNER_TEMP/pty-program-headers.txt"
+          "$READELF" --dyn-syms -W "$RUNNER_TEMP/libclydevibe.so" > "$RUNNER_TEMP/pty-dynamic-symbols.txt"
+          for symbol in open setSize waitFor signal; do
+            if ! grep -F "Java_dev_clydevibe_term_PtyNative_${symbol}" "$RUNNER_TEMP/pty-dynamic-symbols.txt" > /dev/null; then
+              echo "::error::PTY JNI entry point is missing: ${symbol}"; exit 1
+            fi
+          done
+          "$READELF" -lW "$RUNNER_TEMP/libclydevibe.so" > "$RUNNER_TEMP/pty-program-headers.txt"
           if ! awk '$1 == "LOAD" { found=1; if ($NF != "0x4000") bad=1 } END { exit !(found && !bad) }' "$RUNNER_TEMP/pty-program-headers.txt"; then
             echo "::error::PTY native library has a PT_LOAD segment not aligned for 16 KB pages"
             cat "$RUNNER_TEMP/pty-program-headers.txt"

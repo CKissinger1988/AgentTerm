@@ -2,12 +2,12 @@
 # Runs the emulator against real programs (sh, python curses, tput) on a host PTY. Needs gcc, a JDK, kotlinc, python3.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-src="$here/../app/src/main/java/dev/agentterm/term"
+src="$here/../app/src/main/java/dev/clydevibe/term"
 out="$(mktemp -d)"
 JH="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(which javac)")")")}"
-gcc -shared -fPIC -O2 -I"$JH/include" -I"$JH/include/linux" "$here/../app/src/main/cpp/pty.c" -o "$out/libagentterm.so"
+gcc -shared -fPIC -O2 -I"$JH/include" -I"$JH/include/linux" "$here/../app/src/main/cpp/pty.c" -o "$out/libclydevibe.so"
 kotlinc -nowarn "$src/PtyNative.kt" "$src/TerminalEmulator.kt" "$src/CharWidth.kt" "$src/Palette.kt" "$here/EmulatorLiveTest.kt" -d "$out/classes"
-python3 - "$here/../app/src/main/java/dev/agentterm/env/RootfsConfigurator.kt" "$out/xdg-open" <<'PY'
+python3 - "$here/../app/src/main/java/dev/clydevibe/env/RootfsConfigurator.kt" "$out/xdg-open" <<'PY'
 import re, sys
 src = open(sys.argv[1]).read()
 m = re.search(r'private val XDG_OPEN = """\n(.*?)""".trimStart\(\)', src, re.S)

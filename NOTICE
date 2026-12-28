@@ -10,10 +10,10 @@ proot  (bundled in app/src/main/assets/proot/)
   If you distribute an APK containing proot, you must also offer the corresponding source (the links
   above satisfy this if you keep them in your distribution) and keep this notice.
 
-Alpine Linux minirootfs  (downloaded at first launch from dl-cdn.alpinelinux.org, SHA-256 verified)
-  Mostly MIT/GPL/BSD licensed components; see /usr/share/licenses and `apk info -L` inside the environment.
+Ubuntu Base 24.04 LTS  (downloaded at first launch from cdimages.ubuntu.com, SHA-256 verified)
+  Mostly MIT/GPL/BSD licensed components; see /usr/share/doc and `dpkg -L PACKAGE` inside the environment.
 
-Node.js, npm, git, ripgrep, bash, ...  (installed from Alpine's package repositories at first launch)
+Node.js, npm, git, ripgrep, bash, ...  (installed from Ubuntu's package repositories at first launch)
   Each under its own license.
 
 @openai/codex  (Apache-2.0) and opencode-ai  (MIT)  (installed from npm at first launch)
