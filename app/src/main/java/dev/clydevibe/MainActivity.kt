@@ -3835,8 +3835,8 @@ jobs:
         catch (_: Exception) { Toast.makeText(this, "No app can share text", Toast.LENGTH_SHORT).show() }
     }
 
-    private fun copyVisibleScreen() {
-        val emu = current?.emulator ?: return
+    private fun copyVisibleScreen(view: TerminalView = termView) {
+        val emu = view.session?.emulator ?: return
         val text = synchronized(emu.lock) {
             val start = (emu.totalLines() - emu.rows).coerceAtLeast(0)
             val end = (emu.totalLines() - 1).coerceAtLeast(start)
