@@ -449,7 +449,7 @@ class EnvironmentWorkbenchActivity : Activity() {
             object : ProjectCommandRunner.Listener {
                 override fun onOutput(text: String) {
                     if (captured.length < 32_000) captured.append(text.take(32_000 - captured.length))
-                    output.text = captured.toString()
+                    output.text = DebugAssist.redact(captured.toString())
                 }
                 override fun onFinished(exitCode: Int?, error: String?) {
                     status.text = error ?: if (exitCode == 0) {
