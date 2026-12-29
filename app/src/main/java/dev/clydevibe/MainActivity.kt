@@ -24,6 +24,7 @@ import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.FrameLayout
@@ -33,6 +34,7 @@ import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Switch
+import android.widget.Spinner
 import android.widget.Toast
 import android.widget.EditText
 import java.io.File
@@ -98,6 +100,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var dashboardEnvironment: TextView? = null
     private var dashboardSavedProfiles: LinearLayout? = null
     private var dashboardRunner: ProjectCommandRunner? = null
+    private var templateRunner: ProjectCommandRunner? = null
 
     private val dp get() = resources.displayMetrics.density
 
@@ -509,6 +512,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
         dashboardRunner?.close()
         dashboardRunner = null
+        templateRunner?.close()
+        templateRunner = null
         try { unbindService(connection) } catch (_: IllegalArgumentException) {}
         super.onDestroy()
     }
@@ -752,6 +757,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 })
             }
             action("Open project IDE", "Open the active project in the native editor.") { openProjectIde() }
+            action("Create project from template", "Create a fresh project from an offline starter template.") { showProjectTemplateDialog() }
             action("Open agent command center", "Open agent and session controls.") { showVibeCodingCommandCenter() }
             action("New default agent session", "Start another persistent coding session.") {
                 val kind = runCatching { SessionKind.valueOf(env.defaultSessionKind) }.getOrDefault(SessionKind.OPENCODE)
@@ -1002,6 +1008,164 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             }
         })
     }
+    private fun showProjectTemplateDialog() {
+        if (!env.isInstalled()) {
+            Toast.makeText(this, "Install or repair the Ubuntu environment before creating a project.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (6 * dp).toInt())
+        }
+        val name = EditText(this).apply {
+            hint = "Project folder name"
+            setSingleLine(true)
+            textSize = 14f
+        }
+        val parent = EditText(this).apply {
+            hint = "Parent folder inside Ubuntu"
+            setText("/root/projects")
+            setSingleLine(true)
+            textSize = 13f
+        }
+        val template = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("Empty project", "Node.js CLI", "Python CLI", "Vite web app"))
+        }
+        form.addView(TextView(this).apply {
+            text = "Create a new folder inside Ubuntu. Existing folders are never overwritten."
+            textSize = 12f
+            setTextColor(0xff91a1b3.toInt())
+            setPadding(0, 0, 0, (8 * dp).toInt())
+        })
+        form.addView(name)
+        form.addView(parent)
+        form.addView(TextView(this).apply {
+            text = "Starter template"
+            textSize = 11f
+            setTextColor(0xff91a1b3.toInt())
+            setPadding(0, (8 * dp).toInt(), 0, 0)
+        })
+        form.addView(template)
+        val scroll = android.widget.ScrollView(this).apply { addView(form) }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("New vibe-coding project")
+            .setView(scroll)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Create", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val projectName = name.text.toString().trim()
+                val parentPath = parent.text.toString().trim()
+                if (!projectName.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}"))) {
+                    Toast.makeText(this, "Use a folder name with letters, numbers, dots, dashes or underscores.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                if (!parentPath.startsWith("/") || parentPath.contains("\n") || parentPath.contains("\r")) {
+                    Toast.makeText(this, "Enter an absolute Ubuntu folder path.", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                val root = env.rootfs.canonicalFile
+                val parentDirectory = runCatching { File(env.rootfs, parentPath.trimStart('/')).canonicalFile }.getOrNull()
+                if (parentDirectory == null || (parentDirectory != root &&
+                    !parentDirectory.path.startsWith(root.path + File.separator))) {
+                    Toast.makeText(this, "The project parent must stay inside the Ubuntu root filesystem.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                val relativeParent = parentDirectory.relativeTo(root).path
+                val linuxParent = if (relativeParent.isBlank() || relativeParent == ".") "/" else "/$relativeParent"
+                val projectPath = if (linuxParent == "/") "/$projectName" else "$linuxParent/$projectName"
+                val starterFiles: List<Pair<String, String>> = when (template.selectedItemPosition) {
+                    1 -> listOf(
+                        "package.json" to """{
+  "name": "$projectName",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node src/index.js" }
+}
+""",
+                        "src/index.js" to """console.log("Hello from ClydeVibe!");
+""",
+                    )
+                    2 -> listOf(
+                        "pyproject.toml" to """[project]
+name = "$projectName"
+version = "0.1.0"
+requires-python = ">=3.10"
+""",
+                        "src/main.py" to """def main():
+    print("Hello from ClydeVibe!")
+
+if __name__ == "__main__":
+    main()
+""",
+                    )
+                    3 -> listOf(
+                        "package.json" to """{
+  "name": "$projectName",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "dev": "vite --host 0.0.0.0", "build": "vite", "preview": "vite preview --host 0.0.0.0" },
+  "devDependencies": { "vite": "^6.0.0" }
+}
+""",
+                        "index.html" to """<!doctype html>
+<html lang="en">
+  <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>$projectName</title></head>
+  <body><main id="app">Hello from ClydeVibe</main><script type="module" src="/src/main.js"></script></body>
+</html>
+""",
+                        "src/main.js" to """document.querySelector("#app").textContent = "Your vibe-coding project is ready.";
+""",
+                    )
+                    else -> emptyList()
+                }
+                val command = buildString {
+                    append("if [ -e ${shellQuote(projectPath)} ]; then echo 'Project folder already exists; choose another name'; exit 3; fi; ")
+                    append("mkdir -p ${shellQuote(projectPath)}")
+                    starterFiles.forEach { (relative, contents) ->
+                        val folder = relative.substringBeforeLast('/', "")
+                        if (folder.isNotBlank()) append(" && mkdir -p ${shellQuote("$projectPath/$folder")}")
+                        append(" && printf %s ${shellQuote(contents)} > ${shellQuote("$projectPath/$relative")}")
+                    }
+                    append(" && echo ${shellQuote("Created $projectPath")}")
+                }
+                dialog.dismiss()
+                templateRunner?.close()
+                val runner = ProjectCommandRunner(env, File(env.rootfs, "root"))
+                templateRunner = runner
+                Toast.makeText(this, "Creating $projectName…", Toast.LENGTH_SHORT).show()
+                val output = StringBuilder()
+                runner.run(command, object : ProjectCommandRunner.Listener {
+                    override fun onOutput(text: String) { output.append(text) }
+                    override fun onFinished(exitCode: Int?, error: String?) {
+                        if (templateRunner === runner) templateRunner = null
+                        runner.close()
+                        if (error != null || exitCode != 0) {
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle("Project creation failed")
+                                .setMessage((output.toString() + "\n" + (error ?: "Command exited with code $exitCode")).trim())
+                                .setPositiveButton("OK", null).show()
+                            return
+                        }
+                        val agent = runCatching { SessionKind.valueOf(env.defaultSessionKind).name }.getOrDefault("OPENCODE")
+                        val profile = AgentProfile(name = projectName, agent = agent, projectPath = projectPath)
+                        agentProfiles.save(profile)
+                        agentProfiles.activeId = profile.id
+                        refreshDashboardStats()
+                        rebuildDashboardProfiles()
+                        Toast.makeText(this@MainActivity, "Created $projectPath", Toast.LENGTH_LONG).show()
+                        openProjectIde()
+                    }
+                })
+            }
+        }
+        dialog.show()
+    }
+
     private fun updateStatusBar() {
         if (!::statusDot.isInitialized) return
         val session = current
