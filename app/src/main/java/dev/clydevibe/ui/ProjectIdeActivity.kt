@@ -79,6 +79,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 VoiceCommandRouter.Action.READ_PERMANENT_CODES -> dispatchMainVoiceAction("obd_permanent")
                 VoiceCommandRouter.Action.CLEAR_CODES -> dispatchMainVoiceAction("obd_clear")
                 VoiceCommandRouter.Action.START_DATA_LOG -> dispatchMainVoiceAction("obd_log")
+                VoiceCommandRouter.Action.STOP_DATA_LOG -> dispatchMainVoiceAction("obd_stoplog")
                 VoiceCommandRouter.Action.STOP_LISTENING -> startService(Intent(this@ProjectIdeActivity, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_STOP))
                 VoiceCommandRouter.Action.BUILD_HELP, VoiceCommandRouter.Action.TEST_HELP -> {
                     VoiceFeedback.speak(this@ProjectIdeActivity, "Use the Build or Test task controls. Review before running.")
