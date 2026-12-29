@@ -171,6 +171,8 @@ clydevibe-android device launch com.example.clydetest | grep -F 'Launching' >/de
 clydevibe-android device logcat
 clydevibe-android device logcat 'ClydeVibe:D'
 clydevibe-android device live-logcat 5 'ClydeVibe:D'
+clydevibe-android device stream-logcat 'ClydeVibe:D' | grep -F 'fake log line' >/dev/null
+if clydevibe-android device stream-logcat 'Bad tag:Z' 2>/dev/null; then echo "accepted malformed streaming logcat filter" >&2; exit 1; fi
 if clydevibe-android device live-logcat 2 2>/dev/null; then echo "accepted too-short live logcat duration" >&2; exit 1; fi
 if clydevibe-android device live-logcat 5 'Bad tag:Z' 2>/dev/null; then echo "accepted malformed live logcat filter" >&2; exit 1; fi
 if clydevibe-android device logcat 'Bad tag:Z' 2>/dev/null; then
