@@ -1555,7 +1555,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     private fun showIdeMenu(anchor: View) {
         val menu = PopupMenu(this, anchor)
-        menu.menu.add("Command palette")\n        menu.menu.add("Back to terminal")
+        menu.menu.add("Command palette")
+        menu.menu.add("Back to terminal")
         menu.menu.add("Project files")
         menu.menu.add("Quick open")
         menu.menu.add("Search project")
