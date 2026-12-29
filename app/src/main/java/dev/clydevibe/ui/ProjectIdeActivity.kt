@@ -1256,15 +1256,6 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             return
         }
         toggleTerminalDock()
-        return
-        val linuxPath = "/" + projectRoot.relativeTo(env.rootfs).path
-        // Bring the existing terminal host back to the foreground instead of creating
-        // a second MainActivity. Its other OpenCode/Codex/Claude/shell tabs stay alive.
-        val intent = Intent().setClassName(this, "dev.clydevibe.MainActivity")
-            .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-            .putExtra(EXTRA_PROJECT, "/${projectRoot.relativeTo(env.rootfs).path}")
-            .putExtra(EXTRA_COMMAND, "cd ${shellQuote(linuxPath)} && pwd")
-        startActivity(intent)
     }
 
     private fun toggleTerminalDock() {
