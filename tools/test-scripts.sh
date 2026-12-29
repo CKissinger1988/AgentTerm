@@ -154,6 +154,10 @@ check test "$(clydevibe-android device current)" = 'Selected Android device: TES
 clydevibe-android device install "$tmp/app.apk" | grep -F 'Success' >/dev/null
 clydevibe-android device launch com.example.clydetest | grep -F 'Launching' >/dev/null
 clydevibe-android device logcat
+clydevibe-android device logcat 'ClydeVibe:D'
+if clydevibe-android device logcat 'Bad tag:Z' 2>/dev/null; then
+  echo "accepted malformed logcat filter" >&2; exit 1
+fi
 clydevibe-android device screenshot
 clydevibe-android device capture smoke
 check test -s "$tmp/project/.clydevibe/device-tests/history.tsv"
@@ -161,6 +165,7 @@ check test -f "$tmp/project/.clydevibe/device-tests/.gitignore"
 grep -Fx '*' "$tmp/project/.clydevibe/device-tests/.gitignore" >/dev/null
 clydevibe-android device history | grep -F 'TESTSERIAL' >/dev/null
 check grep -F -- '-s TESTSERIAL install -r' "$FAKE_ADB_LOG" >/dev/null
+check grep -F -- '-s TESTSERIAL logcat -d -t 5000 -v threadtime ClydeVibe:D' "$FAKE_ADB_LOG" >/dev/null
 check grep -F -- '-s TESTSERIAL shell monkey' "$FAKE_ADB_LOG" >/dev/null
 check grep -F -- '-s TESTSERIAL exec-out screencap -p' "$FAKE_ADB_LOG" >/dev/null
 clydevibe-android device disconnect | grep -F 'disconnect successful' >/dev/null

@@ -24,7 +24,7 @@ Android device bridge (ADB over USB or Android Wireless Debugging):
   clydevibe-android device disconnect [SERIAL]
   clydevibe-android device install APK
   clydevibe-android device launch APPLICATION_ID
-  clydevibe-android device logcat
+  clydevibe-android device logcat [TAG:PRIORITY]
   clydevibe-android device screenshot
   clydevibe-android device capture [LABEL]
   clydevibe-android device history
@@ -332,8 +332,19 @@ device_bridge() {
       [ -z "$safe_label" ] || suffix="_$safe_label"
       case "$action" in
         logcat)
+          filter="${1:-}"
+          if [ -n "$filter" ]; then
+            printf '%s\n' "$filter" | grep -Eq '^([A-Za-z0-9_.*-]+):[VDIWEFAS]$' || {
+              echo "Invalid logcat filter. Use TAG:PRIORITY, for example ClydeVibe:D or *:E." >&2
+              return 2
+            }
+          fi
           output="$directory/${stamp}_${safe_serial}${suffix}.log"
-          adb_call -s "$serial" logcat -d -t 5000 -v threadtime > "$output"
+          if [ -n "$filter" ]; then
+            adb_call -s "$serial" logcat -d -t 5000 -v threadtime "$filter" > "$output"
+          else
+            adb_call -s "$serial" logcat -d -t 5000 -v threadtime > "$output"
+          fi
           echo "Logcat saved: $output"
           ;;
         screenshot)

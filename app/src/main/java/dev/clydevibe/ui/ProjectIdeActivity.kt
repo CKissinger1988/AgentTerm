@@ -891,11 +891,13 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val serial = deviceInput("Exact serial from adb devices")
         val apk = deviceInput("APK path relative to project, e.g. dist/app-debug.apk")
         val appId = deviceInput("Application ID, e.g. com.example.app")
+        val logcatFilter = deviceInput("Tag:Priority, e.g. ClydeVibe:D or *:E")
         addField("Address", address)
         addField("Pairing code", pairing)
         addField("Device serial", serial)
         addField("APK path", apk)
         addField("Application ID", appId)
+        addField("Log filter", logcatFilter)
         root.addView(fields, LinearLayout.LayoutParams(-1, -2))
 
         fun actionRow(vararg actions: Pair<String, () -> Unit>) {
@@ -918,6 +920,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Install APK" to { runAndroidDeviceCommand("install", apk.text.toString().trim()) },
             "Launch" to { runAndroidDeviceCommand("launch", appId.text.toString().trim()) },
             "Logcat" to { runAndroidDeviceCommand("logcat") },
+            "Filtered logcat" to {
+                runAndroidDeviceCommand("logcat", logcatFilter.text.toString().trim())
+            },
             "Screenshot" to { runAndroidDeviceCommand("screenshot") },
             "Capture" to { runAndroidDeviceCommand("capture", "ide-test") },
             "History" to { runAndroidDeviceCommand("history") },
