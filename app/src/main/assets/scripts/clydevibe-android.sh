@@ -25,6 +25,7 @@ Android device bridge (ADB over USB or Android Wireless Debugging):
   clydevibe-android device install APK
   clydevibe-android device launch APPLICATION_ID
   clydevibe-android device logcat [TAG:PRIORITY]
+  clydevibe-android device live-logcat [SECONDS 5-120] [TAG:PRIORITY]
   clydevibe-android device screenshot
   clydevibe-android device capture [LABEL]
   clydevibe-android device history
@@ -319,7 +320,7 @@ device_bridge() {
       serial="$(selected_device)" || return $?
       adb_call -s "$serial" shell monkey -p "$package" -c android.intent.category.LAUNCHER 1
       ;;
-    logcat|screenshot|capture)
+    logcat|live-logcat|screenshot|capture)
       serial="$(selected_device)" || return $?
       directory="$PWD/.clydevibe/device-tests"
       mkdir -p "$directory"
