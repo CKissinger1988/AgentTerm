@@ -50,6 +50,7 @@ import dev.clydevibe.env.Installer
 import dev.clydevibe.env.SessionKind
 import dev.clydevibe.service.TerminalService
 import dev.clydevibe.term.TerminalSession
+import dev.clydevibe.term.SessionActivityFormatter
 import dev.clydevibe.ui.ExtraKeysView
 import dev.clydevibe.ui.LayoutPolicy
 import dev.clydevibe.ui.TerminalView
@@ -2894,7 +2895,7 @@ jobs:
                 }
                 val state = if (target.isRunning && !target.userClosed) "RUNNING" else "STOPPED"
                 val detail = TextView(this).apply {
-                    text = "${target.kind.label.uppercase()}  ·  ${target.displayTitle}\n${target.workspaceName}  ·  $state  ·  session #${target.id}"
+                    text = "${target.kind.label.uppercase()}  ·  ${target.displayTitle}\n${target.workspaceName}  ·  $state  ·  session #${target.id}\n${SessionActivityFormatter.summary(target.startedAtMs, target.lastOutputAtMs, System.currentTimeMillis())}"
                     textSize = 12f
                     setTextColor(if (target.isRunning) 0xffdce6f2.toInt() else 0xff8293a6.toInt())
                     setPadding((6 * dp).toInt(), (5 * dp).toInt(), (6 * dp).toInt(), (5 * dp).toInt())
