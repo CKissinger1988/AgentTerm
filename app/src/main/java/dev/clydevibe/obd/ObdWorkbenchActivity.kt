@@ -10,6 +10,10 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.net.Uri
+import androidx.core.content.FileProvider
 import android.app.AlertDialog
 import android.graphics.Typeface
 import android.os.Bundle
@@ -26,6 +30,7 @@ import dev.clydevibe.voice.VoiceFeedback
 import dev.clydevibe.external.ExternalDeviceManager
 import dev.clydevibe.service.TerminalService
 import java.util.concurrent.Executors
+import java.io.File
 
 /** ELM327-compatible diagnostics over ClydeVibe's existing USB/Bluetooth serial bridge. */
 class ObdWorkbenchActivity : Activity() {
@@ -47,6 +52,7 @@ class ObdWorkbenchActivity : Activity() {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             deviceManager = (binder as? TerminalService.LocalBinder)?.service?.externalDevices
             status.text = if (deviceManager == null) "Device bridge is unavailable. Restart the terminal service." else "Ready · connect an adapter from External devices."
+            if (!pendingVoiceAction.isNullOrBlank() && deviceManager != null) connectAdapter()
         }
         override fun onServiceDisconnected(name: ComponentName?) { deviceManager = null; connected = false }
     }
@@ -54,6 +60,11 @@ class ObdWorkbenchActivity : Activity() {
     private lateinit var readings: TextView
     private lateinit var connectButton: Button
     private lateinit var liveButton: Button
+    private lateinit var logButton: Button
+    private val logHandler = Handler(Looper.getMainLooper())
+    private val logRows = mutableListOf<String>()
+    private var logging = false
+    private var pendingVoiceAction: String? = null
     private var connected = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -92,10 +103,20 @@ class ObdWorkbenchActivity : Activity() {
         actions.addView(connectButton, weight())
         actions.addView(liveButton, weight())
         root.addView(actions)
+        logButton = button("Start data log") { toggleDataLogging() }.apply { isEnabled = false }
+        root.addView(logButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val identifyActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        identifyActions.addView(button("Read VIN") { readVin() }, weight())
+        identifyActions.addView(button("Read readiness") { readReadiness() }, weight())
+        root.addView(identifyActions)
         val dtcActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        dtcActions.addView(button("Read trouble codes") { readTroubleCodes() }, weight())
-        dtcActions.addView(button("Clear codes…") { confirmClearCodes() }, weight())
+        dtcActions.addView(button("Stored codes") { readTroubleCodes() }, weight())
+        dtcActions.addView(button("Pending codes") { readTroubleCodes("07", "47", "Pending") }, weight())
         root.addView(dtcActions)
+        val permanentActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        permanentActions.addView(button("Permanent codes") { readTroubleCodes("0A", "4A", "Permanent") }, weight())
+        permanentActions.addView(button("Clear codes…") { confirmClearCodes() }, weight())
+        root.addView(permanentActions)
         readings = TextView(this).apply {
             text = "Vehicle data will appear here. Start with adapter connection, then read live data or diagnostic trouble codes."
             textSize = 13f
@@ -113,6 +134,7 @@ class ObdWorkbenchActivity : Activity() {
             setPadding(dp(4), dp(10), dp(4), dp(4))
         })
         setContentView(root)
+        pendingVoiceAction = intent.getStringExtra("dev.clydevibe.obd.VOICE_ACTION")
         bound = bindService(Intent(this, TerminalService::class.java), serviceConnection, Context.BIND_AUTO_CREATE)
     }
 
@@ -226,8 +248,13 @@ class ObdWorkbenchActivity : Activity() {
                     connected = true
                     status.text = "Adapter connected · ECU response: ${ObdProtocol.cleanResponse(protocol).ifBlank { "not detected" }}"
                     liveButton.isEnabled = true
+                    logButton.isEnabled = true
                     connectButton.text = "Reconnect"
                     connectButton.isEnabled = true
+                    pendingVoiceAction?.let { action ->
+                        pendingVoiceAction = null
+                        runVoiceVehicleAction(action)
+                    }
                 }
             } catch (e: Exception) {
                 manager.endObdSession()
@@ -259,18 +286,125 @@ class ObdWorkbenchActivity : Activity() {
         }
     }
 
-    private fun readTroubleCodes() {
+    private fun readTroubleCodes(mode: String = "03", responsePrefix: String = "43", label: String = "Stored") {
         if (!connected) return
-        status.text = "Reading stored diagnostic trouble codes…"
+        status.text = "Reading $label diagnostic trouble codes…"
         worker.execute {
-            val response = runCatching { command("03") }.getOrElse { "ERROR: ${it.message}" }
-            val codes = ObdProtocol.decodeTroubleCodes(response)
+            val response = runCatching { command(mode) }.getOrElse { "ERROR: ${it.message}" }
+            val codes = ObdProtocol.decodeTroubleCodes(response, responsePrefix)
             runOnUiThread {
                 readings.text = if (codes.isEmpty()) {
-                    "No stored generic OBD-II trouble codes were returned. Raw response: ${ObdProtocol.cleanResponse(response).ifBlank { "(empty)" }}"
-                } else "Stored diagnostic trouble codes:\n\n" + codes.joinToString("\n")
-                status.text = "Trouble-code read complete · ${codes.size} codes"
+                    "No $label generic OBD-II trouble codes were returned. Raw response: ${ObdProtocol.cleanResponse(response).ifBlank { "(empty)" }}"
+                } else "$label diagnostic trouble codes:\n\n" + codes.joinToString("\n")
+                status.text = "$label-code read complete · ${codes.size} codes"
             }
+        }
+    }
+
+    private fun readVin() {
+        if (!connected) return
+        status.text = "Requesting vehicle identification number…"
+        worker.execute {
+            val response = runCatching { command("0902") }.getOrElse { "ERROR: ${it.message}" }
+            val vin = ObdProtocol.decodeVin(response)
+            runOnUiThread {
+                readings.text = vin?.let { "Vehicle identification number:\n$it" }
+                    ?: "VIN was not returned by this ECU. Raw response: ${ObdProtocol.cleanResponse(response)}"
+                status.text = if (vin == null) "VIN unavailable" else "Vehicle identified"
+            }
+        }
+    }
+
+    private fun readReadiness() {
+        if (!connected) return
+        status.text = "Reading emissions readiness status…"
+        worker.execute {
+            val response = runCatching { command("0101") }.getOrElse { "ERROR: ${it.message}" }
+            val readiness = ObdProtocol.decodeReadiness(response)
+            runOnUiThread {
+                readings.text = readiness?.let {
+                    "Malfunction indicator lamp: ${if (it.malfunctionIndicatorOn) "ON" else "OFF"}\nStored DTC count: ${it.storedTroubleCodeCount}\nMonitor bytes (raw): ${it.monitorBytes.joinToString(" ") { b -> "%02X".format(b) }}"
+                } ?: "Readiness status unavailable. Raw response: ${ObdProtocol.cleanResponse(response)}"
+                status.text = if (readiness == null) "Readiness unavailable" else "Readiness status read"
+            }
+        }
+    }
+
+    private fun runVoiceVehicleAction(action: String) {
+        when (action) {
+            "vin" -> readVin()
+            "readiness" -> readReadiness()
+            "live" -> readLiveData()
+            "stored" -> readTroubleCodes()
+            "pending" -> readTroubleCodes("07", "47", "Pending")
+            "permanent" -> readTroubleCodes("0A", "4A", "Permanent")
+            "clear" -> confirmClearCodes()
+            "log" -> toggleDataLogging()
+        }
+    }
+
+    private val logTick = object : Runnable {
+        override fun run() {
+            if (!logging || !connected) return
+            worker.execute {
+                val timestamp = System.currentTimeMillis()
+                val pids = listOf("0C", "0D", "05", "04", "11")
+                val values = pids.map { pid ->
+                    runCatching { ObdProtocol.decodeSensor(pid, command("01$pid"))?.value.orEmpty() }.getOrDefault("")
+                }
+                synchronized(logRows) {
+                    logRows.add((listOf(timestamp.toString()) + values).joinToString(",") { csv(it) })
+                }
+                runOnUiThread {
+                    if (logging) {
+                        status.text = "Recording vehicle data · ${logRows.size - 1} samples"
+                        logHandler.postDelayed(logTick, 500)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun toggleDataLogging() {
+        if (!connected) return
+        if (logging) {
+            logging = false
+            logHandler.removeCallbacks(logTick)
+            logButton.text = "Start data log"
+            status.text = "Data log stopped · ${logRows.size - 1} samples"
+            exportDataLog()
+        } else {
+            synchronized(logRows) {
+                logRows.clear()
+                logRows.add("timestamp_ms,engine_speed,vehicle_speed,coolant_temperature,engine_load,throttle_position")
+            }
+            logging = true
+            logButton.text = "Stop and export log"
+            status.text = "Starting vehicle data log…"
+            logHandler.post(logTick)
+        }
+    }
+
+    private fun csv(value: String): String = "\"" + value.replace("\"", "\"\"") + "\""
+
+    private fun exportDataLog() {
+        val rows = synchronized(logRows) { logRows.toList() }
+        if (rows.size <= 1) {
+            status.text = "No samples were recorded."
+            return
+        }
+        try {
+            val file = File(cacheDir, "obd-log-${System.currentTimeMillis()}.csv")
+            file.writeText(rows.joinToString("\n"))
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val share = Intent(Intent.ACTION_SEND).apply {
+                type = "text/csv"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(share, "Export vehicle data log"))
+        } catch (e: Exception) {
+            status.text = "Could not export data log: ${e.message ?: e.javaClass.simpleName}"
         }
     }
 
