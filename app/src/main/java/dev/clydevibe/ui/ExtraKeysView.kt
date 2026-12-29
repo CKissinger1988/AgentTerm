@@ -14,7 +14,7 @@ import android.widget.PopupMenu
 import android.widget.TextView
 
 /** A scrollable row of keys that phone keyboards lack: Esc, Ctrl, Alt, arrows, Tab, Fn, ... */
-class ExtraKeysView(context: Context, private val term: TerminalView) : HorizontalScrollView(context) {
+class ExtraKeysView(context: Context, private var term: TerminalView) : HorizontalScrollView(context) {
 
     private val density = resources.displayMetrics.density
     private val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
@@ -61,6 +61,11 @@ class ExtraKeysView(context: Context, private val term: TerminalView) : Horizont
         val fn = key("Fn") { }
         fn.setOnClickListener { showFnMenu(fn) }
         key("PASTE") { term.pasteFromClipboard() }
+        refresh()
+    }
+
+    fun setTerminalView(view: TerminalView) {
+        term = view
         refresh()
     }
 
