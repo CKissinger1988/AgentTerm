@@ -24,7 +24,7 @@ Android device bridge (ADB over USB or Android Wireless Debugging):
   clydevibe-android device disconnect [SERIAL]
   clydevibe-android device install APK
   clydevibe-android device launch APPLICATION_ID
-  clydevibe-android device logcat
+  clydevibe-android device logcat [TAG:PRIORITY]
   clydevibe-android device screenshot
   clydevibe-android device capture [LABEL]
   clydevibe-android device history
@@ -332,8 +332,63 @@ device_bridge() {
       [ -z "$safe_label" ] || suffix="_$safe_label"
       case "$action" in
         logcat)
+          filter="${1:-}"
+          if [ -n "$filter" ]; then
+            printf '%s\n' "$filter" | grep -Eq '^([A-Za-z0-9_.*-]+):[VDIWEFAS]
+        screenshot)
+          output="$directory/${stamp}_${safe_serial}${suffix}.png"
+          if ! adb_call -s "$serial" exec-out screencap -p > "$output" || [ ! -s "$output" ]; then
+            rm -f "$output"
+            echo "Screenshot capture failed; check device authorization and screen state." >&2
+            return 4
+          fi
+          echo "Screenshot saved: $output"
+          ;;
+        capture)
+          log="$directory/${stamp}_${safe_serial}${suffix}.log"
+          shot="$directory/${stamp}_${safe_serial}${suffix}.png"
+          adb_call -s "$serial" logcat -d -t 5000 -v threadtime > "$log"
+          if ! adb_call -s "$serial" exec-out screencap -p > "$shot" || [ ! -s "$shot" ]; then
+            rm -f "$shot"
+            echo "Logcat saved, but screenshot capture failed: $log" >&2
+            return 4
+          fi
+          printf '%s\t%s\t%s\t%s\n' "$stamp" "$serial" "$log" "$shot" >> "$directory/history.tsv"
+          echo "Device test capture saved:"
+          echo "  Logcat: $log"
+          echo "  Screenshot: $shot"
+          ;;
+      esac
+      ;;
+    history)
+      history="$PWD/.clydevibe/device-tests/history.tsv"
+      if [ -f "$history" ]; then tail -n 20 "$history"; else echo "No device test captures for this project."; fi
+      ;;
+    help|-h|--help) usage ;;
+    *) echo "Unknown device action: $action" >&2; usage >&2; return 2 ;;
+  esac
+}
+
+case "${1:-help}" in
+  doctor) doctor ;;
+  install) install_toolchain ;;
+  build) shift; build_project "${1:-.}" ;;
+  remote-build) shift; remote_build "${1:-}" ;;
+  device) shift; device_bridge "$@" ;;
+  help|-h|--help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac
+ || {
+              echo "Invalid logcat filter. Use TAG:PRIORITY, for example ClydeVibe:D or *:E." >&2
+              return 2
+            }
+          fi
           output="$directory/${stamp}_${safe_serial}${suffix}.log"
-          adb_call -s "$serial" logcat -d -t 5000 -v threadtime > "$output"
+          if [ -n "$filter" ]; then
+            adb_call -s "$serial" logcat -d -t 5000 -v threadtime "$filter" > "$output"
+          else
+            adb_call -s "$serial" logcat -d -t 5000 -v threadtime > "$output"
+          fi
           echo "Logcat saved: $output"
           ;;
         screenshot)
