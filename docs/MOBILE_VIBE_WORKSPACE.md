@@ -62,7 +62,7 @@ Phone layout is an adaptive presentation of the same capabilities: bottom naviga
 
 PR #38 is merged. Post-merge CI #423 built ClydeVibe 1.0.3 debug and release APK artifacts. Real Galaxy DeX validation remains a separate owner test.
 
-## Workspace dashboard and environment health (PR #39; validation pending)
+## Workspace dashboard and environment health (PR #39; merged, CI #426 passed)
 
 - The DeX workspace opens on a dashboard showing the active project, agent profile, live session counts, Git branch/change counts, Linux environment status, and saved workspaces.
 - Saved profiles can be selected directly from the dashboard to switch projects and open the native workspace.
@@ -70,23 +70,62 @@ PR #38 is merged. Post-merge CI #423 built ClydeVibe 1.0.3 debug and release APK
 - The dashboard provides direct actions for the project IDE, agent command center, new agent session, Git refresh, Linux diagnostics, and environment settings.
 - Health checks use the existing project command runner and do not replace or terminate persistent CLI sessions.
 
-## Implementation sequence
+## Implementation status
 
-1. **DeX interaction foundation:** compact action surfaces, command palette, consistent navigation/back behavior, keyboard shortcuts, resizable panels, and a persistent terminal dock.
-2. **Workspace shell:** unify the activity rail, collapsible sidebar, central workspace, bottom terminal, and status strip without removing existing agent/session entry points.
-3. **Agent workspace:** session/task overview, project context, handoff, checkpoints, and activity visibility while preserving native CLI behavior.
-4. **Build and test manager:** live task output, history, cancellation, and artifacts.
-5. **Full Git workflow:** staging, diffs, commits, branches, sync, and repository picker.
-6. **Workspace dashboard and Linux health:** recent work, toolchains, storage, diagnostics, templates, and snapshots.
-7. **Release manager:** explicit test/stable channels and an owner-controlled hardware approval gate.
+1. **DeX interaction foundation and workspace shell — implemented:** compact flat actions, collapsible activity rail, command palette, keyboard shortcuts, resizable terminal dock, and adaptive phone layout.
+2. **Agent workspace — implemented foundation:** persistent OpenCode, Codex, Claude, and shell sessions remain first-class; multi-agent dispatch sends a shared task to selected running sessions without replacing their CLI processes.
+3. **Build and test manager — implemented foundation:** live output, stop/cancel, persisted run history, artifact discovery, APK package metadata, and Android installer handoff.
+4. **Full Git workflow — implemented:** stage/unstage, commit, branch switching/creation, pull/push, diffs, checkpoints, GitHub PR list/create/checkout, and unresolved conflict inspection.
+5. **Workspace dashboard and Linux environment — implemented foundation:** saved workspaces, live session/Git status, Ubuntu/toolchain health checks, storage visibility, offline project templates, and per-project snapshot/restore.
+6. **Release safety — implemented:** stable publication requires manual workflow dispatch and explicit approval; main CI version codes increase on every build. The updater validates package identity, version code, and signing certificate and displays download/install progress.
 
-## Build and test history (PR #40; validation pending)
+**Remaining acceptance work:** real Samsung Galaxy hardware testing in DeX with a physical keyboard and mouse. CI is not a substitute for that test. Full Ubuntu rootfs imaging is not included; snapshots cover project files and restore into a new folder.
+
+## Build and test history (PR #40; merged, CI #432 passed)
 
 - The project task panel keeps the eight most recent build/test runs per project.
 - Each run records its task type, start time, duration, exit code, completion status, and bounded console output.
 - Run history is persisted locally and can be selected to review its output without rerunning the command.
 - Stop and replacement actions are recorded as stopped/cancelled runs rather than silently disappearing.
 - Existing build/test command detection and the persistent interactive terminal remain unchanged.
+
+## GitHub pull request and conflict workflows (PR #42; merged, CI #443 passed)
+
+- List open pull requests for the current repository and open them in GitHub.
+- Check out a selected PR branch with a branch-switch confirmation.
+- Create a pull request from the current branch with a title, description, and base branch.
+- Detect unresolved merge-conflict files and inspect their combined diff.
+- GitHub CLI operations run inside the current Ubuntu PRoot project.
+
+## Offline project templates (PR #43; merged, CI #435 passed)
+
+- Create empty, Node.js CLI, Python CLI, and Vite web starter projects.
+- Choose the Ubuntu parent folder and project name.
+- Validate the destination remains inside the Ubuntu root filesystem and refuse to overwrite existing folders.
+- Save a workspace profile and open the new project in the native IDE.
+
+## Monotonic Android version codes (PR #44; merged, CI #440 passed)
+
+- Every merged-main CI build uses a version code derived from its GitHub Actions run number, so successive main builds are not rejected as equal-version installs.
+- Test-branch builds use a separate lower version-code range.
+- This does not bypass Android signing-certificate checks.
+
+## Build artifact browser and APK install handoff (PR #45; merged, CI #448 passed)
+
+- Discover recent APK/AAB outputs from common Gradle and distribution folders.
+- Show artifact size and APK package/version metadata, copy the Ubuntu path, and hand APKs to Android's package installer.
+- The installer permission is requested when needed. Android still enforces package identity and signing compatibility.
+
+## Project snapshots and safe restore (PR #46; merged, CI #447 passed)
+
+- Create compressed per-project snapshots that include untracked files while excluding Git metadata and common build caches.
+- Browse snapshots and restore one into a new sibling folder.
+- The original project is not overwritten; the restored copy can be opened directly in the IDE.
+- These are project snapshots, not full Ubuntu rootfs images.
+
+## Signing and update limitation
+
+Persistent test and stable signing secrets remain intentionally unconfigured. CI therefore uses an ephemeral debug signing key for APK artifacts. Android requires the installed and incoming APKs to have compatible signing certificates; a new CI APK signed with a different ephemeral key cannot update an existing installation in place. The app updater rejects a mismatched signer rather than bypassing Android's check. Do not uninstall an existing installation unless its Ubuntu projects and data have been backed up.
 
 ## Acceptance criteria
 
@@ -98,7 +137,7 @@ PR #38 is merged. Post-merge CI #423 built ClydeVibe 1.0.3 debug and release APK
 - Layouts are compact and information-dense on DeX, while phone mode remains usable without horizontal overflow.
 - CI builds and unit tests pass; final acceptance still requires owner testing on actual Galaxy hardware.
 
-## Multi-agent dispatch (PR #41; validation pending)
+## Multi-agent dispatch (PR #41; merged, CI #431 passed)
 
 - The AI command center can open a multi-agent dispatch panel.
 - Select one or more currently running OpenCode, Codex, or Claude sessions and send them the same task prompt.
