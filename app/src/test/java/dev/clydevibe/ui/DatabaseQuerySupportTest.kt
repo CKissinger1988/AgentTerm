@@ -19,5 +19,6 @@ class DatabaseQuerySupportTest {
     @Test fun rejectsMultipleStatementsAndEmptyInput() {
         assertThrows(IllegalArgumentException::class.java) { DatabaseQuerySupport.validateReadOnlyQuery("SELECT 1; DELETE FROM users") }
         assertThrows(IllegalArgumentException::class.java) { DatabaseQuerySupport.validateReadOnlyQuery("  ") }
+        assertThrows(IllegalArgumentException::class.java) { DatabaseQuerySupport.validateReadOnlyQuery("SELECT " + "x".repeat(10001)) }
     }
 }
