@@ -2091,6 +2091,7 @@ jobs:
         terminalPanes.removeAllViews()
         if (secondary == null) {
             splitTerminalView?.session = null
+            focusedTerminalView = termView
             terminalPanes.addView(termView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             return
         }
@@ -2406,7 +2407,7 @@ jobs:
                 1 -> activeTerminalView().pasteFromClipboard()
                 2 -> changeFont(+1f)
                 3 -> changeFont(-1f)
-                22 -> { termView.fontSizeSp = 14f; env.fontSizeSp = 14f }
+                22 -> { termView.fontSizeSp = 14f; splitTerminalView?.fontSizeSp = 14f; env.fontSizeSp = 14f }
                 19 -> termView.sendRaw("\u0003")
                 20 -> termView.sendRaw("\u000c")
                 23 -> activeTerminalView().selectAll()
@@ -2414,8 +2415,8 @@ jobs:
                 31 -> activeTerminalView().showKeyboard()
                 18 -> updateEverything()
                 6 -> requestStorage()
-                29 -> { current?.emulator?.clearScrollback(); Toast.makeText(this@MainActivity, "Scrollback cleared", Toast.LENGTH_SHORT).show() }
-                33 -> { current?.emulator?.let { it.clearScreen(); it.clearScrollback() }; Toast.makeText(this@MainActivity, "Screen and scrollback cleared", Toast.LENGTH_SHORT).show() }
+                29 -> { activeTerminalView().session?.emulator?.clearScrollback(); Toast.makeText(this@MainActivity, "Scrollback cleared", Toast.LENGTH_SHORT).show() }
+                33 -> { activeTerminalView().session?.emulator?.let { it.clearScreen(); it.clearScrollback() }; Toast.makeText(this@MainActivity, "Screen and scrollback cleared", Toast.LENGTH_SHORT).show() }
                 25 -> confirmCloseAllTabs()
                 9 -> showAbout()
                 12 -> showExternalDevices()
