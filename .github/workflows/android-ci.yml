@@ -302,8 +302,13 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x ./gradlew
-          CV_VERSION="1.0.2"
-          CV_VERSION_CODE="20002"
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            CV_VERSION="1.0.2"
+            CV_VERSION_CODE="20002"
+          else
+            CV_VERSION="1.0.2-test.${GITHUB_RUN_NUMBER}"
+            CV_VERSION_CODE="$((20002 + GITHUB_RUN_NUMBER))"
+          fi
           echo "CV_VERSION=$CV_VERSION" >> "$GITHUB_ENV"
           ./gradlew --no-daemon -PclydevibeVersionName="$CV_VERSION" -PclydevibeVersionCode="$CV_VERSION_CODE" testDebugUnitTest assembleDebug assembleRelease
           if [ "${GITHUB_REF}" != "refs/heads/main" ] && [ "${CV_TEST_SIGNED:-false}" != "true" ]; then
@@ -411,6 +416,19 @@ jobs:
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish signed ClydeVibe test update
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/fix/') && env.CV_TEST_SIGNED == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: test-v${{ env.CV_VERSION }}
+          name: ClydeVibe Test ${{ env.CV_VERSION }}
+          prerelease: true
+          make_latest: false
+          generate_release_notes: true
+          files: app/build/outputs/apk/release/*.apk
+          overwrite_files: true
+          fail_on_unmatched_files: true
 
       - name: Prepare ClydeVibe release asset
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.CV_RELEASE_SIGNED == 'true'
