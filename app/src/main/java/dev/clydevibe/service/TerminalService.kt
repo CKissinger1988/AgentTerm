@@ -87,6 +87,21 @@ class TerminalService : Service(), TerminalSession.Listener {
         persistSessionProfile(session, sessionProfileIds[session] ?: UUID.randomUUID().toString())
     }
 
+    /** Stable profile ID lets a split pane restore the same independent PTY after process death. */
+    fun savedSplitSession(): TerminalSession? {
+        val profileId = workspacePrefs.getString("split_session_profile_id", null) ?: return null
+        return sessions.firstOrNull { sessionProfileIds[it] == profileId && !it.userClosed }
+    }
+
+    /** Store only the launch-profile ID; terminal output and credentials are never persisted. */
+    fun setSplitSession(session: TerminalSession?) {
+        val profileId = session?.takeIf { it in sessions && !it.userClosed }?.let { sessionProfileIds[it] }
+        val editor = workspacePrefs.edit()
+        if (profileId.isNullOrBlank()) editor.remove("split_session_profile_id")
+        else editor.putString("split_session_profile_id", profileId)
+        editor.apply()
+    }
+
     private fun removeSessionProfile(session: TerminalSession) {
         val profileId = sessionProfileIds.remove(session) ?: return
         val profiles = (workspacePrefs.getStringSet("session_profiles", emptySet()) ?: emptySet())
@@ -94,6 +109,9 @@ class TerminalService : Service(), TerminalSession.Listener {
                 runCatching { JSONObject(raw).optString("id") == profileId }.getOrDefault(false)
             }.toSet()
         workspacePrefs.edit().putStringSet("session_profiles", profiles).apply()
+        if (workspacePrefs.getString("split_session_profile_id", null) == profileId) {
+            workspacePrefs.edit().remove("split_session_profile_id").apply()
+        }
     }
 
     /** Reopen fresh PTYs from saved launch profiles after an unexpected process death. */
