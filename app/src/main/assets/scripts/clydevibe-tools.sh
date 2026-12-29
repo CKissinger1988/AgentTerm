@@ -1,5 +1,5 @@
 #!/bin/sh
-# Optional Ubuntu developer tool packs. Expensive stacks are opt-in.
+# Ubuntu developer toolchain packs. Select the profiles required by each workspace.
 set -e
 usage() { echo "clydevibe-tools doctor | list | install core|lazygit|web|python|native|go|rust|java|database|mcp|llama|cloud|remote|all | update"; }
 pkg() { clydevibe-pkg install "$@"; }
