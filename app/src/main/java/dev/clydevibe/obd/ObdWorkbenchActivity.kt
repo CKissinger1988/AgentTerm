@@ -298,7 +298,7 @@ class ObdWorkbenchActivity : Activity() {
             val sample = recording.samples.getOrNull(index) ?: continue
             val header = replayChartSensor ?: recording.sensorHeaders.firstOrNull() ?: continue
             val display = sample.values[header].orEmpty()
-            val numeric = Regex("-?\\\\d+(?:\\\\.\\\\d+)?").find(display)?.value?.toFloatOrNull() ?: continue
+            val numeric = Regex("-?\\d+(?:\\.\\d+)?").find(display)?.value?.toFloatOrNull() ?: continue
             liveChart.addSample(header, display, numeric)
         }
     }
@@ -308,7 +308,7 @@ class ObdWorkbenchActivity : Activity() {
         val sample = recording.samples.getOrNull(index) ?: return
         val chartHeader = replayChartSensor ?: recording.sensorHeaders.firstOrNull()
         val chartValue = chartHeader?.let { sample.values[it].orEmpty() }.orEmpty()
-        val numeric = Regex("-?\\\\d+(?:\\\\.\\\\d+)?").find(chartValue)?.value?.toFloatOrNull()
+        val numeric = Regex("-?\\d+(?:\\.\\d+)?").find(chartValue)?.value?.toFloatOrNull()
         if (chartHeader != null && numeric != null) liveChart.addSample(chartHeader, chartValue, numeric)
         readings.text = "Offline CSV replay · sample ${index + 1} / ${recording.samples.size}\n" +
             "Recorded: ${sample.timestampMs}\n\n" +
