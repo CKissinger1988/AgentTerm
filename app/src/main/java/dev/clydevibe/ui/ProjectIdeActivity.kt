@@ -9,9 +9,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.net.Uri
+import android.provider.Settings
 import android.view.KeyEvent
 import android.view.View
 import android.widget.EditText
@@ -23,6 +25,7 @@ import android.widget.TextView
 import android.widget.Toast
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.core.content.FileProvider
 import dev.clydevibe.WorkspaceSidebar
 import dev.clydevibe.env.AppEnv
 import dev.clydevibe.env.SessionKind
@@ -66,6 +69,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var splitRatio = 0.5f
     private var activePanel = WorkspacePanel.EDITOR
     private var taskOutput: TextView? = null
+    private var artifactRows: LinearLayout? = null
+    private val discoveredArtifacts = mutableListOf<File>()
     private var taskStatus: TextView? = null
     private var taskHistoryContainer: LinearLayout? = null
     private val taskHistory = mutableListOf<TaskHistoryEntry>()
@@ -171,6 +176,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             intent.getStringExtra(EXTRA_FILE)?.let { path -> openFile(File(path)) }
         }
         renderWorkspace()
+        refreshArtifacts()
         intent.getStringExtra(EXTRA_SEARCH_QUERY)?.takeIf { it.isNotBlank() }?.let { showProjectSearch(it) }
         if (activePanel == WorkspacePanel.CHANGES) refreshGitChanges()
     }
@@ -1004,6 +1010,23 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             setPadding(dp(10), dp(5), dp(10), dp(5))
         }
         root.addView(taskStatus)
+        val artifactHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(label("Build artifacts", 11f, 0xff91a4b8.toInt()), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(actionItem("Refresh") { refreshArtifacts() })
+        }
+        root.addView(artifactHeader, LinearLayout.LayoutParams(-1, dp(34)))
+        val artifactScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            artifactRows = LinearLayout(this@ProjectIdeActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+            }
+            addView(artifactRows)
+        }
+        root.addView(artifactScroll, LinearLayout.LayoutParams(-1, dp(42)))
+        renderArtifacts()
         taskOutput = outputText("")
         val outputScroll = ScrollView(this).apply { addView(taskOutput) }
         root.addView(outputScroll, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -1183,6 +1206,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 finishActiveTask(exitCode, error)
                 taskStatus?.text = error ?: "${task.replaceFirstChar { it.uppercase() }} finished with exit code $exitCode."
                 if (error != null) appendTo(taskOutput, "\n$error\n")
+                refreshArtifacts()
             }
         })
     }
@@ -1271,6 +1295,90 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 taskStatus?.text = "${entry.task.replaceFirstChar { it.uppercase() }} · ${entry.status} · ${elapsed}s" +
                     (entry.exitCode?.let { " · exit $it" } ?: "")
             })
+        }
+    }
+
+    private fun refreshArtifacts() {
+        val roots = listOf(
+            File(projectRoot, "app/build/outputs"),
+            File(projectRoot, "build/outputs"),
+            File(projectRoot, "dist"),
+        )
+        val found = mutableListOf<File>()
+        fun visit(directory: File, depth: Int) {
+            if (depth > 5 || directory.name in setOf(".git", "node_modules", ".gradle")) return
+            directory.listFiles()?.forEach { child ->
+                if (child.isDirectory) visit(child, depth + 1)
+                else if (child.isFile && child.extension.lowercase() in setOf("apk", "aab")) found += child
+            }
+        }
+        roots.filter { it.isDirectory }.forEach { visit(it, 0) }
+        discoveredArtifacts.clear()
+        discoveredArtifacts.addAll(found.distinctBy { it.absolutePath }.sortedByDescending { it.lastModified() }.take(8))
+        renderArtifacts()
+    }
+
+    private fun renderArtifacts() {
+        val container = artifactRows ?: return
+        container.removeAllViews()
+        if (discoveredArtifacts.isEmpty()) {
+            container.addView(label("No APK/AAB artifacts found in common build output folders.", 11f, 0xff718096.toInt()).apply {
+                setPadding(dp(10), 0, dp(10), 0)
+            })
+            return
+        }
+        discoveredArtifacts.forEach { file ->
+            val size = when {
+                file.length() >= 1_048_576 -> "%.1f MB".format(file.length() / 1_048_576f)
+                else -> "%.0f KB".format(file.length() / 1024f)
+            }
+            val packageInfo = if (file.extension.equals("apk", true)) {
+                runCatching { packageManager.getPackageArchiveInfo(file.absolutePath, 0) }.getOrNull()
+            } else null
+            val packageLabel = packageInfo?.let { " · ${it.packageName} ${it.versionName.orEmpty()}" }.orEmpty()
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                addView(label("${file.name} · $size$packageLabel", 11f, 0xffc5d3e2.toInt()).apply {
+                    maxLines = 1
+                    setPadding(dp(8), 0, dp(8), 0)
+                    tooltipText = file.absolutePath
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                if (file.extension.equals("apk", true)) {
+                    addView(actionItem("Install") { installProjectArtifact(file) })
+                }
+                addView(actionItem("Copy path") {
+                    val linuxPath = "/" + file.relativeTo(env.rootfs).path
+                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe build artifact", linuxPath))
+                    Toast.makeText(this@ProjectIdeActivity, "Artifact path copied.", Toast.LENGTH_SHORT).show()
+                })
+            }
+            container.addView(row)
+        }
+    }
+
+    private fun installProjectArtifact(artifact: File) {
+        if (!artifact.isFile || !artifact.extension.equals("apk", true)) return
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).setData(Uri.parse("package:$packageName")))
+            Toast.makeText(this, "Allow installs from ClydeVibe, then tap Install again.", Toast.LENGTH_LONG).show()
+            return
+        }
+        runCatching {
+            val cached = File(cacheDir, "project-artifact-${System.currentTimeMillis()}-${artifact.name}")
+            artifact.copyTo(cached, overwrite = true)
+            val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", cached)
+            val intent = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(intent)
+        }.onFailure { error ->
+            AlertDialog.Builder(this)
+                .setTitle("Could not open APK installer")
+                .setMessage(error.message ?: "Android could not open this APK.")
+                .setPositiveButton("OK", null)
+                .show()
         }
     }
 
