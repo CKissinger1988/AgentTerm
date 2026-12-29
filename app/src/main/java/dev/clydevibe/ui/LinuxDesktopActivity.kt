@@ -32,6 +32,7 @@ class LinuxDesktopActivity : Activity() {
     private lateinit var log: TextView
     private lateinit var web: WebView
     private lateinit var installButton: Button
+    private lateinit var checkButton: Button
     private lateinit var startButton: Button
     private lateinit var stopButton: Button
     private val main = Handler(Looper.getMainLooper())
@@ -39,7 +40,7 @@ class LinuxDesktopActivity : Activity() {
     private var pendingRdpCommand: String? = null
     private val retryLoad = object : Runnable {
         override fun run() {
-            if (isFinishing || !runtime.isRunning || retryCount++ > 24) return
+            if (isFinishing || !runtime.isRunning || retryCount++ > 60) return
             web.loadUrl(DESKTOP_URL)
             main.postDelayed(this, 1500)
         }
@@ -89,6 +90,11 @@ class LinuxDesktopActivity : Activity() {
             tooltipText = "Install LXQt, VNC, SSH, and RDP tools into Ubuntu."
             setOnClickListener { installDesktop() }
         }
+        checkButton = Button(this).apply {
+            text = "Check"
+            tooltipText = "Verify LXQt, X11, VNC, noVNC, SSH, and RDP components."
+            setOnClickListener { checkDesktop() }
+        }
         startButton = Button(this).apply {
             text = "Start"
             tooltipText = "Start the separate LXQt desktop window."
@@ -101,6 +107,7 @@ class LinuxDesktopActivity : Activity() {
             isEnabled = false
         }
         bar.addView(installButton)
+        bar.addView(checkButton)
         bar.addView(startButton)
         bar.addView(stopButton)
         root.addView(bar)
@@ -152,6 +159,7 @@ class LinuxDesktopActivity : Activity() {
     private fun updateInstalledState() {
         val installed = isDesktopInstalled()
         installButton.isEnabled = !runtime.isRunning
+        checkButton.isEnabled = !runtime.isRunning
         startButton.isEnabled = installed && !runtime.isRunning
         stopButton.isEnabled = runtime.isRunning
         status.text = when {
@@ -159,6 +167,25 @@ class LinuxDesktopActivity : Activity() {
             installed -> "LXQt is installed and ready to start in this window."
             else -> "Install LXQt with ready-to-use SSH and RDP launchers in the Ubuntu environment."
         }
+    }
+
+    private fun checkDesktop() {
+        if (!env.isInstalled()) {
+            status.text = "Complete Ubuntu setup before checking LXQt."
+            return
+        }
+        checkButton.isEnabled = false
+        status.text = "Checking LXQt and desktop dependencies…"
+        log.text = ""
+        runtime.run("clydevibe-desktop doctor", object : DesktopRuntime.Listener {
+            override fun onOutput(text: String) = appendLog(text)
+            override fun onFinished(code: Int?, error: String?) {
+                updateInstalledState()
+                status.text = if (error != null) "Desktop check failed: $error"
+                    else if (code == 0) "LXQt desktop checks passed."
+                    else "Desktop check failed (exit $code). Install or repair the desktop packages."
+            }
+        })
     }
 
     private fun installDesktop() {
@@ -169,6 +196,7 @@ class LinuxDesktopActivity : Activity() {
             return
         }
         installButton.isEnabled = false
+        checkButton.isEnabled = false
         startButton.isEnabled = false
         status.text = "Installing LXQt and the local desktop viewer…"
         appendLog("Installing LXQt, SSH, FreeRDP, TigerVNC and noVNC…\n")
@@ -203,40 +231,48 @@ class LinuxDesktopActivity : Activity() {
         if (runtime.isRunning) return
         retryCount = 0
         web.loadUrl("about:blank")
-        val script = """
-            set -eu
-            mkdir -p /tmp/clydevibe-xdg-runtime
-            chmod 700 /tmp/clydevibe-xdg-runtime
-            export XDG_RUNTIME_DIR=/tmp/clydevibe-xdg-runtime
-            export DISPLAY=:1
-            Xtigervnc :1 -localhost -SecurityTypes None -ac -geometry 1440x900 -depth 24 -rfbport 5901 -desktop 'ClydeVibe LXQt' &
-            vnc_pid=${'$'}!
-            trap 'kill ${'$'}vnc_pid 2>/dev/null || true' EXIT INT TERM
-            n=0
-            while [ ${'$'}n -lt 30 ]; do
-                if xdpyinfo -display :1 >/dev/null 2>&1; then break; fi
-                n=${'$'}((n + 1)); sleep 1
-            done
-            dbus-run-session -- startlxqt &
-            ${remoteCommand?.plus(" &") ?: ""}
-            exec websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
-        """.trimIndent()
-        status.text = "Starting the LXQt display…"
-        appendLog("Starting a private, loopback-only VNC display…\n")
-        runtime.run(script, object : DesktopRuntime.Listener {
-            override fun onOutput(text: String) = appendLog(text)
-            override fun onFinished(code: Int?, error: String?) {
-                main.removeCallbacks(retryLoad)
-                web.loadUrl("about:blank")
-                updateInstalledState()
-                if (error != null) status.text = "Desktop stopped: $error"
-                else if (code != 0) status.text = "Desktop stopped${formatExit(code)}."
-            }
-        })
-        updateInstalledState()
+        val metrics = resources.displayMetrics
+        val longestSide = maxOf(metrics.widthPixels, metrics.heightPixels)
+        val width = if (resources.configuration.screenWidthDp >= 720) longestSide.coerceIn(1280, 2560) else 1280
+        val height = (width * 9 / 16).coerceIn(720, 1440)
+        val geometry = "${width}x${height}"
+        var desktopReady = false
+        var remoteStarted = false
+        val startupOutput = StringBuilder()
+        status.text = "Starting the LXQt display ($geometry)…"
+        appendLog("Starting a supervised, loopback-only LXQt/VNC session…\n")
         main.postDelayed(retryLoad, 4500)
+        runtime.run("CLYDEVIBE_DESKTOP_GEOMETRY=$geometry clydevibe-desktop start",
+            object : DesktopRuntime.Listener {
+                override fun onOutput(text: String) {
+                    appendLog(text)
+                    if (!desktopReady) {
+                        startupOutput.append(text)
+                        if (startupOutput.length > 8192) startupOutput.delete(0, startupOutput.length - 8192)
+                        if (startupOutput.contains("LXQt desktop ready")) {
+                            desktopReady = true
+                            main.removeCallbacks(retryLoad)
+                            web.loadUrl(DESKTOP_URL)
+                        }
+                    }
+                    if (desktopReady && !remoteStarted && remoteCommand != null) {
+                        remoteStarted = true
+                        openRdp(remoteCommand)
+                    }
+                }
+                override fun onFinished(code: Int?, error: String?) {
+                    main.removeCallbacks(retryLoad)
+                    remoteRuntime.stop()
+                    web.loadUrl("about:blank")
+                    updateInstalledState()
+                    if (error != null) status.text = "Desktop stopped: $error"
+                    else if (code != 0) status.text = "Desktop stopped (exit $code)."
+                    else status.text = "Desktop stopped."
+                }
+            },
+        )
+        updateInstalledState()
     }
-
     private fun stopDesktop() {
         main.removeCallbacks(retryLoad)
         runtime.stop()
@@ -278,8 +314,11 @@ class LinuxDesktopActivity : Activity() {
     private fun fileExists(root: java.io.File, path: String) = java.io.File(root, path.removePrefix("/")).isFile
 
     private fun isDesktopInstalled() = fileExists(env.rootfs, "/usr/bin/Xtigervnc") &&
-        fileExists(env.rootfs, "/usr/bin/websockify") && fileExists(env.rootfs, "/usr/share/novnc/vnc.html") &&
-        fileExists(env.rootfs, "/usr/bin/ssh") && fileExists(env.rootfs, "/usr/bin/xfreerdp") &&
+        fileExists(env.rootfs, "/usr/bin/startlxqt") && fileExists(env.rootfs, "/usr/bin/websockify") &&
+        fileExists(env.rootfs, "/usr/share/novnc/vnc.html") && fileExists(env.rootfs, "/usr/bin/xdpyinfo") &&
+        fileExists(env.rootfs, "/usr/bin/dbus-run-session") && fileExists(env.rootfs, "/usr/bin/curl") &&
+        fileExists(env.rootfs, "/usr/bin/ssh") &&
+        (fileExists(env.rootfs, "/usr/bin/xfreerdp") || fileExists(env.rootfs, "/usr/bin/xfreerdp3")) &&
         fileExists(env.rootfs, "/usr/local/bin/clydevibe-ssh-connect") &&
         fileExists(env.rootfs, "/usr/local/bin/clydevibe-rdp-connect")
 
