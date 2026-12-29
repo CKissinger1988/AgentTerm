@@ -70,7 +70,7 @@ case "$cmd" in
     done
     for tool in gh node npm python3 clang cmake go rustc cargo java sqlite3 opencode codex claude adb ssh ssh-keygen; do
       if command -v "$tool" >/dev/null 2>&1; then printf "[installed] %s\n" "$tool"
-      else printf "[optional] %s is not installed\n" "$tool"; fi
+      else printf "[not installed] %s\n" "$tool"; fi
     done
     [ "$missing" -eq 0 ] || exit 1
     ;;
