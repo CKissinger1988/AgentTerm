@@ -18,19 +18,34 @@ object AppUpdateManager {
     fun check(context: Context, currentVersion: String, onResult: (String?, Exception?) -> Unit) {
         Thread({
             try {
-                val api = "https://api.github.com/repos/CKissinger1988/ClydeVibe/releases/latest"
-                val json = org.json.JSONObject(Downloader.fetchText(api))
-                val tag = json.optString("tag_name").removePrefix("v").trim()
+                val base = "https://api.github.com/repos/CKissinger1988/ClydeVibe"
+                val testReleases = JSONArray(Downloader.fetchText("$base/releases?per_page=20"))
+                var selected: org.json.JSONObject? = null
+                for (i in 0 until testReleases.length()) {
+                    val release = testReleases.optJSONObject(i) ?: continue
+                    val releaseTag = release.optString("tag_name").removePrefix("v").trim()
+                    if (release.optBoolean("prerelease") && releaseTag.startsWith("test-v")) {
+                        selected = release
+                        break
+                    }
+                }
+
+                var candidate = selected
+                var tag = candidate?.optString("tag_name")?.removePrefix("test-v")?.trim().orEmpty()
+                if (tag.isEmpty() || VersionComparator.compare(tag, currentVersion) <= 0) {
+                    candidate = org.json.JSONObject(Downloader.fetchText("$base/releases/latest"))
+                    tag = candidate.optString("tag_name").removePrefix("v").trim()
+                }
                 if (tag.isEmpty() || VersionComparator.compare(tag, currentVersion) <= 0) {
                     onResult(null, null)
                     return@Thread
                 }
-                val assets = json.optJSONArray("assets") ?: JSONArray()
+
+                val assets = candidate?.optJSONArray("assets") ?: JSONArray()
                 var apkUrl: String? = null
                 for (i in 0 until assets.length()) {
                     val asset = assets.getJSONObject(i)
-                    val name = asset.optString("name")
-                    if (name.endsWith(".apk")) {
+                    if (asset.optString("name").endsWith(".apk")) {
                         apkUrl = asset.optString("browser_download_url")
                         break
                     }

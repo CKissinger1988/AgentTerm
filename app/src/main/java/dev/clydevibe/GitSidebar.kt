@@ -3,10 +3,11 @@ package dev.clydevibe
 import android.content.Context
 import android.util.AttributeSet
 import android.view.LayoutInflater
-import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ArrayAdapter
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.ToggleButton
 
@@ -22,6 +23,7 @@ class GitSidebar @JvmOverloads constructor(
     private lateinit var branchText: TextView
     private lateinit var statusText: TextView
     private lateinit var commitInput: EditText
+    private lateinit var repoSpinner: Spinner
 
     var isCollapsed = true
         private set
@@ -29,6 +31,10 @@ class GitSidebar @JvmOverloads constructor(
     var onRefresh: (() -> Unit)? = null
     var onCommit: ((String) -> Unit)? = null
     var onPush: (() -> Unit)? = null
+    var onPull: (() -> Unit)? = null
+    var onListRepositories: (() -> Unit)? = null
+    var onCloneRepository: ((String) -> Unit)? = null
+    var onConnectGitHub: (() -> Unit)? = null
 
     private var collapsedWidthDp = COLLAPSED_PHONE
     private var embeddedInRail = false
@@ -46,17 +52,25 @@ class GitSidebar @JvmOverloads constructor(
         branchText = findViewById(R.id.git_branch)
         statusText = findViewById(R.id.git_status)
         commitInput = findViewById(R.id.git_commit_input)
+        repoSpinner = findViewById(R.id.git_repo_spinner)
+        findViewById<TextView>(R.id.git_repos_refresh).setOnClickListener { onListRepositories?.invoke() }
+        findViewById<TextView>(R.id.git_connect).setOnClickListener { onConnectGitHub?.invoke() }
+        findViewById<TextView>(R.id.git_clone).setOnClickListener {
+            val selected = repoSpinner.selectedItem?.toString().orEmpty()
+            if (selected.isNotBlank() && selected != "Select a repository") onCloneRepository?.invoke(selected)
+        }
 
         toggleBtn.setOnCheckedChangeListener { _, expanded ->
             isCollapsed = !expanded
             updateLayout()
         }
-        findViewById<Button>(R.id.git_commit).setOnClickListener {
+        findViewById<TextView>(R.id.git_commit).setOnClickListener {
             val message = getCommitText().trim()
             if (message.isNotEmpty()) onCommit?.invoke(message)
         }
-        findViewById<Button>(R.id.git_push).setOnClickListener { onPush?.invoke() }
-        findViewById<Button>(R.id.git_send).apply {
+        findViewById<TextView>(R.id.git_push).setOnClickListener { onPush?.invoke() }
+        findViewById<TextView>(R.id.git_pull).setOnClickListener { onPull?.invoke() }
+        findViewById<TextView>(R.id.git_send).apply {
             text = "Refresh"
             setOnClickListener { refreshStatus() }
         }
@@ -81,6 +95,12 @@ class GitSidebar @JvmOverloads constructor(
             layoutParams = params
         }
         requestLayout()
+    }
+
+    fun showRepositories(repositories: List<String>) {
+        val values = listOf("Select a repository") + repositories.distinct().sorted()
+        repoSpinner.adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, values)
+        showStatusMessage(if (repositories.isEmpty()) "No repositories returned. Connect GitHub and refresh." else "${repositories.size} GitHub repositories available")
     }
 
     fun updateStatus(branch: String, modified: Int, staged: Int) {

@@ -25,6 +25,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -74,7 +75,6 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private lateinit var statusGrid: TextView
     private lateinit var overlay: LinearLayout
     private lateinit var gitSidebar: GitSidebar
-    private lateinit var rail: LinearLayout
     private lateinit var overlayStage: TextView
     private lateinit var overlayBar: ProgressBar
     private lateinit var overlayRetry: Button
@@ -632,91 +632,107 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             setBackgroundColor(0xFF0B0F14.toInt())
         }
         gitSidebar = GitSidebar(this)
-        if (isDesktopLayout) {
-            rail = LinearLayout(this).apply {
+        sessionRail = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val workspaceSidebar = WorkspaceSidebar(this)
+
+        fun sectionContent(title: String, detail: String, actionLabel: String? = null, action: (() -> Unit)? = null): LinearLayout {
+            return LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundColor(0xFF101720.toInt())
-                setPadding((10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (8 * dp).toInt())
-            }
-            rail.addView(TextView(this).apply {
-                text = "WORKSPACE"
-                textSize = 10f
-                letterSpacing = 0.14f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(0xFF83CFFF.toInt())
-                setPadding((5 * dp).toInt(), (5 * dp).toInt(), 0, (10 * dp).toInt())
-            })
-            val activeProfile = agentProfiles.active()
-            if (activeProfile != null) {
-                rail.addView(TextView(this).apply {
-                    text = activeProfile.name + (activeProfile.projectPath?.let { "\n" + it } ?: "")
-                    textSize = 11f
-                    maxLines = 3
-                    setTextColor(0xFF9EADBD.toInt())
-                    setPadding((5 * dp).toInt(), 0, (5 * dp).toInt(), (10 * dp).toInt())
+                setPadding((16 * dp).toInt(), (16 * dp).toInt(), (16 * dp).toInt(), 0)
+                addView(TextView(this@MainActivity).apply {
+                    text = title
+                    textSize = 15f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    setTextColor(0xFFE3EAF2.toInt())
                 })
+                addView(TextView(this@MainActivity).apply {
+                    text = detail
+                    textSize = 12f
+                    setTextColor(0xFF91A2B5.toInt())
+                    setPadding(0, (8 * dp).toInt(), 0, (16 * dp).toInt())
+                })
+                if (actionLabel != null && action != null) {
+                    addView(TextView(this@MainActivity).apply {
+                        text = actionLabel
+                        textSize = 13f
+                        setTextColor(0xFF8BD5FF.toInt())
+                        minHeight = (40 * dp).toInt()
+                        gravity = Gravity.CENTER_VERTICAL
+                        isClickable = true
+                        isFocusable = true
+                        tooltipText = actionLabel
+                        setOnClickListener { action() }
+                    })
+                }
             }
-            val newSession = TextView(this).apply {
-                text = "+  New session"
-                textSize = 13f
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER_VERTICAL
-                setTextColor(0xFF8BD5FF.toInt())
-                background = roundedSurface(0xFF183044.toInt(), 10f)
-                setPadding((12 * dp).toInt(), 0, (8 * dp).toInt(), 0)
-                minHeight = (42 * dp).toInt()
-                isClickable = true
-                isFocusable = true
-                tooltipText = "Start a new shell, OpenCode, Codex, or Claude Code session."
-                setOnClickListener { showNewMenu(this) }
-            }
-            rail.addView(newSession)
-            rail.addView(TextView(this).apply {
-                text = "SESSIONS"
-                textSize = 10f
-                letterSpacing = 0.12f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(0xFF8293A6.toInt())
-                setPadding((5 * dp).toInt(), (16 * dp).toInt(), 0, (7 * dp).toInt())
-            })
-            val railScroll = android.widget.ScrollView(this).apply {
-                isFillViewport = true
-                isVerticalScrollBarEnabled = true
-            }
-            sessionRail = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-            }
-            railScroll.addView(sessionRail)
-            // Keep sessions in the upper portion and place the Git tree in the
-            // remaining lower portion of this same left workspace column.
-            rail.addView(railScroll, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.42f,
-            ))
-            rail.addView(gitSidebar, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.58f,
-            ))
-            rail.addView(TextView(this).apply {
-                text = "Ctrl+Tab  ·  switch session\nCtrl+Shift+P  ·  AI tasks"
-                textSize = 10f
-                setTextColor(0xFF64748B.toInt())
-                setPadding((5 * dp).toInt(), (10 * dp).toInt(), (5 * dp).toInt(), 0)
-            })
-            workspace.addView(rail, LinearLayout.LayoutParams((224 * dp).toInt(), ViewGroup.LayoutParams.MATCH_PARENT))
-        } else {
-            sessionRail = LinearLayout(this)
         }
 
-        // On phones the Git panel remains a collapsible workspace pane.
-        // In DeX it is embedded below Sessions in the far-left workspace column.
-        if (!isDesktopLayout) {
-            workspace.addView(gitSidebar, LinearLayout.LayoutParams(
-                (GitSidebar.COLLAPSED_PHONE * dp).toInt(), ViewGroup.LayoutParams.MATCH_PARENT,
-            ))
+        val explorerContent = sectionContent(
+            "Project explorer",
+            "Browse the active workspace and open the project IDE for files, editing, and on-device testing.",
+            "Open project IDE",
+        ) { openProjectIde() }
+        val searchContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (16 * dp).toInt(), (16 * dp).toInt(), 0)
+            addView(TextView(this@MainActivity).apply {
+                text = "Search workspace"
+                textSize = 15f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(0xFFE3EAF2.toInt())
+            })
+            addView(EditText(this@MainActivity).apply {
+                hint = "Search files and symbols"
+                setSingleLine(true)
+                textSize = 13f
+                setTextColor(0xFFE3EAF2.toInt())
+                setHintTextColor(0xFF718096.toInt())
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = (12 * dp).toInt()
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "Search is ready for the workspace search integration."
+                textSize = 11f
+                setTextColor(0xFF8293A6.toInt())
+                setPadding(0, (8 * dp).toInt(), 0, 0)
+            })
         }
-        gitSidebar.configure(isDesktopLayout, embeddedInRail = isDesktopLayout)
+        val extensionsContent = sectionContent(
+            "Extensions",
+            "Manage installed plugins and extensions from workspace settings.",
+            "Open extension settings",
+        ) { showSettingsDialog() }
+        val agentsContent = sectionContent(
+            "AI agents",
+            "Choose OpenCode, Codex CLI, Claude Code CLI, or Shell and manage persistent agent profiles.",
+            "Manage agent profiles",
+        ) { showSettingsDialog() }
+
+        gitSidebar.configure(desktopLayout = true, embeddedInRail = true)
         gitSidebar.onRefresh = { runGitOperation("status") }
         gitSidebar.onCommit = { message -> runGitOperation("commit", message) }
         gitSidebar.onPush = { runGitOperation("push") }
+        gitSidebar.onPull = { runGitOperation("pull") }
+        gitSidebar.onListRepositories = { runGitOperation("repos") }
+        gitSidebar.onCloneRepository = { repository -> runGitOperation("clone", repository) }
+        gitSidebar.onConnectGitHub = {
+            openSession(SessionKind.SHELL, initCommand = "gh auth login\r")
+        }
+
+        workspaceSidebar.addSection("Explorer", "▤", "Explorer", explorerContent)
+        workspaceSidebar.addSection("Search", "⌕", "Search", searchContent)
+        workspaceSidebar.addSection("Git", "⑂", "Source Control", gitSidebar)
+        workspaceSidebar.addSection("Sessions", "◷", "Sessions", sessionRail)
+        workspaceSidebar.addSection("Extensions", "◇", "Extensions", extensionsContent)
+        workspaceSidebar.addSection("Agents", "✧", "Agents", agentsContent)
+        if (isDesktopLayout) workspaceSidebar.showSection("Sessions") else workspaceSidebar.collapsePanel()
+        workspace.addView(
+            workspaceSidebar,
+            LinearLayout.LayoutParams(
+                ((if (isDesktopLayout) 260 else 40) * dp).toInt(),
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
 
         workspace.addView(frame, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
 
@@ -922,7 +938,19 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 "git -C ${shellQuote(projectPath)} add -A && git -C ${shellQuote(projectPath)} commit -m ${shellQuote(message)}"
             }
             "push" -> "git -C ${shellQuote(projectPath)} push"
-            else -> "git -C ${shellQuote(projectPath)} status --short --branch"
+            "pull" -> "git -C ${shellQuote(projectPath)} pull --ff-only"
+            "repos" -> "gh auth status >/dev/null 2>&1 && gh repo list --limit 100 --json nameWithOwner --jq '.[].nameWithOwner'"
+            "clone" -> {
+                val repository = commitMessage?.trim().orEmpty()
+                if (!repository.matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"))) {
+                    gitSidebar.showStatusMessage("Select a valid owner/repository")
+                    return
+                }
+                val projectsRoot = if (projectPath.endsWith("/projects")) projectPath else "/root/projects"
+                val destination = "$projectsRoot/${repository.substringAfter('/')}"
+                "mkdir -p ${shellQuote(projectsRoot)} && test ! -e ${shellQuote(destination)} && gh repo clone ${shellQuote(repository)} ${shellQuote(destination)} && echo CLYDEVIBE_CLONED_PATH=${shellQuote(destination)}"
+            }
+            else -> "mkdir -p ${shellQuote(projectPath)} && git -C ${shellQuote(projectPath)} status --short --branch"
         }
         val guestOutput = "/root/.clydevibe/git-operation.out"
         val guestExit = "/root/.clydevibe/git-operation.exit"
@@ -938,6 +966,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         gitSidebar.showStatusMessage(when (action) {
             "commit" -> "Creating commit…"
             "push" -> "Pushing to remote…"
+            "pull" -> "Pulling latest changes…"
+            "repos" -> "Loading GitHub repositories…"
+            "clone" -> "Cloning repository…"
             else -> "Refreshing Git status…"
         })
         refreshTabs()
@@ -952,6 +983,15 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         val output = runCatching { operation.outputFile.takeIf { it.isFile }?.readText()?.trim().orEmpty() }
             .getOrDefault("")
         val commandExit = runCatching { operation.exitFile.readText().trim().toInt() }.getOrDefault(exitCode)
+
+        if (operation.action == "repos") {
+            if (commandExit == 0) {
+                gitSidebar.showRepositories(output.lines().map { it.trim() }.filter { it.matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")) })
+            } else {
+                gitSidebar.showStatusMessage("GitHub is not connected. Choose Connect GitHub, finish gh auth login, then refresh.")
+            }
+            return
+        }
 
         if (operation.action == "status") {
             if (commandExit == 0) {
@@ -969,8 +1009,24 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
 
         if (commandExit == 0) {
-            Toast.makeText(this, if (operation.action == "commit") "Git commit created" else "Git push completed", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, when (operation.action) {
+                "commit" -> "Git commit created"
+                "clone" -> "Repository cloned; opening project"
+                "pull" -> "Git pull completed"
+                else -> "Git push completed"
+            }, Toast.LENGTH_SHORT).show()
             if (operation.action == "commit") gitSidebar.setCommitText("")
+            if (operation.action == "clone") {
+                val clonedPath = Regex("CLYDEVIBE_CLONED_PATH=([^\\r\\n]+)").find(output)?.groupValues?.get(1)?.trim()
+                if (!clonedPath.isNullOrBlank()) {
+                    val currentProfile = agentProfiles.active()
+                    val updatedProfile = if (currentProfile != null) currentProfile.copy(projectPath = clonedPath)
+                        else AgentProfile(name = clonedPath.substringAfterLast('/'), projectPath = clonedPath)
+                    agentProfiles.save(updatedProfile)
+                    agentProfiles.activeId = updatedProfile.id
+                    openProjectIde()
+                }
+            }
         } else {
             Toast.makeText(this, "Git ${operation.action} failed: ${output.take(160)}", Toast.LENGTH_LONG).show()
         }
@@ -1070,6 +1126,28 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             setPadding(0, (10 * dp).toInt(), 0, 0)
         }
         panel.addView(autoUpdates)
+
+        panel.addView(TextView(this).apply {
+            text = "GITHUB ACCOUNT"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFF9BCFF0.toInt())
+            setPadding(0, (14 * dp).toInt(), 0, (4 * dp).toInt())
+        })
+        val connectGitHub = CheckBox(this).apply {
+            text = "Sign in to GitHub during setup"
+            isChecked = true
+            setTextColor(0xFFD8E3EF.toInt())
+            buttonTintList = android.content.res.ColorStateList.valueOf(0xFF69BFF0.toInt())
+        }
+        panel.addView(connectGitHub)
+        panel.addView(TextView(this).apply {
+            text = "GitHub sign-in lets you browse your repositories, clone projects and pull changes. The secure GitHub CLI browser/device login opens after you save this setup. You can skip this and connect later from the Git section."
+            textSize = 11f
+            setTextColor(0xFF8293A6.toInt())
+            setPadding(0, (2 * dp).toInt(), 0, (6 * dp).toInt())
+        })
+
         panel.addView(TextView(this).apply {
             text = "Cloud storage and provider sign-in are optional and can be connected later from Settings → Cloud connections & storage. Your projects and agent profiles remain on this device."
             textSize = 11f
@@ -1116,9 +1194,16 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 agentProfiles.save(profile)
                 agentProfiles.activeId = profile.id
                 env.firstRunComplete = true
+                val shouldConnectGitHub = connectGitHub.isChecked
                 dialog.dismiss()
                 Toast.makeText(this, "Workspace configuration saved", Toast.LENGTH_SHORT).show()
-                maybeStartFirstSession()
+                if (shouldConnectGitHub) {
+                    // GitHub CLI stores credentials in the Ubuntu user environment;
+                    // interactive browser/device login avoids collecting a token in the app.
+                    openSession(SessionKind.SHELL, initCommand = "gh auth login --hostname github.com --git-protocol https\r")
+                } else {
+                    maybeStartFirstSession()
+                }
             }
         }
         dialog.show()
@@ -1499,15 +1584,18 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             setPadding((18 * dp).toInt(), (8 * dp).toInt(), (18 * dp).toInt(), (22 * dp).toInt())
         }
 
+        val sectionAnchors = linkedMapOf<String, View>()
         fun section(title: String, subtitle: String? = null) {
-            content.addView(TextView(this).apply {
+            val heading = TextView(this).apply {
                 text = title.uppercase()
                 textSize = 11f
                 letterSpacing = 0.12f
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 setTextColor(0xFF83CFFF.toInt())
-                setPadding((2 * dp).toInt(), (20 * dp).toInt(), 0, (7 * dp).toInt())
-            })
+                setPadding((2 * dp).toInt(), (15 * dp).toInt(), 0, (5 * dp).toInt())
+            }
+            sectionAnchors[title] = heading
+            content.addView(heading)
             if (subtitle != null) content.addView(TextView(this).apply {
                 text = subtitle
                 textSize = 12f
@@ -1519,8 +1607,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         fun row(title: String, description: String? = null, action: () -> Unit) {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding((14 * dp).toInt(), (12 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
-                background = roundedSurface(0xFF151F2A.toInt(), 12f)
+                setPadding((12 * dp).toInt(), (8 * dp).toInt(), (10 * dp).toInt(), (8 * dp).toInt())
+                background = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
                 isClickable = true
                 isFocusable = true
                 tooltipText = description ?: title
@@ -1528,33 +1616,34 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             }
             item.addView(TextView(this).apply {
                 text = title
-                textSize = 14f
+                textSize = 13.5f
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 setTextColor(0xFFE7EEF6.toInt())
             })
             if (description != null) item.addView(TextView(this).apply {
                 text = description
-                textSize = 11.5f
+                textSize = 11f
                 setTextColor(0xFF91A1B3.toInt())
                 setPadding(0, (3 * dp).toInt(), 0, 0)
             })
             val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            lp.bottomMargin = (7 * dp).toInt()
+            lp.bottomMargin = (1 * dp).toInt()
             content.addView(item, lp)
+            content.addView(View(this).apply { setBackgroundColor(0xFF263442.toInt()) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (1 * dp).toInt()))
         }
 
         fun toggle(title: String, description: String, checked: Boolean, enabled: Boolean = true, changed: (Boolean) -> Unit) {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding((14 * dp).toInt(), (9 * dp).toInt(), (10 * dp).toInt(), (9 * dp).toInt())
-                background = roundedSurface(0xFF151F2A.toInt(), 12f)
+                setPadding((12 * dp).toInt(), (7 * dp).toInt(), (8 * dp).toInt(), (7 * dp).toInt())
+                background = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
                 isEnabled = enabled
             }
             val labels = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             labels.addView(TextView(this).apply {
                 text = title
-                textSize = 14f
+                textSize = 13.5f
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 setTextColor(if (enabled) 0xFFE7EEF6.toInt() else 0xFF7A8A9B.toInt())
             })
@@ -1573,8 +1662,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 setOnCheckedChangeListener { _, value -> changed(value) }
             })
             val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            lp.bottomMargin = (7 * dp).toInt()
+            lp.bottomMargin = (1 * dp).toInt()
             content.addView(item, lp)
+            content.addView(View(this).apply { setBackgroundColor(0xFF263442.toInt()) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (1 * dp).toInt()))
         }
 
         section("Getting started", "Reopen the guided workspace configuration at any time.")
@@ -1587,7 +1677,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding((14 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt())
-            background = roundedSurface(0xFF151F2A.toInt(), 12f)
+            background = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
         }
         val fontInfo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fontInfo.addView(TextView(this).apply {
@@ -1602,9 +1692,17 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
         fontInfo.addView(fontValue)
         fontRow.addView(fontInfo, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        fun fontButton(label: String, delta: Float) = Button(this).apply {
+        fun fontButton(label: String, delta: Float) = TextView(this).apply {
             text = label
-            minWidth = (44 * dp).toInt()
+            gravity = Gravity.CENTER
+            minWidth = (36 * dp).toInt()
+            minHeight = (34 * dp).toInt()
+            setPadding((6 * dp).toInt(), 0, (6 * dp).toInt(), 0)
+            textSize = 13f
+            setTextColor(0xFFB8C6D6.toInt())
+            background = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
+            isClickable = true
+            isFocusable = true
             tooltipText = when (label) {
                 "−" -> "Decrease terminal font size."
                 "+" -> "Increase terminal font size."
@@ -1746,15 +1844,67 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         row("Copy diagnostics", "Copy device and runtime details without terminal output or project files.") { copyDiagnostics() }
         row("About ClydeVibe", "Version and open-source runtime information.") { showAbout() }
         scroll.addView(content)
+
+        // Keep category navigation pinned while the settings content scrolls.
+        // These are lightweight text tabs rather than large tile buttons.
+        val settingsShell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF0D141D.toInt())
+        }
+        val categoryScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            setBackgroundColor(0xFF101923.toInt())
+        }
+        val categoryRail = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding((8 * dp).toInt(), 0, (8 * dp).toInt(), 0)
+        }
+        val categories = listOf(
+            "Getting started", "Appearance", "Terminal & input", "Linux environment",
+            "Developer workspace", "AI context", "AI agents", "Devices", "App & support"
+        )
+        categories.forEach { category ->
+            val tab = TextView(this).apply {
+                text = category
+                textSize = 12f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(0xFFB8C6D6.toInt())
+                gravity = Gravity.CENTER
+                setPadding((11 * dp).toInt(), 0, (11 * dp).toInt(), 0)
+                minHeight = (42 * dp).toInt()
+                isClickable = true
+                isFocusable = true
+                tooltipText = "Jump to $category"
+                setOnClickListener {
+                    sectionAnchors[category]?.let { anchor ->
+                        scroll.post { scroll.smoothScrollTo(0, anchor.top) }
+                    }
+                }
+            }
+            categoryRail.addView(tab)
+        }
+        categoryScroll.addView(categoryRail)
+        settingsShell.addView(categoryScroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, (42 * dp).toInt()
+        ))
+        settingsShell.addView(View(this).apply {
+            setBackgroundColor(0xFF263442.toInt())
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (1 * dp).toInt()))
+        settingsShell.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+
         val dialog = AlertDialog.Builder(this)
             .setTitle("Settings")
-            .setView(scroll)
+            .setView(settingsShell)
             .setNegativeButton("Done", null)
             .create()
         dialog.show()
         dialog.window?.setLayout(
-            (resources.displayMetrics.widthPixels * 0.94f).toInt(),
-            (resources.displayMetrics.heightPixels * 0.88f).toInt(),
+            (resources.displayMetrics.widthPixels * 0.96f).toInt(),
+            (resources.displayMetrics.heightPixels * 0.92f).toInt(),
         )
     }
 

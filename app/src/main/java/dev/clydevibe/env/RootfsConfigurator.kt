@@ -109,6 +109,8 @@ object RootfsConfigurator {
     private val PROFILE_SETUP = """
 # Managed by ClydeVibe - first-run provisioning for login shells.
 export CLYDEVIBE=1
+# The first-run workspace path must exist before Git or an agent starts.
+mkdir -p /root/projects
 _previous_state="/root/.a""genterm"
 if [ -f "${'$'}_previous_state/setup.done" ] && [ ! -f /root/.clydevibe/setup.done ]; then
     mkdir -p /root/.clydevibe
