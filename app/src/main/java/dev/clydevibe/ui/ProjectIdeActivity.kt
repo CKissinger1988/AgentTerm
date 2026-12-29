@@ -14,6 +14,7 @@ import android.content.Intent
 import android.speech.RecognizerIntent
 import android.content.ServiceConnection
 import android.graphics.Typeface
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
@@ -1147,23 +1148,87 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             Toast.makeText(this, "Could not load the device screenshot.", Toast.LENGTH_LONG).show()
             return
         }
-        val image = ImageView(this).apply {
-            setImageBitmap(bitmap)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            adjustViewBounds = true
-            setBackgroundColor(0xff080c11.toInt())
-            setPadding(dp(4), dp(4), dp(4), dp(4))
+        val image = ScreenshotAnnotationView(this, bitmap)
+        val toolbar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        val drawToggle = actionItem("Draw") {
+            image.drawingEnabled = !image.drawingEnabled
+            Toast.makeText(this@ProjectIdeActivity,
+                if (image.drawingEnabled) "Draw on the screenshot with touch or mouse." else "Screenshot drawing paused.",
+                Toast.LENGTH_SHORT).show()
+        }
+        toolbar.addView(drawToggle)
+        toolbar.addView(actionItem("Undo") { image.undoAnnotation() })
+        toolbar.addView(actionItem("Clear") { image.clearAnnotations() })
+        toolbar.addView(actionItem("Save copy") { saveAnnotatedScreenshot(screenshot, image) })
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(toolbar, LinearLayout.LayoutParams(-1, dp(40)))
+            addView(ScrollView(this@ProjectIdeActivity).apply {
+                addView(image, android.view.ViewGroup.LayoutParams(-1, -2))
+            }, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         val dialog = AlertDialog.Builder(this)
-            .setTitle("Device screenshot")
-            .setView(ScrollView(this).apply { addView(image) })
+            .setTitle("Device screenshot · annotate")
+            .setView(content)
             .setPositiveButton("Close", null)
             .create()
         dialog.setOnDismissListener {
-            image.setImageDrawable(null)
+            image.clearAnnotations()
             bitmap.recycle()
         }
         dialog.show()
+    }
+
+    private fun saveAnnotatedScreenshot(original: File, image: ScreenshotAnnotationView) {
+        val project = runCatching { projectRoot.canonicalFile }.getOrNull()
+        val root = runCatching { env.rootfs.canonicalFile }.getOrNull()
+        if (project == null || root == null || !project.path.startsWith(root.path + File.separator)) {
+            Toast.makeText(this, "Project path is invalid.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val historyRoot = runCatching {
+            File(project, ".clydevibe/device-tests").canonicalFile
+        }.getOrNull() ?: return
+        if (!historyRoot.path.startsWith(project.path + File.separator)) {
+            Toast.makeText(this, "Screenshot history directory escapes the project.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val directory = runCatching { File(historyRoot, "annotations").canonicalFile }.getOrNull() ?: return
+        if (!directory.path.startsWith(historyRoot.path + File.separator)) {
+            Toast.makeText(this, "Annotation directory escapes the project history folder.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!directory.exists() && !directory.mkdirs()) {
+            Toast.makeText(this, "Could not create the screenshot annotation folder.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val safeName = original.nameWithoutExtension.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80)
+        val target = File(directory, safeName + "-annotated-" + System.currentTimeMillis() + ".png")
+        val created = runCatching {
+            target.canonicalPath.startsWith(directory.canonicalPath + File.separator) && target.createNewFile()
+        }.getOrDefault(false)
+        if (!created) {
+            Toast.makeText(this, "Could not create a new annotation copy.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val annotated = runCatching { image.renderAnnotatedBitmap() }.getOrElse {
+            target.delete()
+            Toast.makeText(this, "Could not render screenshot annotations.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val saved = runCatching {
+            target.outputStream().use { annotated.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }.getOrDefault(false)
+        annotated.recycle()
+        if (!saved) {
+            target.delete()
+            Toast.makeText(this, "Could not save the annotated screenshot.", Toast.LENGTH_LONG).show()
+        } else {
+            Toast.makeText(this, "Saved annotation copy: " + target.name, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun gitPanelView(): View {
@@ -2326,7 +2391,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 val elapsed = (entry.durationMs / 1000).coerceAtLeast(0)
                 taskStatus?.text = "${entry.task.replaceFirstChar { it.uppercase() }} · ${entry.status} · ${elapsed}s" +
                     (entry.exitCode?.let { " · exit $it" } ?: "")
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }, LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             if (entry.status == "failed") {
                 row.addView(actionItem("Diagnose") { copyTaskDiagnosis(entry) })
                 row.addView(actionItem("Re-run") { confirmTaskReproduction(entry) })
@@ -2488,7 +2553,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         })
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(search, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(search, LinearLayout.LayoutParams(-1, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
             val listHeight = minOf(dp(420), (resources.displayMetrics.heightPixels * 0.55f).toInt())
                 .coerceAtLeast(dp(220))
             addView(list, LinearLayout.LayoutParams(-1, listHeight))
