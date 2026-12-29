@@ -563,7 +563,7 @@ class ExternalDeviceManager(private val context: Context) {
     fun obdCommand(command: String, timeoutMs: Long = 6000): String = synchronized(obdCommandLock) {
         if (!obdSession) throw IOException("OBD session is not active")
         val transport = writeTransport ?: throw IOException("Vehicle adapter disconnected")
-        transport((command.trim() + "\\r").toByteArray(Charsets.US_ASCII))
+        transport((command.trim() + "\r").toByteArray(Charsets.US_ASCII))
         val output = StringBuilder()
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
