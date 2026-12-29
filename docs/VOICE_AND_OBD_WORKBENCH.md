@@ -14,6 +14,7 @@ The app already supports USB serial, Bluetooth SPP, and supported BLE UART adapt
 
 The initial implementation supports:
 - ELM adapter initialization and protocol auto-detection.
+- Adapter-reported identity/description (`ATI` / `AT@1`) and detected ELM protocol (`ATDP` / `ATDPN`) are shown after connection. These strings are explicitly treated as adapter-reported and unverified; they do not prove adapter authenticity or identify the vehicle ECU.
 - Standard Mode 01 supported-PID bitmap discovery across PID pages 00 through C0.
 - Standard Mode 01 live-data decoders for engine load, coolant temperature, short/long fuel trims for banks 1 and 2, fuel pressure, intake manifold pressure, engine speed, vehicle speed, timing advance, intake temperature, mass airflow, throttle position, engine runtime, distance with MIL on, fuel tank level, barometric pressure, control-module voltage, ambient temperature, oil temperature, and engine fuel rate. Live reads and CSV logging first discover supported PID pages and query only supported sensors.
 - Mode 02 freeze-frame reads for the implemented sensor catalogue when the ECU exposes a snapshot.
