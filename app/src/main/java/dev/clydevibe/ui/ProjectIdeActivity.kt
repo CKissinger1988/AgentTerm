@@ -1187,10 +1187,14 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             Toast.makeText(this, "Project path is invalid.", Toast.LENGTH_LONG).show()
             return
         }
-        val directory = runCatching {
-            File(project, ".clydevibe/device-tests/annotations").canonicalFile
+        val historyRoot = runCatching {
+            File(project, ".clydevibe/device-tests").canonicalFile
         }.getOrNull() ?: return
-        val historyRoot = File(project, ".clydevibe/device-tests").canonicalFile
+        if (!historyRoot.path.startsWith(project.path + File.separator)) {
+            Toast.makeText(this, "Screenshot history directory escapes the project.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val directory = runCatching { File(historyRoot, "annotations").canonicalFile }.getOrNull() ?: return
         if (!directory.path.startsWith(historyRoot.path + File.separator)) {
             Toast.makeText(this, "Annotation directory escapes the project history folder.", Toast.LENGTH_LONG).show()
             return
