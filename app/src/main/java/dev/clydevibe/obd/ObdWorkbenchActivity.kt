@@ -342,7 +342,7 @@ class ObdWorkbenchActivity : Activity() {
                     if (!monitoring) return@runOnUiThread
                     if (chartValue != null && number != null) liveChart.addSample(chartValue.label, chartValue.value, number)
                     readings.text = if (values.isEmpty()) "No supported live sensor responses. Check adapter connection and ignition state."
-                        else values.joinToString("\\n") { "${it.label}:  ${it.value}" }
+                        else values.joinToString("\n") { "${it.label}:  ${it.value}" }
                     status.text = "Live monitor · ${values.size} sensors · ${liveChart.sampleCount} chart samples"
                     logHandler.postDelayed(monitorTick, 1000)
                 }
