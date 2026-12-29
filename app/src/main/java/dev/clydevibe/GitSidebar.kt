@@ -32,6 +32,7 @@ class GitSidebar @JvmOverloads constructor(
     var onRefresh: (() -> Unit)? = null
     var onCommit: ((String) -> Unit)? = null
     var onPush: (() -> Unit)? = null
+    var onPull: (() -> Unit)? = null
     var onListRepositories: (() -> Unit)? = null
     var onCloneRepository: ((String) -> Unit)? = null
     var onConnectGitHub: (() -> Unit)? = null
@@ -69,6 +70,7 @@ class GitSidebar @JvmOverloads constructor(
             if (message.isNotEmpty()) onCommit?.invoke(message)
         }
         findViewById<Button>(R.id.git_push).setOnClickListener { onPush?.invoke() }
+        findViewById<Button>(R.id.git_pull).setOnClickListener { onPull?.invoke() }
         findViewById<Button>(R.id.git_send).apply {
             text = "Refresh"
             setOnClickListener { refreshStatus() }
