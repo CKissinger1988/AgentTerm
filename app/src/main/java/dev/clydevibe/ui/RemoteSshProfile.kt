@@ -93,6 +93,6 @@ internal data class RemoteSshProfile(
         }
     }
 
-    private fun shellQuote(value: String): String =
+    internal fun shellQuote(value: String): String =
         "'" + value.replace("'", "'\\''") + "'"
 }
