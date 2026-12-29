@@ -447,7 +447,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             .setTitle("Close " + target.title + "?")
             .setMessage("The terminal process in this tab will be stopped.")
             .setNegativeButton("Cancel", null)
-            .setPositiveButton("Close") { _, _ -> service?.closeSession(target) }            .show()
+            .setPositiveButton("Close") { _, _ -> service?.closeSession(target) }
+            .show()
     }
 
     private fun showKeyboardShortcuts() {
@@ -896,7 +897,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    installing = false                    overlayBar.isIndeterminate = false
+                    installing = false
+                    overlayBar.isIndeterminate = false
                     overlayBar.progress = 0
                     overlayStage.text = "Setup failed: ${e.message ?: e.javaClass.simpleName}\n\nCheck your connection and try again."
                     overlayRetry.visibility = View.VISIBLE
@@ -1345,7 +1347,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     active -> 0xFFEAF6FF.toInt()
                     else -> 0xFF9EADBD.toInt()
                 })
-                background = roundedSurface(                    if (active) 0xFF1A2A38.toInt() else 0xFF151C25.toInt(),
+                background = roundedSurface(
+                    if (active) 0xFF1A2A38.toInt() else 0xFF151C25.toInt(),
                     10f,
                     if (active) 0xFF31536B.toInt() else null,
                 )
@@ -1797,7 +1800,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
 
         section("AI agents", "Profiles and instructions are saved on this device and survive app and Linux environment updates.")
-        row("Agent profiles & instructions", "Create named OpenCode, Codex, Claude Code or shell profiles with a project folder, model and reusable AGENTS.md instructions.") {            showAgentProfilesDialog()
+        row("Agent profiles & instructions", "Create named OpenCode, Codex, Claude Code or shell profiles with a project folder, model and reusable AGENTS.md instructions.") {
+            showAgentProfilesDialog()
         }
 
         section("AI agents", "Choose which terminal session opens by default.")
@@ -2246,7 +2250,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             else -> "opencode"
         }
         val args = if (profile.model.isBlank() || profile.agent == "SHELL") "" else " --model ${shellQuote(profile.model)}"
-        commands += "exec $agentCommand$args"        return commands.joinToString("; ") + "\r"
+        commands += "exec $agentCommand$args"
+        return commands.joinToString("; ") + "\r"
     }
 
     private fun openDeviceSettings() {
