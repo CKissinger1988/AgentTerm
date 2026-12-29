@@ -70,7 +70,11 @@ start_session() {
   trap cleanup EXIT
   trap 'exit 0' HUP INT TERM
 
-  Xtigervnc :1 -localhost -SecurityTypes None -ac -geometry 1440x900 -depth 24 -rfbport 5901 -desktop 'ClydeVibe LXQt' &
+  geometry="${CLYDEVIBE_DESKTOP_GEOMETRY:-1440x900}"
+  case "$geometry" in *[!0-9x]*|*x*x*|x*|*x) echo "Invalid desktop geometry: $geometry"; return 2 ;; esac
+  width=${geometry%x*}; height=${geometry#*x}
+  [ "$width" -ge 1024 ] && [ "$width" -le 2560 ] && [ "$height" -ge 720 ] && [ "$height" -le 1440 ] || { echo "Desktop geometry is outside supported bounds: $geometry"; return 2; }
+  Xtigervnc :1 -localhost -SecurityTypes None -ac -geometry "$geometry" -depth 24 -rfbport 5901 -desktop "ClydeVibe LXQt" &
   vnc_pid=$!
   ready=0
   n=0
@@ -150,7 +154,8 @@ exec xterm -title 'SSH connection' -e bash -lc 'read -r -p "Host (user@host): " 
 EOF
   cat > "$BIN/clydevibe-rdp-connect" <<'EOF'
 #!/bin/sh
-exec xterm -title 'RDP connection' -e bash -lc 'read -r -p "Server (host[:port]): " host; [ -n "$host" ] || exit 0; read -r -p "Username: " user; [ -n "$user" ] || exit 0; exec xfreerdp /v:"$host" /u:"$user" /dynamic-resolution /cert:tofu'
+exec xterm -title 'RDP connection' -e bash -lc 'read -r -p "Server (host[:port]): " host; [ -n "$host" ] || exit 0; read -r -p "Username: " user; [ -n "$user" ] || exit 0; if command -v xfreerdp3 >/dev/null 2>&1; then exec xfreerdp3 /v:"$host" /u:"$user" /dynamic-resolution /cert:tofu; fi
+exec xfreerdp /v:"$host" /u:"$user" /dynamic-resolution /cert:tofu'
 EOF
   cat > "$DESKTOP/SSH-Connect.desktop" <<'EOF'
 [Desktop Entry]
