@@ -26,7 +26,7 @@ class ApiWorkbenchActivity : Activity() {
     private lateinit var body: EditText
     private lateinit var output: TextView
     private var sendButton: TextView? = null
-    private val methods = listOf("GET", "POST", "PUT", "PATCH", "DELETE")
+    private val methods = listOf("GET", "POST", "PUT", "DELETE")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -125,7 +125,7 @@ class ApiWorkbenchActivity : Activity() {
                 }
                 try {
                     parsedHeaders.forEach { (key, value) -> connection.setRequestProperty(key, value) }
-                    if (verb in setOf("POST", "PUT", "PATCH", "DELETE") && payload.isNotEmpty()) {
+                    if (verb in setOf("POST", "PUT", "DELETE") && payload.isNotEmpty()) {
                         connection.doOutput = true
                         connection.setRequestProperty("Content-Type", connection.getRequestProperty("Content-Type") ?: "application/json")
                         connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
