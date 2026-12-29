@@ -44,6 +44,9 @@ class VoiceCommandRouterTest {
         assertEquals(VoiceCommandRouter.Action.OPEN_FILE_BY_NAME, VoiceCommandRouter.parse("open file MainActivity.kt"))
         assertEquals(VoiceCommandRouter.Action.SEARCH_PROJECT_FOR, VoiceCommandRouter.parse("search project for terminal service"))
         assertEquals(VoiceCommandRouter.Action.FIND_TEXT_IN_FILE, VoiceCommandRouter.parse("find onCreate in current file"))
+        assertEquals(VoiceCommandRouter.Action.OPEN_ANDROID_DEVICE, VoiceCommandRouter.parse("open android device testing"))
+        assertEquals(VoiceCommandRouter.Action.OPEN_ANDROID_DEVICE, VoiceCommandRouter.parse("show android devices"))
+        assertEquals(VoiceCommandRouter.Action.OPEN_ANDROID_DEVICE, VoiceCommandRouter.parse("hey clyde open device testing"))
     }
     @Test fun arbitrarySpeechIsNotAnExecutableCommand() {
         assertNull(VoiceCommandRouter.parse("delete all my files"))
