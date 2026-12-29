@@ -6,7 +6,7 @@ object VoiceCommandRouter {
         OPEN_IDE, OPEN_OBD, OPEN_EXTERNAL_DEVICES, OPEN_SETTINGS, SHOW_SHORTCUTS,
         NEW_OPENCODE, NEW_CODEX, NEW_CLAUDE, NEW_SHELL, BUILD_HELP, TEST_HELP, STOP_LISTENING,
         READ_LIVE_DATA, READ_VIN, READ_READINESS, READ_STORED_CODES, READ_PENDING_CODES,
-        READ_PERMANENT_CODES, CLEAR_CODES, START_DATA_LOG, STOP_DATA_LOG, OPEN_CALIBRATION
+        READ_PERMANENT_CODES, CLEAR_CODES, START_DATA_LOG, STOP_DATA_LOG, OPEN_CALIBRATION, DISCOVER_SUPPORTED_PIDS, READ_FREEZE_FRAME
     }
 
     fun parse(spoken: String): Action? {
@@ -29,6 +29,8 @@ object VoiceCommandRouter {
             text in setOf("new shell", "new shell session", "open terminal") -> Action.NEW_SHELL
             text in setOf("build project", "build this project", "compile project") -> Action.BUILD_HELP
             text in setOf("test project", "run tests", "run project tests") -> Action.TEST_HELP
+            text in setOf("discover supported pids", "show supported pids", "list supported obd pids") -> Action.DISCOVER_SUPPORTED_PIDS
+            text in setOf("read freeze frame", "read freeze frame data", "show freeze frame") -> Action.READ_FREEZE_FRAME
             text in setOf("read live data", "refresh vehicle data", "read engine data") -> Action.READ_LIVE_DATA
             text in setOf("read vin", "identify vehicle", "read vehicle identification") -> Action.READ_VIN
             text in setOf("read readiness", "check emissions readiness", "read monitor status") -> Action.READ_READINESS
