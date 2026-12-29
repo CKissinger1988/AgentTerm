@@ -14,6 +14,6 @@ class SessionActivityFormatterTest {
     }
 
     @Test fun clampsFutureTimestampsAndFormatsLongRuns() {
-        assertEquals("up 1d 1h · output 0s ago", SessionActivityFormatter.summary(1000L, 86402000L, 90002000L))
+        assertEquals("up 1d 1h · output 0s ago", SessionActivityFormatter.summary(1000L, 90003000L, 90002000L))
     }
 }
