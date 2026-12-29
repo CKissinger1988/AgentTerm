@@ -711,10 +711,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         gitSidebar.onRefresh = { runGitOperation("status") }
         gitSidebar.onCommit = { message -> runGitOperation("commit", message) }
         gitSidebar.onPush = { runGitOperation("push") }
+        gitSidebar.onPull = { runGitOperation("pull") }
         gitSidebar.onListRepositories = { runGitOperation("repos") }
         gitSidebar.onCloneRepository = { repository -> runGitOperation("clone", repository) }
         gitSidebar.onConnectGitHub = {
-            openSession(SessionKind.SHELL, initCommand = "gh auth login\\r")
+            openSession(SessionKind.SHELL, initCommand = "gh auth login\r")
         }
 
         workspaceSidebar.addSection("Explorer", "▤", "Explorer", explorerContent)
@@ -936,6 +937,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 "git -C ${shellQuote(projectPath)} add -A && git -C ${shellQuote(projectPath)} commit -m ${shellQuote(message)}"
             }
             "push" -> "git -C ${shellQuote(projectPath)} push"
+            "pull" -> "git -C ${shellQuote(projectPath)} pull --ff-only"
             "repos" -> "gh auth status >/dev/null 2>&1 && gh repo list --limit 100 --json nameWithOwner --jq '.[].nameWithOwner'"
             "clone" -> {
                 val repository = commitMessage?.trim().orEmpty()
@@ -945,7 +947,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 }
                 val projectsRoot = if (projectPath.endsWith("/projects")) projectPath else "/root/projects"
                 val destination = "$projectsRoot/${repository.substringAfter('/')}"
-                "mkdir -p ${shellQuote(projectsRoot)} && test ! -e ${shellQuote(destination)} && gh repo clone ${shellQuote(repository)} ${shellQuote(destination)}"
+                "mkdir -p ${shellQuote(projectsRoot)} && test ! -e ${shellQuote(destination)} && gh repo clone ${shellQuote(repository)} ${shellQuote(destination)} && echo CLYDEVIBE_CLONED_PATH=${shellQuote(destination)}"
             }
             else -> "mkdir -p ${shellQuote(projectPath)} && git -C ${shellQuote(projectPath)} status --short --branch"
         }
@@ -963,6 +965,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         gitSidebar.showStatusMessage(when (action) {
             "commit" -> "Creating commit…"
             "push" -> "Pushing to remote…"
+            "pull" -> "Pulling latest changes…"
             "repos" -> "Loading GitHub repositories…"
             "clone" -> "Cloning repository…"
             else -> "Refreshing Git status…"
@@ -1007,11 +1010,22 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         if (commandExit == 0) {
             Toast.makeText(this, when (operation.action) {
                 "commit" -> "Git commit created"
-                "clone" -> "Repository cloned into /root/projects"
+                "clone" -> "Repository cloned; opening project"
+                "pull" -> "Git pull completed"
                 else -> "Git push completed"
             }, Toast.LENGTH_SHORT).show()
             if (operation.action == "commit") gitSidebar.setCommitText("")
-            if (operation.action == "clone") runGitOperation("status")
+            if (operation.action == "clone") {
+                val clonedPath = Regex("CLYDEVIBE_CLONED_PATH=([^\\r\\n]+)").find(output)?.groupValues?.get(1)?.trim()
+                if (!clonedPath.isNullOrBlank()) {
+                    val currentProfile = agentProfiles.active()
+                    val updatedProfile = if (currentProfile != null) currentProfile.copy(projectPath = clonedPath)
+                        else AgentProfile(name = clonedPath.substringAfterLast('/'), projectPath = clonedPath)
+                    agentProfiles.save(updatedProfile)
+                    agentProfiles.activeId = updatedProfile.id
+                    openProjectIde()
+                }
+            }
         } else {
             Toast.makeText(this, "Git ${operation.action} failed: ${output.take(160)}", Toast.LENGTH_LONG).show()
         }
