@@ -173,7 +173,7 @@ class ObdWorkbenchActivity : Activity() {
     }
 
     private fun handleVoiceCommand(spoken: String) {
-        when (VoiceCommandRouter.parse(spoken)) {
+        when (val action = VoiceCommandRouter.parse(spoken)) {
             VoiceCommandRouter.Action.OPEN_IDE -> { VoiceFeedback.speak(this, "Returning to the project IDE."); dispatchMainVoiceAction("open_ide") }
             VoiceCommandRouter.Action.OPEN_OBD -> { VoiceFeedback.speak(this, "Vehicle workbench is already open."); status.text = "Vehicle workbench is already open." }
             VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> dispatchMainVoiceAction("external_devices")
@@ -183,6 +183,14 @@ class ObdWorkbenchActivity : Activity() {
             VoiceCommandRouter.Action.NEW_CODEX -> dispatchMainVoiceAction("new_codex")
             VoiceCommandRouter.Action.NEW_CLAUDE -> dispatchMainVoiceAction("new_claude")
             VoiceCommandRouter.Action.NEW_SHELL -> dispatchMainVoiceAction("new_shell")
+            VoiceCommandRouter.Action.READ_LIVE_DATA -> runVoiceVehicleAction("live")
+            VoiceCommandRouter.Action.READ_VIN -> runVoiceVehicleAction("vin")
+            VoiceCommandRouter.Action.READ_READINESS -> runVoiceVehicleAction("readiness")
+            VoiceCommandRouter.Action.READ_STORED_CODES -> runVoiceVehicleAction("stored")
+            VoiceCommandRouter.Action.READ_PENDING_CODES -> runVoiceVehicleAction("pending")
+            VoiceCommandRouter.Action.READ_PERMANENT_CODES -> runVoiceVehicleAction("permanent")
+            VoiceCommandRouter.Action.CLEAR_CODES -> runVoiceVehicleAction("clear")
+            VoiceCommandRouter.Action.START_DATA_LOG -> runVoiceVehicleAction("log")
             VoiceCommandRouter.Action.STOP_LISTENING -> {
                 VoiceFeedback.speak(this, "Hey Clyde is stopping.")
                 startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_STOP))
@@ -331,6 +339,11 @@ class ObdWorkbenchActivity : Activity() {
     }
 
     private fun runVoiceVehicleAction(action: String) {
+        if (!connected) {
+            pendingVoiceAction = action
+            connectAdapter()
+            return
+        }
         when (action) {
             "vin" -> readVin()
             "readiness" -> readReadiness()
@@ -447,6 +460,8 @@ class ObdWorkbenchActivity : Activity() {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
+        logging = false
+        logHandler.removeCallbacks(logTick)
         try { unregisterReceiver(heyClydeReceiver) } catch (_: IllegalArgumentException) {}
         deviceManager?.endObdSession()
         if (bound) try { unbindService(serviceConnection) } catch (_: IllegalArgumentException) {}
