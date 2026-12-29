@@ -54,8 +54,8 @@ class GitSidebar @JvmOverloads constructor(
         commitInput = findViewById(R.id.git_commit_input)
         repoSpinner = findViewById(R.id.git_repo_spinner)
         findViewById<TextView>(R.id.git_repos_refresh).setOnClickListener { onListRepositories?.invoke() }
-        findViewById<Button>(R.id.git_connect).setOnClickListener { onConnectGitHub?.invoke() }
-        findViewById<Button>(R.id.git_clone).setOnClickListener {
+        findViewById<TextView>(R.id.git_connect).setOnClickListener { onConnectGitHub?.invoke() }
+        findViewById<TextView>(R.id.git_clone).setOnClickListener {
             val selected = repoSpinner.selectedItem?.toString().orEmpty()
             if (selected.isNotBlank() && selected != "Select a repository") onCloneRepository?.invoke(selected)
         }
@@ -64,13 +64,13 @@ class GitSidebar @JvmOverloads constructor(
             isCollapsed = !expanded
             updateLayout()
         }
-        findViewById<Button>(R.id.git_commit).setOnClickListener {
+        findViewById<TextView>(R.id.git_commit).setOnClickListener {
             val message = getCommitText().trim()
             if (message.isNotEmpty()) onCommit?.invoke(message)
         }
-        findViewById<Button>(R.id.git_push).setOnClickListener { onPush?.invoke() }
-        findViewById<Button>(R.id.git_pull).setOnClickListener { onPull?.invoke() }
-        findViewById<Button>(R.id.git_send).apply {
+        findViewById<TextView>(R.id.git_push).setOnClickListener { onPush?.invoke() }
+        findViewById<TextView>(R.id.git_pull).setOnClickListener { onPull?.invoke() }
+        findViewById<TextView>(R.id.git_send).apply {
             text = "Refresh"
             setOnClickListener { refreshStatus() }
         }
