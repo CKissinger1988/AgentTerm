@@ -191,6 +191,7 @@ class ObdWorkbenchActivity : Activity() {
             VoiceCommandRouter.Action.READ_PERMANENT_CODES -> runVoiceVehicleAction("permanent")
             VoiceCommandRouter.Action.CLEAR_CODES -> runVoiceVehicleAction("clear")
             VoiceCommandRouter.Action.START_DATA_LOG -> runVoiceVehicleAction("log")
+            VoiceCommandRouter.Action.STOP_DATA_LOG -> runVoiceVehicleAction("stoplog")
             VoiceCommandRouter.Action.STOP_LISTENING -> {
                 VoiceFeedback.speak(this, "Hey Clyde is stopping.")
                 startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_STOP))
@@ -352,7 +353,8 @@ class ObdWorkbenchActivity : Activity() {
             "pending" -> readTroubleCodes("07", "47", "Pending")
             "permanent" -> readTroubleCodes("0A", "4A", "Permanent")
             "clear" -> confirmClearCodes()
-            "log" -> toggleDataLogging()
+            "log" -> if (!logging) toggleDataLogging()
+            "stoplog" -> if (logging) toggleDataLogging() else status.text = "No vehicle data log is active."
         }
     }
 
