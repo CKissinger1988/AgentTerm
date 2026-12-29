@@ -8,10 +8,12 @@ class ApiRequestSupportTest {
     @Test fun acceptsHttpAndHttpsUrls() {
         assertEquals("https", ApiRequestSupport.validateUrl("https://example.com/v1").protocol)
         assertEquals("http", ApiRequestSupport.validateUrl("http://127.0.0.1:8080/health").protocol)
+        assertEquals("http", ApiRequestSupport.validateUrl("http://localhost:8080/health").protocol)
     }
 
     @Test fun rejectsUnsupportedOrAmbiguousUrls() {
         assertThrows(IllegalArgumentException::class.java) { ApiRequestSupport.validateUrl("ftp://example.com/file") }
+        assertThrows(IllegalArgumentException::class.java) { ApiRequestSupport.validateUrl("http://api.example.com/v1") }
         assertThrows(IllegalArgumentException::class.java) { ApiRequestSupport.validateUrl("https:///missing-host") }
         assertThrows(IllegalArgumentException::class.java) { ApiRequestSupport.validateUrl("https://user:pass@example.com") }
         assertThrows(IllegalArgumentException::class.java) { ApiRequestSupport.validateUrl("not a url") }
