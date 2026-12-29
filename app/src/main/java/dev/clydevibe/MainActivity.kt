@@ -443,6 +443,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             VoiceCommandRouter.Action.CLEAR_CODES -> { openObdVoiceAction("clear"); false }
             VoiceCommandRouter.Action.START_DATA_LOG -> { openObdVoiceAction("log"); false }
             VoiceCommandRouter.Action.STOP_DATA_LOG -> { openObdVoiceAction("stoplog"); false }
+            VoiceCommandRouter.Action.START_LIVE_MONITOR -> { openObdVoiceAction("monitor"); false }
+            VoiceCommandRouter.Action.STOP_LIVE_MONITOR -> { openObdVoiceAction("stopmonitor"); false }
             VoiceCommandRouter.Action.OPEN_CALIBRATION -> {
                 VoiceFeedback.speak(this, "Opening calibration file inspection.")
                 startActivity(Intent(this, CalibrationWorkbenchActivity::class.java))
