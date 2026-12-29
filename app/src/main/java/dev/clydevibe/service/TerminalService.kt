@@ -82,7 +82,7 @@ class TerminalService : Service(), TerminalSession.Listener {
         additionalSessionObservers.toList().forEach { it.invoke() }
     }
 
-    private inline fun dispatchUi(block: (TerminalSession.Listener) -> Unit) {
+    private fun dispatchUi(block: (TerminalSession.Listener) -> Unit) {
         uiListener?.let(block)
         additionalUiListeners.toList().forEach(block)
     }
