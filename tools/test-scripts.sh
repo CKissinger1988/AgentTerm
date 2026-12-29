@@ -51,6 +51,10 @@ grep -F 'TerminalBookmarkRules.currentLineIndex' "$root/app/src/main/java/dev/cl
 grep -F 'addTerminalBookmark' "$root/app/src/main/java/dev/clydevibe/service/TerminalService.kt" >/dev/null
 grep -F 'bookmarks' "$root/app/src/main/java/dev/clydevibe/service/TerminalService.kt" >/dev/null
 
+grep -F 'Enable explicit write transactions' "$root/app/src/main/java/dev/clydevibe/ui/DatabaseWorkbenchActivity.kt" >/dev/null
+grep -F 'validateWriteStatement' "$root/app/src/main/java/dev/clydevibe/ui/DatabaseQuerySupport.kt" >/dev/null
+grep -F 'db.beginTransaction()' "$root/app/src/main/java/dev/clydevibe/ui/DatabaseWorkbenchActivity.kt" >/dev/null
+
 # ---- LXQt desktop diagnostics and session lifecycle -------------------------
 desktop_root="$tmp/desktop-root"
 desktop_bin="$tmp/desktop-bin"
