@@ -2998,6 +2998,13 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     private fun showSplitTerminalDock() {
         if (terminalDock.visibility != View.VISIBLE) toggleTerminalDock()
+        if (terminalSession == null || terminalSession?.isRunning != true) {
+            val sessions = runningTerminalSessions()
+            val savedSplit = terminalService?.savedSplitSession()?.takeIf { it in sessions }
+            val primary = terminalService?.savedActiveSession()?.takeIf { it in sessions && it !== savedSplit }
+                ?: sessions.lastOrNull { it !== savedSplit }
+            if (primary != null) attachTerminalSession(primary) else createDockShell()
+        }
         openSplitTerminalPane()
     }
 
