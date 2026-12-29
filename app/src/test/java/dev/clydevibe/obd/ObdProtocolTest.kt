@@ -9,7 +9,7 @@ class ObdProtocolTest {
         assertEquals("1726 rpm", ObdProtocol.decodeSensor("0C", "41 0C 1A F8")?.value)
     }
     @Test fun parsesTemperatureAndSpeed() {
-        assertEquals("90 °C", ObdProtocol.decodeSensor("05", "41055A")?.value)
+        assertEquals("50 °C", ObdProtocol.decodeSensor("05", "41055A")?.value)
         assertEquals("88 km/h", ObdProtocol.decodeSensor("0D", "410D58")?.value)
     }
     @Test fun parsesThrottlePercentage() {
