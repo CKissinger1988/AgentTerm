@@ -56,6 +56,7 @@ import dev.clydevibe.ui.TerminalView
 import dev.clydevibe.ui.ProjectIdeActivity
 import dev.clydevibe.ui.ProjectCommandRunner
 import dev.clydevibe.obd.ObdWorkbenchActivity
+import dev.clydevibe.obd.CalibrationWorkbenchActivity
 import dev.clydevibe.voice.HeyClydeWakeService
 import dev.clydevibe.voice.VoiceCommandRouter
 import dev.clydevibe.voice.VoiceFeedback
@@ -303,6 +304,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             "obd_clear" -> openObdVoiceAction("clear")
             "obd_log" -> openObdVoiceAction("log")
             "obd_stoplog" -> openObdVoiceAction("stoplog")
+            "calibration" -> startActivity(Intent(this, CalibrationWorkbenchActivity::class.java))
         }
     }
 
@@ -422,6 +424,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             VoiceCommandRouter.Action.CLEAR_CODES -> { openObdVoiceAction("clear"); false }
             VoiceCommandRouter.Action.START_DATA_LOG -> { openObdVoiceAction("log"); false }
             VoiceCommandRouter.Action.STOP_DATA_LOG -> { openObdVoiceAction("stoplog"); false }
+            VoiceCommandRouter.Action.OPEN_CALIBRATION -> {
+                VoiceFeedback.speak(this, "Opening calibration file inspection.")
+                startActivity(Intent(this, CalibrationWorkbenchActivity::class.java))
+                false
+            }
             VoiceCommandRouter.Action.BUILD_HELP, VoiceCommandRouter.Action.TEST_HELP -> {
                 VoiceFeedback.speak(this, "Opening the project workbench. Review the build or test task before running it.")
                 openProjectIde()
@@ -2227,6 +2234,7 @@ jobs:
                 41 -> showRdpConnectionDialog()
                 42 -> startActivity(Intent(this@MainActivity, ObdWorkbenchActivity::class.java))
                 43 -> toggleHeyClydeListener()
+                44 -> startActivity(Intent(this@MainActivity, CalibrationWorkbenchActivity::class.java))
                 37 -> showKeyboardShortcuts()
                 36 -> showSettingsDialog()
                 1 -> termView.pasteFromClipboard()
@@ -2281,6 +2289,7 @@ jobs:
         section("Vehicle development", "Connect a supported OBD-II adapter before opening diagnostics")
         action("OBD-II workbench", "Read live vehicle data and diagnostic trouble codes.", 42)
         action(if (HeyClydeWakeService.isEnabled(this)) "Disable Hey Clyde" else "Enable Hey Clyde", "Opt-in wake phrase listener with a persistent microphone notification.", 43)
+        action("Calibration workbench", "Inspect and compare ECU/TCU image files without writing to a vehicle.", 44)
         section("Terminal", "Input, selection and screen controls")
         action("Paste", "Paste clipboard text into the terminal.", 1)
         action("Find in terminal", "Search the current terminal buffer.", 13)
