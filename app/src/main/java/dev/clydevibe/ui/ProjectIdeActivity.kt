@@ -1570,6 +1570,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         menu.menu.add("Close IDE")
         menu.setOnMenuItemClickListener { item ->
             when (item.title.toString()) {
+                "Command palette" -> showCommandPalette()
                 "Back to terminal" -> leaveIde()
                 "Project files" -> runEditorAction { showFilePicker() }
                 "Quick open" -> runEditorAction { showQuickOpen() }
