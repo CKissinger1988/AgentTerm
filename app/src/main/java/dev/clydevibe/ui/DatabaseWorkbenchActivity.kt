@@ -82,10 +82,10 @@ class DatabaseWorkbenchActivity : Activity() {
             output.text = "Invalid database path: ${it.message}"
             return
         }
-        if (!file.path.startsWith(projectRoot.path + File.separator) || !file.isFile ||
+        if (!file.path.startsWith(projectRoot.path + File.separator) || !file.isFile || file.length() > MAX_DATABASE_BYTES ||
             file.extension.lowercase() !in setOf("db", "sqlite", "sqlite3")
         ) {
-            output.text = "Database must be an existing .db, .sqlite, or .sqlite3 file inside this project."
+            output.text = "Database must be an existing .db, .sqlite, or .sqlite3 file inside this project and no larger than 64 MB."
             return
         }
         runButton.isEnabled = false
@@ -127,7 +127,7 @@ class DatabaseWorkbenchActivity : Activity() {
         setHintTextColor(0xff71849a.toInt())
         setPadding(dp(9), dp(7), dp(9), dp(7))
         setBackgroundColor(0xff151e29.toInt())
-        inputType = android.text.InputType.TYPE_CLASS_TEXT or if (multiline) android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0
+        inputType = android.text.InputType.TYPE_CLASS_TEXT or (if (multiline) android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0)
         isSingleLine = !multiline
         minHeight = dp(40)
     }
@@ -151,5 +151,6 @@ class DatabaseWorkbenchActivity : Activity() {
         private const val MAX_ROWS = 300
         private const val MAX_COLUMNS = 40
         private const val MAX_CELL_CHARS = 400
+        private const val MAX_DATABASE_BYTES = 64L * 1024L * 1024L
     }
 }
