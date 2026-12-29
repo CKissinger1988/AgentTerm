@@ -39,12 +39,14 @@ internal object AndroidHostDiagnostics {
         @Suppress("DEPRECATION")
         display.getMetrics(metrics)
         val config = activity.resources.configuration
-        val inputDevices = InputDevice.getDeviceIds().mapNotNull { InputDevice.getDevice(it) }
-        val keyboards = inputDevices.filter {
-            it.sources and InputDevice.SOURCE_KEYBOARD == InputDevice.SOURCE_KEYBOARD
+        val inputDevices: List<InputDevice> = InputDevice.getDeviceIds()
+            .map { deviceId -> InputDevice.getDevice(deviceId) }
+            .filterNotNull()
+        val keyboards = inputDevices.filter { device ->
+            (device.sources and InputDevice.SOURCE_KEYBOARD) == InputDevice.SOURCE_KEYBOARD
         }
-        val mice = inputDevices.filter {
-            it.sources and InputDevice.SOURCE_MOUSE == InputDevice.SOURCE_MOUSE
+        val mice = inputDevices.filter { device ->
+            (device.sources and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
         }
         val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
         val displays = displayManager?.displays.orEmpty()
