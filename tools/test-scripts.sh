@@ -128,6 +128,7 @@ grep -F '"Remote SSH" to "remote"' "$root/app/src/main/java/dev/clydevibe/ui/Env
 grep -F 'StrictHostKeyChecking=ask' "$root/app/src/main/java/dev/clydevibe/ui/RemoteSshProfile.kt" >/dev/null
 grep -F 'Preview push' "$root/app/src/main/java/dev/clydevibe/ui/EnvironmentWorkbenchActivity.kt" >/dev/null
 grep -F 'Preview pull' "$root/app/src/main/java/dev/clydevibe/ui/EnvironmentWorkbenchActivity.kt" >/dev/null
+grep -F 'RemoteSyncPreviewGate.canApply' "$root/app/src/main/java/dev/clydevibe/ui/EnvironmentWorkbenchActivity.kt" >/dev/null
 grep -F 'Run remote task' "$root/app/src/main/java/dev/clydevibe/ui/EnvironmentWorkbenchActivity.kt" >/dev/null
 grep -F 'taskCommand' "$root/app/src/main/java/dev/clydevibe/ui/RemoteSshProfile.kt" >/dev/null
 grep -F 'rsyncCommand' "$root/app/src/main/java/dev/clydevibe/ui/RemoteSshProfile.kt" >/dev/null
