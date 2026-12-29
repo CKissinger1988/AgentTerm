@@ -6,7 +6,7 @@ object VoiceCommandRouter {
         OPEN_IDE, OPEN_OBD, OPEN_EXTERNAL_DEVICES, OPEN_SETTINGS, SHOW_SHORTCUTS,
         NEW_OPENCODE, NEW_CODEX, NEW_CLAUDE, NEW_SHELL, BUILD_HELP, TEST_HELP, STOP_LISTENING,
         READ_LIVE_DATA, READ_VIN, READ_READINESS, READ_STORED_CODES, READ_PENDING_CODES,
-        READ_PERMANENT_CODES, CLEAR_CODES, START_DATA_LOG, STOP_DATA_LOG
+        READ_PERMANENT_CODES, CLEAR_CODES, START_DATA_LOG, STOP_DATA_LOG, OPEN_CALIBRATION
     }
 
     fun parse(spoken: String): Action? {
@@ -21,6 +21,7 @@ object VoiceCommandRouter {
             text in setOf("open obd", "open obd2", "open obd ii", "open vehicle diagnostics", "open vehicle workbench") -> Action.OPEN_OBD
             text in setOf("open external devices", "show external devices", "connect vehicle adapter") -> Action.OPEN_EXTERNAL_DEVICES
             text in setOf("open settings", "show settings") -> Action.OPEN_SETTINGS
+            text in setOf("open calibration workbench", "inspect calibration file", "compare calibration files", "open ecu image inspector") -> Action.OPEN_CALIBRATION
             text in setOf("show shortcuts", "keyboard shortcuts", "show keyboard shortcuts") -> Action.SHOW_SHORTCUTS
             text in setOf("new opencode", "new opencode session", "open opencode") -> Action.NEW_OPENCODE
             text in setOf("new codex", "new codex session", "open codex") -> Action.NEW_CODEX

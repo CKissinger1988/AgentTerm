@@ -1,0 +1,235 @@
+package dev.clydevibe.obd
+
+import android.app.Activity
+import android.content.Intent
+import android.database.Cursor
+import android.net.Uri
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.core.content.FileProvider
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.Executors
+
+/**
+ * Read-only calibration image inspector. It never writes a binary to an ECU
+ * and does not guess map definitions or checksum algorithms.
+ */
+class CalibrationWorkbenchActivity : Activity() {
+    private data class SelectedFile(val file: File, val displayName: String, val info: CalibrationFileAnalyzer.FileInfo)
+
+    private val worker = Executors.newSingleThreadExecutor()
+    private var original: SelectedFile? = null
+    private var modified: SelectedFile? = null
+    private lateinit var status: TextView
+    private lateinit var details: TextView
+    private lateinit var compareButton: Button
+    private lateinit var reportButton: Button
+    private var pickingSlot = "original"
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = 0xFF10151D.toInt()
+        window.navigationBarColor = 0xFF10151D.toInt()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(16))
+            setBackgroundColor(0xFF0B0F14.toInt())
+        }
+        root.addView(TextView(this).apply {
+            text = "CALIBRATION FILE WORKBENCH"
+            textSize = 12f
+            letterSpacing = .08f
+            setTextColor(0xFF83CFFF.toInt())
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        })
+        root.addView(TextView(this).apply {
+            text = "Inspect and compare ECU/TCU calibration images without modifying them. This is a file-analysis tool, not an ECU flashing interface."
+            textSize = 13f
+            setTextColor(0xFF9BAABD.toInt())
+            setPadding(0, dp(8), 0, dp(12))
+        })
+        status = TextView(this).apply {
+            text = "Load an original image and an optional modified image."
+            textSize = 13f
+            setTextColor(0xFFFFC66D.toInt())
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setBackgroundColor(0xFF18222E.toInt())
+        }
+        root.addView(status)
+        root.addView(button("Load original calibration…") { chooseFile("original") })
+        root.addView(button("Load modified calibration…") { chooseFile("modified") })
+        compareButton = button("Compare images") { compareImages() }.apply { isEnabled = false }
+        root.addView(compareButton)
+        reportButton = button("Export inspection report…") { exportReport() }.apply { isEnabled = false }
+        root.addView(reportButton)
+        details = TextView(this).apply {
+            text = "File metadata, hashes, headers, and comparison results will appear here."
+            textSize = 12f
+            setTextColor(0xFFE1E8F0.toInt())
+            setPadding(dp(12), dp(14), dp(12), dp(14))
+            setBackgroundColor(0xFF111A24.toInt())
+        }
+        val scroll = ScrollView(this)
+        scroll.addView(details)
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(TextView(this).apply {
+            text = "SAFETY: No ECU/TCU writes, flashing, checksum correction, immobilizer changes, emissions defeat, or safety-system changes are performed here. Vehicle programming requires a validated vehicle/ECU profile, compatible interface, trusted definitions, verified backup, stable power, and a recovery path."
+            textSize = 11f
+            setTextColor(0xFFFFC66D.toInt())
+            setPadding(dp(4), dp(10), dp(4), dp(4))
+        })
+        setContentView(root)
+    }
+
+    private fun chooseFile(slot: String) {
+        pickingSlot = slot
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivityForResult(intent, if (slot == "original") 201 else 202)
+    }
+
+    @Deprecated("Uses Storage Access Framework document picker")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data?.data == null) return
+        val slot = if (requestCode == 201) "original" else if (requestCode == 202) "modified" else return
+        importFile(data.data!!, slot)
+    }
+
+    private fun importFile(uri: Uri, slot: String) {
+        status.text = "Importing $slot calibration image…"
+        worker.execute {
+            try {
+                val displayName = queryDisplayName(uri) ?: "$slot-image.bin"
+                val directory = File(filesDir, "calibration").apply { mkdirs() }
+                val target = File(directory, "$slot-image.bin")
+                val temporary = File(directory, "$slot-image.importing")
+                val input = contentResolver.openInputStream(uri) ?: error("The selected document could not be opened")
+                var total = 0L
+                input.use { source ->
+                    FileOutputStream(temporary).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val count = source.read(buffer)
+                            if (count < 0) break
+                            total += count
+                            require(total <= MAX_FILE_BYTES) { "Calibration image exceeds the 128 MB inspection limit" }
+                            output.write(buffer, 0, count)
+                        }
+                    }
+                }
+                Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                val info = CalibrationFileAnalyzer.inspect(target)
+                val selected = SelectedFile(target, displayName, info)
+                runOnUiThread {
+                    if (slot == "original") original = selected else modified = selected
+                    status.text = "$displayName imported · ${info.sizeBytes} bytes"
+                    renderFileDetails()
+                    compareButton.isEnabled = original != null && modified != null
+                    reportButton.isEnabled = true
+                }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "Import failed: ${e.message ?: e.javaClass.simpleName}" }
+            }
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        var cursor: Cursor? = null
+        return try {
+            cursor = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            if (cursor != null && cursor.moveToFirst()) cursor.getString(0) else null
+        } finally {
+            cursor?.close()
+        }
+    }
+
+    private fun renderFileDetails() {
+        val parts = mutableListOf<String>()
+        original?.let { parts += formatFile("ORIGINAL", it) }
+        modified?.let { parts += formatFile("MODIFIED", it) }
+        details.text = parts.joinToString("\n\n") + "\n\nLoad both files to compare their contents."
+    }
+
+    private fun formatFile(label: String, selected: SelectedFile): String = buildString {
+        appendLine("$label")
+        appendLine("Name: ${selected.displayName}")
+        appendLine("Size: ${selected.info.sizeBytes} bytes")
+        appendLine("SHA-256: ${selected.info.sha256}")
+        appendLine("First bytes: ${selected.info.headerHex.ifBlank { "(empty)" }}")
+        append("ASCII preview: ${selected.info.printableHeader}")
+    }
+
+    private fun compareImages() {
+        val a = original ?: return
+        val b = modified ?: return
+        status.text = "Comparing calibration images…"
+        worker.execute {
+            try {
+                val result = CalibrationFileAnalyzer.compare(a.file, b.file)
+                val summary = buildString {
+                    appendLine("BYTE-LEVEL COMPARISON")
+                    appendLine("Identical: ${result.identical}")
+                    appendLine("Original size: ${result.originalSize} bytes")
+                    appendLine("Modified size: ${result.modifiedSize} bytes")
+                    appendLine("Different byte positions: ${result.differentByteCount}")
+                    append("First difference offset: ${result.firstDifferenceOffset?.let { "0x%X".format(it) } ?: "none"}")
+                }
+                runOnUiThread {
+                    details.text = listOf(details.text.toString(), summary).joinToString("\n\n")
+                    status.text = if (result.identical) "Calibration images are byte-identical." else "Comparison complete · ${result.differentByteCount} differing byte positions"
+                    reportButton.isEnabled = true
+                }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "Comparison failed: ${e.message ?: e.javaClass.simpleName}" }
+            }
+        }
+    }
+
+    private fun exportReport() {
+        val report = details.text.toString()
+        if (report.isBlank()) return
+        try {
+            val file = File(cacheDir, "calibration-inspection-${System.currentTimeMillis()}.txt")
+            file.writeText(report)
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val share = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(share, "Export calibration report"))
+        } catch (e: Exception) {
+            status.text = "Could not export report: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
+    private fun button(label: String, click: () -> Unit) = Button(this).apply {
+        text = label
+        textSize = 12f
+        isAllCaps = false
+        setOnClickListener { click() }
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    override fun onDestroy() {
+        worker.shutdownNow()
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val MAX_FILE_BYTES = 128L * 1024L * 1024L
+    }
+}

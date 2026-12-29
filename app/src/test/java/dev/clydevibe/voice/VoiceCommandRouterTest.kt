@@ -26,6 +26,7 @@ class VoiceCommandRouterTest {
         assertEquals(VoiceCommandRouter.Action.CLEAR_CODES, VoiceCommandRouter.parse("clear trouble codes"))
         assertEquals(VoiceCommandRouter.Action.START_DATA_LOG, VoiceCommandRouter.parse("start data logging"))
         assertEquals(VoiceCommandRouter.Action.STOP_DATA_LOG, VoiceCommandRouter.parse("stop data logging"))
+        assertEquals(VoiceCommandRouter.Action.OPEN_CALIBRATION, VoiceCommandRouter.parse("open calibration workbench"))
     }
     @Test fun arbitrarySpeechIsNotAnExecutableCommand() {
         assertNull(VoiceCommandRouter.parse("delete all my files"))
