@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -31,6 +33,11 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
 
+        <activity
+            android:name=".obd.ObdWorkbenchActivity"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".ui.ProjectIdeActivity"
             android:exported="false"
@@ -65,6 +72,10 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
+        <service
+            android:name=".voice.HeyClydeWakeService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
         <service
             android:name=".service.TerminalService"
             android:exported="false" />

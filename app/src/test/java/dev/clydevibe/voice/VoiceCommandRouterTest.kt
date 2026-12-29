@@ -1,0 +1,25 @@
+package dev.clydevibe.voice
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class VoiceCommandRouterTest {
+    @Test fun routesNavigationCommands() {
+        assertEquals(VoiceCommandRouter.Action.OPEN_IDE, VoiceCommandRouter.parse("Hey Clyde, open project IDE"))
+        assertEquals(VoiceCommandRouter.Action.OPEN_OBD, VoiceCommandRouter.parse("open vehicle diagnostics"))
+        assertEquals(VoiceCommandRouter.Action.OPEN_SETTINGS, VoiceCommandRouter.parse("show settings"))
+    }
+    @Test fun routesAgentSessionCommands() {
+        assertEquals(VoiceCommandRouter.Action.NEW_CODEX, VoiceCommandRouter.parse("new Codex session"))
+        assertEquals(VoiceCommandRouter.Action.NEW_CLAUDE, VoiceCommandRouter.parse("open Claude Code"))
+        assertEquals(VoiceCommandRouter.Action.NEW_SHELL, VoiceCommandRouter.parse("new shell"))
+    }
+    @Test fun buildAndTestAreRoutedToReviewableIdeEntryPoints() {
+        assertEquals(VoiceCommandRouter.Action.BUILD_HELP, VoiceCommandRouter.parse("build project"))
+        assertEquals(VoiceCommandRouter.Action.TEST_HELP, VoiceCommandRouter.parse("run project tests"))
+    }
+    @Test fun arbitrarySpeechIsNotAnExecutableCommand() {
+        assertNull(VoiceCommandRouter.parse("delete all my files"))
+    }
+}

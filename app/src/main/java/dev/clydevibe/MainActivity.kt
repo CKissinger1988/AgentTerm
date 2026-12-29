@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
@@ -53,6 +55,10 @@ import dev.clydevibe.ui.LayoutPolicy
 import dev.clydevibe.ui.TerminalView
 import dev.clydevibe.ui.ProjectIdeActivity
 import dev.clydevibe.ui.ProjectCommandRunner
+import dev.clydevibe.obd.ObdWorkbenchActivity
+import dev.clydevibe.voice.HeyClydeWakeService
+import dev.clydevibe.voice.VoiceCommandRouter
+import dev.clydevibe.voice.VoiceFeedback
 
 class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callbacks {
     private companion object {
@@ -61,6 +67,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         const val REQUEST_NOTIFICATION_PERMISSION = 4
         const val REQUEST_APP_INSTALL_PERMISSION = 5
         const val REQUEST_VOICE_INPUT = 6
+        const val REQUEST_WAKE_MICROPHONE = 7
     }
 
     private data class GitOperation(
@@ -92,6 +99,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var pendingInitCommand: String? = null
     private var pendingWorkingDirectory: String? = null
     private var pendingCommandCenter = false
+    private var pendingVoiceAction: String? = null
     private var pendingAppUpdateUrl: String? = null
     private var suppressAutoOpen = false
     private var isDesktopLayout = false
@@ -106,6 +114,20 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var templateRunner: ProjectCommandRunner? = null
 
     private val dp get() = resources.displayMetrics.density
+
+    private val heyClydeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val phrase = intent?.getStringExtra(HeyClydeWakeService.EXTRA_UTTERANCE).orEmpty()
+            val tail = phrase.replace(Regex("(?i).*?\\bhey\\s+clyde\\b"), "").trim()
+            if (tail.isNotBlank()) {
+                val stopped = handleVoiceText(tail)
+                if (!stopped) resumeHeyClydeListener()
+            } else {
+                VoiceFeedback.speak(this@MainActivity, "I'm listening.")
+                startVoiceCodingInput()
+            }
+        }
+    }
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -129,6 +151,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 if (pendingCommandCenter) {
                     pendingCommandCenter = false
                     showVibeCodingCommandCenter()
+                }
+                pendingVoiceAction?.let { action ->
+                    pendingVoiceAction = null
+                    dispatchMainVoiceAction(action)
                 }
                 if (svc.sessions.isNotEmpty()) suppressAutoOpen = false
             } catch (e: Exception) {
@@ -155,6 +181,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             pendingKind = kindFrom(intent)
             pendingWorkingDirectory = intent.getStringExtra(ProjectIdeActivity.EXTRA_WORKING_DIRECTORY)
             pendingCommandCenter = intent.getBooleanExtra(ProjectIdeActivity.EXTRA_OPEN_COMMAND_CENTER, false)
+            pendingVoiceAction = intent.getStringExtra("dev.clydevibe.VOICE_ACTION")
             handlePendingSendIntent(intent)
             if (env.autoUpdate) maybeCheckAppUpdate()
 
@@ -250,7 +277,24 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         if (intent.getBooleanExtra(ProjectIdeActivity.EXTRA_OPEN_COMMAND_CENTER, false)) {
             if (service == null) pendingCommandCenter = true else showVibeCodingCommandCenter()
         }
+        intent.getStringExtra("dev.clydevibe.VOICE_ACTION")?.let { action ->
+            if (service != null) dispatchMainVoiceAction(action) else pendingVoiceAction = action
+        }
         handlePendingSendIntent(intent)
+    }
+
+    private fun dispatchMainVoiceAction(action: String) {
+        when (action) {
+            "open_ide" -> openProjectIde()
+            "open_obd" -> startActivity(Intent(this, ObdWorkbenchActivity::class.java))
+            "external_devices" -> showExternalDevices()
+            "settings" -> showSettingsDialog()
+            "shortcuts" -> showKeyboardShortcuts()
+            "new_opencode" -> openSession(SessionKind.OPENCODE)
+            "new_codex" -> openSession(SessionKind.CODEX)
+            "new_claude" -> openSession(SessionKind.CLAUDE)
+            "new_shell" -> openSession(SessionKind.SHELL)
+        }
     }
 
     @Deprecated("Uses the system package installer permission activity")
@@ -261,12 +305,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
                     ?.firstOrNull()?.trim().orEmpty()
                 if (spoken.isNotBlank()) {
-                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe voice input", spoken))
-                    termView.pasteFromClipboard()
-                    Toast.makeText(this, "Voice text inserted — review it, then press Enter to send.", Toast.LENGTH_LONG).show()
-                }
-            }
+                    val stopped = handleVoiceText(spoken)
+                    if (!stopped) resumeHeyClydeListener()
+                } else resumeHeyClydeListener()
+            } else resumeHeyClydeListener()
             return
         }
         if (requestCode != REQUEST_APP_INSTALL_PERMISSION) return
@@ -285,6 +327,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
      * selected by Android). Recognized text is pasted, never executed automatically.
      */
     private fun startVoiceCodingInput() {
+        if (HeyClydeWakeService.isEnabled(this)) {
+            startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_PAUSE))
+        }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault().toLanguageTag())
@@ -301,6 +346,91 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         } catch (_: Exception) {
             Toast.makeText(this, "Could not start speech recognition. Check the Android voice-input settings.", Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun toggleHeyClydeListener() {
+        if (HeyClydeWakeService.isEnabled(this)) {
+            startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_STOP))
+            Toast.makeText(this, "Hey Clyde listener stopped.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_WAKE_MICROPHONE)
+            return
+        }
+        confirmEnableHeyClyde()
+    }
+
+    private fun confirmEnableHeyClyde() {
+        AlertDialog.Builder(this)
+            .setTitle("Enable “Hey Clyde”?")
+            .setMessage("ClydeVibe will keep the microphone active in a foreground service while the wake listener is enabled. A persistent notification and Stop action remain visible. Speech recognition is handled by the Android provider selected on this device; offline availability and provider data handling vary. You can stop listening at any time.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Enable") { _, _ -> startHeyClydeListener() }
+            .show()
+    }
+
+    private fun startHeyClydeListener() {
+        try {
+            val intent = Intent(this, HeyClydeWakeService::class.java)
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
+            Toast.makeText(this, "Hey Clyde enabled. A persistent notification shows when the microphone is active.", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not enable Hey Clyde: ${e.message ?: "service unavailable"}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun resumeHeyClydeListener() {
+        if (HeyClydeWakeService.isEnabled(this)) {
+            startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_RESUME))
+        }
+    }
+
+    /** Route only explicit allow-listed IDE actions. Everything else remains editable dictation. */
+    private fun handleVoiceText(spoken: String): Boolean {
+        return when (VoiceCommandRouter.parse(spoken)) {
+            VoiceCommandRouter.Action.OPEN_IDE -> { VoiceFeedback.speak(this, "Opening the project IDE."); openProjectIde(); false }
+            VoiceCommandRouter.Action.OPEN_OBD -> { VoiceFeedback.speak(this, "Opening vehicle diagnostics."); startActivity(Intent(this, ObdWorkbenchActivity::class.java)); false }
+            VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> { VoiceFeedback.speak(this, "Opening external device connections."); showExternalDevices(); false }
+            VoiceCommandRouter.Action.OPEN_SETTINGS -> { VoiceFeedback.speak(this, "Opening settings."); showSettingsDialog(); false }
+            VoiceCommandRouter.Action.SHOW_SHORTCUTS -> { VoiceFeedback.speak(this, "Showing keyboard shortcuts."); showKeyboardShortcuts(); false }
+            VoiceCommandRouter.Action.NEW_OPENCODE -> { VoiceFeedback.speak(this, "Starting a new OpenCode session."); openSession(SessionKind.OPENCODE); false }
+            VoiceCommandRouter.Action.NEW_CODEX -> { VoiceFeedback.speak(this, "Starting a new Codex session."); openSession(SessionKind.CODEX); false }
+            VoiceCommandRouter.Action.NEW_CLAUDE -> { VoiceFeedback.speak(this, "Starting a new Claude Code session."); openSession(SessionKind.CLAUDE); false }
+            VoiceCommandRouter.Action.NEW_SHELL -> { VoiceFeedback.speak(this, "Starting a new shell session."); openSession(SessionKind.SHELL); false }
+            VoiceCommandRouter.Action.BUILD_HELP, VoiceCommandRouter.Action.TEST_HELP -> {
+                VoiceFeedback.speak(this, "Opening the project workbench. Review the build or test task before running it.")
+                openProjectIde()
+                Toast.makeText(this, "Choose the Build or Test task in the project workbench; voice-triggered execution is not enabled yet.", Toast.LENGTH_LONG).show()
+                false
+            }
+            VoiceCommandRouter.Action.STOP_LISTENING -> {
+                VoiceFeedback.speak(this, "Hey Clyde is stopping.")
+                startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_STOP))
+                Toast.makeText(this, "Hey Clyde listener stopped.", Toast.LENGTH_SHORT).show()
+                true
+            }
+            null -> {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe voice input", spoken))
+                termView.pasteFromClipboard()
+                VoiceFeedback.speak(this, "Dictation inserted. Review it before sending.")
+                Toast.makeText(this, "Dictation inserted. Review it before sending.", Toast.LENGTH_LONG).show()
+                false
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val filter = IntentFilter(HeyClydeWakeService.ACTION_WAKE)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(heyClydeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(heyClydeReceiver, filter)
+    }
+
+    override fun onPause() {
+        try { unregisterReceiver(heyClydeReceiver) } catch (_: IllegalArgumentException) {}
+        super.onPause()
     }
 
     private fun openProjectIde(searchQuery: String? = null) {
@@ -597,6 +727,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         } else if (requestCode == REQUEST_BLE_SCAN) {
             if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) scanBleAdapters()
             else Toast.makeText(this, "Location permission is needed to scan for BLE devices on this Android version.", Toast.LENGTH_LONG).show()
+        } else if (requestCode == REQUEST_WAKE_MICROPHONE) {
+            if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) confirmEnableHeyClyde()
+            else Toast.makeText(this, "Microphone permission is required for Hey Clyde voice activation.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -2068,6 +2201,8 @@ jobs:
                 39 -> openLinuxDesktop()
                 40 -> showSshConnectionDialog()
                 41 -> showRdpConnectionDialog()
+                42 -> startActivity(Intent(this@MainActivity, ObdWorkbenchActivity::class.java))
+                43 -> toggleHeyClydeListener()
                 37 -> showKeyboardShortcuts()
                 36 -> showSettingsDialog()
                 1 -> termView.pasteFromClipboard()
@@ -2119,6 +2254,9 @@ jobs:
         action("LXQt desktop", "Open the optional desktop in its own window.", 39)
         action("Connect via SSH", "Open a remote shell connection.", 40)
         action("Connect via RDP", "Open a remote desktop connection.", 41)
+        section("Vehicle development", "Connect a supported OBD-II adapter before opening diagnostics")
+        action("OBD-II workbench", "Read live vehicle data and diagnostic trouble codes.", 42)
+        action(if (HeyClydeWakeService.isEnabled(this)) "Disable Hey Clyde" else "Enable Hey Clyde", "Opt-in wake phrase listener with a persistent microphone notification.", 43)
         section("Terminal", "Input, selection and screen controls")
         action("Paste", "Paste clipboard text into the terminal.", 1)
         action("Find in terminal", "Search the current terminal buffer.", 13)
