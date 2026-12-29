@@ -231,11 +231,12 @@ class LinuxDesktopActivity : Activity() {
         if (runtime.isRunning) return
         retryCount = 0
         web.loadUrl("about:blank")
-        val metrics = resources.displayMetrics
-        val longestSide = maxOf(metrics.widthPixels, metrics.heightPixels)
-        val width = if (resources.configuration.screenWidthDp >= 720) longestSide.coerceIn(1280, 2560) else 1280
-        val height = (width * 9 / 16).coerceIn(720, 1440)
-        val geometry = "${width}x${height}"
+        val config = resources.configuration
+        val desktopLayout = LayoutPolicy.isDesktopLayout(config.screenWidthDp, config.orientation)
+        val fallback = resources.displayMetrics
+        val windowWidth = web.width.takeIf { it > 0 } ?: fallback.widthPixels
+        val windowHeight = web.height.takeIf { it > 0 } ?: fallback.heightPixels
+        val geometry = DesktopGeometry.forWindow(windowWidth, windowHeight, desktopLayout)
         var desktopReady = false
         var remoteStarted = false
         val startupOutput = StringBuilder()
