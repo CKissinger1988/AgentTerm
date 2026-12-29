@@ -45,6 +45,10 @@ class TerminalSession(
     @Volatile var workspaceName: String = "Default"
     /** Linux-side working directory used to start this session; helps guard worktree cleanup. */
     @Volatile var workingDirectory: String = "/root"
+    @Volatile var startedAtMs: Long = 0L
+        private set
+    @Volatile var lastOutputAtMs: Long = 0L
+        private set
     @Volatile var exitCode: Int? = null
         private set
     @Volatile var userClosed: Boolean = false
@@ -88,6 +92,8 @@ class TerminalSession(
 
         fd = master
         pid = pidOut[0]
+        startedAtMs = System.currentTimeMillis()
+        lastOutputAtMs = 0L
         try {
             val descriptor = ParcelFileDescriptor.adoptFd(master)
             pfd = descriptor
@@ -127,6 +133,7 @@ class TerminalSession(
                 val n = input.read(buf)
                 if (n <= 0) break
                 emulator.process(buf, 0, n)
+                lastOutputAtMs = System.currentTimeMillis()
             }
         } catch (_: IOException) {
             // EIO when the slave side closes - normal end of session.
