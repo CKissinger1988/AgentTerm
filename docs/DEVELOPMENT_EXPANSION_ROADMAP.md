@@ -22,7 +22,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Named workspace groups, custom workspace catalog persistence, and per-project panel/split layout restoration.
 - Command palette entry points for common project and agent actions.
 
-**Remaining:** richer per-agent activity events, task state, elapsed time, and independent review.
+**Implemented next slice:** persistent per-agent task title, queued/in-progress/blocked/needs-review/complete state, notes, update time, and multi-agent dispatch tracking. Task metadata survives app-process recreation without touching the agent PTY.\n\n**Remaining:** richer live activity events, elapsed time, event timelines, and independent review.
 
 ### Phase 2 — Persistent terminal workspaces
 **Partially implemented**
@@ -30,7 +30,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Session metadata includes workspace assignment and working directory.
 - The terminal remains a first-class interactive surface.
 
-**Remaining:** durable per-session assignment restoration, split terminal panes with independent PTYs, background process inventory, reconnect/stop controls, output search, bookmarks, and export. Running PTY processes are not claimed to survive app-process death.
+**Implemented next slice:** independent split terminal panes and PTYs, durable session/task metadata, output search, named scrollback bookmarks with stable ring-buffer line identity, and user-directed bounded transcript export. Bookmarks are marked unavailable when their original PTY session or scrollback line no longer exists. Running PTY processes are not claimed to survive app-process death.\n\n**Remaining:** background process inventory, richer reconnect/stop controls, and stronger cross-workspace session management.
 
 ### Phase 3 — DeX workspace system
 **Foundation implemented**
@@ -64,7 +64,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Existing project build/test task runner, Git changes/diff view, preview, and artifact history.
 - Project dependency declarations are visible through Project Intelligence.
 
-**Remaining:** HTTP/API collections and environments, SQLite/database browsing with read-only defaults, dependency/toolchain manager, Linux environment doctor, and richer preview-to-editor workflow.
+**Implemented next slice:** native HTTP/API request workbench with saved project collections and secret-header redaction; SQLite database browser with bounded read-only query defaults; Linux environment/toolchain doctor and remote SSH profile support.\n\n**Remaining:** richer API environments and secret references, schema-aware database editing behind explicit transactions, dependency/toolchain manager UX, and richer preview-to-editor workflow.
 
 ### Phase 7 — Checkpoints and isolated agent work
 **Partially implemented**
@@ -125,14 +125,14 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - GitHub Actions Android build workflow and remote-build helper for ARM64 devices where x86_64-only Android SDK binaries cannot run inside PRoot.
 - APKs downloaded into project artifacts and installed through Android's package installer.
 
-**Remaining:** dedicated ADB/device discovery, one-click install/launch, logcat, screenshots, device test history, AAB/signing configuration, and app-run/debug feedback loop.
+**Implemented next slice:** native ADB discovery/selection, guarded APK install and launch, filtered/bounded logcat, screenshots and per-project capture history, plus a single release-variant APK build and ARM64 runtime verification.\n\n**Remaining:** screenshot annotation/review and richer device test history, direct Android USB permission forwarding into Linux, AAB/signing configuration, and app-run/debug feedback loop.
 
 ## Next implementation priorities
 
-1. Native in-IDE Android device panel built on the new explicit ADB CLI bridge: device status, selected target, install/launch, logcat, screenshots, and per-device test history.
+1. Finish remote IDE parity and screenshot annotation/review, then validate their failure and recovery paths.
 2. Autonomous debugging: connect build/test failures and logs to an agent-assisted diagnose → propose fix → review → apply → rerun loop. No silent destructive edits.
-3. Persistent terminal layout: independent split PTYs, durable session metadata, and safe reconnect/stop behavior.
-4. Environment/dependency workbench, then API collections and read-only database browsing.
+3. Complete terminal workspace management with background process inventory and stronger reconnect/stop controls.
+4. Complete remote file browsing and IDE-native remote build/test discovery.
 5. Voice command expansion, partial-command UX, spoken agent responses, and wake-listener validation across every screen.
 6. OBD-II expansion: manufacturer-specific read-only profiles, trusted calibration definitions, and validated safe programming adapters only where protocol/hardware support is documented.
 7. Workflow automation, richer Release Lab, remote development, and full Galaxy DeX acceptance.
@@ -147,3 +147,4 @@ For every implementation slice:
 5. Actual Galaxy + DeX keyboard/mouse testing is performed by the user before release acceptance.
 
 A phase is not complete merely because its documentation or UI entry point exists. Each feature must have working behavior, regression coverage where practical, and clear failure states. CI success is not a substitute for physical-device acceptance.
+\n\n### Phase 13 — Integrated LXQt Linux desktop\n**Implemented and CI-smoke-tested**\n- Install, diagnose, start, and stop LXQt inside the existing Ubuntu/PRoot filesystem without replacing terminal or agent sessions.\n- Supervised TigerVNC, LXQt process group, and loopback-only noVNC viewer with readiness checks and clean shutdown.\n- SSH and RDP launchers are installed in the Linux desktop.\n- CI installs the actual desktop packages in an Ubuntu chroot, verifies the real viewer endpoint, and checks process cleanup.\n- Framebuffer resolution follows the measured Android desktop window, preserves aspect ratio, and is bounded for phone, DeX, and resized external-display windows.\n\n**Remaining acceptance:** user-run physical Galaxy DeX checks for keyboard/mouse input, resizing, multi-window behavior, and sustained desktop stability. CI does not replace hardware acceptance.
