@@ -39,6 +39,8 @@ class TerminalSession(
     val emulator = TerminalEmulator(cols, rows, scrollback, this)
 
     @Volatile var title: String = kind.label
+    @Volatile var customName: String? = null
+    val displayTitle: String get() = customName?.takeIf { it.isNotBlank() } ?: title
     /** User-assigned logical terminal workspace; does not affect the PTY process. */
     @Volatile var workspaceName: String = "Default"
     @Volatile var exitCode: Int? = null
