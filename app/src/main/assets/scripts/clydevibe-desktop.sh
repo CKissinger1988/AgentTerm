@@ -65,7 +65,6 @@ start_session() {
       [ -n "$pid" ] || continue
       wait "$pid" 2>/dev/null || true
     done
-    rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
   }
   trap cleanup EXIT
   trap 'exit 0' HUP INT TERM
