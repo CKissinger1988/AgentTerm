@@ -324,7 +324,7 @@ device_bridge() {
       directory="$PWD/.clydevibe/device-tests"
       mkdir -p "$directory"
       if [ ! -f "$directory/.gitignore" ]; then printf '*\n!.gitignore\n' > "$directory/.gitignore"; fi
-      stamp="$(date +%Y%m%d-%H%M%S)-$"
+      stamp="$(date +%Y%m%d-%H%M%S)-$$"
       safe_serial="$(printf '%s' "$serial" | tr -c 'A-Za-z0-9._-' '_')"
       label="${1:-}"
       safe_label="$(printf '%s' "$label" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-32)"
