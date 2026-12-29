@@ -688,7 +688,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 val worktreeLinux = "/" + worktree.relativeTo(linuxRoot).path
                 val branchName = "clydevibe/$slug"
                 val command = "git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo 'This project is not a Git repository.'; exit 2; }; " +
-                    "mkdir -p ${shellQuote(parentLinux)} && " +
+                    "mkdir -p ${shellQuote(parentLinux)} || { echo 'Could not create the worktree parent folder.'; exit 4; }; " +
                     "if [ -e ${shellQuote(worktreeLinux)} ]; then echo 'That worktree folder already exists.'; exit 3; fi; " +
                     "git worktree add -b ${shellQuote(branchName)} ${shellQuote(worktreeLinux)} HEAD"
                 val output = StringBuilder()
