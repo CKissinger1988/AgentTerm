@@ -49,7 +49,8 @@ class ObdProtocolTest {
         val status = ObdProtocol.decodeReadiness("41 01 08 D0 80 00")
         assertEquals(true, status?.compressionIgnition)
         assertEquals(listOf("NMHC catalyst", "NOx/SCR catalyst", "Boost pressure"), status?.monitors?.map { it.name })
-        assertEquals(false, status?.monitors?.lastOrNull()?.complete)
+        assertEquals(false, status?.monitors?.firstOrNull()?.complete)
+        assertEquals(true, status?.monitors?.lastOrNull()?.complete)
     }
     @Test fun decodesVehicleIdentificationNumber() {
         assertEquals("1HGCM82633A004352", ObdProtocol.decodeVin("49 02 01 31 48 47 43 4D 38 32 36 33 33 41 30 30 34 33 35 32"))
