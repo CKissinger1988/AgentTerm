@@ -25,6 +25,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -1125,6 +1126,28 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             setPadding(0, (10 * dp).toInt(), 0, 0)
         }
         panel.addView(autoUpdates)
+
+        panel.addView(TextView(this).apply {
+            text = "GITHUB ACCOUNT"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFF9BCFF0.toInt())
+            setPadding(0, (14 * dp).toInt(), 0, (4 * dp).toInt())
+        })
+        val connectGitHub = CheckBox(this).apply {
+            text = "Sign in to GitHub during setup"
+            isChecked = true
+            setTextColor(0xFFD8E3EF.toInt())
+            buttonTintList = android.content.res.ColorStateList.valueOf(0xFF69BFF0.toInt())
+        }
+        panel.addView(connectGitHub)
+        panel.addView(TextView(this).apply {
+            text = "GitHub sign-in lets you browse your repositories, clone projects and pull changes. The secure GitHub CLI browser/device login opens after you save this setup. You can skip this and connect later from the Git section."
+            textSize = 11f
+            setTextColor(0xFF8293A6.toInt())
+            setPadding(0, (2 * dp).toInt(), 0, (6 * dp).toInt())
+        })
+
         panel.addView(TextView(this).apply {
             text = "Cloud storage and provider sign-in are optional and can be connected later from Settings → Cloud connections & storage. Your projects and agent profiles remain on this device."
             textSize = 11f
@@ -1171,9 +1194,16 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 agentProfiles.save(profile)
                 agentProfiles.activeId = profile.id
                 env.firstRunComplete = true
+                val shouldConnectGitHub = connectGitHub.isChecked
                 dialog.dismiss()
                 Toast.makeText(this, "Workspace configuration saved", Toast.LENGTH_SHORT).show()
-                maybeStartFirstSession()
+                if (shouldConnectGitHub) {
+                    // GitHub CLI stores credentials in the Ubuntu user environment;
+                    // interactive browser/device login avoids collecting a token in the app.
+                    openSession(SessionKind.SHELL, initCommand = "gh auth login --hostname github.com --git-protocol https\r")
+                } else {
+                    maybeStartFirstSession()
+                }
             }
         }
         dialog.show()
