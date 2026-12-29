@@ -24,13 +24,21 @@ EOF
 chmod +x "$tmp/bin/clydevibe-tools"
 cp "$scripts/clydevibe-profile.sh" "$tmp/bin/clydevibe-profile"
 cp "$scripts/clydevibe-test.sh" "$tmp/bin/clydevibe-test"
-chmod +x "$tmp/bin/clydevibe-profile" "$tmp/bin/clydevibe-test"
+cp "$scripts/clydevibe-android.sh" "$tmp/bin/clydevibe-android"
+chmod +x "$tmp/bin/clydevibe-profile" "$tmp/bin/clydevibe-test" "$tmp/bin/clydevibe-android"
 export PATH="$tmp/bin:$PATH"
 cd "$tmp/project"
 
 check clydevibe-profile help >/dev/null
 check sh -n "$scripts/clydevibe-profile.sh"
 check sh -n "$scripts/clydevibe-test.sh"
+check sh -n "$scripts/clydevibe-android.sh"
+grep -F 'Android app (Kotlin)' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
+grep -F 'applicationId = "$androidApplicationId"' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
+grep -F 'org.jetbrains.kotlin.plugin.compose' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
+grep -F 'androidx.compose.material3:material3' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
+grep -F 'ComponentActivity' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
+grep -F 'clydevibe-android remote-build' "$scripts/clydevibe-android.sh" >/dev/null
 
 clydevibe-profile list | grep -F 'No saved profiles' >/dev/null
 clydevibe-profile show | grep -F 'No profile selected' >/dev/null
@@ -71,6 +79,14 @@ fi
 check test "$(clydevibe-test detect)" = 'Detected project: unknown'
 : > "$tmp/project/package.json"
 check test "$(clydevibe-test detect)" = 'Detected project: npm'
+clydevibe-android help | grep -F 'Android development' >/dev/null
+clydevibe-android help | grep -F 'remote-build' >/dev/null
+grep -F 'android-actions/setup-android@v3' "$scripts/android-build.yml" >/dev/null
+grep -F 'actions/upload-artifact@v4' "$scripts/android-build.yml" >/dev/null
+clydevibe-android doctor | grep -F 'Android SDK root:' >/dev/null
+if clydevibe-android build "$tmp/project" >/dev/null 2>&1; then
+  echo "Android build accepted a folder without a Gradle Android project" >&2; exit 1
+fi
 clydevibe-test doctor | grep -F 'Detected: npm' >/dev/null
 reply="$(printf 'NO\n' | clydevibe-test run 'printf SHOULD_NOT_RUN' || true)"
 case "$reply" in *'Cancelled.'*) ;; *) echo "custom command confirmation was not cancelled" >&2; exit 1;; esac

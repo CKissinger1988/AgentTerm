@@ -61,7 +61,13 @@ run_build() {
     python) python3 -m compileall -q . ;;
     go) go build ./... ;;
     rust) cargo build ;;
-    gradle) if [ -x ./gradlew ]; then ./gradlew assembleDebug; else gradle assemble; fi ;;
+    gradle)
+      if [ -f app/src/main/AndroidManifest.xml ] && have clydevibe-android; then
+        clydevibe-android build .
+      elif [ -x ./gradlew ]; then ./gradlew assembleDebug
+      else gradle assemble
+      fi
+      ;;
     maven) mvn package -DskipTests ;;
     cmake) cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug && cmake --build build -j2 ;;
     *) echo "Could not identify a supported project. Use 'clydevibe-test run COMMAND'."; return 2 ;;
