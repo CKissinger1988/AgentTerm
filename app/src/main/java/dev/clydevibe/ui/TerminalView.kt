@@ -637,6 +637,21 @@ class TerminalView(context: Context) : View(context) {
         }
     }
 
+    /** Absolute scrollback line currently at the top of the viewport. */
+    fun visibleTopAbsoluteLine(): Int {
+        val emu = session?.emulator ?: return 0
+        return (emu.totalLines() - emu.rows - scrollOffset).coerceAtLeast(0)
+    }
+
+    /** Navigate to a saved line reference; clamps safely if scrollback has since rotated. */
+    fun scrollToAbsoluteLine(absoluteLine: Int) {
+        val emu = session?.emulator ?: return
+        scrollOffset = (emu.totalLines() - emu.rows - absoluteLine.coerceAtLeast(0))
+            .coerceIn(0, emu.historySize())
+        clearSelection()
+        postInvalidateOnAnimation()
+    }
+
     fun scrollToTop() {
         val emu = session?.emulator ?: return
         scrollOffset = emu.historySize()
