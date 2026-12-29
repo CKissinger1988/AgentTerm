@@ -51,6 +51,17 @@ Phone layout is an adaptive presentation of the same capabilities: bottom naviga
 - Never publish a stable release merely because main received a commit. Stable release requires explicit approval after the owner tests on real Galaxy hardware in Samsung DeX.
 - CI is necessary but is not a substitute for keyboard/mouse and real-device validation.
 
+## Implemented foundation (PR #38; CI validation pending)
+
+- Compact, flat project actions and a collapsible activity rail with Explorer, Search, Git, Builds, Preview, Agents, and Terminal sections.
+- Workspace search in the activity rail opens the project content search with the query carried into the editor.
+- The bottom terminal dock attaches to the existing foreground terminal service and its live sessions. It can switch between active CLI sessions, create a shell rooted in the current project, hide without killing sessions, and resize by dragging its grip.
+- Git panel actions include per-file stage/unstage, stage all, unstage all, commit, local branch switching/creation, pull, push, diffs, and checkpoints.
+- DeX keyboard shortcuts include Ctrl+Shift+P (agent command center), Ctrl+P (quick open), Ctrl+S (save), Ctrl+F (find), Ctrl+B (build), Ctrl+` (terminal), and F5 (preview).
+- Stable release asset preparation and publication now require a manual workflow dispatch with the explicit `publish_stable` approval input; a normal push to `main` no longer publishes a stable release.
+
+These are source changes, not yet a verified APK. Android CI and runtime checks must pass before merge; real Galaxy DeX validation remains a separate owner test.
+
 ## Implementation sequence
 
 1. **DeX interaction foundation:** compact action surfaces, command palette, consistent navigation/back behavior, keyboard shortcuts, resizable panels, and a persistent terminal dock.
