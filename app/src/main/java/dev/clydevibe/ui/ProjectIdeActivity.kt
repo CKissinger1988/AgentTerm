@@ -950,6 +950,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Connect" to { runAndroidDeviceCommand("connect", address.text.toString().trim()) },
             "Select" to { runAndroidDeviceCommand("select", serial.text.toString().trim()) },
             "Current" to { runAndroidDeviceCommand("current") },
+            "Device info" to { runAndroidDeviceCommand("info") },
             "Disconnect" to { runAndroidDeviceCommand("disconnect") },
         )
         actionRow(
