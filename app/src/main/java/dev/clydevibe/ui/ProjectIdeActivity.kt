@@ -1153,7 +1153,6 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         val drawToggle = actionItem("Draw") {
             image.drawingEnabled = !image.drawingEnabled
-            (it as? TextView)?.text = if (image.drawingEnabled) "Drawing on" else "Draw"
             Toast.makeText(this@ProjectIdeActivity,
                 if (image.drawingEnabled) "Draw on the screenshot with touch or mouse." else "Screenshot drawing paused.",
                 Toast.LENGTH_SHORT).show()
@@ -1202,7 +1201,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         val safeName = original.nameWithoutExtension.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80)
         val target = File(directory, safeName + "-annotated-" + System.currentTimeMillis() + ".png")
-        if (!target.canonicalPath.startsWith(directory.canonicalPath + File.separator) || !target.createNewFile()) {
+        val created = runCatching {
+            target.canonicalPath.startsWith(directory.canonicalPath + File.separator) && target.createNewFile()
+        }.getOrDefault(false)
+        if (!created) {
             Toast.makeText(this, "Could not create a new annotation copy.", Toast.LENGTH_LONG).show()
             return
         }
