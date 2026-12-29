@@ -256,6 +256,14 @@ device_list_has() {
   return "$result"
 }
 
+
+valid_logcat_filter() {
+  filter="$1"
+  case "$filter" in *:V|*:D|*:I|*:W|*:E|*:F|*:S|*:A) ;; *) return 1 ;; esac
+  tag="${filter%:*}"
+  [ -n "$tag" ] || return 1
+  case "$tag" in *[!A-Za-z0-9_.*-]*) return 1 ;; esac
+}
 selected_device() {
   requested="${1:-}"
   if [ -n "$requested" ]; then serial="$requested"
@@ -353,51 +361,7 @@ device_bridge() {
           filter="${2:-}"
           case "$seconds" in *[!0-9]*|"") echo "Duration must be 5-120 seconds." >&2; return 2 ;; esac
           [ "$seconds" -ge 5 ] 2>/dev/null && [ "$seconds" -le 120 ] 2>/dev/null || { echo "Duration must be 5-120 seconds." >&2; return 2; }
-          if [ -n "$filter" ]; then
-            printf '%s\n' "$filter" | grep -Eq '^([A-Za-z0-9_.*-]+):[VDIWEFAS]
-          if ! adb_call -s "$serial" exec-out screencap -p > "$output" || [ ! -s "$output" ]; then
-            rm -f "$output"
-            echo "Screenshot capture failed; check device authorization and screen state." >&2
-            return 4
-          fi
-          echo "Screenshot saved: $output"
-          ;;
-        capture)
-          log="$directory/${stamp}_${safe_serial}${suffix}.log"
-          shot="$directory/${stamp}_${safe_serial}${suffix}.png"
-          adb_call -s "$serial" logcat -d -t 5000 -v threadtime > "$log"
-          if ! adb_call -s "$serial" exec-out screencap -p > "$shot" || [ ! -s "$shot" ]; then
-            rm -f "$shot"
-            echo "Logcat saved, but screenshot capture failed: $log" >&2
-            return 4
-          fi
-          printf '%s\t%s\t%s\t%s\n' "$stamp" "$serial" "$log" "$shot" >> "$directory/history.tsv"
-          echo "Device test capture saved:"
-          echo "  Logcat: $log"
-          echo "  Screenshot: $shot"
-          ;;
-      esac
-      ;;
-    history)
-      history="$PWD/.clydevibe/device-tests/history.tsv"
-      if [ -f "$history" ]; then tail -n 20 "$history"; else echo "No device test captures for this project."; fi
-      ;;
-    help|-h|--help) usage ;;
-    *) echo "Unknown device action: $action" >&2; usage >&2; return 2 ;;
-  esac
-}
-
-case "${1:-help}" in
-  doctor) doctor ;;
-  install) install_toolchain ;;
-  build) shift; build_project "${1:-.}" ;;
-  remote-build) shift; remote_build "${1:-}" ;;
-  device) shift; device_bridge "$@" ;;
-  help|-h|--help) usage ;;
-  *) usage >&2; exit 2 ;;
-esac
- || { echo "Invalid logcat filter. Use TAG:PRIORITY." >&2; return 2; }
-          fi
+          if [ -n "$filter" ] && ! valid_logcat_filter "$filter"; then echo "Invalid logcat filter. Use TAG:PRIORITY." >&2; return 2; fi
           command -v timeout >/dev/null 2>&1 || { echo "The timeout utility is required for bounded live logcat." >&2; return 127; }
           adb_path="$(find_adb)" || return 127
           output="$directory/${stamp}_${safe_serial}_live.log"
@@ -406,11 +370,7 @@ esac
           else
             if timeout --signal=INT "${seconds}s" "$adb_path" -s "$serial" logcat -v threadtime > "$output"; then status=0; else status=$?; fi
           fi
-          if [ "$status" -ne 0 ] && [ "$status" -ne 124 ] && [ "$status" -ne 130 ]; then
-            rm -f "$output"
-            echo "Live logcat failed with exit code $status." >&2
-            return "$status"
-          fi
+          if [ "$status" -ne 0 ] && [ "$status" -ne 124 ] && [ "$status" -ne 130 ]; then rm -f "$output"; echo "Live logcat failed with exit code $status." >&2; return "$status"; fi
           echo "Live logcat saved after up to ${seconds}s: $output"
           ;;
         screenshot)
