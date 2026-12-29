@@ -112,4 +112,35 @@ class ObdProtocolTest {
         assertEquals("ECU says \"ready\" now", recording.samples.single().values["note"])
     }
 
+    @Test fun selectsEngineSpeedAsDefaultReplayChartSensor() {
+        val recording = ObdLogReplay.parse(
+            "timestamp_ms,Coolant temperature,Engine speed\\n1000,50 °C,1726 rpm\\n"
+        )
+        assertEquals("Engine speed", ObdLogReplay.defaultChartSensor(recording))
+    }
+
+    @Test fun fallsBackToFirstReplaySensorWhenEngineSpeedIsMissing() {
+        val recording = ObdLogReplay.parse(
+            "timestamp_ms,Coolant temperature,Throttle position\\n1000,50 °C,50.2%\\n"
+        )
+        assertEquals("Coolant temperature", ObdLogReplay.defaultChartSensor(recording))
+    }
+
+    @Test fun extractsSignedAndDecimalReplayChartValues() {
+        val recording = ObdLogReplay.parse(
+            "timestamp_ms,Fuel trim,Voltage\\n1000,-12.5%,14.000 V\\n"
+        )
+        assertEquals(-12.5f, ObdLogReplay.chartPoint(recording, "Fuel trim", 0)?.numericValue)
+        assertEquals(14.0f, ObdLogReplay.chartPoint(recording, "Voltage", 0)?.numericValue)
+    }
+
+    @Test fun skipsMissingNonNumericAndOutOfRangeReplayChartValues() {
+        val recording = ObdLogReplay.parse(
+            "timestamp_ms,Engine speed\\n1000,NO DATA\\n"
+        )
+        assertNull(ObdLogReplay.chartPoint(recording, "Engine speed", 0))
+        assertNull(ObdLogReplay.chartPoint(recording, "Engine speed", 1))
+        assertNull(ObdLogReplay.chartPoint(recording, "Unknown sensor", 0))
+    }
+
 }
