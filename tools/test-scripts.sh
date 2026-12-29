@@ -48,6 +48,9 @@ grep -F 'linuxRdpClientInstalled' "$root/app/src/main/java/dev/clydevibe/MainAct
 grep -F 'Save terminal transcript…' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
 grep -F 'Bookmark this position…' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
 grep -F 'TerminalBookmarkRules.currentLineIndex' "$root/app/src/main/java/dev/clydevibe/ui/TerminalView.kt" >/dev/null
+grep -F 'Save env' "$root/app/src/main/java/dev/clydevibe/ui/ApiWorkbenchActivity.kt" >/dev/null
+grep -F 'ApiEnvironmentStore' "$root/app/src/main/java/dev/clydevibe/ui/ApiWorkbenchActivity.kt" >/dev/null
+grep -F 'AndroidKeyStore' "$root/app/src/main/java/dev/clydevibe/ui/ApiEnvironmentStore.kt" >/dev/null
 grep -F 'addTerminalBookmark' "$root/app/src/main/java/dev/clydevibe/service/TerminalService.kt" >/dev/null
 grep -F 'bookmarks' "$root/app/src/main/java/dev/clydevibe/service/TerminalService.kt" >/dev/null
 
