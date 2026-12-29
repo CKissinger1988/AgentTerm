@@ -66,6 +66,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             when (VoiceCommandRouter.parse(tail)) {
                 VoiceCommandRouter.Action.OPEN_OBD -> { VoiceFeedback.speak(this@ProjectIdeActivity, "Opening vehicle diagnostics."); startActivity(Intent(this@ProjectIdeActivity, ObdWorkbenchActivity::class.java)) }
                 VoiceCommandRouter.Action.OPEN_ANDROID_DEVICE -> { showPanel(WorkspacePanel.ANDROID); refreshAndroidDevices() }
+                VoiceCommandRouter.Action.START_ANDROID_LOGCAT_STREAM -> { showPanel(WorkspacePanel.ANDROID); startAndroidLogcatStream(deviceLogcatFilterInput?.text?.toString()?.trim().orEmpty()) }
+                VoiceCommandRouter.Action.STOP_ANDROID_LOGCAT_STREAM -> stopAndroidLogcatStream()
                 VoiceCommandRouter.Action.OPEN_AGENT_CENTER -> dispatchMainVoiceAction("agent_center")
                 VoiceCommandRouter.Action.OPEN_DATABASE_WORKBENCH -> dispatchMainVoiceAction("database_workbench")
                 VoiceCommandRouter.Action.OPEN_LINUX_DESKTOP -> dispatchMainVoiceAction("linux_desktop")
@@ -375,6 +377,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "search_query" -> searchProjectByVoice(spoken)
             "find_query" -> findInFileByVoice(spoken)
             "android_device" -> { showPanel(WorkspacePanel.ANDROID); refreshAndroidDevices() }
+            "android_logcat_stream" -> { showPanel(WorkspacePanel.ANDROID); startAndroidLogcatStream(deviceLogcatFilterInput?.text?.toString()?.trim().orEmpty()) }
+            "android_logcat_stop" -> stopAndroidLogcatStream()
         }
     }
 
