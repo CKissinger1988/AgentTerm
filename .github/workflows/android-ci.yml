@@ -446,7 +446,7 @@ jobs:
           cp "$APK" "release-assets/ClydeVibe-${CV_VERSION}-release.apk"
 
       - name: Publish ClydeVibe GitHub release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.CV_RELEASE_SIGNED == 'true'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_stable == true && env.CV_RELEASE_SIGNED == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.CV_VERSION }}
