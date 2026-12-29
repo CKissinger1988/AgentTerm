@@ -185,7 +185,7 @@ class DatabaseWorkbenchActivity : Activity() {
                     db.beginTransaction()
                     try {
                         db.execSQL(sql)
-                        affected = db.compileStatement("SELECT changes()").simpleQueryForLong()
+                        db.rawQuery("SELECT changes()", null).use { cursor -> affected = if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()
