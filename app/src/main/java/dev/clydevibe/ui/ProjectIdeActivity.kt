@@ -1601,6 +1601,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     override fun onDestroy() {
+        if (::taskRunner.isInitialized && activeTaskName != null) {
+            taskRunner.stop()
+            finishActiveTask(null, "Stopped")
+        }
         if (::taskRunner.isInitialized) taskRunner.close()
         if (::gitRunner.isInitialized) gitRunner.close()
         if (::previewRunner.isInitialized) previewRunner.close()
