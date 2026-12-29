@@ -30,6 +30,24 @@ class RemoteSshProfileTest {
         assertTrue(profile.command().contains("-p 22"))
     }
 
+    @Test fun buildsInteractiveRemoteTaskAndReportsExitStatus() {
+        val profile = RemoteSshProfile("dev.example.com", "builder", 2222, "/srv/remote project")
+        val command = profile.taskCommand("npm test && npm run build")
+        assertTrue(command.contains("-tt -p 2222"))
+        assertTrue(command.contains("-o StrictHostKeyChecking=ask"))
+        assertTrue(command.contains("bash -lc"))
+        assertTrue(command.contains("npm test && npm run build"))
+        assertTrue(command.contains("ClydeVibe remote task exit"))
+        assertTrue(command.contains("exec bash -l"))
+    }
+
+    @Test fun rejectsEmptyMultilineAndOversizedRemoteTasks() {
+        val profile = RemoteSshProfile("dev.example.com", "builder")
+        assertTrue(runCatching { profile.taskCommand("") }.isFailure)
+        assertTrue(runCatching { profile.taskCommand("npm test\\nrm -rf /") }.isFailure)
+        assertTrue(runCatching { profile.taskCommand("x".repeat(4097)) }.isFailure)
+    }
+
     @Test fun buildsDryRunPushAndPullWithoutDeletingOrCopyingSecrets() {
         val profile = RemoteSshProfile("dev.example.com", "builder", 2222, "/srv/remote project")
         val push = profile.rsyncCommand("/root/projects/My App", RemoteSyncDirection.PUSH, dryRun = true)
