@@ -33,6 +33,7 @@ class EnvironmentWorkbenchActivity : Activity() {
     private lateinit var remoteUser: EditText
     private lateinit var remotePort: EditText
     private lateinit var remotePath: EditText
+    private lateinit var remoteTaskCommand: EditText
     private var terminalService: TerminalService? = null
     private var terminalBound = false
 
@@ -135,10 +136,13 @@ class EnvironmentWorkbenchActivity : Activity() {
         remoteUser = remoteInput("SSH username")
         remotePort = remoteInput("Port").apply { setText("22"); inputType = android.text.InputType.TYPE_CLASS_NUMBER }
         remotePath = remoteInput("Remote project path").apply { setText("/root") }
+        remoteTaskCommand = remoteInput("Remote build/test command").apply { setText("npm test") }
         addRemoteField(root, "Host", remoteHost)
         addRemoteField(root, "User", remoteUser)
         addRemoteField(root, "Port", remotePort)
         addRemoteField(root, "Path", remotePath)
+        addRemoteField(root, "Task", remoteTaskCommand)
+        root.addView(action("Run remote task") { runRemoteTask(readRemoteProfile()) }, LinearLayout.LayoutParams(-1, dp(38)))
         val remoteActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         remoteActions.addView(action("Connect SSH") { connectRemote(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(38), 1f))
         remoteActions.addView(action("Save profile") { saveRemoteProfile(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(38), 1f))
@@ -262,6 +266,35 @@ class EnvironmentWorkbenchActivity : Activity() {
         output.text = message
         status.text = "Remote command started in a separate terminal session."
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+    }
+
+    private fun runRemoteTask(profile: RemoteSshProfile?) {
+        if (profile == null) return
+        if (!File(env.rootfs, "usr/bin/ssh").isFile) {
+            showRemoteInstallRequired()
+            return
+        }
+        val task = remoteTaskCommand.text.toString().trim()
+        val command = runCatching { profile.taskCommand(task) }.getOrElse {
+            Toast.makeText(this, it.message ?: "Invalid remote task.", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Run remote build/test task?")
+            .setMessage(
+                "Host: ${profile.displayName}\nProject: ${profile.remotePath}\nCommand: $task\n\n" +
+                    "This executes the command on the remote Linux host in the configured project directory."
+            )
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Run task") { _, _ ->
+                startRemoteTerminalCommand(
+                    profile,
+                    "Remote task · ${profile.host}",
+                    command,
+                    "Remote task started. Review its output and exit status in the terminal.",
+                )
+            }
+            .show()
     }
 
     private fun runRemoteSync(profile: RemoteSshProfile?, direction: RemoteSyncDirection, preview: Boolean) {
