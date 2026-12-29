@@ -89,7 +89,7 @@ class ApiWorkbenchActivity : Activity() {
             setTextColor(0xffd5e0eb.toInt())
             setPadding(dp(10), dp(10), dp(10), dp(10))
             setBackgroundColor(0xff111923.toInt())
-            textIsSelectable = true
+            setTextIsSelectable(true)
         }
         form.addView(output, LinearLayout.LayoutParams(-1, dp(280)))
         scroll.addView(form)
