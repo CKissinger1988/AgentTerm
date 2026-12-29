@@ -88,6 +88,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var installing = false
     private var pendingKind: SessionKind? = null
     private var pendingInitCommand: String? = null
+    private var pendingWorkingDirectory: String? = null
     private var pendingCommandCenter = false
     private var pendingAppUpdateUrl: String? = null
     private var suppressAutoOpen = false
@@ -150,6 +151,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             buildUi()
             requestNotificationPermissionIfNeeded()
             pendingKind = kindFrom(intent)
+            pendingWorkingDirectory = intent.getStringExtra(ProjectIdeActivity.EXTRA_WORKING_DIRECTORY)
             pendingCommandCenter = intent.getBooleanExtra(ProjectIdeActivity.EXTRA_OPEN_COMMAND_CENTER, false)
             handlePendingSendIntent(intent)
             if (env.autoUpdate) maybeCheckAppUpdate()
@@ -239,7 +241,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        kindFrom(intent)?.let { openSession(it) }
+        kindFrom(intent)?.let { openSession(it, workingDirectory = intent.getStringExtra(ProjectIdeActivity.EXTRA_WORKING_DIRECTORY)) }
         intent.getStringExtra(ProjectIdeActivity.EXTRA_COMMAND)?.let { command ->
             openSession(SessionKind.SHELL, initCommand = command + "\r")
         }
@@ -1436,11 +1438,16 @@ if __name__ == "__main__":
                 val profileKind = runCatching { SessionKind.valueOf(savedProfile.agent) }.getOrDefault(defaultKind)
                 openSession(profileKind, initCommand = profileLaunchCommand(savedProfile))
             } else {
-                openSession(pendingKind ?: defaultKind)
+                openSession(pendingKind ?: defaultKind, workingDirectory = pendingWorkingDirectory)
             }
             pendingKind = null
+            pendingWorkingDirectory = null
         } else {
-            pendingKind?.let { openSession(it); pendingKind = null }
+            pendingKind?.let {
+                openSession(it, workingDirectory = pendingWorkingDirectory)
+                pendingKind = null
+                pendingWorkingDirectory = null
+            }
         }
         maybeStartAutomaticEnvironmentUpdate()
         gitSidebar.refreshStatus()
@@ -1616,11 +1623,11 @@ if __name__ == "__main__":
     // Sessions & tabs
     // =========================================================================================
 
-    private fun openSession(kind: SessionKind, makeCurrent: Boolean = true, initCommand: String? = null) {
-        val svc = service ?: run { pendingKind = kind; pendingInitCommand = initCommand; return }
-        if (!env.isInstalled()) { pendingKind = kind; pendingInitCommand = initCommand; return }
+    private fun openSession(kind: SessionKind, makeCurrent: Boolean = true, initCommand: String? = null, workingDirectory: String? = null) {
+        val svc = service ?: run { pendingKind = kind; pendingInitCommand = initCommand; pendingWorkingDirectory = workingDirectory; return }
+        if (!env.isInstalled()) { pendingKind = kind; pendingInitCommand = initCommand; pendingWorkingDirectory = workingDirectory; return }
         if (makeCurrent) suppressAutoOpen = false
-        val s = svc.createSession(kind, termView.gridCols, termView.gridRows)
+        val s = svc.createSession(kind, termView.gridCols, termView.gridRows, workingDirectory ?: "/root")
         if (s == null) {
             Toast.makeText(this, "Could not start a session", Toast.LENGTH_LONG).show()
             return

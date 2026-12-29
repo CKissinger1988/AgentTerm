@@ -56,6 +56,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private lateinit var taskRunner: ProjectCommandRunner
     private lateinit var gitRunner: ProjectCommandRunner
     private lateinit var previewRunner: ProjectCommandRunner
+    private lateinit var worktreeRunner: ProjectCommandRunner
     private lateinit var terminalDock: LinearLayout
     private lateinit var terminalSessionsRow: LinearLayout
     private lateinit var terminalView: TerminalView
@@ -167,6 +168,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         taskRunner = ProjectCommandRunner(env, projectRoot)
         gitRunner = ProjectCommandRunner(env, projectRoot)
         previewRunner = ProjectCommandRunner(env, projectRoot)
+        worktreeRunner = ProjectCommandRunner(env, projectRoot)
         loadTaskHistory()
         wide = resources.configuration.screenWidthDp >= 720 ||
             (resources.configuration.screenWidthDp >= 600 && resources.configuration.orientation == 2)
@@ -313,6 +315,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         actions.addView(actionItem("Find") { runEditorAction { showFind() } })
         actions.addView(actionItem("Search") { runEditorAction { showProjectSearch() } })
         actions.addView(actionItem("Analyze") { showProjectIntelligence() })
+        actions.addView(actionItem("Worktrees") { showAgentWorktreeDialog() })
+        actions.addView(actionItem("Manage") { showAgentWorktrees() })
         actions.addView(actionItem("Save") { runEditorAction { saveCurrent() } })
         actions.addView(actionItem("Build") { launchTask("build") })
         actions.addView(actionItem("Test") { launchTask("test") })
@@ -652,6 +656,177 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         root.addView(diffScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.tag = branch
         return root
+    }
+
+    private fun showAgentWorktrees() {
+        val output = StringBuilder()
+        worktreeRunner.run("git worktree list --porcelain", object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) { output.append(text) }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (exitCode != 0) {
+                    Toast.makeText(this@ProjectIdeActivity, error ?: "Could not list Git worktrees.", Toast.LENGTH_LONG).show()
+                    return
+                }
+                val managedRoot = "/" + File(projectRoot.parentFile, ".clydevibe-worktrees")
+                    .canonicalFile.relativeTo(env.rootfs.canonicalFile).path + "/"
+                val worktrees = GitWorktreeParser.parse(output.toString())
+                    .filter { it.path.startsWith(managedRoot) }
+                if (worktrees.isEmpty()) {
+                    AlertDialog.Builder(this@ProjectIdeActivity)
+                        .setTitle("Agent worktrees")
+                        .setMessage("No ClydeVibe-managed agent worktrees exist for this project yet.")
+                        .setPositiveButton("Close", null)
+                        .show()
+                    return
+                }
+                val labels = worktrees.map { "${it.branch}  ·  ${it.path.substringAfterLast('/')}" }
+                AlertDialog.Builder(this@ProjectIdeActivity)
+                    .setTitle("Agent worktrees")
+                    .setItems(labels.toTypedArray()) { _, which ->
+                        showAgentWorktreeActions(worktrees[which])
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
+            }
+        })
+    }
+
+    private fun showAgentWorktreeActions(worktree: GitWorktree) {
+        val actions = arrayOf("Start OpenCode", "Start Codex", "Start Claude Code", "Remove clean worktree")
+        AlertDialog.Builder(this)
+            .setTitle(worktree.branch)
+            .setItems(actions) { _, which ->
+                when (which) {
+                    0, 1, 2 -> {
+                        val kind = when (which) {
+                            1 -> SessionKind.CODEX
+                            2 -> SessionKind.CLAUDE
+                            else -> SessionKind.OPENCODE
+                        }
+                        startActivity(
+                            Intent().setClassName(this, "dev.clydevibe.MainActivity")
+                                .setAction("dev.clydevibe.OPEN_SESSION")
+                                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                                .putExtra("kind", kind.name)
+                                .putExtra(EXTRA_WORKING_DIRECTORY, worktree.path)
+                        )
+                    }
+                    3 -> {
+                        val activeSessions = terminalService?.sessions.orEmpty().filter {
+                            it.isRunning && it.workingDirectory.trimEnd('/') == worktree.path.trimEnd('/')
+                        }
+                        if (activeSessions.isNotEmpty()) {
+                            Toast.makeText(this, "Close the active CLI session in this worktree before removing it.", Toast.LENGTH_LONG).show()
+                        } else {
+                            AlertDialog.Builder(this)
+                                .setTitle("Remove this worktree?")
+                                .setMessage("Git will refuse removal if the worktree has uncommitted changes. Its branch will be kept.")
+                                .setNegativeButton("Cancel", null)
+                                .setPositiveButton("Remove") { _, _ ->
+                                    val output = StringBuilder()
+                                    worktreeRunner.run("git worktree remove -- ${shellQuote(worktree.path)}", object : ProjectCommandRunner.Listener {
+                                        override fun onOutput(text: String) { output.append(text) }
+                                        override fun onFinished(exitCode: Int?, error: String?) {
+                                            if (exitCode == 0) {
+                                                Toast.makeText(this@ProjectIdeActivity, "Worktree removed; branch preserved.", Toast.LENGTH_LONG).show()
+                                                showAgentWorktrees()
+                                            } else {
+                                                AlertDialog.Builder(this@ProjectIdeActivity)
+                                                    .setTitle("Worktree was not removed")
+                                                    .setMessage(error ?: output.toString().trim().takeLast(700).ifBlank {
+                                                        "Git could not remove this worktree. Check for uncommitted changes."
+                                                    })
+                                                    .setPositiveButton("Close", null)
+                                                    .show()
+                                            }
+                                        }
+                                    })
+                                }
+                                .show()
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showAgentWorktreeDialog() {
+        val name = EditText(this).apply {
+            hint = "Feature or task name"
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Create isolated agent worktree")
+            .setMessage("Create a separate Git worktree and branch from this project so an agent can work without sharing the current project files.")
+            .setView(name)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Create") { _, _ ->
+                val slug = name.text.toString().trim().lowercase()
+                    .replace(Regex("[^a-z0-9]+"), "-")
+                    .trim('-')
+                    .take(32)
+                if (slug.isBlank()) {
+                    Toast.makeText(this, "Enter a name using letters or numbers.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val linuxRoot = env.rootfs.canonicalFile
+                val parent = File(projectRoot.parentFile, ".clydevibe-worktrees").canonicalFile
+                val projectSlug = projectRoot.name.lowercase()
+                    .replace(Regex("[^a-z0-9]+"), "-")
+                    .trim('-')
+                    .take(24)
+                    .ifBlank { "project" }
+                val worktree = File(parent, "$projectSlug-$slug").canonicalFile
+                if (!parent.path.startsWith(linuxRoot.path + File.separator) ||
+                    !worktree.path.startsWith(linuxRoot.path + File.separator)) {
+                    Toast.makeText(this, "Worktree location must remain inside the Ubuntu environment.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val parentLinux = "/" + parent.relativeTo(linuxRoot).path
+                val worktreeLinux = "/" + worktree.relativeTo(linuxRoot).path
+                val branchName = "clydevibe/$slug"
+                val command = "git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo 'This project is not a Git repository.'; exit 2; }; " +
+                    "mkdir -p ${shellQuote(parentLinux)} || { echo 'Could not create the worktree parent folder.'; exit 4; }; " +
+                    "if [ -e ${shellQuote(worktreeLinux)} ]; then echo 'That worktree folder already exists.'; exit 3; fi; " +
+                    "git worktree add -b ${shellQuote(branchName)} ${shellQuote(worktreeLinux)} HEAD"
+                val output = StringBuilder()
+                Toast.makeText(this, "Creating isolated worktree…", Toast.LENGTH_SHORT).show()
+                worktreeRunner.run(command, object : ProjectCommandRunner.Listener {
+                    override fun onOutput(text: String) { output.append(text) }
+                    override fun onFinished(exitCode: Int?, error: String?) {
+                        if (exitCode != 0) {
+                            val reason = error ?: output.toString().trim().takeLast(700).ifBlank { "Git worktree creation failed." }
+                            AlertDialog.Builder(this@ProjectIdeActivity)
+                                .setTitle("Could not create worktree")
+                                .setMessage(reason)
+                                .setPositiveButton("Close", null)
+                                .show()
+                            return
+                        }
+                        val kinds = arrayOf("OpenCode", "Codex", "Claude Code")
+                        AlertDialog.Builder(this@ProjectIdeActivity)
+                            .setTitle("Start an agent in this worktree")
+                            .setItems(kinds) { _, which ->
+                                val kind = when (which) {
+                                    1 -> SessionKind.CODEX
+                                    2 -> SessionKind.CLAUDE
+                                    else -> SessionKind.OPENCODE
+                                }
+                                startActivity(
+                                    Intent().setClassName(this@ProjectIdeActivity, "dev.clydevibe.MainActivity")
+                                        .setAction("dev.clydevibe.OPEN_SESSION")
+                                        .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                                        .putExtra("kind", kind.name)
+                                        .putExtra(EXTRA_WORKING_DIRECTORY, worktreeLinux)
+                                )
+                            }
+                            .setNegativeButton("Later", null)
+                            .show()
+                    }
+                })
+            }
+            .show()
     }
 
     private fun showProjectIntelligence() {
@@ -2105,6 +2280,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         if (::taskRunner.isInitialized) taskRunner.close()
         if (::gitRunner.isInitialized) gitRunner.close()
         if (::previewRunner.isInitialized) previewRunner.close()
+        if (::worktreeRunner.isInitialized) worktreeRunner.close()
         previewWebView?.apply {
             stopLoading()
             destroy()
@@ -2119,6 +2295,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         const val EXTRA_COMMAND = "dev.clydevibe.ide.COMMAND"
         const val EXTRA_OPEN_COMMAND_CENTER = "dev.clydevibe.ide.OPEN_COMMAND_CENTER"
         const val EXTRA_SEARCH_QUERY = "dev.clydevibe.ide.SEARCH_QUERY"
+        const val EXTRA_WORKING_DIRECTORY = "dev.clydevibe.ide.WORKING_DIRECTORY"
         private const val MAX_EDIT_BYTES = 2L * 1024 * 1024
         private const val STATE_ACTIVE_FILE = "ide.active_file"
         private const val STATE_BUFFER = "ide.buffer"

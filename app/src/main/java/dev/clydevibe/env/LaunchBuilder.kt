@@ -10,7 +10,7 @@ object LaunchBuilder {
     private const val PATH = "/root/.opencode/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
     /** Builds the proot command line that drops the user into a login shell inside the Ubuntu rootfs. */
-    fun build(env: AppEnv, kind: SessionKind): LaunchSpec {
+    fun build(env: AppEnv, kind: SessionKind, workingDirectory: String = "/root"): LaunchSpec {
         RootfsConfigurator.refreshDynamic(env)
 
         val shell = if (env.hasBash()) "/bin/bash" else "/bin/sh"
@@ -24,7 +24,7 @@ object LaunchBuilder {
         }
         a += listOf("-b", "$rootfs/tmp:/dev/shm")
         if (env.storageAccessible()) a += listOf("-b", "/storage/emulated/0:/sdcard")
-        a += listOf("-w", "/root")
+        a += listOf("-w", LinuxWorkingDirectory.resolve(env.rootfs, workingDirectory))
 
         val inner = ArrayList<String>()
         inner += listOf(
@@ -47,5 +47,21 @@ object LaunchBuilder {
         if (!env.useSeccomp) e += "PROOT_NO_SECCOMP=1"
 
         return LaunchSpec(env.prootBin.absolutePath, a, e, env.home.absolutePath)
+    }
+}
+
+
+/** Canonicalizes a Linux path and rejects missing or rootfs-escaping working directories. */
+internal object LinuxWorkingDirectory {
+    fun resolve(rootfs: File, requested: String): String {
+        val canonicalRoot = rootfs.canonicalFile
+        val requestedDirectory = File(canonicalRoot, requested.trimStart('/')).canonicalFile
+        require(requestedDirectory == canonicalRoot ||
+            requestedDirectory.path.startsWith(canonicalRoot.path + File.separator)) {
+            "Working directory must be inside the Ubuntu rootfs"
+        }
+        require(requestedDirectory.isDirectory) { "Working directory does not exist: $requested" }
+        val relative = requestedDirectory.relativeTo(canonicalRoot).path
+        return if (relative == ".") "/" else "/$relative"
     }
 }

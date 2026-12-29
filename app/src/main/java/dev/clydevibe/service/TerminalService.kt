@@ -15,6 +15,7 @@ import dev.clydevibe.MainActivity
 import dev.clydevibe.R
 import dev.clydevibe.env.AppEnv
 import dev.clydevibe.env.LaunchBuilder
+import dev.clydevibe.env.LinuxWorkingDirectory
 import dev.clydevibe.env.SessionKind
 import dev.clydevibe.external.ExternalDeviceManager
 import dev.clydevibe.term.TerminalSession
@@ -154,14 +155,15 @@ class TerminalService : Service(), TerminalSession.Listener {
         }
     }
 
-    fun createSession(kind: SessionKind, cols: Int, rows: Int): TerminalSession? {
+    fun createSession(kind: SessionKind, cols: Int, rows: Int, workingDirectory: String = "/root"): TerminalSession? {
         val spec = try {
-            LaunchBuilder.build(env, kind)
+            LaunchBuilder.build(env, kind, workingDirectory)
         } catch (e: Exception) {
             Log.e(TAG, "Could not build launch command for $kind", e)
             return null
         }
         val s = TerminalSession(nextId++, kind, spec, cols, rows, SCROLLBACK_LINES, this)
+        s.workingDirectory = LinuxWorkingDirectory.resolve(env.rootfs, workingDirectory)
         if (!s.start()) return null
         sessions.add(s)
         acquireWakeLockIfWanted()
