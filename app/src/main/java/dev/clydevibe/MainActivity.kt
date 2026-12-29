@@ -3982,7 +3982,7 @@ jobs:
             .setView(label)
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Save") { _, _ ->
-                val accepted = service?.addTerminalBookmark(session, label.text.toString(), view.visibleTopAbsoluteLine()) == true
+                val accepted = service?.addTerminalBookmark(session, label.text.toString(), view.visibleTopAbsoluteLine(), view.visibleTopLineSerial()) == true
                 Toast.makeText(this, if (accepted) "Terminal bookmark saved." else "Enter a bookmark label.", Toast.LENGTH_SHORT).show()
             }
             .show()
@@ -3995,23 +3995,34 @@ jobs:
             Toast.makeText(this, "No bookmarks for this terminal session.", Toast.LENGTH_SHORT).show()
             return
         }
+        val emulator = session.emulator
+        fun bookmarkRetained(bookmark: dev.clydevibe.term.TerminalBookmark): Boolean =
+            synchronized(emulator.lock) {
+                TerminalBookmarkRules.currentLineIndex(
+                    bookmark.lineSerial, emulator.totalPushed, emulator.historySize(), emulator.totalLines()
+                ) != null
+            }
         val labels = bookmarks.map { bookmark ->
-            val stale = !TerminalBookmarkRules.belongsToSession(bookmark, session.startedAtMs)
-            "${bookmark.label}  ·  line ${bookmark.absoluteLine + 1}" + if (stale) "  ·  previous session" else ""
+            val staleSession = !TerminalBookmarkRules.belongsToSession(bookmark, session.startedAtMs)
+            val expired = !staleSession && !bookmarkRetained(bookmark)
+            "${bookmark.label}  ·  line ${bookmark.absoluteLine + 1}" +
+                when { staleSession -> "  ·  previous session"; expired -> "  ·  expired"; else -> "" }
         }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("Terminal bookmarks")
             .setItems(labels) { _, index ->
                 val bookmark = bookmarks[index]
-                if (!TerminalBookmarkRules.belongsToSession(bookmark, session.startedAtMs)) {
+                if (!TerminalBookmarkRules.belongsToSession(bookmark, session.startedAtMs) || !bookmarkRetained(bookmark)) {
                     AlertDialog.Builder(this)
                         .setTitle("Bookmark from a previous session")
-                        .setMessage("This reference belongs to an earlier PTY session. The scrollback is not restored, so this position cannot be reopened.")
+                        .setMessage("This reference belongs to an earlier PTY session or its scrollback line has expired from the ring buffer. It cannot be reopened.")
                         .setPositiveButton("Remove") { _, _ -> service?.removeTerminalBookmark(session, bookmark.id); showTerminalBookmarks(view) }
                         .setNegativeButton("Keep", null)
                         .show()
                 } else {
-                    view.scrollToAbsoluteLine(bookmark.absoluteLine)
+                    if (!view.scrollToLineSerial(bookmark.lineSerial)) {
+                        Toast.makeText(this, "That scrollback line has expired.", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
             .setNeutralButton("Clear all") { _, _ ->
