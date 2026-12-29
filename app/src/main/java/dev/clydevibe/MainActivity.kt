@@ -152,7 +152,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 svc.uiListener = this@MainActivity
                 svc.onSessionsChanged = { refreshTabs(); refreshSplitTerminal() }
                 svc.onExitRequested = { finish() }
-                if (current == null || current?.isRunning != true) {
+                if (current == null || current !in svc.sessions || current?.isRunning != true) {
                     current = svc.savedActiveSession() ?: svc.sessions.lastOrNull { !it.userClosed }
                 }
                 val restoredSplit = svc.savedSplitSession()
