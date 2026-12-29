@@ -24,6 +24,7 @@ class ApiWorkbenchActivity : Activity() {
     private lateinit var url: EditText
     private lateinit var headers: EditText
     private lateinit var environment: EditText
+    private lateinit var environmentStore: ApiEnvironmentStore
     private lateinit var body: EditText
     private lateinit var output: TextView
     private var sendButton: TextView? = null
@@ -40,6 +41,7 @@ class ApiWorkbenchActivity : Activity() {
             projectRoot = File(canonicalRoot, "root")
         }
         if (!projectRoot.exists()) projectRoot.mkdirs()
+        environmentStore = ApiEnvironmentStore(this)
         buildUi()
     }
 
@@ -53,6 +55,8 @@ class ApiWorkbenchActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(label("API workbench", 18f, 0xff83cfff.toInt()), LinearLayout.LayoutParams(0, dp(44), 1f))
+            addView(action("Envs") { showSavedEnvironments() })
+            addView(action("Save env") { saveEnvironmentProfile() })
             addView(action("Saved") { showSavedRequests() })
             addView(action("Save") { saveRequest() })
         }
@@ -184,6 +188,83 @@ class ApiWorkbenchActivity : Activity() {
                 sendButton?.isEnabled = true
             }
         }
+    }
+
+    private fun saveEnvironmentProfile() {
+        val raw = environment.text.toString()
+        runCatching { ApiRequestSupport.parseEnvironment(raw) }.onFailure {
+            output.text = "Cannot save environment: ${it.message}"
+            return
+        }
+        if (raw.isBlank()) {
+            output.text = "Enter KEY=value pairs before saving an environment."
+            return
+        }
+        val nameField = EditText(this).apply {
+            hint = "e.g. Development, Staging, Production"
+            setSingleLine(true)
+            setTextColor(0xffdce6f2.toInt())
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Save encrypted API environment")
+            .setMessage("All environment values are encrypted with an Android Keystore key. They are not stored in the project request collection.")
+            .setView(nameField)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ ->
+                runCatching { environmentStore.save(nameField.text.toString().trim(), raw) }
+                    .onSuccess { output.text = "Saved encrypted API environment '${nameField.text.toString().trim()}'. Values remain app-private and are not committed to the project." }
+                    .onFailure { output.text = "Could not save environment: ${it.message}" }
+            }
+            .show()
+    }
+
+    private fun showSavedEnvironments() {
+        val names = runCatching { environmentStore.names() }.getOrElse {
+            output.text = "Could not list saved environments: ${it.message}"
+            return
+        }
+        if (names.isEmpty()) {
+            output.text = "No saved API environments. Save one with the Envs / Save env controls."
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Encrypted API environments")
+            .setItems(names.toTypedArray()) { _, index ->
+                val selected = names[index]
+                runCatching { environmentStore.load(selected) }.onSuccess { raw ->
+                    if (raw == null) output.text = "Environment '$selected' no longer exists."
+                    else {
+                        environment.setText(raw)
+                        output.text = "Loaded encrypted environment '$selected'. Values are available only in this app session and are not written into the request collection."
+                    }
+                }.onFailure {
+                    output.text = "Could not decrypt '$selected': ${it.message}. The Android Keystore key may have been invalidated."
+                }
+            }
+            .setNeutralButton("Delete…") { _, _ -> showDeleteEnvironmentDialog(names) }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showDeleteEnvironmentDialog(names: List<String>) {
+        if (names.isEmpty()) return
+        AlertDialog.Builder(this)
+            .setTitle("Delete saved environment")
+            .setItems(names.toTypedArray()) { _, index ->
+                val selected = names[index]
+                AlertDialog.Builder(this)
+                    .setTitle("Delete '$selected'?")
+                    .setMessage("The encrypted environment values will be removed from app-private storage.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Delete") { _, _ ->
+                        environmentStore.delete(selected)
+                        output.text = "Deleted encrypted environment '$selected'."
+                    }
+                    .show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun collectionFile(): File {
