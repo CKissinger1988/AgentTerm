@@ -53,6 +53,7 @@ import dev.clydevibe.ui.LayoutPolicy
 import dev.clydevibe.ui.TerminalView
 import dev.clydevibe.ui.ProjectIdeActivity
 import dev.clydevibe.ui.ProjectCommandRunner
+import dev.clydevibe.obd.ObdWorkbenchActivity
 
 class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callbacks {
     private companion object {
@@ -2068,6 +2069,7 @@ jobs:
                 39 -> openLinuxDesktop()
                 40 -> showSshConnectionDialog()
                 41 -> showRdpConnectionDialog()
+                42 -> startActivity(Intent(this@MainActivity, ObdWorkbenchActivity::class.java))
                 37 -> showKeyboardShortcuts()
                 36 -> showSettingsDialog()
                 1 -> termView.pasteFromClipboard()
@@ -2119,6 +2121,8 @@ jobs:
         action("LXQt desktop", "Open the optional desktop in its own window.", 39)
         action("Connect via SSH", "Open a remote shell connection.", 40)
         action("Connect via RDP", "Open a remote desktop connection.", 41)
+        section("Vehicle development", "Connect a supported OBD-II adapter before opening diagnostics")
+        action("OBD-II workbench", "Read live vehicle data and diagnostic trouble codes.", 42)
         section("Terminal", "Input, selection and screen controls")
         action("Paste", "Paste clipboard text into the terminal.", 1)
         action("Find in terminal", "Search the current terminal buffer.", 13)
