@@ -22,6 +22,7 @@ import android.widget.TextView
 import dev.clydevibe.MainActivity
 import dev.clydevibe.voice.HeyClydeWakeService
 import dev.clydevibe.voice.VoiceCommandRouter
+import dev.clydevibe.voice.VoiceFeedback
 import dev.clydevibe.external.ExternalDeviceManager
 import dev.clydevibe.service.TerminalService
 import java.util.concurrent.Executors
@@ -35,7 +36,7 @@ class ObdWorkbenchActivity : Activity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val phrase = intent?.getStringExtra(HeyClydeWakeService.EXTRA_UTTERANCE).orEmpty()
             val tail = phrase.replace(Regex("(?i).*?\\bhey\\s+clyde\\b"), "").trim()
-            if (tail.isBlank()) startVoiceCommandInput() else {
+            if (tail.isBlank()) { VoiceFeedback.speak(this@ObdWorkbenchActivity, "I'm listening."); startVoiceCommandInput() } else {
                 handleVoiceCommand(tail)
                 if (VoiceCommandRouter.parse(tail) != VoiceCommandRouter.Action.STOP_LISTENING) resumeHeyClyde()
             }
@@ -151,8 +152,8 @@ class ObdWorkbenchActivity : Activity() {
 
     private fun handleVoiceCommand(spoken: String) {
         when (VoiceCommandRouter.parse(spoken)) {
-            VoiceCommandRouter.Action.OPEN_IDE -> dispatchMainVoiceAction("open_ide")
-            VoiceCommandRouter.Action.OPEN_OBD -> status.text = "Vehicle workbench is already open."
+            VoiceCommandRouter.Action.OPEN_IDE -> { VoiceFeedback.speak(this, "Returning to the project IDE."); dispatchMainVoiceAction("open_ide") }
+            VoiceCommandRouter.Action.OPEN_OBD -> { VoiceFeedback.speak(this, "Vehicle workbench is already open."); status.text = "Vehicle workbench is already open." }
             VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> dispatchMainVoiceAction("external_devices")
             VoiceCommandRouter.Action.OPEN_SETTINGS -> dispatchMainVoiceAction("settings")
             VoiceCommandRouter.Action.SHOW_SHORTCUTS -> dispatchMainVoiceAction("shortcuts")
@@ -160,10 +161,18 @@ class ObdWorkbenchActivity : Activity() {
             VoiceCommandRouter.Action.NEW_CODEX -> dispatchMainVoiceAction("new_codex")
             VoiceCommandRouter.Action.NEW_CLAUDE -> dispatchMainVoiceAction("new_claude")
             VoiceCommandRouter.Action.NEW_SHELL -> dispatchMainVoiceAction("new_shell")
-            VoiceCommandRouter.Action.STOP_LISTENING -> startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_STOP))
-            VoiceCommandRouter.Action.BUILD_HELP, VoiceCommandRouter.Action.TEST_HELP ->
+            VoiceCommandRouter.Action.STOP_LISTENING -> {
+                VoiceFeedback.speak(this, "Hey Clyde is stopping.")
+                startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_STOP))
+            }
+            VoiceCommandRouter.Action.BUILD_HELP, VoiceCommandRouter.Action.TEST_HELP -> {
+                VoiceFeedback.speak(this, "Opening the project IDE. Review the build or test task before running.")
                 dispatchMainVoiceAction("open_ide")
-            else -> readings.text = "Voice request: $spoken\\nUse the project IDE for coding and agent commands."
+            }
+            else -> {
+                VoiceFeedback.speak(this, "I heard your request. Use the project IDE for coding and agent commands.")
+                readings.text = "Voice request: $spoken\\nUse the project IDE for coding and agent commands."
+            }
         }
     }
 
