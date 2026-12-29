@@ -334,7 +334,19 @@ device_bridge() {
         logcat)
           filter="${1:-}"
           if [ -n "$filter" ]; then
-            printf '%s\n' "$filter" | grep -Eq '^([A-Za-z0-9_.*-]+):[VDIWEFAS]
+            printf '%s\n' "$filter" | grep -Eq '^([A-Za-z0-9_.*-]+):[VDIWEFAS]$' || {
+              echo "Invalid logcat filter. Use TAG:PRIORITY, for example ClydeVibe:D or *:E." >&2
+              return 2
+            }
+          fi
+          output="$directory/${stamp}_${safe_serial}${suffix}.log"
+          if [ -n "$filter" ]; then
+            adb_call -s "$serial" logcat -d -t 5000 -v threadtime "$filter" > "$output"
+          else
+            adb_call -s "$serial" logcat -d -t 5000 -v threadtime > "$output"
+          fi
+          echo "Logcat saved: $output"
+          ;;
         screenshot)
           output="$directory/${stamp}_${safe_serial}${suffix}.png"
           if ! adb_call -s "$serial" exec-out screencap -p > "$output" || [ ! -s "$output" ]; then
