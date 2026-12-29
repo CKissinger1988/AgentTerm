@@ -64,6 +64,10 @@ class ObdWorkbenchActivity : Activity() {
     private lateinit var liveButton: Button
     private lateinit var logButton: Button
     private lateinit var monitorButton: Button
+    private lateinit var replayButton: Button
+    private var replayRecording: ObdLogReplay.Recording? = null
+    private var replayIndex = 0
+    private var replaying = false
     private lateinit var liveChart: ObdLiveChartView
     private var monitoring = false
     private var monitorPids: List<String> = emptyList()
@@ -123,6 +127,11 @@ class ObdWorkbenchActivity : Activity() {
         root.addView(actions)
         logButton = button("Start data log") { toggleDataLogging() }.apply { isEnabled = false }
         root.addView(logButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val replayActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        replayActions.addView(button("Import CSV replay") { openCsvReplay() }, weight())
+        replayButton = button("Play replay") { toggleCsvReplay() }.apply { isEnabled = false }
+        replayActions.addView(replayButton, weight())
+        root.addView(replayActions)
         liveChart = ObdLiveChartView(this)
         root.addView(liveChart, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(190)))
         val identifyActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -162,6 +171,110 @@ class ObdWorkbenchActivity : Activity() {
         bound = bindService(Intent(this, TerminalService::class.java), serviceConnection, Context.BIND_AUTO_CREATE)
     }
 
+    private fun openCsvReplay() {
+        if (logging || monitoring || replaying) {
+            status.text = "Stop live monitoring, CSV recording, and any current replay before importing another file."
+            return
+        }
+        val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try { startActivityForResult(picker, 92) } catch (e: Exception) {
+            status.text = "Could not open the CSV file picker: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
+    private fun loadCsvReplay(uri: Uri) {
+        try {
+            val csvText = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                ?: throw IllegalArgumentException("The selected file could not be read.")
+            val recording = ObdLogReplay.parse(csvText)
+            replaying = false
+            logHandler.removeCallbacks(replayTick)
+            replayRecording = recording
+            replayIndex = 0
+            replayButton.isEnabled = true
+            replayButton.text = "Play replay"
+            liveChart.clear()
+            showReplaySample(0)
+            status.text = "CSV replay loaded · ${recording.samples.size} samples · ${recording.sensorHeaders.size} sensors"
+        } catch (e: Exception) {
+            replayRecording = null
+            replayButton.isEnabled = false
+            status.text = "Could not import OBD CSV: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
+    private fun toggleCsvReplay() {
+        val recording = replayRecording ?: return
+        if (logging || monitoring) {
+            status.text = "Stop live monitoring and CSV recording before replay."
+            return
+        }
+        if (replaying) {
+            replaying = false
+            logHandler.removeCallbacks(replayTick)
+            replayButton.text = "Resume replay"
+            status.text = "Replay paused · sample ${replayIndex + 1} of ${recording.samples.size}"
+            return
+        }
+        if (replayIndex >= recording.samples.size - 1) {
+            replayIndex = 0
+            liveChart.clear()
+            showReplaySample(0)
+        }
+        if (recording.samples.size == 1) {
+            replayButton.text = "Replay again"
+            status.text = "Replay complete · 1 sample"
+            return
+        }
+        replaying = true
+        replayButton.text = "Pause replay"
+        val firstDelay = (recording.samples[1].timestampMs - recording.samples[0].timestampMs).coerceIn(100L, 2000L)
+        logHandler.postDelayed(replayTick, firstDelay)
+    }
+
+    private val replayTick: Runnable = object : Runnable {
+        override fun run() {
+            val recording = replayRecording ?: return
+            if (!replaying) return
+            if (replayIndex >= recording.samples.lastIndex) {
+                replaying = false
+                replayButton.text = "Replay again"
+                status.text = "Replay complete · ${recording.samples.size} samples"
+                return
+            }
+            replayIndex++
+            showReplaySample(replayIndex)
+            if (replayIndex >= recording.samples.lastIndex) {
+                replaying = false
+                replayButton.text = "Replay again"
+                status.text = "Replay complete · ${recording.samples.size} samples"
+            } else {
+                val currentTime = recording.samples[replayIndex].timestampMs
+                val nextTime = recording.samples[replayIndex + 1].timestampMs
+                val delay = (nextTime - currentTime).coerceIn(100L, 2000L)
+                logHandler.postDelayed(this, delay)
+            }
+        }
+    }
+
+    private fun showReplaySample(index: Int) {
+        val recording = replayRecording ?: return
+        val sample = recording.samples.getOrNull(index) ?: return
+        val chartHeader = recording.sensorHeaders.firstOrNull { it.contains("engine speed", ignoreCase = true) }
+            ?: recording.sensorHeaders.firstOrNull()
+        val chartValue = chartHeader?.let { sample.values[it].orEmpty() }.orEmpty()
+        val numeric = Regex("-?\\\\d+(?:\\\\.\\\\d+)?").find(chartValue)?.value?.toFloatOrNull()
+        if (chartHeader != null && numeric != null) liveChart.addSample(chartHeader, chartValue, numeric)
+        readings.text = "Offline CSV replay · sample ${index + 1} / ${recording.samples.size}\n" +
+            "Recorded: ${sample.timestampMs}\n\n" +
+            sample.values.entries.joinToString("\n") { "${it.key}:  ${it.value}" }
+        status.text = "Offline replay · ${index + 1} / ${recording.samples.size}"
+    }
+
     private fun registerHeyClydeReceiver() {
         val filter = IntentFilter(HeyClydeWakeService.ACTION_WAKE)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(heyClydeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -186,6 +299,10 @@ class ObdWorkbenchActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 92) {
+            if (resultCode == RESULT_OK) data?.data?.let(::loadCsvReplay)
+            return
+        }
         if (requestCode != 91) return
         if (resultCode == RESULT_OK) {
             val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
@@ -368,6 +485,7 @@ class ObdWorkbenchActivity : Activity() {
 
     private fun toggleLiveMonitor() {
         if (!connected) return
+        if (!monitoring && replaying) { status.text = "Pause the offline replay before starting live monitoring."; return }
         if (monitoring) {
             monitoring = false
             logHandler.removeCallbacks(monitorTick)
@@ -559,6 +677,7 @@ class ObdWorkbenchActivity : Activity() {
     private fun toggleDataLogging() {
         if (!connected) return
         if (!logging && monitoring) { status.text = "Stop the live monitor before starting CSV logging."; return }
+        if (!logging && replaying) { status.text = "Pause the offline replay before starting CSV logging."; return }
         if (logging) {
             logging = false
             logHandler.removeCallbacks(logTick)
@@ -672,8 +791,10 @@ class ObdWorkbenchActivity : Activity() {
     override fun onDestroy() {
         logging = false
         monitoring = false
+        replaying = false
         logHandler.removeCallbacks(logTick)
         logHandler.removeCallbacks(monitorTick)
+        logHandler.removeCallbacks(replayTick)
         if (::monitorButton.isInitialized) monitorButton.text = "Start monitor"
         try { unregisterReceiver(heyClydeReceiver) } catch (_: IllegalArgumentException) {}
         deviceManager?.endObdSession()
