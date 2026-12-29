@@ -16,6 +16,7 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import android.app.AlertDialog
 import android.graphics.Typeface
+import android.view.View
 import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup
@@ -61,6 +62,11 @@ class ObdWorkbenchActivity : Activity() {
     private lateinit var connectButton: Button
     private lateinit var liveButton: Button
     private lateinit var logButton: Button
+    private lateinit var monitorButton: Button
+    private lateinit var liveChart: ObdLiveChartView
+    private var monitoring = false
+    private var monitorPids: List<String> = emptyList()
+    private var monitorChartPid: String? = null
     private val logHandler = Handler(Looper.getMainLooper())
     private val logRows = mutableListOf<String>()
     private var logging = false
@@ -103,9 +109,13 @@ class ObdWorkbenchActivity : Activity() {
         liveButton = button("Read live data") { readLiveData() }.apply { isEnabled = false }
         actions.addView(connectButton, weight())
         actions.addView(liveButton, weight())
+        monitorButton = button("Start monitor") { toggleLiveMonitor() }.apply { isEnabled = false }
+        actions.addView(monitorButton, weight())
         root.addView(actions)
         logButton = button("Start data log") { toggleDataLogging() }.apply { isEnabled = false }
         root.addView(logButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        liveChart = ObdLiveChartView(this)
+        root.addView(liveChart, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(190)))
         val identifyActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         identifyActions.addView(button("Read VIN") { readVin() }, weight())
         identifyActions.addView(button("Read readiness") { readReadiness() }, weight())
@@ -200,6 +210,8 @@ class ObdWorkbenchActivity : Activity() {
             VoiceCommandRouter.Action.CLEAR_CODES -> runVoiceVehicleAction("clear")
             VoiceCommandRouter.Action.START_DATA_LOG -> runVoiceVehicleAction("log")
             VoiceCommandRouter.Action.STOP_DATA_LOG -> runVoiceVehicleAction("stoplog")
+            VoiceCommandRouter.Action.START_LIVE_MONITOR -> runVoiceVehicleAction("monitor")
+            VoiceCommandRouter.Action.STOP_LIVE_MONITOR -> runVoiceVehicleAction("stopmonitor")
             VoiceCommandRouter.Action.STOP_LISTENING -> {
                 VoiceFeedback.speak(this, "Hey Clyde is stopping.")
                 startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_STOP))
@@ -266,6 +278,7 @@ class ObdWorkbenchActivity : Activity() {
                     status.text = "Adapter connected · ECU response: ${ObdProtocol.cleanResponse(protocol).ifBlank { "not detected" }}"
                     liveButton.isEnabled = true
                     logButton.isEnabled = true
+                    monitorButton.isEnabled = true
                     connectButton.text = "Reconnect"
                     connectButton.isEnabled = true
                     pendingVoiceAction?.let { action ->
@@ -313,6 +326,77 @@ class ObdWorkbenchActivity : Activity() {
                 } else values.joinToString("\n") { "${it.label}:  ${it.value}" }
                 status.text = "Live-data read complete · ${values.size} supported sensor values"
                 liveButton.isEnabled = connected
+            }
+        }
+    }
+
+    private val monitorTick: Runnable = object : Runnable {
+        override fun run() {
+            if (!monitoring || !connected) return
+            worker.execute {
+                val values = monitorPids.mapNotNull { pid ->
+                    runCatching { ObdProtocol.decodeSensor(pid, command("01$pid")) }.getOrNull()
+                }
+                val chartValue = values.firstOrNull { ObdProtocol.liveSensorDefinitions.firstOrNull { d -> d.pid == monitorChartPid }?.label == it.label }
+                    ?: values.firstOrNull()
+                val number = chartValue?.value?.let { Regex("-?\\d+(?:\\.\\d+)?").find(it)?.value?.toFloatOrNull() }
+                runOnUiThread {
+                    if (!monitoring) return@runOnUiThread
+                    if (chartValue != null && number != null) liveChart.addSample(chartValue.label, chartValue.value, number)
+                    readings.text = if (values.isEmpty()) "No supported live sensor responses. Check adapter connection and ignition state."
+                        else values.joinToString("\n") { "${it.label}:  ${it.value}" }
+                    status.text = "Live monitor · ${values.size} sensors · ${liveChart.sampleCount} chart samples"
+                    logHandler.postDelayed(monitorTick, 1000)
+                }
+            }
+        }
+    }
+
+    private fun toggleLiveMonitor() {
+        if (!connected) return
+        if (monitoring) {
+            monitoring = false
+            logHandler.removeCallbacks(monitorTick)
+            monitorButton.text = "Start monitor"
+            logButton.isEnabled = true
+            status.text = "Live monitor stopped · ${liveChart.sampleCount} chart samples retained"
+            return
+        }
+        if (logging) {
+            status.text = "Stop the CSV logger before starting the live monitor."
+            return
+        }
+        monitoring = true
+        monitorButton.text = "Stop monitor"
+        logButton.isEnabled = false
+        liveChart.clear()
+        status.text = "Discovering supported sensors for live monitoring…"
+        worker.execute {
+            val supported = linkedSetOf<Int>()
+            var base = 0
+            while (base <= 0xC0 && monitoring) {
+                val page = runCatching {
+                    ObdProtocol.decodeSupportedPids(command("01%02X".format(base)), base)
+                }.getOrDefault(emptyList())
+                if (page.isEmpty()) break
+                supported += page
+                if (base + 0x20 !in page) break
+                base += 0x20
+            }
+            val selected = ObdProtocol.liveSensorDefinitions.map { it.pid }.filter { it.toInt(16) in supported }
+            runOnUiThread {
+                if (!monitoring) return@runOnUiThread
+                if (selected.isEmpty()) {
+                    monitoring = false
+                    monitorButton.text = "Start monitor"
+                    logButton.isEnabled = true
+                    status.text = "No supported live sensors found; monitor not started."
+                    return@runOnUiThread
+                }
+                monitorPids = selected
+                monitorChartPid = selected.firstOrNull { it == "0C" } ?: selected.first()
+                status.text = "Monitoring ${selected.size} ECU-supported sensors · chart: ${ObdProtocol.liveSensorDefinitions.first { it.pid == monitorChartPid }.label}"
+                logHandler.post(monitorTick)
             }
         }
     }
@@ -431,6 +515,8 @@ class ObdWorkbenchActivity : Activity() {
             "clear" -> confirmClearCodes()
             "log" -> if (!logging) toggleDataLogging()
             "stoplog" -> if (logging) toggleDataLogging() else status.text = "No vehicle data log is active."
+            "monitor" -> if (!monitoring) toggleLiveMonitor() else status.text = "Live monitor is already running."
+            "stopmonitor" -> if (monitoring) toggleLiveMonitor() else status.text = "No live monitor is active."
         }
     }
 
@@ -458,6 +544,7 @@ class ObdWorkbenchActivity : Activity() {
 
     private fun toggleDataLogging() {
         if (!connected) return
+        if (!logging && monitoring) { status.text = "Stop the live monitor before starting CSV logging."; return }
         if (logging) {
             logging = false
             logHandler.removeCallbacks(logTick)
@@ -570,7 +657,10 @@ class ObdWorkbenchActivity : Activity() {
 
     override fun onDestroy() {
         logging = false
+        monitoring = false
         logHandler.removeCallbacks(logTick)
+        logHandler.removeCallbacks(monitorTick)
+        if (::monitorButton.isInitialized) monitorButton.text = "Start monitor"
         try { unregisterReceiver(heyClydeReceiver) } catch (_: IllegalArgumentException) {}
         deviceManager?.endObdSession()
         if (bound) try { unbindService(serviceConnection) } catch (_: IllegalArgumentException) {}
