@@ -80,9 +80,10 @@ class ObdProtocolTest {
 
     @Test fun parsesRecordedCsvWithQuotedSensorLabelsAndValues() {
         val recording = ObdLogReplay.parse(
-            "timestamp_ms,\\"Engine speed\\",\\"Coolant, temperature\\"\n" +
-                "1000,\\"1726 rpm\\",\\"50 °C\\"\n" +
-                "1500,\\"1800 rpm\\",\\"51 °C\\"\n"
+            """timestamp_ms,"Engine speed","Coolant, temperature"
+1000,"1726 rpm","50 °C"
+1500,"1800 rpm","51 °C"
+""".trimIndent()
         )
         assertEquals(listOf("Engine speed", "Coolant, temperature"), recording.sensorHeaders)
         assertEquals(2, recording.samples.size)
@@ -103,8 +104,12 @@ class ObdProtocolTest {
     }
 
     @Test fun parsesEscapedQuotesAndSkipsBlankCsvRows() {
-        val recording = ObdLogReplay.parse("timestamp_ms,note\n1000,\\"ECU says \\"\\"ready\\"\\"\\"\n\n")
-        assertEquals("ECU says \\"ready\\"", recording.samples.single().values["note"])
+        val recording = ObdLogReplay.parse(
+            """timestamp_ms,note
+1000,"ECU says ""ready"""
+"""
+        )
+        assertEquals("ECU says \"ready\"", recording.samples.single().values["note"])
     }
 
 }
