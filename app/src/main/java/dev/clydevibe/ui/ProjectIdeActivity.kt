@@ -110,6 +110,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private lateinit var gitRunner: ProjectCommandRunner
     private lateinit var previewRunner: ProjectCommandRunner
     private lateinit var worktreeRunner: ProjectCommandRunner
+    private lateinit var deviceRunner: ProjectCommandRunner
     private lateinit var terminalDock: LinearLayout
     private lateinit var terminalSessionsRow: LinearLayout
     private lateinit var terminalView: TerminalView
@@ -136,6 +137,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var activeTaskOutput = StringBuilder()
     private var gitStatusRows: LinearLayout? = null
     private var gitDiffText: TextView? = null
+    private var deviceOutput: TextView? = null
     private var previewUrlField: EditText? = null
     private var previewCommandField: EditText? = null
     private var previewLog: TextView? = null
@@ -145,7 +147,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private val voiceRequestCode = 91
     private fun dp(value: Int) = (value * density).toInt()
 
-    private enum class WorkspacePanel { EDITOR, CHANGES, TASKS, PREVIEW }
+    private enum class WorkspacePanel { EDITOR, CHANGES, TASKS, PREVIEW, ANDROID }
 
     private data class TaskHistoryEntry(
         val task: String,
@@ -317,6 +319,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         gitRunner = ProjectCommandRunner(env, projectRoot)
         previewRunner = ProjectCommandRunner(env, projectRoot)
         worktreeRunner = ProjectCommandRunner(env, projectRoot)
+        deviceRunner = ProjectCommandRunner(env, projectRoot)
         loadTaskHistory()
         wide = resources.configuration.screenWidthDp >= 720 ||
             (resources.configuration.screenWidthDp >= 600 && resources.configuration.orientation == 2)
@@ -665,6 +668,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Run project builds and tests, inspect live output, and stop long-running tasks.",
             "Open task manager",
         ) { showPanel(WorkspacePanel.TASKS) })
+        workspaceSidebar.addSection("Android", "▣", "Android device testing", sidebarActionPanel(
+            "Android device testing",
+            "Pair or select a test device, install and launch an APK, and capture logcat plus screenshots.",
+            "Open device workbench",
+        ) { showPanel(WorkspacePanel.ANDROID) })
         workspaceSidebar.addSection("Preview", "◫", "Project preview", sidebarActionPanel(
             "Project preview",
             "Start a development server and inspect the project in the built-in browser.",
@@ -782,6 +790,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     WorkspacePanel.CHANGES -> gitPanelView()
                     WorkspacePanel.TASKS -> taskPanelView()
                     WorkspacePanel.PREVIEW -> previewPanelView()
+                    WorkspacePanel.ANDROID -> androidDevicePanelView()
                     WorkspacePanel.EDITOR -> editorColumn
                 }
             }
@@ -837,6 +846,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         when (panel) {
             WorkspacePanel.CHANGES -> refreshGitChanges()
             WorkspacePanel.PREVIEW -> previewWebView?.requestFocus()
+            WorkspacePanel.ANDROID -> refreshAndroidDevices()
             else -> Unit
         }
     }
@@ -851,6 +861,114 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         saveWorkspaceLayout()
         renderWorkspace()
         if (activePanel == WorkspacePanel.CHANGES) refreshGitChanges()
+    }
+
+    private fun androidDevicePanelView(): View {
+        val root = panelSurface()
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(label("Android device testing", 16f, 0xff83cfff.toInt()), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(actionItem("Refresh") { refreshAndroidDevices() })
+            addView(actionItem("Terminal") { toggleTerminalDock() })
+        }
+        root.addView(header, LinearLayout.LayoutParams(-1, dp(44)))
+
+        val fields = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun addField(caption: String, field: EditText) {
+            val row = LinearLayout(this@ProjectIdeActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                addView(label(caption, 11f, 0xff91a4b8.toInt()), LinearLayout.LayoutParams(dp(104), dp(40)))
+                addView(field, LinearLayout.LayoutParams(0, dp(40), 1f))
+            }
+            fields.addView(row, LinearLayout.LayoutParams(-1, dp(42)))
+        }
+        val address = deviceInput("Wireless address host:port")
+        val pairing = deviceInput("Six-digit pairing code").apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        val serial = deviceInput("Exact serial from adb devices")
+        val apk = deviceInput("APK path relative to project, e.g. dist/app-debug.apk")
+        val appId = deviceInput("Application ID, e.g. com.example.app")
+        addField("Address", address)
+        addField("Pairing code", pairing)
+        addField("Device serial", serial)
+        addField("APK path", apk)
+        addField("Application ID", appId)
+        root.addView(fields, LinearLayout.LayoutParams(-1, -2))
+
+        fun actionRow(vararg actions: Pair<String, () -> Unit>) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            actions.forEach { (title, action) -> row.addView(actionItem(title, action)) }
+            root.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(row)
+            }, LinearLayout.LayoutParams(-1, dp(38)))
+        }
+        actionRow(
+            "Devices" to { runAndroidDeviceCommand("devices") },
+            "Pair" to { runAndroidDeviceCommand("pair", address.text.toString().trim(), pairing.text.toString().trim()) },
+            "Connect" to { runAndroidDeviceCommand("connect", address.text.toString().trim()) },
+            "Select" to { runAndroidDeviceCommand("select", serial.text.toString().trim()) },
+            "Current" to { runAndroidDeviceCommand("current") },
+            "Disconnect" to { runAndroidDeviceCommand("disconnect") },
+        )
+        actionRow(
+            "Install APK" to { runAndroidDeviceCommand("install", apk.text.toString().trim()) },
+            "Launch" to { runAndroidDeviceCommand("launch", appId.text.toString().trim()) },
+            "Logcat" to { runAndroidDeviceCommand("logcat") },
+            "Screenshot" to { runAndroidDeviceCommand("screenshot") },
+            "Capture" to { runAndroidDeviceCommand("capture", "ide-test") },
+            "History" to { runAndroidDeviceCommand("history") },
+        )
+
+        val outputView = outputText(
+            "Connect with Android Wireless Debugging or another authorized ADB transport. " +
+                "List devices, then explicitly select one before installing or launching an app. " +
+                "Captures are saved under .clydevibe/device-tests/ in this project."
+        )
+        deviceOutput = outputView
+        val outputScroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(outputView)
+        }
+        root.addView(outputScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        return root
+    }
+
+    private fun deviceInput(hintText: String) = EditText(this).apply {
+        hint = hintText
+        isSingleLine = true
+        textSize = 12f
+        setTextColor(0xffdce6f2.toInt())
+        setHintTextColor(0xff71849a.toInt())
+        setPadding(dp(8), dp(4), dp(8), dp(4))
+        minHeight = dp(38)
+    }
+
+    private fun refreshAndroidDevices() {
+        runAndroidDeviceCommand("devices")
+    }
+
+    private fun runAndroidDeviceCommand(action: String, vararg arguments: String) {
+        if (!::deviceRunner.isInitialized) return
+        val command = (listOf("clydevibe-android", "device", action) + arguments)
+            .joinToString(" ") { shellQuote(it) }
+        val output = StringBuilder()
+        deviceOutput?.text = "Running: clydevibe-android device " + action + "…"
+        deviceRunner.run(command, object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) {
+                if (output.length < 48000) output.append(text.take(48000 - output.length))
+                deviceOutput?.text = output.toString()
+            }
+
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (!error.isNullOrBlank()) output.append("\n").append(error)
+                output.append("\n[exit code: ").append(exitCode ?: "unknown").append("]")
+                deviceOutput?.text = output.toString().take(50000)
+            }
+        })
     }
 
     private fun gitPanelView(): View {
@@ -2114,6 +2232,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Run project tests" to { launchTask("test") },
             "Review Git changes" to { showPanel(WorkspacePanel.CHANGES) },
             "Open project preview" to { showPanel(WorkspacePanel.PREVIEW); loadPreview() },
+            "Open Android device testing" to { showPanel(WorkspacePanel.ANDROID) },
             "Toggle split workspace" to { toggleSplitWorkspace() },
             "Show terminal" to { toggleTerminalDock() },
             "Open AI agent operations" to {
@@ -2773,6 +2892,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         if (::gitRunner.isInitialized) gitRunner.close()
         if (::previewRunner.isInitialized) previewRunner.close()
         if (::worktreeRunner.isInitialized) worktreeRunner.close()
+        if (::deviceRunner.isInitialized) deviceRunner.close()
         previewWebView?.apply {
             stopLoading()
             destroy()
