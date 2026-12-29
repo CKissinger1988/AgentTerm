@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
+import android.os.Build
 import android.app.AlertDialog
 import android.graphics.Typeface
 import android.os.Bundle
@@ -34,7 +35,10 @@ class ObdWorkbenchActivity : Activity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val phrase = intent?.getStringExtra(HeyClydeWakeService.EXTRA_UTTERANCE).orEmpty()
             val tail = phrase.replace(Regex("(?i).*?\\bhey\\s+clyde\\b"), "").trim()
-            if (tail.isBlank()) startVoiceCommandInput() else handleVoiceCommand(tail)
+            if (tail.isBlank()) startVoiceCommandInput() else {
+                handleVoiceCommand(tail)
+                if (VoiceCommandRouter.parse(tail) != VoiceCommandRouter.Action.STOP_LISTENING) resumeHeyClyde()
+            }
         }
     }
 
@@ -53,7 +57,6 @@ class ObdWorkbenchActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        registerHeyClydeReceiver()
         window.statusBarColor = 0xFF10151D.toInt()
         window.navigationBarColor = 0xFF10151D.toInt()
         val root = LinearLayout(this).apply {
@@ -154,13 +157,22 @@ class ObdWorkbenchActivity : Activity() {
                 status.text = "Build and test commands are available in the project IDE."
             else -> readings.text = "Voice request: $spoken\nUse the project IDE for coding and agent commands."
         }
-        if (VoiceCommandRouter.parse(spoken) != VoiceCommandRouter.Action.STOP_LISTENING) resumeHeyClyde()
     }
 
     private fun resumeHeyClyde() {
         if (HeyClydeWakeService.isEnabled(this)) {
             startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_RESUME))
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        registerHeyClydeReceiver()
+    }
+
+    override fun onPause() {
+        try { unregisterReceiver(heyClydeReceiver) } catch (_: IllegalArgumentException) {}
+        super.onPause()
     }
 
     private fun connectAdapter() {
