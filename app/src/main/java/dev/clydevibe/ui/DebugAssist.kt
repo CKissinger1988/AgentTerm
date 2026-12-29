@@ -38,6 +38,14 @@ internal object DebugAssist {
         }
     }
 
+    /** Keep a diagnosis handoff on one terminal input line; the user presses Enter to submit. */
+    fun toAgentInput(prompt: String): String =
+        prompt.replace('\u001b', ' ')
+            .replace('\r', ' ')
+            .replace('\n', ' ')
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
     internal fun redact(value: String): String {
         var safe = value
         safe = Regex("-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----")
