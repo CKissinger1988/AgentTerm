@@ -653,12 +653,14 @@ class TerminalView(context: Context) : View(context) {
     /** Navigate only while the original line is still retained in the scrollback ring. */
     fun scrollToLineSerial(lineSerial: Long): Boolean {
         val emu = session?.emulator ?: return false
-        val absoluteLine = synchronized(emu.lock) {
-            dev.clydevibe.term.TerminalBookmarkRules.currentLineIndex(
+        val found = synchronized(emu.lock) {
+            val absoluteLine = dev.clydevibe.term.TerminalBookmarkRules.currentLineIndex(
                 lineSerial, emu.totalPushed, emu.historySize(), emu.totalLines()
-            )
-        } ?: return false
-        scrollOffset = (emu.totalLines() - emu.rows - absoluteLine).coerceIn(0, emu.historySize())
+            ) ?: return@synchronized false
+            scrollOffset = (emu.totalLines() - emu.rows - absoluteLine).coerceIn(0, emu.historySize())
+            true
+        }
+        if (!found) return false
         clearSelection()
         postInvalidateOnAnimation()
         return true
