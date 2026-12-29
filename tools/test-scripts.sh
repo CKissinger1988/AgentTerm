@@ -42,6 +42,8 @@ check sh -n "$scripts/clydevibe-tools.sh"
 check sh -n "$scripts/clydevibe-desktop.sh"
 grep -F 'clydevibe-desktop doctor' "$root/app/src/main/java/dev/clydevibe/ui/LinuxDesktopActivity.kt" >/dev/null
 grep -F 'clydevibe-desktop start' "$root/app/src/main/java/dev/clydevibe/ui/LinuxDesktopActivity.kt" >/dev/null
+grep -F 'Process inventory' "$root/app/src/main/java/dev/clydevibe/ui/EnvironmentWorkbenchActivity.kt" >/dev/null
+grep -F 'ps -ww -eo pid,ppid,stat,etime,pcpu,pmem,comm,args' "$root/app/src/main/java/dev/clydevibe/ui/EnvironmentWorkbenchActivity.kt" >/dev/null
 grep -F 'linuxRdpClientInstalled' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
 
 # ---- LXQt desktop diagnostics and session lifecycle -------------------------
