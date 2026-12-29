@@ -43,6 +43,8 @@ class TerminalSession(
     val displayTitle: String get() = customName?.takeIf { it.isNotBlank() } ?: title
     /** User-assigned logical terminal workspace; does not affect the PTY process. */
     @Volatile var workspaceName: String = "Default"
+    /** Linux-side working directory used to start this session; helps guard worktree cleanup. */
+    @Volatile var workingDirectory: String = "/root"
     @Volatile var exitCode: Int? = null
         private set
     @Volatile var userClosed: Boolean = false
