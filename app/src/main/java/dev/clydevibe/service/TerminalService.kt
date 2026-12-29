@@ -19,7 +19,10 @@ import dev.clydevibe.env.LinuxWorkingDirectory
 import dev.clydevibe.env.SessionKind
 import dev.clydevibe.external.ExternalDeviceManager
 import dev.clydevibe.term.AgentTaskState
+import dev.clydevibe.term.TerminalBookmark
+import dev.clydevibe.term.TerminalBookmarkRules
 import dev.clydevibe.term.TerminalSession
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
@@ -63,6 +66,18 @@ class TerminalService : Service(), TerminalSession.Listener {
      * No terminal output, environment variables, or credentials are stored here.
      */
     private fun persistSessionProfile(session: TerminalSession, profileId: String = UUID.randomUUID().toString()) {
+        val bookmarkArray = JSONArray()
+        synchronized(session.bookmarks) {
+            session.bookmarks.takeLast(TerminalBookmarkRules.MAX_BOOKMARKS).forEach { bookmark ->
+                bookmarkArray.put(JSONObject()
+                    .put("id", bookmark.id)
+                    .put("label", bookmark.label)
+                    .put("absoluteLine", bookmark.absoluteLine)
+                    .put("lineSerial", bookmark.lineSerial)
+                    .put("createdAtMs", bookmark.createdAtMs)
+                    .put("sessionStartedAtMs", bookmark.sessionStartedAtMs))
+            }
+        }
         val profiles = (workspacePrefs.getStringSet("session_profiles", emptySet()) ?: emptySet()).toMutableSet()
         profiles.removeAll { raw ->
             runCatching { JSONObject(raw).optString("id") == profileId }.getOrDefault(false)
@@ -80,6 +95,7 @@ class TerminalService : Service(), TerminalSession.Listener {
                 .put("taskState", session.taskState.name)
                 .put("taskNotes", session.taskNotes ?: "")
                 .put("taskUpdatedAtMs", session.taskUpdatedAtMs)
+                .put("bookmarks", bookmarkArray)
                 .toString(),
         )
         workspacePrefs.edit().putStringSet("session_profiles", profiles).apply()
@@ -90,6 +106,26 @@ class TerminalService : Service(), TerminalSession.Listener {
     fun saveSessionProfile(session: TerminalSession) {
         if (session !in sessions) return
         persistSessionProfile(session, sessionProfileIds[session] ?: UUID.randomUUID().toString())
+    }
+
+    /** Add a metadata-only bookmark at the currently visible terminal position. */
+    fun addTerminalBookmark(session: TerminalSession, label: String, absoluteLine: Int, lineSerial: Long): Boolean {
+        if (session !in sessions || session.emulator.altScreen) return false
+        val normalized = TerminalBookmarkRules.normalizeLabel(label) ?: return false
+        synchronized(session.bookmarks) {
+            if (session.bookmarks.size >= TerminalBookmarkRules.MAX_BOOKMARKS) session.bookmarks.removeAt(0)
+            session.bookmarks.add(
+                TerminalBookmark(UUID.randomUUID().toString(), normalized, absoluteLine.coerceAtLeast(0),
+                    lineSerial.coerceAtLeast(0L), System.currentTimeMillis(), session.startedAtMs)
+            )
+        }
+        saveSessionProfile(session)
+        return true
+    }
+
+    fun removeTerminalBookmark(session: TerminalSession, bookmarkId: String) {
+        synchronized(session.bookmarks) { session.bookmarks.removeAll { it.id == bookmarkId } }
+        saveSessionProfile(session)
     }
 
     /** Update task tracking without touching the agent's PTY process or output. */
@@ -181,6 +217,21 @@ class TerminalService : Service(), TerminalSession.Listener {
                     session.taskState = AgentTaskState.fromStored(profile.optString("taskState"))
                     session.taskNotes = profile.optString("taskNotes").take(500).takeIf { it.isNotBlank() }
                     session.taskUpdatedAtMs = profile.optLong("taskUpdatedAtMs", 0L)
+                    session.bookmarks.clear()
+                    profile.optJSONArray("bookmarks")?.let { savedBookmarks ->
+                        for (index in 0 until minOf(savedBookmarks.length(), TerminalBookmarkRules.MAX_BOOKMARKS)) {
+                            val saved = savedBookmarks.optJSONObject(index) ?: continue
+                            val id = saved.optString("id").take(64)
+                            val label = TerminalBookmarkRules.normalizeLabel(saved.optString("label")).orEmpty()
+                            val line = saved.optInt("absoluteLine", -1)
+                            val serial = saved.optLong("lineSerial", -1L)
+                            val created = saved.optLong("createdAtMs", 0L)
+                            val originalSession = saved.optLong("sessionStartedAtMs", 0L)
+                            if (id.isNotBlank() && label.isNotBlank() && line >= 0 && serial >= 0L && created > 0L) {
+                                session.bookmarks.add(TerminalBookmark(id, label, line, serial, created, originalSession))
+                            }
+                        }
+                    }
                     saveSessionProfile(session)
                 }
             }.onFailure { error ->
