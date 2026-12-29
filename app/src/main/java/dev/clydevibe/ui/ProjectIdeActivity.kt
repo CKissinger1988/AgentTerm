@@ -339,6 +339,100 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         refreshArtifacts()
         intent.getStringExtra(EXTRA_SEARCH_QUERY)?.takeIf { it.isNotBlank() }?.let { showProjectSearch(it) }
         if (activePanel == WorkspacePanel.CHANGES) refreshGitChanges()
+        intent.getStringExtra(EXTRA_VOICE_ACTION)?.takeIf { it.isNotBlank() }?.let { action ->
+            runVoiceIdeAction(action, intent.getStringExtra(EXTRA_VOICE_TEXT).orEmpty())
+        }
+    }
+
+    private fun runVoiceIdeAction(action: String, spoken: String) {
+        when (action) {
+            "command_palette" -> showCommandPalette()
+            "files" -> runEditorAction { showFilePicker() }
+            "quick_open" -> runEditorAction { showQuickOpen() }
+            "search" -> runEditorAction { showProjectSearch() }
+            "find" -> runEditorAction { showFind() }
+            "save" -> runEditorAction { saveCurrent() }
+            "build" -> launchTask("build")
+            "test" -> launchTask("test")
+            "changes" -> showPanel(WorkspacePanel.CHANGES)
+            "tasks" -> showPanel(WorkspacePanel.TASKS)
+            "preview" -> { showPanel(WorkspacePanel.PREVIEW); loadPreview() }
+            "terminal" -> toggleTerminalDock()
+            "split" -> toggleSplitWorkspace()
+            "refresh_git" -> showPanel(WorkspacePanel.CHANGES)
+            "open_file" -> openFileByVoice(spoken)
+            "search_query" -> searchProjectByVoice(spoken)
+            "find_query" -> findInFileByVoice(spoken)
+        }
+    }
+
+    private fun spokenArgument(spoken: String, marker: String): String {
+        val index = spoken.indexOf(marker, ignoreCase = true)
+        return if (index < 0) "" else spoken.substring(index + marker.length).trim()
+    }
+
+    private fun openFileByVoice(spoken: String) {
+        val query = spokenArgument(spoken, "open file")
+        if (query.isBlank()) {
+            runEditorAction { showQuickOpen() }
+            return
+        }
+        val matches = collectFiles(projectRoot, 5).filter { file ->
+            file.isFile && (file.name.equals(query, true) ||
+                file.relativeTo(projectRoot).path.equals(query, true))
+        }.take(10)
+        when (matches.size) {
+            0 -> Toast.makeText(this, "No project file matched: $query", Toast.LENGTH_LONG).show()
+            1 -> openFile(matches.first())
+            else -> AlertDialog.Builder(this).setTitle("Choose file")
+                .setItems(matches.map { it.relativeTo(projectRoot).path }.toTypedArray()) { _, which ->
+                    openFile(matches[which])
+                }.setNegativeButton("Cancel", null).show()
+        }
+    }
+
+    private fun searchProjectByVoice(spoken: String) {
+        val query = spokenArgument(spoken, "search project for")
+        if (query.isBlank()) {
+            runEditorAction { showProjectSearch() }
+            return
+        }
+        val matches = collectFiles(projectRoot, 5).asSequence()
+            .filter { it.length() <= MAX_EDIT_BYTES && isTextFile(it) }
+            .flatMap { file ->
+                runCatching {
+                    file.readLines().mapIndexedNotNull { index, line ->
+                        if (line.contains(query, true)) {
+                            "${file.relativeTo(projectRoot).path}: ${index + 1}" to file
+                        } else null
+                    }.asSequence()
+                }.getOrElse { emptySequence() }
+            }.take(50).toList()
+        if (matches.isEmpty()) {
+            Toast.makeText(this, "No matches for: $query", Toast.LENGTH_LONG).show()
+            return
+        }
+        val labels = matches.map { it.first }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Matches for \"$query\"")
+            .setItems(labels) { _, which -> openFile(matches[which].second) }
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun findInFileByVoice(spoken: String) {
+        val query = spokenArgument(spoken, "find ").removeSuffix(" in current file").trim()
+        if (query.isBlank()) {
+            runEditorAction { showFind() }
+            return
+        }
+        runEditorAction {
+            val start = editor.text.toString().indexOf(query, editor.selectionStart.coerceAtLeast(0), true)
+                .takeIf { it >= 0 } ?: editor.text.toString().indexOf(query, ignoreCase = true)
+            if (start >= 0) {
+                editor.requestFocus()
+                editor.setSelection(start, start + query.length)
+                Toast.makeText(this, "Found \"$query\"", Toast.LENGTH_SHORT).show()
+            } else Toast.makeText(this, "No match for \"$query\"", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun label(text: String, size: Float = 13f, color: Int = 0xffdce6f2.toInt()) =
@@ -2564,6 +2658,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         const val EXTRA_COMMAND = "dev.clydevibe.ide.COMMAND"
         const val EXTRA_OPEN_COMMAND_CENTER = "dev.clydevibe.ide.OPEN_COMMAND_CENTER"
         const val EXTRA_SEARCH_QUERY = "dev.clydevibe.ide.SEARCH_QUERY"
+        const val EXTRA_VOICE_ACTION = "dev.clydevibe.ide.VOICE_ACTION"
+        const val EXTRA_VOICE_TEXT = "dev.clydevibe.ide.VOICE_TEXT"
         const val EXTRA_WORKING_DIRECTORY = "dev.clydevibe.ide.WORKING_DIRECTORY"
         private const val MAX_EDIT_BYTES = 2L * 1024 * 1024
         private const val STATE_ACTIVE_FILE = "ide.active_file"
