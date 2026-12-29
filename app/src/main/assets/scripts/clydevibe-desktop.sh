@@ -1,5 +1,5 @@
 #!/bin/sh
-# Managed by ClydeVibe: optional LXQt desktop, TigerVNC/noVNC bridge and SSH/RDP launchers.
+# Managed by ClydeVibe: LXQt desktop, TigerVNC/noVNC bridge and SSH/RDP launchers.
 set -eu
 ROOT="${CLYDEVIBE_DESKTOP_ROOT:-}"
 SOURCES="$ROOT/etc/apt/sources.list.d/ubuntu.sources"
