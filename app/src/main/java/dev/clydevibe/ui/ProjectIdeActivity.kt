@@ -66,6 +66,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 VoiceCommandRouter.Action.OPEN_IDE -> { VoiceFeedback.speak(this@ProjectIdeActivity, "The project IDE is already open."); Toast.makeText(this@ProjectIdeActivity, "Project IDE is already open.", Toast.LENGTH_SHORT).show() }
                 VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> dispatchMainVoiceAction("external_devices")
                 VoiceCommandRouter.Action.OPEN_SETTINGS -> dispatchMainVoiceAction("settings")
+                VoiceCommandRouter.Action.OPEN_CALIBRATION -> dispatchMainVoiceAction("calibration")
                 VoiceCommandRouter.Action.SHOW_SHORTCUTS -> dispatchMainVoiceAction("shortcuts")
                 VoiceCommandRouter.Action.NEW_OPENCODE -> dispatchMainVoiceAction("new_opencode")
                 VoiceCommandRouter.Action.NEW_CODEX -> dispatchMainVoiceAction("new_codex")
@@ -231,6 +232,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     VoiceCommandRouter.Action.OPEN_OBD -> startActivity(Intent(this, ObdWorkbenchActivity::class.java))
                     VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> dispatchMainVoiceAction("external_devices")
                     VoiceCommandRouter.Action.OPEN_SETTINGS -> dispatchMainVoiceAction("settings")
+                    VoiceCommandRouter.Action.OPEN_CALIBRATION -> dispatchMainVoiceAction("calibration")
+                VoiceCommandRouter.Action.OPEN_CALIBRATION -> dispatchMainVoiceAction("calibration")
                     VoiceCommandRouter.Action.SHOW_SHORTCUTS -> dispatchMainVoiceAction("shortcuts")
                     VoiceCommandRouter.Action.NEW_OPENCODE -> dispatchMainVoiceAction("new_opencode")
                     VoiceCommandRouter.Action.NEW_CODEX -> dispatchMainVoiceAction("new_codex")
