@@ -1081,7 +1081,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
         val template = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
-                listOf("Empty project", "Node.js CLI", "Python CLI", "Vite web app"))
+                listOf("Empty project", "Node.js CLI", "Python CLI", "Vite web app", "Android app (Kotlin)"))
         }
         form.addView(TextView(this).apply {
             text = "Create a new folder inside Ubuntu. Existing folders are never overwritten."
@@ -1170,6 +1170,118 @@ if __name__ == "__main__":
 </html>
 """,
                         "src/main.js" to """document.querySelector("#app").textContent = "Your vibe-coding project is ready.";
+""",
+                    )
+                    4 -> listOf(
+                        "settings.gradle.kts" to """pluginManagement {
+    repositories { google(); mavenCentral(); gradlePluginPortal() }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories { google(); mavenCentral() }
+}
+rootProject.name = "$projectName"
+include(":app")
+""",
+                        "build.gradle.kts" to """plugins {
+    id("com.android.application") version "8.7.3" apply false
+    id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+}
+""",
+                        "gradle.properties" to """org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+android.useAndroidX=true
+kotlin.code.style=official
+""",
+                        "app/build.gradle.kts" to """plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+android {
+    namespace = "dev.example.app"
+    compileSdk = 35
+    defaultConfig {
+        applicationId = "dev.example.app"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 1
+        versionName = "1.0"
+    }
+}
+dependencies {
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.activity:activity-ktx:1.9.3")
+}
+""",
+                        "app/src/main/AndroidManifest.xml" to """<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:label="$projectName" android:allowBackup="false">
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+""",
+                        "app/src/main/java/dev/example/app/MainActivity.kt" to """package dev.example.app
+
+import android.app.Activity
+import android.os.Bundle
+import android.view.Gravity
+import android.widget.TextView
+
+class MainActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(TextView(this).apply {
+            text = "Hello from $projectName"
+            textSize = 24f
+            gravity = Gravity.CENTER
+        })
+    }
+}
+""",
+                        "README.md" to """# $projectName
+
+Native Android application starter created by ClydeVibe.
+
+- Language: Kotlin
+- Build system: Gradle Kotlin DSL
+- Minimum Android: API 26
+- Compile/target SDK: 35
+
+Open this folder in ClydeVibe and use the Build action. Run `clydevibe-android doctor` to inspect local tools. On ARM64 devices, connect GitHub, commit the project/workflow on a feature branch, then run `clydevibe-android remote-build` to build and download the APK into `dist/`.
+""",
+                        ".github/workflows/android-build.yml" to """name: Android Build
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Install Android SDK components
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Build debug APK
+        run: gradle --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
 """,
                     )
                     else -> emptyList()
