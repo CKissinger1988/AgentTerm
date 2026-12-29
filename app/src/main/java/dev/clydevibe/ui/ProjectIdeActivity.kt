@@ -1503,9 +1503,39 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
+    /** Keyboard-first command search for DeX; the phone toolbar exposes the same core actions. */
+    private fun showCommandPalette() {
+        val commands = listOf<Pair<String, () -> Unit>>(
+            "Back to terminal" to { leaveIde() },
+            "Open project files" to { runEditorAction { showFilePicker() } },
+            "Quick open file" to { runEditorAction { showQuickOpen() } },
+            "Search project contents" to { runEditorAction { showProjectSearch() } },
+            "Find in current file" to { runEditorAction { showFind() } },
+            "Save current file" to { runEditorAction { saveCurrent() } },
+            "Build project" to { launchTask("build") },
+            "Run project tests" to { launchTask("test") },
+            "Review Git changes" to { showPanel(WorkspacePanel.CHANGES) },
+            "Open project preview" to { showPanel(WorkspacePanel.PREVIEW); loadPreview() },
+            "Toggle split workspace" to { toggleSplitWorkspace() },
+            "Show terminal" to { toggleTerminalDock() },
+            "Open AI agent operations" to {
+                startActivity(Intent().setClassName(this, "dev.clydevibe.MainActivity")
+                    .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    .putExtra(EXTRA_OPEN_COMMAND_CENTER, true))
+            },
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Command palette")
+            .setItems(commands.map { it.first }.toTypedArray()) { _, which ->
+                commands.getOrNull(which)?.second?.invoke()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
     private fun showIdeMenu(anchor: View) {
         val menu = PopupMenu(this, anchor)
-        menu.menu.add("Back to terminal")
+        menu.menu.add("Command palette")\n        menu.menu.add("Back to terminal")
         menu.menu.add("Project files")
         menu.menu.add("Quick open")
         menu.menu.add("Search project")
@@ -1916,9 +1946,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (event.isCtrlPressed && event.isShiftPressed && keyCode == KeyEvent.KEYCODE_P) {
-            startActivity(Intent().setClassName(this, "dev.clydevibe.MainActivity")
-                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                .putExtra(EXTRA_OPEN_COMMAND_CENTER, true))
+            showCommandPalette()
             return true
         }
         if (event.isCtrlPressed && !event.isShiftPressed) {
