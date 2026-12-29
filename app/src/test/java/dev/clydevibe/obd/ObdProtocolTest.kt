@@ -106,10 +106,10 @@ class ObdProtocolTest {
     @Test fun parsesEscapedQuotesAndSkipsBlankCsvRows() {
         val recording = ObdLogReplay.parse(
             """timestamp_ms,note
-1000,"ECU says ""ready"""
-"""
+1000,"ECU says ""ready"" now"
+""".trimIndent()
         )
-        assertEquals("ECU says \"ready\"", recording.samples.single().values["note"])
+        assertEquals("ECU says \"ready\" now", recording.samples.single().values["note"])
     }
 
 }
