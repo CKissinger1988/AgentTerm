@@ -1204,6 +1204,36 @@ Native Android application starter created by ClydeVibe.
 
 Open this folder in ClydeVibe, use the Build action, and install the generated APK from Build Artifacts when the Android SDK toolchain is available. Run `clydevibe-android doctor` in the terminal to inspect the local toolchain.
 """,
+                        ".github/workflows/android-build.yml" to """name: Android Build
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Install Android SDK components
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Build debug APK
+        run: gradle --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+""",
                     )
                     else -> emptyList()
                 }
