@@ -136,6 +136,9 @@ export FAKE_ADB_LOG="$tmp/adb.log"
 clydevibe-android device devices | grep -F 'TESTSERIAL device' >/dev/null
 clydevibe-android device pair 192.0.2.10:37123 123456 | grep -F 'pair successful' >/dev/null
 clydevibe-android device connect 192.0.2.10:5555 | grep -F 'connect successful' >/dev/null
+if clydevibe-android device connect :5555 2>/dev/null || clydevibe-android device connect 192.0.2.10:99999 2>/dev/null; then
+  echo "accepted malformed ADB network endpoint" >&2; exit 1
+fi
 if clydevibe-android device pair 192.0.2.10:37123 12 2>/dev/null; then
   echo "accepted malformed pairing code" >&2; exit 1
 fi
@@ -154,6 +157,8 @@ clydevibe-android device logcat
 clydevibe-android device screenshot
 clydevibe-android device capture smoke
 check test -s "$tmp/project/.clydevibe/device-tests/history.tsv"
+check test -f "$tmp/project/.clydevibe/device-tests/.gitignore"
+grep -Fx '*' "$tmp/project/.clydevibe/device-tests/.gitignore" >/dev/null
 clydevibe-android device history | grep -F 'TESTSERIAL' >/dev/null
 check grep -F -- '-s TESTSERIAL install -r' "$FAKE_ADB_LOG" >/dev/null
 check grep -F -- '-s TESTSERIAL shell monkey' "$FAKE_ADB_LOG" >/dev/null
