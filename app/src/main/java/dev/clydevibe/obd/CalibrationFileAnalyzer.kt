@@ -12,6 +12,7 @@ object CalibrationFileAnalyzer {
         val sha256: String,
         val headerHex: String,
         val printableHeader: String,
+        val firmwareRecord: FirmwareRecordParser.Result? = null,
     )
 
     data class Comparison(
@@ -46,7 +47,7 @@ object CalibrationFileAnalyzer {
             val value = byte.toInt() and 0xFF
             if (value in 0x20..0x7E) value.toChar() else '.'
         }.joinToString("")
-        return FileInfo(file.name, file.length(), hex, headerHex, printable)
+        return FileInfo(file.name, file.length(), hex, headerHex, printable, FirmwareRecordParser.parse(file))
     }
 
     fun compare(original: File, modified: File): Comparison {
