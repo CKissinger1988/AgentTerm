@@ -34,6 +34,82 @@ check sh -n "$scripts/clydevibe-profile.sh"
 check sh -n "$scripts/clydevibe-test.sh"
 check sh -n "$scripts/clydevibe-android.sh"
 check sh -n "$scripts/clydevibe-tools.sh"
+check sh -n "$scripts/clydevibe-desktop.sh"
+grep -F 'clydevibe-desktop doctor' "$root/app/src/main/java/dev/clydevibe/ui/LinuxDesktopActivity.kt" >/dev/null
+grep -F 'clydevibe-desktop start' "$root/app/src/main/java/dev/clydevibe/ui/LinuxDesktopActivity.kt" >/dev/null
+grep -F 'linuxRdpClientInstalled' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
+
+# ---- LXQt desktop diagnostics and session lifecycle -------------------------
+desktop_root="$tmp/desktop-root"
+desktop_bin="$tmp/desktop-bin"
+mkdir -p "$desktop_root/usr/bin" "$desktop_root/usr/share/novnc" "$desktop_root/usr/local/bin" "$desktop_bin"
+for tool in Xtigervnc startlxqt xdpyinfo dbus-run-session setsid websockify curl ssh xfreerdp3; do
+  : > "$desktop_root/usr/bin/$tool"
+  chmod +x "$desktop_root/usr/bin/$tool"
+done
+: > "$desktop_root/usr/share/novnc/vnc.html"
+: > "$desktop_root/usr/local/bin/clydevibe-ssh-connect"
+: > "$desktop_root/usr/local/bin/clydevibe-rdp-connect"
+chmod +x "$desktop_root/usr/local/bin/clydevibe-ssh-connect" "$desktop_root/usr/local/bin/clydevibe-rdp-connect"
+export CLYDEVIBE_DESKTOP_ROOT="$desktop_root"
+sh "$scripts/clydevibe-desktop.sh" doctor | grep -F 'LXQt desktop dependencies are ready' >/dev/null
+rm "$desktop_root/usr/bin/startlxqt"
+if sh "$scripts/clydevibe-desktop.sh" doctor >/dev/null 2>&1; then
+  echo "LXQt doctor accepted a missing session launcher" >&2; exit 1
+fi
+: > "$desktop_root/usr/bin/startlxqt"
+chmod +x "$desktop_root/usr/bin/startlxqt"
+
+# Fake the desktop daemons so the supervisor can be exercised on a CI host.
+export CLYDEVIBE_DESKTOP_TEST_LOG="$tmp/desktop-processes.log"
+for tool in Xtigervnc startlxqt websockify; do
+  cat > "$desktop_bin/$tool" <<'EOF'
+#!/bin/sh
+echo "$0 start" >> "$CLYDEVIBE_DESKTOP_TEST_LOG"
+trap 'echo "$0 stop" >> "$CLYDEVIBE_DESKTOP_TEST_LOG"; exit 0' TERM INT
+while :; do /bin/sleep 1; done
+EOF
+  chmod +x "$desktop_bin/$tool"
+done
+cat > "$desktop_bin/dbus-run-session" <<'EOF'
+#!/bin/sh
+[ "${1:-}" = "--" ] && shift
+exec "$@"
+EOF
+cat > "$desktop_bin/xdpyinfo" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+cat > "$desktop_bin/curl" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+chmod +x "$desktop_bin/dbus-run-session" "$desktop_bin/xdpyinfo" "$desktop_bin/curl"
+if CLYDEVIBE_DESKTOP_GEOMETRY=500x400 PATH="$desktop_bin:$PATH" sh "$scripts/clydevibe-desktop.sh" start >/dev/null 2>&1; then
+  echo "LXQt supervisor accepted an unsafe display geometry" >&2; exit 1
+fi
+CLYDEVIBE_DESKTOP_GEOMETRY=1280x720 PATH="$desktop_bin:$PATH" sh "$scripts/clydevibe-desktop.sh" start >"$tmp/desktop-start.log" 2>&1 &
+desktop_pid=$!
+ready=0
+i=0
+while [ "$i" -lt 30 ]; do
+  if grep -F 'LXQt desktop ready' "$tmp/desktop-start.log" >/dev/null 2>&1; then ready=1; break; fi
+  i=$((i + 1)); sleep 1
+done
+if [ "$ready" -ne 1 ]; then
+  kill -TERM "$desktop_pid" 2>/dev/null || true
+  wait "$desktop_pid" 2>/dev/null || true
+  echo "LXQt supervisor failed to report readiness" >&2
+  cat "$tmp/desktop-start.log" >&2
+  exit 1
+fi
+kill -TERM "$desktop_pid"
+wait "$desktop_pid" 2>/dev/null || true
+grep -F 'Xtigervnc stop' "$CLYDEVIBE_DESKTOP_TEST_LOG" >/dev/null
+grep -F 'startlxqt stop' "$CLYDEVIBE_DESKTOP_TEST_LOG" >/dev/null
+grep -F 'websockify stop' "$CLYDEVIBE_DESKTOP_TEST_LOG" >/dev/null
+unset CLYDEVIBE_DESKTOP_ROOT CLYDEVIBE_DESKTOP_TEST_LOG
+
 grep -F "doctor)" "$scripts/clydevibe-tools.sh" >/dev/null
 grep -F "EnvironmentWorkbenchActivity" "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
 grep -F 'Android app (Kotlin)' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
