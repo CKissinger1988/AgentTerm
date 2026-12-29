@@ -272,7 +272,6 @@ class LinuxDesktopActivity : Activity() {
             },
         )
         updateInstalledState()
-        main.postDelayed(retryLoad, 4500)
     }
     private fun stopDesktop() {
         main.removeCallbacks(retryLoad)
