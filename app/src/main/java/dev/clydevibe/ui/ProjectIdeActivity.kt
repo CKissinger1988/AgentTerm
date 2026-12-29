@@ -366,8 +366,13 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
     }
 
+    private fun spokenArgument(spoken: String, marker: String): String {
+        val index = spoken.indexOf(marker, ignoreCase = true)
+        return if (index < 0) "" else spoken.substring(index + marker.length).trim()
+    }
+
     private fun openFileByVoice(spoken: String) {
-        val query = spoken.substringAfter("open file", "").trim()
+        val query = spokenArgument(spoken, "open file")
         if (query.isBlank()) {
             runEditorAction { showQuickOpen() }
             return
@@ -387,7 +392,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun searchProjectByVoice(spoken: String) {
-        val query = spoken.substringAfter("search project for", "").trim()
+        val query = spokenArgument(spoken, "search project for")
         if (query.isBlank()) {
             runEditorAction { showProjectSearch() }
             return
@@ -414,7 +419,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun findInFileByVoice(spoken: String) {
-        val query = spoken.substringAfter("find ", "").removeSuffix(" in current file").trim()
+        val query = spokenArgument(spoken, "find ").removeSuffix(" in current file").trim()
         if (query.isBlank()) {
             runEditorAction { showFind() }
             return
