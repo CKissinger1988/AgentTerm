@@ -7,6 +7,23 @@ object ObdLogReplay {
         val sensorHeaders: List<String> get() = headers.drop(1)
     }
 
+    data class ChartPoint(val label: String, val displayValue: String, val numericValue: Float)
+
+    /** Select a stable default sensor for charting without changing the recorded values. */
+    fun defaultChartSensor(recording: Recording): String? =
+        recording.sensorHeaders.firstOrNull { it.contains("engine speed", ignoreCase = true) }
+            ?: recording.sensorHeaders.firstOrNull()
+
+    /** Extract a numeric chart point from a recorded display value; non-numeric samples are skipped. */
+    fun chartPoint(recording: Recording, sensor: String, sampleIndex: Int): ChartPoint? {
+        if (sensor !in recording.sensorHeaders) return null
+        val sample = recording.samples.getOrNull(sampleIndex) ?: return null
+        val display = sample.values[sensor].orEmpty()
+        val number = Regex("-?\\\\d+(?:\\\\.\\\\d+)?").find(display)?.value?.toFloatOrNull()
+            ?: return null
+        return ChartPoint(sensor, display, number)
+    }
+
     fun parse(csv: String): Recording {
         require(csv.length <= 10 * 1024 * 1024) { "The CSV exceeds the 10 MB import limit." }
         val rows = parseRows(csv)
