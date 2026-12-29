@@ -52,6 +52,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private lateinit var terminalDock: LinearLayout
     private lateinit var terminalSessionsRow: LinearLayout
     private lateinit var terminalView: TerminalView
+    private lateinit var terminalExtraKeys: ExtraKeysView
     private var terminalService: TerminalService? = null
     private var terminalSession: TerminalSession? = null
     private var terminalBound = false
@@ -463,6 +464,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             fontSizeSp = env.fontSizeSp
         }
         terminalDock.addView(terminalView, LinearLayout.LayoutParams(-1, 0, 1f))
+        terminalExtraKeys = ExtraKeysView(this, terminalView).apply {
+            visibility = if (wide) View.GONE else View.VISIBLE
+        }
+        terminalDock.addView(terminalExtraKeys, LinearLayout.LayoutParams(-1, -2))
         root.addView(terminalDock, LinearLayout.LayoutParams(-1, dp(if (wide) 280 else 220)))
 
         if (!wide) {
@@ -1377,7 +1382,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         confirmTerminalUrl(url)
     }
 
-    override fun onModifiersChanged() = Unit
+    override fun onModifiersChanged() {
+        if (::terminalExtraKeys.isInitialized) terminalExtraKeys.refresh()
+    }
 
     override fun onFontSizeChanged(sp: Float) {
         env.fontSizeSp = sp
