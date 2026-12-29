@@ -5,15 +5,129 @@ ROOT="${CLYDEVIBE_DESKTOP_ROOT:-}"
 SOURCES="$ROOT/etc/apt/sources.list.d/ubuntu.sources"
 BIN="$ROOT/usr/local/bin"
 DESKTOP="$ROOT/root/Desktop"
-PACKAGES="lxqt-core openbox pcmanfm-qt qterminal dbus-x11 tigervnc-standalone-server novnc websockify xterm x11-utils fonts-dejavu-core xdg-utils openssh-client freerdp2-x11"
+PACKAGES="lxqt-core openbox pcmanfm-qt qterminal dbus-x11 tigervnc-standalone-server novnc websockify xterm x11-utils fonts-dejavu-core xdg-utils openssh-client freerdp2-x11 util-linux procps"
 
 usage() {
   cat <<'HELP'
 ClydeVibe LXQt desktop
   clydevibe-desktop install   Install LXQt, loopback VNC/noVNC and SSH/RDP launchers
+  clydevibe-desktop doctor    Check desktop packages, binaries and launchers
+  clydevibe-desktop start     Run the supervised LXQt/VNC/noVNC desktop session
 
-Profiles and credentials are never stored; the desktop runs inside Ubuntu/PRoot.
+The viewer and VNC server bind to loopback only. No VNC password is stored.
 HELP
+}
+
+root_path() { printf '%s%s' "$ROOT" "$1"; }
+
+desktop_doctor() {
+  missing=0
+  for path in /usr/bin/Xtigervnc /usr/bin/startlxqt /usr/bin/xdpyinfo /usr/bin/dbus-run-session /usr/bin/setsid /usr/bin/websockify /usr/bin/curl /usr/share/novnc/vnc.html /usr/bin/ssh; do
+    if [ -x "$(root_path "$path")" ] || [ -r "$(root_path "$path")" ]; then
+      printf '[ok] %s\n' "$path"
+    else
+      printf '[missing] %s\n' "$path"
+      missing=1
+    fi
+  done
+  if [ -x "$(root_path /usr/bin/xfreerdp)" ] || [ -x "$(root_path /usr/bin/xfreerdp3)" ]; then
+    echo '[ok] FreeRDP client'
+  else
+    echo '[missing] FreeRDP client (xfreerdp or xfreerdp3)'
+    missing=1
+  fi
+  for path in /usr/local/bin/clydevibe-ssh-connect /usr/local/bin/clydevibe-rdp-connect; do
+    if [ -x "$(root_path "$path")" ]; then printf '[ok] %s\n' "$path"
+    else printf '[missing] %s\n' "$path"; missing=1; fi
+  done
+  [ "$missing" -eq 0 ] || return 1
+  echo 'LXQt desktop dependencies are ready.'
+}
+
+start_session() {
+  for tool in Xtigervnc xdpyinfo dbus-run-session startlxqt setsid websockify curl; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "Missing desktop command: $tool. Run clydevibe-desktop install."; return 127; }
+  done
+  export XDG_RUNTIME_DIR=/tmp/clydevibe-xdg-runtime
+  mkdir -p "$XDG_RUNTIME_DIR"
+  chmod 700 "$XDG_RUNTIME_DIR"
+  export DISPLAY=:1
+  vnc_pid=''
+  desktop_pid=''
+  proxy_pid=''
+  cleanup() {
+    trap - EXIT HUP INT TERM
+    for pid in "$proxy_pid" "$desktop_pid" "$vnc_pid"; do
+      [ -n "$pid" ] || continue
+      if [ "$pid" = "$desktop_pid" ]; then
+        kill -TERM "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+      else
+        kill -TERM "$pid" 2>/dev/null || true
+      fi
+    done
+    for pid in "$proxy_pid" "$desktop_pid" "$vnc_pid"; do
+      [ -n "$pid" ] || continue
+      wait "$pid" 2>/dev/null || true
+    done
+  }
+  trap cleanup EXIT
+  trap 'exit 0' HUP INT TERM
+
+  geometry="${CLYDEVIBE_DESKTOP_GEOMETRY:-1440x900}"
+  case "$geometry" in *[!0-9x]*|*x*x*|x*|*x) echo "Invalid desktop geometry: $geometry"; return 2 ;; esac
+  width=${geometry%x*}; height=${geometry#*x}
+  [ "$width" -ge 1024 ] && [ "$width" -le 2560 ] && [ "$height" -ge 720 ] && [ "$height" -le 1440 ] || { echo "Desktop geometry is outside supported bounds: $geometry"; return 2; }
+  Xtigervnc :1 -localhost -SecurityTypes None -ac -geometry "$geometry" -depth 24 -rfbport 5901 -desktop "ClydeVibe LXQt" &
+  vnc_pid=$!
+  ready=0
+  n=0
+  while [ "$n" -lt 30 ]; do
+    if ! kill -0 "$vnc_pid" 2>/dev/null; then
+      wait "$vnc_pid" || true
+      echo 'TigerVNC exited before the X display became ready.'
+      return 1
+    fi
+    if xdpyinfo -display :1 >/dev/null 2>&1; then ready=1; break; fi
+    n=$((n + 1))
+    sleep 1
+  done
+  if [ "$ready" -ne 1 ]; then
+    echo 'Timed out waiting for the LXQt X display (:1).'
+    return 1
+  fi
+
+  setsid dbus-run-session -- startlxqt &
+  desktop_pid=$!
+  sleep 2
+  if ! kill -0 "$desktop_pid" 2>/dev/null; then
+    wait "$desktop_pid" || true
+    echo 'LXQt session exited during startup.'
+    return 1
+  fi
+
+  websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 &
+  proxy_pid=$!
+  ready=0
+  n=0
+  while [ "$n" -lt 20 ]; do
+    if ! kill -0 "$proxy_pid" 2>/dev/null; then
+      wait "$proxy_pid" || true
+      echo 'noVNC websockify exited during startup.'
+      return 1
+    fi
+    if curl -fsS --max-time 2 http://127.0.0.1:6080/vnc.html >/dev/null 2>&1; then
+      ready=1
+      break
+    fi
+    n=$((n + 1))
+    sleep 1
+  done
+  if [ "$ready" -ne 1 ]; then
+    echo 'Timed out waiting for the noVNC viewer on 127.0.0.1:6080.'
+    return 1
+  fi
+  echo 'LXQt desktop ready at http://127.0.0.1:6080/vnc.html'
+  wait "$proxy_pid"
 }
 
 retry() {
@@ -43,7 +157,8 @@ exec xterm -title 'SSH connection' -e bash -lc 'read -r -p "Host (user@host): " 
 EOF
   cat > "$BIN/clydevibe-rdp-connect" <<'EOF'
 #!/bin/sh
-exec xterm -title 'RDP connection' -e bash -lc 'read -r -p "Server (host[:port]): " host; [ -n "$host" ] || exit 0; read -r -p "Username: " user; [ -n "$user" ] || exit 0; exec xfreerdp /v:"$host" /u:"$user" /dynamic-resolution /cert:tofu'
+exec xterm -title 'RDP connection' -e bash -lc 'read -r -p "Server (host[:port]): " host; [ -n "$host" ] || exit 0; read -r -p "Username: " user; [ -n "$user" ] || exit 0; if command -v xfreerdp3 >/dev/null 2>&1; then exec xfreerdp3 /v:"$host" /u:"$user" /dynamic-resolution /cert:tofu; fi
+exec xfreerdp /v:"$host" /u:"$user" /dynamic-resolution /cert:tofu'
 EOF
   cat > "$DESKTOP/SSH-Connect.desktop" <<'EOF'
 [Desktop Entry]
@@ -67,12 +182,15 @@ Categories=Network;
 EOF
   chmod 0755 "$BIN/clydevibe-ssh-connect" "$BIN/clydevibe-rdp-connect" \
     "$DESKTOP/SSH-Connect.desktop" "$DESKTOP/RDP-Connect.desktop"
-  echo "ClydeVibe: LXQt desktop installed."
+  echo "ClydeVibe: LXQt packages and launchers installed."
+  desktop_doctor
 }
 
 cmd="${1:-help}"
 case "$cmd" in
   install) [ "$#" -eq 1 ] || { usage >&2; exit 2; }; install_desktop ;;
+  doctor) [ "$#" -eq 1 ] || { usage >&2; exit 2; }; desktop_doctor ;;
+  start) [ "$#" -eq 1 ] || { usage >&2; exit 2; }; start_session ;;
   help|-h|--help) usage ;;
   *) usage >&2; exit 2 ;;
 esac
