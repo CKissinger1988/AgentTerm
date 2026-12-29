@@ -22,7 +22,7 @@ class ProjectIntelligenceTest {
             assertTrue(report.languages.contains("Kotlin (1)"))
             assertTrue(report.languages.contains("TypeScript/React (1)"))
             assertEquals(listOf("package.json", "pnpm-lock.yaml"), report.manifests)
-            assertEquals(3, report.filesInspected)
+            assertEquals(4, report.filesInspected)
         } finally {
             root.deleteRecursively()
         }
