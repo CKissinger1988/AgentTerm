@@ -23,8 +23,8 @@ class DebugAssistTest {
         val aws = "AKIA" + "A".repeat(16)
         val npm = "npm_" + "b".repeat(36)
         val jwt = "eyJ" + "a".repeat(20) + ".eyJ" + "b".repeat(20) + "." + "c".repeat(20)
-        val pem = "-----BEGIN PRIVATE KEY-----\\nsecret-material\\n-----END PRIVATE KEY-----"
-        val input = "AWS=$aws npm=$npm jwt=$jwt\\nprivate=$pem"
+        val pem = "-----BEGIN PRIVATE KEY-----\nsecret-material\n-----END PRIVATE KEY-----"
+        val input = "AWS=$aws npm=$npm jwt=$jwt\nprivate=$pem"
         val safe = DebugAssist.redact(input)
         assertFalse(safe.contains(aws))
         assertFalse(safe.contains(npm))
@@ -35,7 +35,7 @@ class DebugAssistTest {
     }
 
     @Test fun redactsQuotedCredentialAssignmentsAsAWholeValue() {
-        val safe = DebugAssist.redact("client_secret=\\\"two words\\\" access_key='another secret'")
+        val safe = DebugAssist.redact("client_secret=\"two words\" access_key='another secret'")
         assertFalse(safe.contains("two words"))
         assertFalse(safe.contains("another secret"))
         assertTrue(safe.contains("client_secret=[REDACTED]"))
