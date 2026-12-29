@@ -98,6 +98,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var pendingInitCommand: String? = null
     private var pendingWorkingDirectory: String? = null
     private var pendingCommandCenter = false
+    private var pendingVoiceAction: String? = null
     private var pendingAppUpdateUrl: String? = null
     private var suppressAutoOpen = false
     private var isDesktopLayout = false
@@ -147,6 +148,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     pendingCommandCenter = false
                     showVibeCodingCommandCenter()
                 }
+                pendingVoiceAction?.let { action ->
+                    pendingVoiceAction = null
+                    dispatchMainVoiceAction(action)
+                }
                 if (svc.sessions.isNotEmpty()) suppressAutoOpen = false
             } catch (e: Exception) {
                 showStartupFailure(e)
@@ -172,6 +177,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             pendingKind = kindFrom(intent)
             pendingWorkingDirectory = intent.getStringExtra(ProjectIdeActivity.EXTRA_WORKING_DIRECTORY)
             pendingCommandCenter = intent.getBooleanExtra(ProjectIdeActivity.EXTRA_OPEN_COMMAND_CENTER, false)
+            pendingVoiceAction = intent.getStringExtra("dev.clydevibe.VOICE_ACTION")
             handlePendingSendIntent(intent)
             if (env.autoUpdate) maybeCheckAppUpdate()
 
@@ -271,6 +277,27 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     @Deprecated("Uses the system package installer permission activity")
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val action = intent.getStringExtra("dev.clydevibe.VOICE_ACTION") ?: return
+        if (service != null) dispatchMainVoiceAction(action) else pendingVoiceAction = action
+    }
+
+    private fun dispatchMainVoiceAction(action: String) {
+        when (action) {
+            "open_ide" -> openProjectIde()
+            "open_obd" -> startActivity(Intent(this, ObdWorkbenchActivity::class.java))
+            "external_devices" -> showExternalDevices()
+            "settings" -> showSettingsDialog()
+            "shortcuts" -> showKeyboardShortcuts()
+            "new_opencode" -> openSession(SessionKind.OPENCODE)
+            "new_codex" -> openSession(SessionKind.CODEX)
+            "new_claude" -> openSession(SessionKind.CLAUDE)
+            "new_shell" -> openSession(SessionKind.SHELL)
+        }
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_VOICE_INPUT) {
