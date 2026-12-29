@@ -14,6 +14,7 @@ import android.content.Intent
 import android.speech.RecognizerIntent
 import android.content.ServiceConnection
 import android.graphics.Typeface
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
@@ -23,6 +24,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
@@ -979,8 +981,53 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 if (!error.isNullOrBlank()) output.append("\n").append(error)
                 output.append("\n[exit code: ").append(exitCode ?: "unknown").append("]")
                 deviceOutput?.text = output.toString().take(50000)
+                if (exitCode == 0 && action in setOf("screenshot", "capture")) {
+                    val path = Regex("""(?:Screenshot saved:|Screenshot:)\\s*(/[^\\r\\n]+\\.png)""")
+                        .find(output.toString())?.groupValues?.get(1)?.trim()
+                    if (!path.isNullOrBlank()) showDeviceScreenshot(path)
+                }
             }
         })
+    }
+
+    private fun showDeviceScreenshot(linuxPath: String) {
+        val screenshot = runCatching { File(env.rootfs, linuxPath.trimStart('/')).canonicalFile }.getOrNull()
+        if (screenshot == null || !screenshot.path.startsWith(projectRoot.path + File.separator) ||
+            !screenshot.isFile || screenshot.length() <= 0L || screenshot.length() > 32L * 1024L * 1024L
+        ) {
+            Toast.makeText(this, "Screenshot path is invalid or outside the current project.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(screenshot.path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            Toast.makeText(this, "Could not decode the device screenshot.", Toast.LENGTH_LONG).show()
+            return
+        }
+        var sample = 1
+        while (bounds.outWidth / sample > 2048 || bounds.outHeight / sample > 2048) sample *= 2
+        val bitmap = BitmapFactory.decodeFile(screenshot.path, BitmapFactory.Options().apply { inSampleSize = sample })
+        if (bitmap == null) {
+            Toast.makeText(this, "Could not load the device screenshot.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val image = ImageView(this).apply {
+            setImageBitmap(bitmap)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            adjustViewBounds = true
+            setBackgroundColor(0xff080c11.toInt())
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Device screenshot")
+            .setView(ScrollView(this).apply { addView(image) })
+            .setPositiveButton("Close", null)
+            .create()
+        dialog.setOnDismissListener {
+            image.setImageDrawable(null)
+            bitmap.recycle()
+        }
+        dialog.show()
     }
 
     private fun gitPanelView(): View {
