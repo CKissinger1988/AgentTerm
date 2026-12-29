@@ -6,7 +6,7 @@ object VoiceCommandRouter {
         OPEN_IDE, OPEN_OBD, OPEN_EXTERNAL_DEVICES, OPEN_SETTINGS, SHOW_SHORTCUTS,
         NEW_OPENCODE, NEW_CODEX, NEW_CLAUDE, NEW_SHELL, BUILD_HELP, TEST_HELP, STOP_LISTENING,
         READ_LIVE_DATA, READ_VIN, READ_READINESS, READ_STORED_CODES, READ_PENDING_CODES,
-        READ_PERMANENT_CODES, CLEAR_CODES, START_DATA_LOG
+        READ_PERMANENT_CODES, CLEAR_CODES, START_DATA_LOG, STOP_DATA_LOG
     }
 
     fun parse(spoken: String): Action? {
@@ -36,6 +36,7 @@ object VoiceCommandRouter {
             text in setOf("read permanent codes", "scan permanent codes") -> Action.READ_PERMANENT_CODES
             text in setOf("clear codes", "clear trouble codes", "clear dtcs") -> Action.CLEAR_CODES
             text in setOf("start data log", "start data logging", "log vehicle data") -> Action.START_DATA_LOG
+            text in setOf("stop data log", "stop data logging", "finish vehicle log") -> Action.STOP_DATA_LOG
             text in setOf("stop listening", "disable hey clyde", "mute voice assistant") -> Action.STOP_LISTENING
             else -> null
         }
