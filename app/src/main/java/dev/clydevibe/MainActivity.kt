@@ -2053,12 +2053,103 @@ jobs:
     }
 
     private fun attachCurrent() {
+        if (splitSession === current) {
+            splitSession = null
+            service?.setSplitSession(null)
+        }
         termView.session = current
+        renderSplitTerminal()
         updateStatusBar()
         refreshTabs()
         termView.requestFocus()
         val physicalKeyboard = resources.configuration.keyboard != Configuration.KEYBOARD_NOKEYS
         if (physicalKeyboard) termView.hideKeyboard()
+    }
+
+    private fun setSplitTerminalSession(session: TerminalSession?) {
+        val selected = session?.takeIf { it !== current && it in (service?.sessions ?: emptyList()) && !it.userClosed }
+        splitSession = selected
+        service?.setSplitSession(selected)
+        renderSplitTerminal()
+    }
+
+    private fun refreshSplitTerminal() {
+        val selected = splitSession
+        if (selected != null && (selected !in (service?.sessions ?: emptyList()) || selected.userClosed || selected === current)) {
+            splitSession = null
+            service?.setSplitSession(null)
+        }
+        renderSplitTerminal()
+    }
+
+    private fun renderSplitTerminal() {
+        if (!::terminalPanes.isInitialized) return
+        val secondary = splitSession?.takeIf { it !== current && !it.userClosed }
+        terminalPanes.removeAllViews()
+        if (secondary == null) {
+            splitTerminalView?.session = null
+            terminalPanes.addView(termView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            return
+        }
+
+        termView.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+        terminalPanes.addView(termView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        terminalPanes.addView(View(this).apply { setBackgroundColor(0xFF26313D.toInt()) },
+            LinearLayout.LayoutParams((1 * dp).toInt().coerceAtLeast(1), ViewGroup.LayoutParams.MATCH_PARENT))
+
+        val pane = splitPaneContainer ?: LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF0B0F14.toInt())
+        }.also { splitPaneContainer = it }
+        pane.removeAllViews()
+        val header = splitPaneTitle ?: TextView(this).apply {
+            textSize = 11f
+            setTextColor(0xFF9FB2C5.toInt())
+            setPadding((8 * dp).toInt(), 0, (8 * dp).toInt(), 0)
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0xFF121B25.toInt())
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }.also { splitPaneTitle = it }
+        header.text = "SPLIT  ·  ${secondary.kind.label}  ·  ${secondary.displayTitle}"
+        pane.addView(header, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (28 * dp).toInt()))
+        val secondaryView = splitTerminalView ?: TerminalView(this).apply {
+            callbacks = this@MainActivity
+            fontSizeSp = env.fontSizeSp
+        }.also { splitTerminalView = it }
+        if (secondaryView.session !== secondary) secondaryView.session = secondary
+        pane.addView(secondaryView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        terminalPanes.addView(pane, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+    }
+
+    private fun showSplitTerminalDialog() {
+        val svc = service
+        if (svc == null) {
+            Toast.makeText(this, "Terminal service is not ready.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val candidates = svc.sessions.filter { it !== current && !it.userClosed }
+        val labels = candidates.map { "${it.kind.label} · ${it.displayTitle} · ${it.workspaceName}" }.toMutableList()
+        val createIndex = labels.size
+        labels.add("New independent shell session…")
+        val closeIndex = if (splitSession != null) labels.size.also { labels.add("Close split pane (keep session running)") } else -1
+        AlertDialog.Builder(this)
+            .setTitle(if (splitSession == null) "Choose second terminal" else "Change split terminal")
+            .setItems(labels.toTypedArray()) { _, which ->
+                when {
+                    which < candidates.size -> setSplitTerminalSession(candidates[which])
+                    which == createIndex -> {
+                        val kind = SessionKind.SHELL
+                        val directory = current?.workingDirectory ?: "/root"
+                        val created = svc.createSession(kind, termView.gridCols.coerceIn(20, 300), termView.gridRows.coerceIn(5, 200), directory)
+                        if (created == null) Toast.makeText(this, "Could not start the second terminal.", Toast.LENGTH_SHORT).show()
+                        else setSplitTerminalSession(created)
+                    }
+                    which == closeIndex -> setSplitTerminalSession(null)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun switchAdjacentTab(delta: Int) {
