@@ -33,6 +33,9 @@ check clydevibe-profile help >/dev/null
 check sh -n "$scripts/clydevibe-profile.sh"
 check sh -n "$scripts/clydevibe-test.sh"
 check sh -n "$scripts/clydevibe-android.sh"
+grep -F 'Android app (Kotlin)' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
+grep -F 'applicationId = "$androidApplicationId"' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
+grep -F 'clydevibe-android remote-build' "$scripts/clydevibe-android.sh" >/dev/null
 
 clydevibe-profile list | grep -F 'No saved profiles' >/dev/null
 clydevibe-profile show | grep -F 'No profile selected' >/dev/null
