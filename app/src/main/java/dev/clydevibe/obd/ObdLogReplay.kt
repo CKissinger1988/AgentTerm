@@ -19,7 +19,7 @@ object ObdLogReplay {
         if (sensor !in recording.sensorHeaders) return null
         val sample = recording.samples.getOrNull(sampleIndex) ?: return null
         val display = sample.values[sensor].orEmpty()
-        val number = Regex("-?\\\\d+(?:\\\\.\\\\d+)?").find(display)?.value?.toFloatOrNull()
+        val number = Regex("-?\\d+(?:\\.\\d+)?").find(display)?.value?.toFloatOrNull()
             ?: return null
         return ChartPoint(sensor, display, number)
     }
