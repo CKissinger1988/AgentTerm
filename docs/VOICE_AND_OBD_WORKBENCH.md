@@ -12,12 +12,14 @@ The app already supports USB serial, Bluetooth SPP, and supported BLE UART adapt
 
 The initial implementation supports:
 - ELM adapter initialization and protocol auto-detection.
+- Standard Mode 01 supported-PID bitmap discovery across PID pages 00 through C0.
 - Standard Mode 01 live-data PIDs for engine load, coolant temperature, intake manifold pressure, engine speed, vehicle speed, intake temperature, and throttle position.
+- Mode 02 freeze-frame reads for common engine load, coolant, manifold pressure, RPM, speed, intake temperature, and throttle PIDs when the ECU exposes a snapshot.
 - Mode 09 PID 02 VIN extraction and Mode 01 PID 01 MIL/stored-code/readiness-byte reporting.
 - Mode 03 stored, Mode 07 pending, and Mode 0A permanent generic trouble-code reads.
 - Standard Mode 04 clear/reset request behind an explicit confirmation.
 - Periodic live-data recording with CSV export through Android's share sheet.
-- Voice intents for VIN, readiness, live data, stored/pending/permanent codes, clear confirmation, and starting a data log.
+- Voice intents for VIN, readiness, live data, supported-PID discovery, freeze-frame data, stored/pending/permanent codes, clear confirmation, and starting/stopping a data log.
 
 The generic ELM channel is not a universal ECU programming interface. Tuning/flashing requires a vehicle-specific ECU/TCU profile, supported adapter/interface, protocol and security implementation, verified calibration definitions, original readback/backup, stable external power, interruption recovery, and explicit user confirmation. The platform must not provide emissions-control defeat or safety-system defeat workflows. A future calibration workbench can safely start with file import, metadata, checksum/definition inspection, map visualization, diffs, and export without writing to a vehicle.
 

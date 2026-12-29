@@ -28,6 +28,10 @@ class VoiceCommandRouterTest {
         assertEquals(VoiceCommandRouter.Action.STOP_DATA_LOG, VoiceCommandRouter.parse("stop data logging"))
         assertEquals(VoiceCommandRouter.Action.OPEN_CALIBRATION, VoiceCommandRouter.parse("open calibration workbench"))
     }
+    @Test fun routesAdvancedVehicleDiagnosticCommands() {
+        assertEquals(VoiceCommandRouter.Action.DISCOVER_SUPPORTED_PIDS, VoiceCommandRouter.parse("Hey Clyde show supported PIDs"))
+        assertEquals(VoiceCommandRouter.Action.READ_FREEZE_FRAME, VoiceCommandRouter.parse("read freeze frame data"))
+    }
     @Test fun arbitrarySpeechIsNotAnExecutableCommand() {
         assertNull(VoiceCommandRouter.parse("delete all my files"))
     }

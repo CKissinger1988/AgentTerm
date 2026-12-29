@@ -5,6 +5,13 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ObdProtocolTest {
+    @Test fun discoversSupportedPidsFromBitmap() {
+        assertEquals(listOf(1, 2, 3, 4, 5, 6, 7, 8), ObdProtocol.decodeSupportedPids("41 00 FF 00 00 00"))
+        assertEquals(listOf(33, 34), ObdProtocol.decodeSupportedPids("41 20 C0 00 00 00", 0x20))
+    }
+    @Test fun decodesFreezeFrameSensorAfterFrameNumber() {
+        assertEquals("1726 rpm", ObdProtocol.decodeFreezeFrameSensor("0C", "42 0C 00 1A F8")?.value)
+    }
     @Test fun parsesEngineSpeed() {
         assertEquals("1726 rpm", ObdProtocol.decodeSensor("0C", "41 0C 1A F8")?.value)
     }

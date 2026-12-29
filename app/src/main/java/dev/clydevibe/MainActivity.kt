@@ -415,6 +415,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             VoiceCommandRouter.Action.NEW_CODEX -> { VoiceFeedback.speak(this, "Starting a new Codex session."); openSession(SessionKind.CODEX); false }
             VoiceCommandRouter.Action.NEW_CLAUDE -> { VoiceFeedback.speak(this, "Starting a new Claude Code session."); openSession(SessionKind.CLAUDE); false }
             VoiceCommandRouter.Action.NEW_SHELL -> { VoiceFeedback.speak(this, "Starting a new shell session."); openSession(SessionKind.SHELL); false }
+            VoiceCommandRouter.Action.DISCOVER_SUPPORTED_PIDS -> { openObdVoiceAction("pids"); false }
+            VoiceCommandRouter.Action.READ_FREEZE_FRAME -> { openObdVoiceAction("freeze"); false }
             VoiceCommandRouter.Action.READ_LIVE_DATA -> { openObdVoiceAction("live"); false }
             VoiceCommandRouter.Action.READ_VIN -> { openObdVoiceAction("vin"); false }
             VoiceCommandRouter.Action.READ_READINESS -> { openObdVoiceAction("readiness"); false }

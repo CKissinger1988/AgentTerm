@@ -16,8 +16,17 @@ object ObdProtocol {
         return runCatching { data.chunked(2).map { it.toInt(16).toByte() }.toByteArray() }.getOrNull()
     }
 
-    fun decodeSensor(pid: String, response: String): SensorValue? {
-        val bytes = parsePid(response, pid) ?: return null
+    fun decodeSensor(pid: String, response: String): SensorValue? =
+        decodeSensorBytes(pid, parsePid(response, pid))
+
+    fun decodeFreezeFrameSensor(pid: String, response: String): SensorValue? {
+        val payload = parsePidResponse(response, "42", pid) ?: return null
+        // Mode 02 includes the freeze-frame number before the PID data bytes.
+        return decodeSensorBytes(pid, payload.drop(1).toByteArray())
+    }
+
+    private fun decodeSensorBytes(pid: String, bytes: ByteArray?): SensorValue? {
+        bytes ?: return null
         val a = bytes.getOrNull(0)?.toInt()?.and(0xFF) ?: return null
         return when (pid.uppercase()) {
             "04" -> SensorValue("Engine load", "${"%.1f".format(java.util.Locale.US, a * 100.0 / 255.0)}%")
@@ -32,6 +41,33 @@ object ObdProtocol {
             "11" -> SensorValue("Throttle position", "${"%.1f".format(java.util.Locale.US, a * 100.0 / 255.0)}%")
             else -> null
         }
+    }
+
+    private fun parsePidResponse(response: String, modePrefix: String, pid: String): ByteArray? {
+        val normalizedPid = pid.uppercase().filter { it in "0123456789ABCDEF" }
+        if (normalizedPid.length != 2 || modePrefix.length != 2) return null
+        val marker = modePrefix.uppercase() + normalizedPid
+        val compact = response.uppercase().replace(Regex("[^0-9A-F]"), "")
+        val start = compact.indexOf(marker)
+        if (start < 0 || compact.length < start + marker.length + 2) return null
+        val data = compact.substring(start + marker.length)
+        if (data.length < 2 || data.length % 2 != 0) return null
+        return runCatching { data.chunked(2).map { it.toInt(16).toByte() }.toByteArray() }.getOrNull()
+    }
+
+    /** Mode 01 PID 00/20/40 bitmap; returns supported PID numbers in ascending order. */
+    fun decodeSupportedPids(response: String, basePid: Int = 0): List<Int> {
+        require(basePid in setOf(0, 0x20, 0x40, 0x60, 0x80, 0xA0, 0xC0))
+        val bytes = parsePidResponse(response, "41", "%02X".format(basePid)) ?: return emptyList()
+        if (bytes.size < 4) return emptyList()
+        val supported = mutableListOf<Int>()
+        for (byteIndex in 0..3) {
+            val value = bytes[byteIndex].toInt() and 0xFF
+            for (bit in 0..7) {
+                if ((value and (1 shl (7 - bit))) != 0) supported += basePid + byteIndex * 8 + bit + 1
+            }
+        }
+        return supported
     }
 
     fun decodeTroubleCodes(response: String, responsePrefix: String = "43"): List<String> {
