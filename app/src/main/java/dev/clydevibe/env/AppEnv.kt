@@ -62,6 +62,9 @@ class AppEnv(val context: Context) {
     var defaultSessionKind: String
         get() = prefs.getString("default_session_kind", "OPENCODE") ?: "OPENCODE"
         set(v) { prefs.edit().putString("default_session_kind", v).apply() }
+    var speakAgentCompletions: Boolean
+        get() = prefs.getBoolean("speak_agent_completions", false)
+        set(v) { prefs.edit().putBoolean("speak_agent_completions", v).apply() }
 
     /** Set only after the first-run choices have been saved successfully. */
     var firstRunComplete: Boolean

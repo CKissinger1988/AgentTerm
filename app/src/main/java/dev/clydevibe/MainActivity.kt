@@ -50,6 +50,7 @@ import dev.clydevibe.env.Installer
 import dev.clydevibe.env.SessionKind
 import dev.clydevibe.service.TerminalService
 import dev.clydevibe.term.TerminalSession
+import dev.clydevibe.term.SessionActivityFormatter
 import dev.clydevibe.ui.ExtraKeysView
 import dev.clydevibe.ui.LayoutPolicy
 import dev.clydevibe.ui.TerminalView
@@ -2651,6 +2652,11 @@ jobs:
             showAgentProfilesDialog()
         }
 
+        section("AI agents", "Agent session behavior and voice feedback.")
+        toggle("Speak when an agent finishes", "Use Android text-to-speech to announce agent session completion. Off by default.", env.speakAgentCompletions) {
+            env.speakAgentCompletions = it
+        }
+
         section("AI agents", "Choose which terminal session opens by default.")
         row("Default agent: ${runCatching { SessionKind.valueOf(env.defaultSessionKind).label }.getOrDefault("OpenCode")}", "OpenCode is recommended; Codex, Claude Code and Shell remain available.") {
             val choices = arrayOf("OpenCode", "Codex", "Claude Code", "Shell")
@@ -2902,7 +2908,7 @@ jobs:
                 }
                 val state = if (target.isRunning && !target.userClosed) "RUNNING" else "STOPPED"
                 val detail = TextView(this).apply {
-                    text = "${target.kind.label.uppercase()}  ·  ${target.displayTitle}\n${target.workspaceName}  ·  $state  ·  session #${target.id}"
+                    text = "${target.kind.label.uppercase()}  ·  ${target.displayTitle}\n${target.workspaceName}  ·  $state  ·  session #${target.id}\n${SessionActivityFormatter.summary(target.startedAtMs, target.lastOutputAtMs, System.currentTimeMillis())}"
                     textSize = 12f
                     setTextColor(if (target.isRunning) 0xffdce6f2.toInt() else 0xff8293a6.toInt())
                     setPadding((6 * dp).toInt(), (5 * dp).toInt(), (6 * dp).toInt(), (5 * dp).toInt())
@@ -3816,6 +3822,10 @@ jobs:
 
     override fun onSessionFinished(s: TerminalSession, exitCode: Int) {
         finishGitOperation(s, exitCode)
+        if (env.speakAgentCompletions && isAgentSession(s)) {
+            val outcome = if (exitCode == 0) "finished successfully" else "finished with exit code $exitCode"
+            VoiceFeedback.speak(this, "${s.kind.label} session $outcome.")
+        }
         val svc = service
         if (s === current) Toast.makeText(this, "${s.title} exited ($exitCode)", Toast.LENGTH_SHORT).show()
         if (s === current) {
