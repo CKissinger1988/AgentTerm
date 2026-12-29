@@ -145,12 +145,12 @@ fi
 if clydevibe-android device select MISSING 2>/dev/null; then
   echo "selected a device that was not connected" >&2; exit 1
 fi
+: > "$tmp/app.apk"
 if clydevibe-android device install "$tmp/app.apk" 2>/dev/null; then
-  echo "installed without an explicitly selected device or APK" >&2; exit 1
+  echo "installed without an explicitly selected device" >&2; exit 1
 fi
 clydevibe-android device select TESTSERIAL | grep -F 'Selected Android device' >/dev/null
 check test "$(clydevibe-android device current)" = 'Selected Android device: TESTSERIAL'
-: > "$tmp/app.apk"
 clydevibe-android device install "$tmp/app.apk" | grep -F 'Success' >/dev/null
 clydevibe-android device launch com.example.clydetest | grep -F 'Launching' >/dev/null
 clydevibe-android device logcat
