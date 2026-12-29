@@ -894,12 +894,14 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val apk = deviceInput("APK path relative to project, e.g. dist/app-debug.apk")
         val appId = deviceInput("Application ID, e.g. com.example.app")
         val logcatFilter = deviceInput("Tag:Priority, e.g. ClydeVibe:D or *:E")
+        val logcatDuration = deviceInput("Live capture duration in seconds (5-120)").apply { setText("30"); inputType = android.text.InputType.TYPE_CLASS_NUMBER }
         addField("Address", address)
         addField("Pairing code", pairing)
         addField("Device serial", serial)
         addField("APK path", apk)
         addField("Application ID", appId)
         addField("Log filter", logcatFilter)
+        addField("Live seconds", logcatDuration)
         root.addView(fields, LinearLayout.LayoutParams(-1, -2))
 
         fun actionRow(vararg actions: Pair<String, () -> Unit>) {
@@ -924,6 +926,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Logcat" to { runAndroidDeviceCommand("logcat") },
             "Filtered logcat" to {
                 runAndroidDeviceCommand("logcat", logcatFilter.text.toString().trim())
+            },
+            "Live logcat" to {
+                runAndroidDeviceCommand("live-logcat", logcatDuration.text.toString().trim(), logcatFilter.text.toString().trim())
             },
             "Screenshot" to { runAndroidDeviceCommand("screenshot") },
             "Capture" to { runAndroidDeviceCommand("capture", "ide-test") },
