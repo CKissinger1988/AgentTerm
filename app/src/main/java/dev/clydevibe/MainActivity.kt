@@ -1127,6 +1127,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 val relativeParent = parentDirectory.relativeTo(root).path
                 val linuxParent = if (relativeParent.isBlank() || relativeParent == ".") "/" else "/$relativeParent"
                 val projectPath = if (linuxParent == "/") "/$projectName" else "$linuxParent/$projectName"
+                val androidApplicationId = "dev.clydevibe.generated.p" +
+                    projectName.lowercase().replace(Regex("[^a-z0-9]"), "").take(40)
                 val starterFiles: List<Pair<String, String>> = when (template.selectedItemPosition) {
                     1 -> listOf(
                         "package.json" to """{
@@ -1200,7 +1202,7 @@ android {
     namespace = "dev.example.app"
     compileSdk = 35
     defaultConfig {
-        applicationId = "dev.example.app"
+        applicationId = "$androidApplicationId"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
