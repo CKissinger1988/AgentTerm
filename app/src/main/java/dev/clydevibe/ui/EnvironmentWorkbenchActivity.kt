@@ -231,7 +231,7 @@ class EnvironmentWorkbenchActivity : Activity() {
     private fun showRemoteInstallRequired() {
         AlertDialog.Builder(this)
             .setTitle("Remote tools are not installed")
-            .setMessage("Install the Remote SSH toolchain to add OpenSSH and rsync. This does not create or store a private key.")
+            .setMessage("Install the Remote SSH toolchain to add OpenSSH and rsync locally. The remote Linux host must also have rsync installed. This does not create or store a private key.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Install") { _, _ -> runTool("install remote") }
             .show()
