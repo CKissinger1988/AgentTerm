@@ -222,7 +222,31 @@ if [ "$1" = "-s" ]; then
   shift 2
   case "$1" in
     install) printf 'Success\n'; exit 0 ;;
-    shell) printf 'Launching: Intent { act=android.intent.action.MAIN }\n'; exit 0 ;;
+    shell)
+      shift
+      case "$1" in
+        monkey) printf 'Launching: Intent { act=android.intent.action.MAIN }\n'; exit 0 ;;
+        getprop)
+          case "$2" in
+            ro.product.manufacturer) echo 'Samsung' ;;
+            ro.product.model) echo 'Galaxy Test' ;;
+            ro.product.device) echo 'clydetest' ;;
+            ro.product.name) echo 'clydetest-userdebug' ;;
+            ro.build.version.release) echo '17' ;;
+            ro.build.version.sdk) echo '37' ;;
+            ro.build.version.security_patch) echo '2026-12-01' ;;
+            ro.product.cpu.abi) echo 'arm64-v8a' ;;
+            ro.product.cpu.abilist) echo 'arm64-v8a,armeabi-v7a' ;;
+            ro.hardware) echo 'qcom' ;;
+            ro.board.platform) echo 'test-platform' ;;
+          esac
+          exit 0 ;;
+        wm)
+          case "$2" in size) echo 'Physical size: 2560x1600' ;; density) echo 'Physical density: 320' ;; esac
+          exit 0 ;;
+      esac
+      ;;
+
     logcat) printf '%s\n' '--------- beginning of main' 'I Test: fake log line'; exit 0 ;;
     exec-out) printf '\211PNG\r\n\032\nFAKEPNG'; exit 0 ;;
   esac
@@ -251,6 +275,9 @@ if clydevibe-android device install "$tmp/app.apk" 2>/dev/null; then
 fi
 clydevibe-android device select TESTSERIAL | grep -F 'Selected Android device' >/dev/null
 check test "$(clydevibe-android device current)" = 'Selected Android device: TESTSERIAL'
+clydevibe-android device info | grep -F 'ro.product.model: Galaxy Test' >/dev/null
+clydevibe-android device info | grep -F 'ro.product.cpu.abi: arm64-v8a' >/dev/null
+clydevibe-android device info | grep -F 'display size: Physical size: 2560x1600' >/dev/null
 clydevibe-android device install "$tmp/app.apk" | grep -F 'Success' >/dev/null
 clydevibe-android device launch com.example.clydetest | grep -F 'Launching' >/dev/null
 clydevibe-android device logcat
