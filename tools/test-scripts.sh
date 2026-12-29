@@ -74,6 +74,10 @@ check test "$(clydevibe-test detect)" = 'Detected project: unknown'
 : > "$tmp/project/package.json"
 check test "$(clydevibe-test detect)" = 'Detected project: npm'
 clydevibe-android help | grep -F 'Android development' >/dev/null
+clydevibe-android doctor | grep -F 'Android SDK root:' >/dev/null
+if clydevibe-android build "$tmp/project" >/dev/null 2>&1; then
+  echo "Android build accepted a folder without a Gradle Android project" >&2; exit 1
+fi
 clydevibe-test doctor | grep -F 'Detected: npm' >/dev/null
 reply="$(printf 'NO\n' | clydevibe-test run 'printf SHOULD_NOT_RUN' || true)"
 case "$reply" in *'Cancelled.'*) ;; *) echo "custom command confirmation was not cancelled" >&2; exit 1;; esac
