@@ -19,6 +19,14 @@ class DebugAssistTest {
         assertTrue(prompt.contains("Wait for explicit user approval"))
     }
 
+    @Test fun agentInputIsSingleLineAndCannotSubmitEmbeddedTerminalControls() {
+        val input = DebugAssist.toAgentInput("first line\\nsecond\\rline\\u001b[31m")
+        assertTrue(input.contains("first line second line"))
+        assertFalse(input.contains("\\n"))
+        assertFalse(input.contains("\\r"))
+        assertFalse(input.contains("\\u001b"))
+    }
+
     @Test fun redactsCommonCloudTokensJwtAndPrivateKeys() {
         val aws = "AKIA" + "A".repeat(16)
         val npm = "npm_" + "b".repeat(36)
