@@ -6,7 +6,7 @@ object VoiceCommandRouter {
         OPEN_IDE, OPEN_OBD, OPEN_EXTERNAL_DEVICES, OPEN_SETTINGS, SHOW_SHORTCUTS,
         NEW_OPENCODE, NEW_CODEX, NEW_CLAUDE, NEW_SHELL, BUILD_HELP, TEST_HELP, STOP_LISTENING,
         READ_LIVE_DATA, READ_VIN, READ_READINESS, READ_STORED_CODES, READ_PENDING_CODES,
-        READ_PERMANENT_CODES, CLEAR_CODES, START_DATA_LOG, STOP_DATA_LOG, OPEN_CALIBRATION, DISCOVER_SUPPORTED_PIDS, READ_FREEZE_FRAME,
+        READ_PERMANENT_CODES, CLEAR_CODES, START_DATA_LOG, STOP_DATA_LOG, START_LIVE_MONITOR, STOP_LIVE_MONITOR, OPEN_CALIBRATION, DISCOVER_SUPPORTED_PIDS, READ_FREEZE_FRAME,
         OPEN_COMMAND_PALETTE, OPEN_PROJECT_FILES, QUICK_OPEN_FILE, SEARCH_PROJECT, FIND_IN_FILE,
         SAVE_CURRENT_FILE, BUILD_PROJECT, RUN_PROJECT_TESTS, SHOW_GIT_CHANGES, SHOW_TASKS,
         SHOW_PREVIEW, SHOW_TERMINAL, TOGGLE_SPLIT_WORKSPACE, REFRESH_GIT, OPEN_FILE_BY_NAME,
@@ -57,6 +57,8 @@ object VoiceCommandRouter {
             text in setOf("read pending codes", "scan pending codes") -> Action.READ_PENDING_CODES
             text in setOf("read permanent codes", "scan permanent codes") -> Action.READ_PERMANENT_CODES
             text in setOf("clear codes", "clear trouble codes", "clear dtcs") -> Action.CLEAR_CODES
+            text in setOf("start live monitor", "monitor live data", "start vehicle monitoring") -> Action.START_LIVE_MONITOR
+            text in setOf("stop live monitor", "stop monitoring", "stop vehicle monitoring") -> Action.STOP_LIVE_MONITOR
             text in setOf("start data log", "start data logging", "log vehicle data") -> Action.START_DATA_LOG
             text in setOf("stop data log", "stop data logging", "finish vehicle log") -> Action.STOP_DATA_LOG
             text in setOf("stop listening", "disable hey clyde", "mute voice assistant") -> Action.STOP_LISTENING
