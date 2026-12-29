@@ -18,6 +18,7 @@ import dev.clydevibe.env.LaunchBuilder
 import dev.clydevibe.env.LinuxWorkingDirectory
 import dev.clydevibe.env.SessionKind
 import dev.clydevibe.external.ExternalDeviceManager
+import dev.clydevibe.term.AgentTaskState
 import dev.clydevibe.term.TerminalSession
 import org.json.JSONObject
 import java.util.UUID
@@ -75,6 +76,10 @@ class TerminalService : Service(), TerminalSession.Listener {
                 .put("rows", session.emulator.rows)
                 .put("customName", session.customName ?: "")
                 .put("workspaceName", session.workspaceName)
+                .put("taskTitle", session.taskTitle ?: "")
+                .put("taskState", session.taskState.name)
+                .put("taskNotes", session.taskNotes ?: "")
+                .put("taskUpdatedAtMs", session.taskUpdatedAtMs)
                 .toString(),
         )
         workspacePrefs.edit().putStringSet("session_profiles", profiles).apply()
@@ -85,6 +90,29 @@ class TerminalService : Service(), TerminalSession.Listener {
     fun saveSessionProfile(session: TerminalSession) {
         if (session !in sessions) return
         persistSessionProfile(session, sessionProfileIds[session] ?: UUID.randomUUID().toString())
+    }
+
+    /** Update task tracking without touching the agent's PTY process or output. */
+    fun updateAgentTask(
+        session: TerminalSession,
+        title: String?,
+        state: AgentTaskState,
+        notes: String? = null,
+    ) {
+        if (session !in sessions || session.kind !in setOf(SessionKind.OPENCODE, SessionKind.CODEX, SessionKind.CLAUDE)) return
+        val normalizedTitle = title?.trim()?.take(160)?.takeIf { it.isNotEmpty() }
+        if (normalizedTitle == null || state == AgentTaskState.IDLE) {
+            session.taskTitle = null
+            session.taskState = AgentTaskState.IDLE
+            session.taskNotes = null
+        } else {
+            session.taskTitle = normalizedTitle
+            session.taskState = state
+            session.taskNotes = notes?.trim()?.take(500)?.takeIf { it.isNotEmpty() }
+        }
+        session.taskUpdatedAtMs = System.currentTimeMillis()
+        saveSessionProfile(session)
+        notifySessionsChanged()
     }
 
     /** Restore the primary terminal from its stable launch-profile ID. */
@@ -142,12 +170,19 @@ class TerminalService : Service(), TerminalSession.Listener {
             val cols = profile.optInt("cols", 80).coerceIn(20, 300)
             val rows = profile.optInt("rows", 24).coerceIn(5, 200)
             runCatching {
-                createSession(
+                val restored = createSession(
                     kind, cols, rows, directory,
                     restoredProfileId = profileId,
                     restoredCustomName = profile.optString("customName").take(64).takeIf { it.isNotBlank() },
                     restoredWorkspaceName = profile.optString("workspaceName").take(48).takeIf { it.isNotBlank() },
                 )
+                restored?.let { session ->
+                    session.taskTitle = profile.optString("taskTitle").take(160).takeIf { it.isNotBlank() }
+                    session.taskState = AgentTaskState.fromStored(profile.optString("taskState"))
+                    session.taskNotes = profile.optString("taskNotes").take(500).takeIf { it.isNotBlank() }
+                    session.taskUpdatedAtMs = profile.optLong("taskUpdatedAtMs", 0L)
+                    saveSessionProfile(session)
+                }
             }.onFailure { error ->
                 Log.w(TAG, "Could not restore saved terminal profile $profileId", error)
             }
