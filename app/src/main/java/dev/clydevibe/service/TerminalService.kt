@@ -81,6 +81,12 @@ class TerminalService : Service(), TerminalSession.Listener {
         sessionProfileIds[session] = profileId
     }
 
+    /** Persist user-edited session metadata without storing terminal output or secrets. */
+    fun saveSessionProfile(session: TerminalSession) {
+        if (session !in sessions) return
+        persistSessionProfile(session, sessionProfileIds[session] ?: UUID.randomUUID().toString())
+    }
+
     private fun removeSessionProfile(session: TerminalSession) {
         val profileId = sessionProfileIds.remove(session) ?: return
         val profiles = (workspacePrefs.getStringSet("session_profiles", emptySet()) ?: emptySet())
