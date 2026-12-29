@@ -13,7 +13,7 @@ ClydeVibe can open a remote Linux shell as a separate terminal session while kee
 4. Add the public key (`~/.ssh/id_ed25519.pub`) to the remote account using the server's approved access method.
 5. Save a profile with host, username, port, and an absolute remote project path, then choose **Connect SSH**.
 
-The SSH session appears as its own terminal tab named `SSH user@host` in the **Remote** workspace. Existing local shell and agent sessions remain running. Choosing a remote profile again opens a new connection.
+The SSH session appears as its own terminal tab named `SSH user@host` in the **Remote** workspace. Existing local shell and agent sessions remain running. Choosing a remote profile again opens a new connection. Use **Preview push** or **Preview pull** to inspect the transfer plan in an interactive terminal. After reviewing the output, **Apply push** or **Apply pull** requires a separate confirmation.
 
 ## Security
 
