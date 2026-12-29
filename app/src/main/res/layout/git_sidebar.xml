@@ -7,134 +7,171 @@
         android:id="@+id/git_toggle"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_gravity="top"
-        android:visibility="gone"
-        android:background="@android:color/darker_gray"
-        android:minWidth="52dp"
-        android:minHeight="56dp"
-        android:padding="6dp"
-        android:contentDescription="Toggle Git sidebar"
-        android:textOn="Hide"
-        android:textOff="Git"
-        android:text="Git" />
+        android:visibility="gone" />
 
     <LinearLayout
         android:id="@+id/git_content"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_gravity="top"
-        android:layout_marginTop="0dp"
         android:orientation="vertical"
-        android:background="#1E1E24"
-        android:padding="8dp">
+        android:background="#111923"
+        android:paddingStart="6dp"
+        android:paddingEnd="6dp"
+        android:paddingTop="5dp"
+        android:paddingBottom="4dp">
 
         <TextView
             android:id="@+id/git_branch"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="main"
-            android:textSize="13sp"
-            android:textColor="#C0C0C0"
-            android:textStyle="bold"
-            android:paddingBottom="4dp" />
+            android:layout_height="28dp"
+            android:gravity="center_vertical"
+            android:text="⑂  main"
+            android:textSize="12sp"
+            android:textColor="#D5DEE8"
+            android:singleLine="true"
+            android:ellipsize="middle" />
 
         <TextView
             android:id="@+id/git_status"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="24dp"
+            android:gravity="center_vertical"
             android:text="Checking repository…"
-            android:textSize="11sp"
-            android:textColor="#A0A0A0" />
+            android:textSize="10sp"
+            android:textColor="#91A2B5"
+            android:singleLine="true"
+            android:ellipsize="end" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#253342" />
 
         <TextView
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="GITHUB REPOSITORIES"
-            android:textSize="11sp"
+            android:layout_height="25dp"
+            android:gravity="center_vertical"
+            android:text="REPOSITORIES"
+            android:textSize="9sp"
+            android:letterSpacing="0.08"
             android:textStyle="bold"
-            android:textColor="#9BCFF0"
-            android:paddingTop="14dp"
-            android:paddingBottom="4dp" />
+            android:textColor="#8298AE" />
 
         <Spinner
             android:id="@+id/git_repo_spinner"
             android:layout_width="match_parent"
-            android:layout_height="42dp"
+            android:layout_height="34dp"
             android:contentDescription="Select a GitHub repository" />
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="30dp"
             android:orientation="horizontal">
 
-            <Button
+            <TextView
                 android:id="@+id/git_repos_refresh"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:text="Refresh list"
-                android:minWidth="0dp" />
+                android:gravity="center"
+                android:text="↻ Refresh"
+                android:textSize="11sp"
+                android:textColor="#AFC3D8"
+                android:clickable="true"
+                android:focusable="true"
+                android:contentDescription="Refresh GitHub repositories" />
 
-            <Button
+            <TextView
                 android:id="@+id/git_clone"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:text="Clone"
-                android:minWidth="0dp" />
+                android:gravity="center"
+                android:text="+ Clone"
+                android:textSize="11sp"
+                android:textColor="#8BD5FF"
+                android:clickable="true"
+                android:focusable="true" />
         </LinearLayout>
 
-        <Button
+        <TextView
             android:id="@+id/git_connect"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Connect GitHub"
-            android:minHeight="36dp" />
+            android:layout_height="28dp"
+            android:gravity="center_vertical"
+            android:text="＋  Connect GitHub"
+            android:textSize="11sp"
+            android:textColor="#AFC3D8"
+            android:clickable="true"
+            android:focusable="true" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#253342" />
 
         <EditText
             android:id="@+id/git_commit_input"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="34dp"
             android:hint="Commit message"
-            android:minHeight="40dp"
-            android:padding="6dp"
+            android:textSize="11sp"
+            android:minHeight="0dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
             android:singleLine="true" />
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="30dp"
             android:orientation="horizontal">
 
-            <Button
+            <TextView
                 android:id="@+id/git_commit"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:text="Commit"
-                android:minWidth="56dp" />
+                android:gravity="center"
+                android:text="✓ Commit"
+                android:textSize="11sp"
+                android:textColor="#AFC3D8"
+                android:clickable="true"
+                android:focusable="true" />
 
-            <Button
+            <TextView
                 android:id="@+id/git_pull"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:text="Pull"
-                android:minWidth="0dp" />
+                android:gravity="center"
+                android:text="↓ Pull"
+                android:textSize="11sp"
+                android:textColor="#AFC3D8"
+                android:clickable="true"
+                android:focusable="true" />
 
-            <Button
+            <TextView
                 android:id="@+id/git_push"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:text="Push"
-                android:minWidth="56dp" />
+                android:gravity="center"
+                android:text="↑ Push"
+                android:textSize="11sp"
+                android:textColor="#AFC3D8"
+                android:clickable="true"
+                android:focusable="true" />
         </LinearLayout>
 
-        <Button
+        <TextView
             android:id="@+id/git_send"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Refresh"
-            android:minHeight="36dp" />
+            android:layout_height="28dp"
+            android:gravity="center_vertical"
+            android:text="↻  Refresh status"
+            android:textSize="11sp"
+            android:textColor="#AFC3D8"
+            android:clickable="true"
+            android:focusable="true" />
     </LinearLayout>
 </FrameLayout>
