@@ -118,6 +118,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private lateinit var previewRunner: ProjectCommandRunner
     private lateinit var worktreeRunner: ProjectCommandRunner
     private lateinit var deviceRunner: ProjectCommandRunner
+    private var deviceLogcatStreaming = false
+    private var deviceLogcatFilterInput: EditText? = null
     private lateinit var terminalDock: LinearLayout
     private lateinit var terminalSessionsRow: LinearLayout
     private lateinit var terminalView: TerminalView
@@ -900,6 +902,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val apk = deviceInput("APK path relative to project, e.g. dist/app-debug.apk")
         val appId = deviceInput("Application ID, e.g. com.example.app")
         val logcatFilter = deviceInput("Tag:Priority, e.g. ClydeVibe:D or *:E")
+        deviceLogcatFilterInput = logcatFilter
         val logcatDuration = deviceInput("Live capture duration in seconds (5-120)").apply { setText("30"); inputType = android.text.InputType.TYPE_CLASS_NUMBER }
         addField("Address", address)
         addField("Pairing code", pairing)
@@ -936,6 +939,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Live logcat" to {
                 runAndroidDeviceCommand("live-logcat", logcatDuration.text.toString().trim(), logcatFilter.text.toString().trim())
             },
+            "Stream" to { startAndroidLogcatStream(logcatFilter.text.toString().trim()) },
+            "Stop stream" to { stopAndroidLogcatStream() },
             "Screenshot" to { runAndroidDeviceCommand("screenshot") },
             "Capture" to { runAndroidDeviceCommand("capture", "ide-test") },
             "History" to { runAndroidDeviceCommand("history") },
@@ -969,8 +974,48 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         runAndroidDeviceCommand("devices")
     }
 
+    private fun startAndroidLogcatStream(filter: String) {
+        if (!::deviceRunner.isInitialized) return
+        if (deviceLogcatStreaming) stopAndroidLogcatStream()
+        val arguments = listOf("clydevibe-android", "device", "stream-logcat") +
+            if (filter.isBlank()) emptyList() else listOf(filter)
+        val command = arguments.joinToString(" ") { shellQuote(it) }
+        val output = StringBuilder()
+        deviceLogcatStreaming = true
+        deviceOutput?.text = "Starting continuous logcat stream… Use Stop stream to end it."
+        deviceRunner.run(command, object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) {
+                output.append(text)
+                if (output.length > 48000) output.delete(0, output.length - 48000)
+                deviceOutput?.text = output.toString()
+                deviceOutput?.post { (deviceOutput?.parent as? ScrollView)?.fullScroll(View.FOCUS_DOWN) }
+            }
+
+            override fun onFinished(exitCode: Int?, error: String?) {
+                deviceLogcatStreaming = false
+                if (!error.isNullOrBlank()) output.append("\n").append(error)
+                output.append("\n[logcat stream ended · exit code: ").append(exitCode ?: "unknown").append("]")
+                deviceOutput?.text = output.toString().takeLast(50000)
+            }
+        })
+    }
+
+    private fun stopAndroidLogcatStream() {
+        if (!deviceLogcatStreaming) {
+            Toast.makeText(this, "No live logcat stream is running.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        deviceLogcatStreaming = false
+        deviceRunner.stop()
+        deviceOutput?.append("\n[logcat stream stopped by user]")
+    }
+
     private fun runAndroidDeviceCommand(action: String, vararg arguments: String) {
         if (!::deviceRunner.isInitialized) return
+        if (deviceLogcatStreaming) {
+            deviceLogcatStreaming = false
+            deviceOutput?.append("\n[logcat stream stopped by another device action]")
+        }
         val command = (listOf("clydevibe-android", "device", action) + arguments)
             .joinToString(" ") { shellQuote(it) }
         val output = StringBuilder()
