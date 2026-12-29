@@ -62,6 +62,14 @@ Phone layout is an adaptive presentation of the same capabilities: bottom naviga
 
 These are source changes, not yet a verified APK. Android CI and runtime checks must pass before merge; real Galaxy DeX validation remains a separate owner test.
 
+## Build and test history (PR #40; validation pending)
+
+- The project task panel keeps the eight most recent build/test runs per project.
+- Each run records its task type, start time, duration, exit code, completion status, and bounded console output.
+- Run history is persisted locally and can be selected to review its output without rerunning the command.
+- Stop and replacement actions are recorded as stopped/cancelled runs rather than silently disappearing.
+- Existing build/test command detection and the persistent interactive terminal remain unchanged.
+
 ## Implementation sequence
 
 1. **DeX interaction foundation:** compact action surfaces, command palette, consistent navigation/back behavior, keyboard shortcuts, resizable panels, and a persistent terminal dock.
