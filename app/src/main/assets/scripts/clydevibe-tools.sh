@@ -76,7 +76,7 @@ case "$cmd" in
   list)
     echo "Installed developer commands:"
     for tool in git gh lazygit node npm python3 gcc clang cmake go rustc cargo java gradle sqlite3 uv rclone llama-server; do
-      if command -v "$tool" >/dev/null 2>&1; then printf "  [x] %s\\n" "$tool"; else printf "  [ ] %s\\n" "$tool"; fi
+      if command -v "$tool" >/dev/null 2>&1; then printf "  [x] %s\n" "$tool"; else printf "  [ ] %s\n" "$tool"; fi
     done
     echo "Optional profiles: core web python native go rust java database mcp llama cloud"
     ;;
