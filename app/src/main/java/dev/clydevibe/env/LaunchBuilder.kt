@@ -61,6 +61,7 @@ internal object LinuxWorkingDirectory {
             "Working directory must be inside the Ubuntu rootfs"
         }
         require(requestedDirectory.isDirectory) { "Working directory does not exist: $requested" }
-        return "/" + requestedDirectory.relativeTo(canonicalRoot).path
+        val relative = requestedDirectory.relativeTo(canonicalRoot).path
+        return if (relative == ".") "/" else "/$relative"
     }
 }
