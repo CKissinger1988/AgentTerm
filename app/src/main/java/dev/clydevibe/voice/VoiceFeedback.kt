@@ -20,22 +20,26 @@ object VoiceFeedback {
         }
         pending = message
         if (current == null) {
-            engine = TextToSpeech(context.applicationContext) { result ->
-                synchronized(this) {
-                    val created = engine ?: return@synchronized
-                    if (result == TextToSpeech.SUCCESS) {
-                        val languageResult = created.setLanguage(Locale.getDefault())
-                        ready = languageResult != TextToSpeech.LANG_MISSING_DATA &&
-                            languageResult != TextToSpeech.LANG_NOT_SUPPORTED
-                        val queued = pending
-                        pending = null
-                        if (ready && !queued.isNullOrBlank()) {
-                            created.speak(queued, TextToSpeech.QUEUE_FLUSH, null, "clydevibe-voice")
+            try {
+                engine = TextToSpeech(context.applicationContext) { result ->
+                    synchronized(this) {
+                        val created = engine ?: return@synchronized
+                        if (result == TextToSpeech.SUCCESS) {
+                            val languageResult = created.setLanguage(Locale.getDefault())
+                            ready = languageResult != TextToSpeech.LANG_MISSING_DATA &&
+                                languageResult != TextToSpeech.LANG_NOT_SUPPORTED
+                            val queued = pending
+                            pending = null
+                            if (ready && !queued.isNullOrBlank()) {
+                                created.speak(queued, TextToSpeech.QUEUE_FLUSH, null, "clydevibe-voice")
+                            }
+                        } else {
+                            pending = null
                         }
-                    } else {
-                        pending = null
                     }
                 }
+            } catch (_: Exception) {
+                pending = null
             }
         }
     }
