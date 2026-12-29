@@ -930,8 +930,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         })
     }
 
-    private fun projectSnapshotDirectory(): File =
-        File(env.rootfs, "root/.clydevibe/snapshots")
+    private fun projectSnapshotDirectory(): File {
+        val key = "${projectRoot.name}-${Integer.toHexString(projectRoot.absolutePath.hashCode())}"
+        return File(env.rootfs, "root/.clydevibe/snapshots/$key")
+    }
 
     private fun linuxPath(file: File): String {
         val root = env.rootfs.canonicalFile
@@ -947,8 +949,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val root = env.rootfs.canonicalFile
         val project = projectRoot.canonicalFile
         val home = File(env.rootfs, "root").canonicalFile
-        if (project == root || project == home) {
-            Toast.makeText(this, "Choose a project folder rather than the entire Ubuntu root or home folder.", Toast.LENGTH_LONG).show()
+        val snapshotStore = projectSnapshotDirectory().canonicalFile
+        if (project == root || project == home || project == snapshotStore ||
+            snapshotStore.path.startsWith(project.path + File.separator)) {
+            Toast.makeText(this, "Choose a project folder rather than the Ubuntu root, home folder, or snapshot storage.", Toast.LENGTH_LONG).show()
             return
         }
         val archive = File(projectSnapshotDirectory(), "${project.name}-${System.currentTimeMillis()}.tar.gz")
@@ -993,7 +997,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 "${file.name} · $size"
             }.toTypedArray()) { _, which ->
                 val archive = snapshots[which]
-                val target = File(projectRoot.parentFile, "${projectRoot.name}-restored-${System.currentTimeMillis()}")
+                val parent = projectRoot.parentFile ?: File(env.rootfs, "root")
+                val target = File(parent, "${projectRoot.name}-restored-${System.currentTimeMillis()}").canonicalFile
                 val archiveLinux = linuxPath(archive)
                 val targetLinux = linuxPath(target)
                 AlertDialog.Builder(this)
@@ -1002,7 +1007,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Restore") { _, _ ->
                         gitDiffText?.text = "Restoring project snapshot…"
-                        val command = "mkdir -p ${shellQuote(targetLinux)} && tar -xzf ${shellQuote(archiveLinux)} -C ${shellQuote(targetLinux)}"
+                        val command = "if [ -e ${shellQuote(targetLinux)} ]; then echo 'Restore folder already exists'; exit 3; fi; " +
+                            "mkdir -p ${shellQuote(targetLinux)} && tar -xzf ${shellQuote(archiveLinux)} -C ${shellQuote(targetLinux)}"
                         gitRunner.run(command, object : ProjectCommandRunner.Listener {
                             override fun onOutput(text: String) { appendTo(gitDiffText, text) }
                             override fun onFinished(exitCode: Int?, error: String?) {
