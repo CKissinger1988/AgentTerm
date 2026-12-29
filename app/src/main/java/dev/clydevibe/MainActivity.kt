@@ -313,9 +313,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             "open_ide" -> openProjectIde()
             "agent_center" -> showVibeCodingCommandCenter()
             "linux_desktop" -> {
-                val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"
-                startActivity(Intent(this, LinuxDesktopActivity::class.java)
-                    .putExtra(LinuxDesktopActivity.EXTRA_PROJECT, project))
+                startActivity(Intent(this, LinuxDesktopActivity::class.java))
             }
             "split_terminal" -> showSplitTerminalDialog()
             "database_workbench" -> {
@@ -462,7 +460,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             VoiceCommandRouter.Action.OPEN_ANDROID_DEVICE -> { VoiceFeedback.speak(this, "Opening Android device testing."); openProjectIde(voiceAction = "android_device", voiceText = spoken); false }
             VoiceCommandRouter.Action.OPEN_AGENT_CENTER -> { VoiceFeedback.speak(this, "Opening the agent operations center."); showVibeCodingCommandCenter(); false }
             VoiceCommandRouter.Action.OPEN_DATABASE_WORKBENCH -> { VoiceFeedback.speak(this, "Opening the read-only database browser."); val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"; startActivity(Intent(this, DatabaseWorkbenchActivity::class.java).putExtra(DatabaseWorkbenchActivity.EXTRA_PROJECT, project)); false }
-            VoiceCommandRouter.Action.OPEN_LINUX_DESKTOP -> { VoiceFeedback.speak(this, "Opening the LXQt Linux desktop."); val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"; startActivity(Intent(this, LinuxDesktopActivity::class.java).putExtra(LinuxDesktopActivity.EXTRA_PROJECT, project)); false }
+            VoiceCommandRouter.Action.OPEN_LINUX_DESKTOP -> { VoiceFeedback.speak(this, "Opening the LXQt Linux desktop."); startActivity(Intent(this, LinuxDesktopActivity::class.java)); false }
             VoiceCommandRouter.Action.OPEN_SPLIT_TERMINAL -> { VoiceFeedback.speak(this, "Opening split terminal options."); showSplitTerminalDialog(); false }
             VoiceCommandRouter.Action.OPEN_ENVIRONMENT_WORKBENCH -> { VoiceFeedback.speak(this, "Opening Ubuntu environment and toolchains."); val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"; startActivity(Intent(this, EnvironmentWorkbenchActivity::class.java).putExtra(EnvironmentWorkbenchActivity.EXTRA_PROJECT, project)); false }
             VoiceCommandRouter.Action.OPEN_IDE -> { VoiceFeedback.speak(this, "Opening the project IDE."); openProjectIde(); false }
