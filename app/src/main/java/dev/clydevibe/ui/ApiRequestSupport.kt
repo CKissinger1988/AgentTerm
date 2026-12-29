@@ -22,6 +22,7 @@ object ApiRequestSupport {
     }
 
     fun parseHeaders(raw: String): List<Pair<String, String>> {
+        require(raw.none { it == '\r' || it == '\u0000' }) { "Headers cannot contain carriage returns or NUL characters." }
         val result = mutableListOf<Pair<String, String>>()
         raw.lineSequence().forEachIndexed { index, line ->
             if (line.isBlank()) return@forEachIndexed
