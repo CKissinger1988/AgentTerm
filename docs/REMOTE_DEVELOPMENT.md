@@ -23,6 +23,8 @@ The SSH session appears as its own terminal tab named `SSH user@host` in the **R
 - Key passphrases and first-connection host-key prompts are handled inside the interactive terminal.
 - Host, username, port, and remote path are validated and shell-quoted before the SSH command is started.
 - Remote connection profiles are stored in Android app-private preferences, not in project files or Git.
+- Apply is bound to the exact dry-run command and preview session identity. The preview must finish successfully and be no more than five minutes old; changing the host, user, port, remote path, local project, direction, or options requires a new preview.
+- A completed preview remains verifiable after its terminal tab closes, but a restarted/missing session, failed exit, or expired preview fails closed and cannot authorize a transfer.
 - Local Ubuntu/PRoot sessions continue to work without a network connection; remote sessions require network access.
 
 ## Current boundary
