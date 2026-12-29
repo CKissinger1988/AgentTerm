@@ -14,7 +14,6 @@ import android.os.IBinder
 import android.net.Uri
 import android.view.KeyEvent
 import android.view.View
-import android.widget.Button
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -162,11 +161,16 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun label(text: String, size: Float = 13f, color: Int = 0xffdce6f2.toInt()) =
         TextView(this).apply { this.text = text; textSize = size; setTextColor(color) }
 
-    private fun button(text: String, action: () -> Unit) = Button(this).apply {
+    private fun button(text: String, action: () -> Unit) = TextView(this).apply {
         this.text = text
-        isAllCaps = false
         textSize = 12f
-        setPadding(dp(8), 0, dp(8), 0)
+        setTextColor(0xffb9c9d9.toInt())
+        gravity = android.view.Gravity.CENTER
+        setPadding(dp(10), dp(4), dp(10), dp(4))
+        minHeight = dp(36)
+        minWidth = dp(42)
+        isClickable = true
+        isFocusable = true
         tooltipText = when (text) {
             "← Back", "Back" -> "Return to the ClydeVibe terminal."
             "⋮" -> "Open IDE navigation and workspace actions."
@@ -182,7 +186,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Tasks" -> "View task output or stop a running task."
             "Preview" -> "Open the project's browser preview."
             "Split" -> "Toggle the editor and side panel split."
-            "Terminal" -> "Open a shell in this project."
+            "Terminal" -> "Open the interactive terminal dock."
             "Refresh" -> "Refresh Git status and changed files."
             "Checkpoint" -> "Save a safe Git checkpoint."
             "Restore" -> "Restore a saved Git checkpoint."
@@ -247,7 +251,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(8), 0, dp(8), 0)
         }, LinearLayout.LayoutParams(0, dp(44), 1f))
-        lateinit var ideMenuButton: Button
+        lateinit var ideMenuButton: TextView
         ideMenuButton = button("⋮") { showIdeMenu(ideMenuButton) }.apply {
             contentDescription = "IDE navigation and menu"
             textSize = 20f
