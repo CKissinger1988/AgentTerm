@@ -199,8 +199,7 @@ class ObdWorkbenchActivity : Activity() {
             logHandler.removeCallbacks(replayTick)
             replayRecording = recording
             replayIndex = 0
-            replayChartSensor = recording.sensorHeaders.firstOrNull { it.contains("engine speed", ignoreCase = true) }
-                ?: recording.sensorHeaders.firstOrNull()
+            replayChartSensor = ObdLogReplay.defaultChartSensor(recording)
             replaySensorButton.isEnabled = true
             replaySensorButton.text = "Replay chart: ${replayChartSensor ?: "automatic"}"
             replayButton.isEnabled = true
@@ -280,8 +279,7 @@ class ObdWorkbenchActivity : Activity() {
             .setTitle("Choose replay chart sensor")
             .setSingleChoiceItems(options.toTypedArray(), selected) { dialog, which ->
                 replayChartSensor = options.getOrNull(which)?.takeUnless { it == "Automatic" }
-                    ?: recording.sensorHeaders.firstOrNull { it.contains("engine speed", ignoreCase = true) }
-                    ?: recording.sensorHeaders.firstOrNull()
+                    ?: ObdLogReplay.defaultChartSensor(recording)
                 replaySensorButton.text = "Replay chart: ${replayChartSensor ?: "automatic"}"
                 redrawReplayChart()
                 dialog.dismiss()
@@ -297,9 +295,8 @@ class ObdWorkbenchActivity : Activity() {
             val recording = replayRecording ?: return
             val sample = recording.samples.getOrNull(index) ?: continue
             val header = replayChartSensor ?: recording.sensorHeaders.firstOrNull() ?: continue
-            val display = sample.values[header].orEmpty()
-            val numeric = Regex("-?\\d+(?:\\.\\d+)?").find(display)?.value?.toFloatOrNull() ?: continue
-            liveChart.addSample(header, display, numeric)
+            val point = ObdLogReplay.chartPoint(recording, header, index) ?: continue
+            liveChart.addSample(point.label, point.displayValue, point.numericValue)
         }
     }
 
@@ -307,9 +304,8 @@ class ObdWorkbenchActivity : Activity() {
         val recording = replayRecording ?: return
         val sample = recording.samples.getOrNull(index) ?: return
         val chartHeader = replayChartSensor ?: recording.sensorHeaders.firstOrNull()
-        val chartValue = chartHeader?.let { sample.values[it].orEmpty() }.orEmpty()
-        val numeric = Regex("-?\\d+(?:\\.\\d+)?").find(chartValue)?.value?.toFloatOrNull()
-        if (chartHeader != null && numeric != null) liveChart.addSample(chartHeader, chartValue, numeric)
+        val point = chartHeader?.let { ObdLogReplay.chartPoint(recording, it, index) }
+        if (point != null) liveChart.addSample(point.label, point.displayValue, point.numericValue)
         readings.text = "Offline CSV replay · sample ${index + 1} / ${recording.samples.size}\n" +
             "Recorded: ${sample.timestampMs}\n\n" +
             sample.values.entries.joinToString("\n") { "${it.key}:  ${it.value}" }
