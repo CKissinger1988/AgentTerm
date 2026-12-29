@@ -3,7 +3,7 @@ package dev.clydevibe.voice
 /** Allow-listed voice actions; unrecognized speech remains ordinary dictation. */
 object VoiceCommandRouter {
     enum class Action {
-        OPEN_IDE, OPEN_OBD, OPEN_ANDROID_DEVICE, OPEN_AGENT_CENTER, OPEN_DATABASE_WORKBENCH, OPEN_ENVIRONMENT_WORKBENCH, OPEN_LINUX_DESKTOP, OPEN_SPLIT_TERMINAL, OPEN_EXTERNAL_DEVICES, OPEN_SETTINGS, SHOW_SHORTCUTS,
+        OPEN_IDE, OPEN_OBD, OPEN_ANDROID_DEVICE, OPEN_AGENT_CENTER, OPEN_DATABASE_WORKBENCH, OPEN_ENVIRONMENT_WORKBENCH, OPEN_LINUX_DESKTOP, OPEN_SPLIT_TERMINAL, START_ANDROID_LOGCAT_STREAM, STOP_ANDROID_LOGCAT_STREAM, OPEN_EXTERNAL_DEVICES, OPEN_SETTINGS, SHOW_SHORTCUTS,
         NEW_OPENCODE, NEW_CODEX, NEW_CLAUDE, NEW_SHELL, BUILD_HELP, TEST_HELP, STOP_LISTENING,
         READ_LIVE_DATA, READ_VIN, READ_READINESS, READ_STORED_CODES, READ_PENDING_CODES,
         READ_PERMANENT_CODES, CLEAR_CODES, START_DATA_LOG, STOP_DATA_LOG, START_LIVE_MONITOR, STOP_LIVE_MONITOR, OPEN_CALIBRATION, DISCOVER_SUPPORTED_PIDS, READ_FREEZE_FRAME,
@@ -44,6 +44,8 @@ object VoiceCommandRouter {
             text in setOf("split terminal", "open split terminal", "show split terminal", "open second terminal", "show second terminal", "split terminals") -> Action.OPEN_SPLIT_TERMINAL
             text in setOf("open agent center", "show agent center", "open agent operations center", "show agent operations", "open vibe coding command center") -> Action.OPEN_AGENT_CENTER
             text in setOf("open android device testing", "show android devices", "open device testing", "show device panel", "open adb devices") -> Action.OPEN_ANDROID_DEVICE
+            text in setOf("start logcat stream", "stream android logcat", "start live logcat", "start device logcat", "stream device logs") -> Action.START_ANDROID_LOGCAT_STREAM
+            text in setOf("stop logcat stream", "stop live logcat", "stop device logcat", "stop streaming logs") -> Action.STOP_ANDROID_LOGCAT_STREAM
             text in setOf("open ide", "open project ide", "open editor", "show project") -> Action.OPEN_IDE
             text in setOf("open obd", "open obd2", "open obd ii", "open vehicle diagnostics", "open vehicle workbench") -> Action.OPEN_OBD
             text in setOf("open external devices", "show external devices", "connect vehicle adapter") -> Action.OPEN_EXTERNAL_DEVICES
