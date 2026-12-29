@@ -72,6 +72,7 @@ class TerminalService : Service(), TerminalSession.Listener {
                 .put("id", bookmark.id)
                 .put("label", bookmark.label)
                 .put("absoluteLine", bookmark.absoluteLine)
+                .put("lineSerial", bookmark.lineSerial)
                 .put("createdAtMs", bookmark.createdAtMs)
                 .put("sessionStartedAtMs", bookmark.sessionStartedAtMs))
         }
@@ -106,13 +107,13 @@ class TerminalService : Service(), TerminalSession.Listener {
     }
 
     /** Add a metadata-only bookmark at the currently visible terminal position. */
-    fun addTerminalBookmark(session: TerminalSession, label: String, absoluteLine: Int): Boolean {
+    fun addTerminalBookmark(session: TerminalSession, label: String, absoluteLine: Int, lineSerial: Long): Boolean {
         if (session !in sessions || session.emulator.altScreen) return false
         val normalized = TerminalBookmarkRules.normalizeLabel(label) ?: return false
         synchronized(session.bookmarks) {
             if (session.bookmarks.size >= TerminalBookmarkRules.MAX_BOOKMARKS) session.bookmarks.removeAt(0)
             session.bookmarks.add(
-                TerminalBookmark(UUID.randomUUID().toString(), normalized, absoluteLine.coerceAtLeast(0),
+                TerminalBookmark(UUID.randomUUID().toString(), normalized, absoluteLine.coerceAtLeast(0), lineSerial.coerceAtLeast(0L),
                     System.currentTimeMillis(), session.startedAtMs)
             )
         }
@@ -221,10 +222,11 @@ class TerminalService : Service(), TerminalSession.Listener {
                             val id = saved.optString("id").take(64)
                             val label = TerminalBookmarkRules.normalizeLabel(saved.optString("label")).orEmpty()
                             val line = saved.optInt("absoluteLine", -1)
+                            val serial = saved.optLong("lineSerial", -1L)
                             val created = saved.optLong("createdAtMs", 0L)
                             val originalSession = saved.optLong("sessionStartedAtMs", 0L)
-                            if (id.isNotBlank() && label.isNotBlank() && line >= 0 && created > 0L) {
-                                session.bookmarks.add(TerminalBookmark(id, label, line, created, originalSession))
+                            if (id.isNotBlank() && label.isNotBlank() && line >= 0 && serial >= 0L && created > 0L) {
+                                session.bookmarks.add(TerminalBookmark(id, label, line, serial, created, originalSession))
                             }
                         }
                     }
