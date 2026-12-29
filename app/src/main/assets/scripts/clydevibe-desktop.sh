@@ -54,17 +54,30 @@ start_session() {
   export DISPLAY=:1
   vnc_pid=''
   desktop_pid=''
+  desktop_pgid=''
   proxy_pid=''
+  stop_desktop_group() {
+    pgid="$1"
+    case "$pgid" in ''|*[!0-9]*) return 0 ;; esac
+    # Signal the entire LXQt session process group, not only dbus-run-session.
+    /bin/kill -TERM -- "-$pgid" 2>/dev/null || true
+    n=0
+    while [ "$n" -lt 5 ]; do
+      if ! /bin/kill -0 -- "-$pgid" 2>/dev/null; then return 0; fi
+      sleep 1
+      n=$((n + 1))
+    done
+    /bin/kill -KILL -- "-$pgid" 2>/dev/null || true
+  }
   cleanup() {
     trap - EXIT HUP INT TERM
-    for pid in "$proxy_pid" "$desktop_pid" "$vnc_pid"; do
-      [ -n "$pid" ] || continue
-      if [ "$pid" = "$desktop_pid" ]; then
-        kill -TERM "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
-      else
-        kill -TERM "$pid" 2>/dev/null || true
-      fi
-    done
+    [ -z "$proxy_pid" ] || kill -TERM "$proxy_pid" 2>/dev/null || true
+    if [ -n "$desktop_pgid" ]; then
+      stop_desktop_group "$desktop_pgid"
+    elif [ -n "$desktop_pid" ]; then
+      kill -TERM "$desktop_pid" 2>/dev/null || true
+    fi
+    [ -z "$vnc_pid" ] || kill -TERM "$vnc_pid" 2>/dev/null || true
     for pid in "$proxy_pid" "$desktop_pid" "$vnc_pid"; do
       [ -n "$pid" ] || continue
       wait "$pid" 2>/dev/null || true
@@ -96,8 +109,11 @@ start_session() {
     return 1
   fi
 
-  setsid dbus-run-session -- startlxqt &
+  setsid sh -c 'exec dbus-run-session -- startlxqt' &
   desktop_pid=$!
+  desktop_pgid="$(ps -o pgid= -p "$desktop_pid" 2>/dev/null | tr -d '[:space:]')"
+  case "$desktop_pgid" in ''|*[!0-9]*) desktop_pgid="$desktop_pid" ;; esac
+  echo "LXQt session supervisor PID $desktop_pid (process group $desktop_pgid)."
   sleep 2
   if ! kill -0 "$desktop_pid" 2>/dev/null; then
     wait "$desktop_pid" || true
