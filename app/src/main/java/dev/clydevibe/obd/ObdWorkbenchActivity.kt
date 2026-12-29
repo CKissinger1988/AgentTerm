@@ -188,6 +188,8 @@ class ObdWorkbenchActivity : Activity() {
             VoiceCommandRouter.Action.NEW_CODEX -> dispatchMainVoiceAction("new_codex")
             VoiceCommandRouter.Action.NEW_CLAUDE -> dispatchMainVoiceAction("new_claude")
             VoiceCommandRouter.Action.NEW_SHELL -> dispatchMainVoiceAction("new_shell")
+            VoiceCommandRouter.Action.DISCOVER_SUPPORTED_PIDS -> runVoiceVehicleAction("pids")
+            VoiceCommandRouter.Action.READ_FREEZE_FRAME -> runVoiceVehicleAction("freeze")
             VoiceCommandRouter.Action.READ_LIVE_DATA -> runVoiceVehicleAction("live")
             VoiceCommandRouter.Action.READ_VIN -> runVoiceVehicleAction("vin")
             VoiceCommandRouter.Action.READ_READINESS -> runVoiceVehicleAction("readiness")
@@ -396,6 +398,8 @@ class ObdWorkbenchActivity : Activity() {
             return
         }
         when (action) {
+            "pids" -> readSupportedPids()
+            "freeze" -> readFreezeFrame()
             "vin" -> readVin()
             "readiness" -> readReadiness()
             "live" -> readLiveData()
