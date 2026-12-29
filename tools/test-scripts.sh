@@ -33,6 +33,11 @@ check clydevibe-profile help >/dev/null
 check sh -n "$scripts/clydevibe-profile.sh"
 check sh -n "$scripts/clydevibe-test.sh"
 check sh -n "$scripts/clydevibe-android.sh"
+grep -F 'stream-logcat)' "$scripts/clydevibe-android.sh" >/dev/null
+grep -F 'exec "$adb_path" -s "$serial" logcat -v threadtime' "$scripts/clydevibe-android.sh" >/dev/null
+grep -F 'startAndroidLogcatStream' "$root/app/src/main/java/dev/clydevibe/ui/ProjectIdeActivity.kt" >/dev/null
+grep -F 'val command = "exec " + arguments.joinToString' "$root/app/src/main/java/dev/clydevibe/ui/ProjectIdeActivity.kt" >/dev/null
+grep -F 'stopAndroidLogcatStream' "$root/app/src/main/java/dev/clydevibe/ui/ProjectIdeActivity.kt" >/dev/null
 check sh -n "$scripts/clydevibe-tools.sh"
 grep -F "doctor)" "$scripts/clydevibe-tools.sh" >/dev/null
 grep -F "EnvironmentWorkbenchActivity" "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
@@ -133,7 +138,7 @@ if [ "$1" = "-s" ]; then
   case "$1" in
     install) printf 'Success\n'; exit 0 ;;
     shell) printf 'Launching: Intent { act=android.intent.action.MAIN }\n'; exit 0 ;;
-    logcat) printf '--------- beginning of main\nI Test: fake log line\n'; exit 0 ;;
+    logcat) printf '%s\n' '--------- beginning of main' 'I Test: fake log line'; exit 0 ;;
     exec-out) printf '\211PNG\r\n\032\nFAKEPNG'; exit 0 ;;
   esac
 fi
@@ -166,6 +171,8 @@ clydevibe-android device launch com.example.clydetest | grep -F 'Launching' >/de
 clydevibe-android device logcat
 clydevibe-android device logcat 'ClydeVibe:D'
 clydevibe-android device live-logcat 5 'ClydeVibe:D'
+clydevibe-android device stream-logcat 'ClydeVibe:D' | grep -F 'fake log line' >/dev/null
+if clydevibe-android device stream-logcat 'Bad tag:Z' 2>/dev/null; then echo "accepted malformed streaming logcat filter" >&2; exit 1; fi
 if clydevibe-android device live-logcat 2 2>/dev/null; then echo "accepted too-short live logcat duration" >&2; exit 1; fi
 if clydevibe-android device live-logcat 5 'Bad tag:Z' 2>/dev/null; then echo "accepted malformed live logcat filter" >&2; exit 1; fi
 if clydevibe-android device logcat 'Bad tag:Z' 2>/dev/null; then
