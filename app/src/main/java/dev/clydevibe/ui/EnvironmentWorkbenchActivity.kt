@@ -270,9 +270,9 @@ class EnvironmentWorkbenchActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("SSH key authentication")
             .setMessage(
-                "1. In the local ClydeVibe terminal, run: ssh-keygen -t ed25519 -C clydevibe\\n\\n" +
-                    "2. Keep the private key inside Ubuntu at ~/.ssh/id_ed25519 and protect it with a passphrase. ClydeVibe does not read or copy the private key into a profile.\\n\\n" +
-                    "3. Add ~/.ssh/id_ed25519.pub to the remote account's ~/.ssh/authorized_keys using your server's approved access method.\\n\\n" +
+                "1. In the local ClydeVibe terminal, run: ssh-keygen -t ed25519 -C clydevibe\n\n" +
+                    "2. Keep the private key inside Ubuntu at ~/.ssh/id_ed25519 and protect it with a passphrase. ClydeVibe does not read or copy the private key into a profile.\n\n" +
+                    "3. Add ~/.ssh/id_ed25519.pub to the remote account's ~/.ssh/authorized_keys using your server's approved access method.\n\n" +
                     "4. Connect from this panel. SSH will ask you to verify the server host key and, when needed, enter your key passphrase in the terminal. Never share the private key."
             )
             .setPositiveButton("Close", null)
