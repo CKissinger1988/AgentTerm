@@ -44,6 +44,8 @@ grep -F 'ComponentActivity' "$root/app/src/main/java/dev/clydevibe/MainActivity.
 grep -F 'clydevibe-android remote-build' "$scripts/clydevibe-android.sh" >/dev/null
 grep -F 'HeyClydeWakeService' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
 grep -F 'savedSplitSession()' "$root/app/src/main/java/dev/clydevibe/service/TerminalService.kt" >/dev/null
+grep -F 'savedActiveSession()' "$root/app/src/main/java/dev/clydevibe/service/TerminalService.kt" >/dev/null
+grep -F 'setActiveSession(session: TerminalSession?)' "$root/app/src/main/java/dev/clydevibe/service/TerminalService.kt" >/dev/null
 grep -F 'setSplitSession(session: TerminalSession?)' "$root/app/src/main/java/dev/clydevibe/service/TerminalService.kt" >/dev/null
 grep -F 'New independent shell session' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
 grep -F 'Split terminal…' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
