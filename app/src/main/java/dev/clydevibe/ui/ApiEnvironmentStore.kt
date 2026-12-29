@@ -19,14 +19,14 @@ internal class ApiEnvironmentStore(context: Context) {
             "Environment name must be 1–40 safe characters."
         }
         ApiRequestSupport.parseEnvironment(rawValues)
-        val encrypted = ApiEnvironmentCrypto.encrypt(rawValues, secretKey())
+        val encrypted = ApiEnvironmentCrypto.encrypt(rawValues, secretKey(), name.toByteArray(Charsets.UTF_8))
         preferences.edit().putString(name, Base64.encodeToString(encrypted, Base64.NO_WRAP)).apply()
     }
 
     fun load(name: String): String? {
         val encoded = preferences.getString(name, null) ?: return null
         val encrypted = Base64.decode(encoded, Base64.NO_WRAP)
-        return ApiEnvironmentCrypto.decrypt(encrypted, secretKey())
+        return ApiEnvironmentCrypto.decrypt(encrypted, secretKey(), name.toByteArray(Charsets.UTF_8))
     }
 
     fun delete(name: String) {
