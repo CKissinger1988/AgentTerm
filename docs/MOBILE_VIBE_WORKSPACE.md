@@ -154,3 +154,5 @@ Persistent test and stable signing secrets remain intentionally unconfigured. CI
 - Closing a modified active tab offers Save and close, Discard, or Cancel.
 - Closing other tabs preserves the selected tab and prompts before discarding unsaved edits in the active tab.
 - The command palette exposes close-tab and next/previous-tab actions for touch and keyboard users.
+
+- Create new text/source files from the IDE toolbar, command palette, or menu using project-relative paths. Creation rejects absolute paths, traversal, unsupported file types, missing parent folders, and existing files.
