@@ -230,40 +230,37 @@ class LinuxDesktopActivity : Activity() {
         if (runtime.isRunning) return
         retryCount = 0
         web.loadUrl("about:blank")
-        val script = """
-            set -eu
-            mkdir -p /tmp/clydevibe-xdg-runtime
-            chmod 700 /tmp/clydevibe-xdg-runtime
-            export XDG_RUNTIME_DIR=/tmp/clydevibe-xdg-runtime
-            export DISPLAY=:1
-            Xtigervnc :1 -localhost -SecurityTypes None -ac -geometry 1440x900 -depth 24 -rfbport 5901 -desktop 'ClydeVibe LXQt' &
-            vnc_pid=${'$'}!
-            trap 'kill ${'$'}vnc_pid 2>/dev/null || true' EXIT INT TERM
-            n=0
-            while [ ${'$'}n -lt 30 ]; do
-                if xdpyinfo -display :1 >/dev/null 2>&1; then break; fi
-                n=${'$'}((n + 1)); sleep 1
-            done
-            dbus-run-session -- startlxqt &
-            ${remoteCommand?.plus(" &") ?: ""}
-            exec websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901
-        """.trimIndent()
-        status.text = "Starting the LXQt display…"
-        appendLog("Starting a private, loopback-only VNC display…\n")
-        runtime.run(script, object : DesktopRuntime.Listener {
-            override fun onOutput(text: String) = appendLog(text)
-            override fun onFinished(code: Int?, error: String?) {
-                main.removeCallbacks(retryLoad)
-                web.loadUrl("about:blank")
-                updateInstalledState()
-                if (error != null) status.text = "Desktop stopped: $error"
-                else if (code != 0) status.text = "Desktop stopped${formatExit(code)}."
-            }
-        })
+        val metrics = resources.displayMetrics
+        val longestSide = maxOf(metrics.widthPixels, metrics.heightPixels)
+        val width = longestSide.coerceIn(1280, 2560)
+        val height = (width * 9 / 16).coerceIn(720, 1440)
+        val geometry = "${width}x${height}"
+        var remoteStarted = false
+        status.text = "Starting the LXQt display ($geometry)…"
+        appendLog("Starting a supervised, loopback-only LXQt/VNC session…\n")
+        runtime.run("CLYDEVIBE_DESKTOP_GEOMETRY=$geometry clydevibe-desktop start",
+            object : DesktopRuntime.Listener {
+                override fun onOutput(text: String) {
+                    appendLog(text)
+                    if (!remoteStarted && remoteCommand != null && text.contains("LXQt desktop ready")) {
+                        remoteStarted = true
+                        openRdp(remoteCommand)
+                    }
+                }
+                override fun onFinished(code: Int?, error: String?) {
+                    main.removeCallbacks(retryLoad)
+                    remoteRuntime.stop()
+                    web.loadUrl("about:blank")
+                    updateInstalledState()
+                    if (error != null) status.text = "Desktop stopped: $error"
+                    else if (code != 0) status.text = "Desktop stopped (exit $code)."
+                    else status.text = "Desktop stopped."
+                }
+            },
+        )
         updateInstalledState()
         main.postDelayed(retryLoad, 4500)
     }
-
     private fun stopDesktop() {
         main.removeCallbacks(retryLoad)
         runtime.stop()
@@ -305,8 +302,9 @@ class LinuxDesktopActivity : Activity() {
     private fun fileExists(root: java.io.File, path: String) = java.io.File(root, path.removePrefix("/")).isFile
 
     private fun isDesktopInstalled() = fileExists(env.rootfs, "/usr/bin/Xtigervnc") &&
-        fileExists(env.rootfs, "/usr/bin/websockify") && fileExists(env.rootfs, "/usr/share/novnc/vnc.html") &&
-        fileExists(env.rootfs, "/usr/bin/ssh") && fileExists(env.rootfs, "/usr/bin/xfreerdp") &&
+        fileExists(env.rootfs, "/usr/bin/startlxqt") && fileExists(env.rootfs, "/usr/bin/websockify") &&
+        fileExists(env.rootfs, "/usr/share/novnc/vnc.html") && fileExists(env.rootfs, "/usr/bin/ssh") &&
+        (fileExists(env.rootfs, "/usr/bin/xfreerdp") || fileExists(env.rootfs, "/usr/bin/xfreerdp3")) &&
         fileExists(env.rootfs, "/usr/local/bin/clydevibe-ssh-connect") &&
         fileExists(env.rootfs, "/usr/local/bin/clydevibe-rdp-connect")
 
