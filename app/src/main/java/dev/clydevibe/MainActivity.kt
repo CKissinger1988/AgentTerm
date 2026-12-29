@@ -277,9 +277,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             if (resultCode == RESULT_OK) {
                 val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
                     ?.firstOrNull()?.trim().orEmpty()
-                if (spoken.isNotBlank()) handleVoiceText(spoken)
-            }
-            resumeHeyClydeListener()
+                if (spoken.isNotBlank()) {
+                    val stopped = handleVoiceText(spoken)
+                    if (!stopped) resumeHeyClydeListener()
+                } else resumeHeyClydeListener()
+            } else resumeHeyClydeListener()
             return
         }
         if (requestCode != REQUEST_APP_INSTALL_PERMISSION) return
