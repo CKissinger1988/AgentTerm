@@ -3982,7 +3982,8 @@ jobs:
             .setView(label)
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Save") { _, _ ->
-                val accepted = service?.addTerminalBookmark(session, label.text.toString(), view.visibleTopAbsoluteLine(), view.visibleTopLineSerial()) == true
+                val position = view.visibleTopBookmarkPosition()
+                val accepted = service?.addTerminalBookmark(session, label.text.toString(), position.first, position.second) == true
                 Toast.makeText(this, if (accepted) "Terminal bookmark saved." else "Enter a bookmark label.", Toast.LENGTH_SHORT).show()
             }
             .show()
