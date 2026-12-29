@@ -2100,6 +2100,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             Toast.makeText(this, "No failed build or test run is available to diagnose.", Toast.LENGTH_SHORT).show()
             return
         }
+        copyTaskDiagnosis(failed)
+    }
+
+    private fun copyTaskDiagnosis(failed: TaskHistoryEntry) {
         val prompt = DebugAssist.createPrompt(
             projectName = projectRoot.name,
             task = failed.task,
@@ -2114,6 +2118,17 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe agent diagnosis", prompt))
         Toast.makeText(this, "Secret-redacted diagnosis prompt copied. Review it before pasting into an agent.", Toast.LENGTH_LONG).show()
+    }
+
+    /** Reproduction is an explicit user action; build scripts may write project outputs. */
+    private fun confirmTaskReproduction(entry: TaskHistoryEntry) {
+        if (!TaskReproductionPolicy.canRerun(entry.task, entry.status)) return
+        AlertDialog.Builder(this)
+            .setTitle("Re-run failed ${entry.task}?")
+            .setMessage("This will execute the project's configured ${entry.task} task again. Build scripts may write generated outputs. Any currently running IDE task will be cancelled first.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Re-run") { _, _ -> launchProjectCommand(entry.task) }
+            .show()
     }
 
     private fun loadTaskHistory() {
@@ -2168,12 +2183,21 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 "cancelled" -> "↻"
                 else -> "!"
             }
-            container.addView(actionItem("$marker ${entry.task.uppercase()} · ${android.text.format.DateFormat.format("HH:mm", entry.startedAt)}") {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+            }
+            row.addView(actionItem("$marker ${entry.task.uppercase()} · ${android.text.format.DateFormat.format("HH:mm", entry.startedAt)}") {
                 taskOutput?.text = entry.output
                 val elapsed = (entry.durationMs / 1000).coerceAtLeast(0)
                 taskStatus?.text = "${entry.task.replaceFirstChar { it.uppercase() }} · ${entry.status} · ${elapsed}s" +
                     (entry.exitCode?.let { " · exit $it" } ?: "")
-            })
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (entry.status == "failed") {
+                row.addView(actionItem("Diagnose") { copyTaskDiagnosis(entry) })
+                row.addView(actionItem("Re-run") { confirmTaskReproduction(entry) })
+            }
+            container.addView(row)
         }
     }
 
