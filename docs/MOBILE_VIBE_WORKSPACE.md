@@ -145,3 +145,12 @@ Persistent test and stable signing secrets remain intentionally unconfigured. CI
 - Dispatch uses each existing terminal session; it does not replace, close, or merge their independent contexts.
 - Session tabs remain the place to inspect and compare each agent's output.
 
+
+
+## Editor tab navigation and safe close (PR in progress)
+
+- Ctrl+Tab and Ctrl+Shift+Tab cycle through open editor tabs without closing or replacing terminal/agent sessions.
+- Ctrl+W closes the active editor tab; Ctrl+Shift+W returns from the IDE to the terminal workspace.
+- Closing a modified active tab offers Save and close, Discard, or Cancel.
+- Closing other tabs preserves the selected tab and prompts before discarding unsaved edits in the active tab.
+- The command palette exposes close-tab and next/previous-tab actions for touch and keyboard users.
