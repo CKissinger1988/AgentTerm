@@ -692,63 +692,152 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun showAgentWorktreeActions(worktree: GitWorktree) {
-        val actions = arrayOf("Start OpenCode", "Start Codex", "Start Claude Code", "Remove clean worktree")
-        AlertDialog.Builder(this)
-            .setTitle(worktree.branch)
-            .setItems(actions) { _, which ->
-                when (which) {
-                    0, 1, 2 -> {
-                        val kind = when (which) {
-                            1 -> SessionKind.CODEX
-                            2 -> SessionKind.CLAUDE
-                            else -> SessionKind.OPENCODE
-                        }
-                        startActivity(
-                            Intent().setClassName(this, "dev.clydevibe.MainActivity")
-                                .setAction("dev.clydevibe.OPEN_SESSION")
-                                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                                .putExtra("kind", kind.name)
-                                .putExtra(EXTRA_WORKING_DIRECTORY, worktree.path)
-                        )
-                    }
-                    3 -> {
-                        val activeSessions = terminalService?.sessions.orEmpty().filter {
-                            it.isRunning && it.workingDirectory.trimEnd('/') == worktree.path.trimEnd('/')
-                        }
-                        if (activeSessions.isNotEmpty()) {
-                            Toast.makeText(this, "Close the active CLI session in this worktree before removing it.", Toast.LENGTH_LONG).show()
-                        } else {
-                            AlertDialog.Builder(this)
-                                .setTitle("Remove this worktree?")
-                                .setMessage("Git will refuse removal if the worktree has uncommitted changes. Its branch will be kept.")
-                                .setNegativeButton("Cancel", null)
-                                .setPositiveButton("Remove") { _, _ ->
-                                    val output = StringBuilder()
-                                    worktreeRunner.run("git worktree remove -- ${shellQuote(worktree.path)}", object : ProjectCommandRunner.Listener {
-                                        override fun onOutput(text: String) { output.append(text) }
-                                        override fun onFinished(exitCode: Int?, error: String?) {
-                                            if (exitCode == 0) {
-                                                Toast.makeText(this@ProjectIdeActivity, "Worktree removed; branch preserved.", Toast.LENGTH_LONG).show()
-                                                showAgentWorktrees()
-                                            } else {
-                                                AlertDialog.Builder(this@ProjectIdeActivity)
-                                                    .setTitle("Worktree was not removed")
-                                                    .setMessage(error ?: output.toString().trim().takeLast(700).ifBlank {
-                                                        "Git could not remove this worktree. Check for uncommitted changes."
-                                                    })
-                                                    .setPositiveButton("Close", null)
-                                                    .show()
-                                            }
-                                        }
-                                    })
-                                }
-                                .show()
-                        }
-                    }
+        val actions = arrayOf("Start OpenCode", "Start Codex", "Start Claude Code",
+            "Review branch diff", "Merge into current branch", "Remove clean worktree")
+        AlertDialog.Builder(this).setTitle(worktree.branch).setItems(actions) { _, which ->
+            when (which) {
+                0, 1, 2 -> {
+                    val kind = when (which) { 1 -> SessionKind.CODEX; 2 -> SessionKind.CLAUDE; else -> SessionKind.OPENCODE }
+                    startActivity(Intent().setClassName(this, "dev.clydevibe.MainActivity")
+                        .setAction("dev.clydevibe.OPEN_SESSION")
+                        .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                        .putExtra("kind", kind.name)
+                        .putExtra(EXTRA_WORKING_DIRECTORY, worktree.path))
                 }
+                3 -> reviewAgentWorktree(worktree)
+                4 -> confirmAgentWorktreeMerge(worktree)
+                5 -> removeAgentWorktree(worktree)
             }
-            .setNegativeButton("Close", null)
-            .show()
+        }.setNegativeButton("Close", null).show()
+    }
+
+    private fun validManagedBranch(branch: String): Boolean =
+        branch.startsWith("clydevibe/") &&
+            branch.none { it.isWhitespace() || it == ';' || it == '\n' || it == '\r' }
+
+    private fun reviewAgentWorktree(worktree: GitWorktree) {
+        if (!validManagedBranch(worktree.branch)) {
+            Toast.makeText(this, "This is not a recognized ClydeVibe worktree branch.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val output = StringBuilder()
+        val command = "git diff --stat HEAD..." + shellQuote(worktree.branch) +
+            " && printf '\\n--- Review diff (truncated) ---\\n' && git diff --no-ext-diff --unified=2 HEAD..." +
+            shellQuote(worktree.branch)
+        gitRunner.run(command, object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) {
+                if (output.length < 24000) output.append(text.take(24000 - output.length))
+            }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                val report = output.toString().trim()
+                val message = if (exitCode == 0) boundedText(report.ifBlank {
+                    "No changes relative to the current checkout."
+                }) else error ?: report.ifBlank { "Git could not generate the worktree diff." }
+                AlertDialog.Builder(this@ProjectIdeActivity).setTitle("Review " + worktree.branch)
+                    .setMessage(message).setPositiveButton("Close", null).show()
+            }
+        })
+    }
+
+    private fun confirmAgentWorktreeMerge(worktree: GitWorktree) {
+        if (!validManagedBranch(worktree.branch)) {
+            Toast.makeText(this, "This is not a recognized ClydeVibe worktree branch.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val status = StringBuilder()
+        gitRunner.run("git status --porcelain && printf '\\n---CURRENT_BRANCH---\\n' && git branch --show-current",
+            object : ProjectCommandRunner.Listener {
+                override fun onOutput(text: String) { status.append(text) }
+                override fun onFinished(exitCode: Int?, error: String?) {
+                    if (exitCode != 0 || error != null) {
+                        Toast.makeText(this@ProjectIdeActivity, error ?: "Could not inspect the current checkout.", Toast.LENGTH_LONG).show()
+                        return
+                    }
+                    val parts = status.toString().split("---CURRENT_BRANCH---", limit = 2)
+                    val targetBranch = parts.getOrNull(1)?.trim().orEmpty()
+                    if (parts.firstOrNull().orEmpty().isNotBlank()) {
+                        AlertDialog.Builder(this@ProjectIdeActivity)
+                            .setTitle("Current checkout has uncommitted changes")
+                            .setMessage("Commit or stash your changes before merging. ClydeVibe will not merge over a dirty checkout.")
+                            .setPositiveButton("Close", null).show()
+                        return
+                    }
+                    if (targetBranch.isBlank() || targetBranch == worktree.branch) {
+                        Toast.makeText(this@ProjectIdeActivity, "Could not verify a distinct target branch.", Toast.LENGTH_LONG).show()
+                        return
+                    }
+                    val summary = StringBuilder()
+                    gitRunner.run("git diff --stat HEAD..." + shellQuote(worktree.branch),
+                        object : ProjectCommandRunner.Listener {
+                            override fun onOutput(text: String) { summary.append(text) }
+                            override fun onFinished(exitCode: Int?, diffError: String?) {
+                                if (exitCode != 0 || diffError != null) {
+                                    Toast.makeText(this@ProjectIdeActivity, diffError ?: "Could not inspect branch changes.", Toast.LENGTH_LONG).show()
+                                    return
+                                }
+                                val message = "Target: " + targetBranch + "\\nSource: " + worktree.branch +
+                                    "\\n\\n" + boundedText(summary.toString().ifBlank { "No diff summary available." }) +
+                                    "\\n\\nThis creates a merge commit. Conflicts are left for manual resolution. The source branch and worktree are kept."
+                                AlertDialog.Builder(this@ProjectIdeActivity).setTitle("Merge agent work?")
+                                    .setMessage(message).setNegativeButton("Cancel", null)
+                                    .setPositiveButton("Merge") { _, _ ->
+                                        gitRunner.run("git merge --no-ff --no-edit -- " + shellQuote(worktree.branch),
+                                            object : ProjectCommandRunner.Listener {
+                                                private val mergeOutput = StringBuilder()
+                                                override fun onOutput(text: String) {
+                                                    mergeOutput.append(text)
+                                                    gitDiffText?.text = boundedText(mergeOutput.toString())
+                                                }
+                                                override fun onFinished(exitCode: Int?, mergeError: String?) {
+                                                    if (exitCode == 0 && mergeError == null) {
+                                                        gitDiffText?.text = mergeOutput.toString().ifBlank { "Agent branch merged into " + targetBranch + "." }
+                                                        Toast.makeText(this@ProjectIdeActivity, "Agent branch merged. Worktree and branch retained.", Toast.LENGTH_LONG).show()
+                                                        refreshGitChanges()
+                                                    } else {
+                                                        gitDiffText?.text = mergeError ?: mergeOutput.toString()
+                                                        showMergeConflicts()
+                                                        AlertDialog.Builder(this@ProjectIdeActivity)
+                                                            .setTitle("Merge needs attention")
+                                                            .setMessage("Git could not complete the merge. No automatic conflict resolution was attempted. Review conflicted files in Changes.")
+                                                            .setPositiveButton("Close", null).show()
+                                                    }
+                                                }
+                                            })
+                                    }.show()
+                            }
+                        })
+                }
+            })
+    }
+
+    private fun removeAgentWorktree(worktree: GitWorktree) {
+        val activeSessions = terminalService?.sessions.orEmpty().filter {
+            it.isRunning && it.workingDirectory.trimEnd('/') == worktree.path.trimEnd('/')
+        }
+        if (activeSessions.isNotEmpty()) {
+            Toast.makeText(this, "Close the active CLI session in this worktree before removing it.", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Remove this worktree?")
+            .setMessage("Git will refuse removal if the worktree has uncommitted changes. Its branch will be kept.")
+            .setNegativeButton("Cancel", null).setPositiveButton("Remove") { _, _ ->
+                val output = StringBuilder()
+                worktreeRunner.run("git worktree remove -- " + shellQuote(worktree.path),
+                    object : ProjectCommandRunner.Listener {
+                        override fun onOutput(text: String) { output.append(text) }
+                        override fun onFinished(exitCode: Int?, error: String?) {
+                            if (exitCode == 0) {
+                                Toast.makeText(this@ProjectIdeActivity, "Worktree removed; branch preserved.", Toast.LENGTH_LONG).show()
+                                showAgentWorktrees()
+                            } else {
+                                AlertDialog.Builder(this@ProjectIdeActivity).setTitle("Worktree was not removed")
+                                    .setMessage(error ?: output.toString().trim().takeLast(700).ifBlank {
+                                        "Git could not remove this worktree. Check for uncommitted changes."
+                                    }).setPositiveButton("Close", null).show()
+                            }
+                        }
+                    })
+            }.show()
     }
 
     private fun showAgentWorktreeDialog() {
