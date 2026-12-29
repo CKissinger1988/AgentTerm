@@ -101,12 +101,16 @@ class TerminalService : Service(), TerminalSession.Listener {
                 .takeIf { it.startsWith("/") } ?: "/root"
             val cols = profile.optInt("cols", 80).coerceIn(20, 300)
             val rows = profile.optInt("rows", 24).coerceIn(5, 200)
-            createSession(
-                kind, cols, rows, directory,
-                restoredProfileId = profileId,
-                restoredCustomName = profile.optString("customName").takeIf { it.isNotBlank() },
-                restoredWorkspaceName = profile.optString("workspaceName").takeIf { it.isNotBlank() },
-            )
+            runCatching {
+                createSession(
+                    kind, cols, rows, directory,
+                    restoredProfileId = profileId,
+                    restoredCustomName = profile.optString("customName").take(64).takeIf { it.isNotBlank() },
+                    restoredWorkspaceName = profile.optString("workspaceName").take(48).takeIf { it.isNotBlank() },
+                )
+            }.onFailure { error ->
+                Log.w(TAG, "Could not restore saved terminal profile $profileId", error)
+            }
         }
     }
 
