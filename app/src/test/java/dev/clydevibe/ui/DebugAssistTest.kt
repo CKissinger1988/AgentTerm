@@ -25,6 +25,8 @@ class DebugAssistTest {
         assertFalse(input.contains("\n"))
         assertFalse(input.contains("\r"))
         assertFalse(input.contains("\u001b"))
+        val controls = DebugAssist.toAgentInput("safe\u0000text\u0008\u007f")
+        assertEquals("safetext", controls)
     }
 
     @Test fun redactsCommonCloudTokensJwtAndPrivateKeys() {
