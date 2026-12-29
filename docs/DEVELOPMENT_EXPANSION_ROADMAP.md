@@ -78,7 +78,11 @@ This roadmap defines the next capability program for ClydeVibe. The product rema
 
 ## Current implementation slice
 
-The Agent Operations Center is being added to the existing vibe-coding command center. It observes sessions owned by TerminalService, starts additional native CLI sessions, switches back to a selected session, and closes only the explicitly selected session after confirmation. It does not create a second terminal runtime.
+- The Agent Operations Center is merged into main. It observes sessions owned by TerminalService, starts additional native CLI sessions, switches back to a selected session, and closes only the explicitly selected session after confirmation.
+- Persistent named workspace catalog and a bounded, read-only project intelligence baseline are under Android CI validation in PR #51.
+- Isolated agent worktree creation and launch are under validation in PR #52. The IDE creates a new Git branch/worktree and launches OpenCode, Codex, or Claude Code in that directory using the existing PRoot terminal runtime. Cleanup and conflict-resolution workflows remain follow-up work.
+- The project intelligence baseline detects common build systems, dependency manifests, and source languages. It does not yet build a dependency graph or execute project analysis.
+- No PR is considered DeX-accepted until the user tests it on actual Galaxy hardware with keyboard and mouse.
 
 ## Validation gates
 
