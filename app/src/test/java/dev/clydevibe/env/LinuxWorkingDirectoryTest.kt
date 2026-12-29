@@ -16,6 +16,15 @@ class LinuxWorkingDirectoryTest {
         }
     }
 
+    @Test fun resolvesRootDirectory() {
+        val root = Files.createTempDirectory("clydevibe-rootfs").toFile()
+        try {
+            assertEquals("/", LinuxWorkingDirectory.resolve(root, "/"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun rejectsPathsThatEscapeRootfs() {
         val root = Files.createTempDirectory("clydevibe-rootfs").toFile()
         try {
