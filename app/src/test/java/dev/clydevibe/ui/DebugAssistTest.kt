@@ -19,6 +19,29 @@ class DebugAssistTest {
         assertTrue(prompt.contains("Wait for explicit user approval"))
     }
 
+    @Test fun redactsCommonCloudTokensJwtAndPrivateKeys() {
+        val aws = "AKIA" + "A".repeat(16)
+        val npm = "npm_" + "b".repeat(36)
+        val jwt = "eyJ" + "a".repeat(20) + ".eyJ" + "b".repeat(20) + "." + "c".repeat(20)
+        val pem = "-----BEGIN PRIVATE KEY-----\nsecret-material\n-----END PRIVATE KEY-----"
+        val input = "AWS=$aws npm=$npm jwt=$jwt\nprivate=$pem"
+        val safe = DebugAssist.redact(input)
+        assertFalse(safe.contains(aws))
+        assertFalse(safe.contains(npm))
+        assertFalse(safe.contains(jwt))
+        assertFalse(safe.contains("secret-material"))
+        assertTrue(safe.contains("[REDACTED_PRIVATE_KEY]"))
+        assertTrue(safe.contains("[REDACTED_CREDENTIAL]"))
+    }
+
+    @Test fun redactsQuotedCredentialAssignmentsAsAWholeValue() {
+        val safe = DebugAssist.redact("client_secret=\"two words\" access_key='another secret'")
+        assertFalse(safe.contains("two words"))
+        assertFalse(safe.contains("another secret"))
+        assertTrue(safe.contains("client_secret=[REDACTED]"))
+        assertTrue(safe.contains("access_key=[REDACTED]"))
+    }
+
     @Test fun redactsCredentialsAndBoundsCapturedOutput() {
         val token = "github_pat_" + "a".repeat(30)
         val output = "x".repeat(20_000) + "\ntoken=$token"

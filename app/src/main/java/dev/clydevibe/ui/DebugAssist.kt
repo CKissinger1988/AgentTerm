@@ -40,10 +40,12 @@ internal object DebugAssist {
 
     internal fun redact(value: String): String {
         var safe = value
-        safe = Regex("(?i)github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}|Bearer\\s+[A-Za-z0-9._~+/=-]+")
+        safe = Regex("-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----")
+            .replace(safe, "[REDACTED_PRIVATE_KEY]")
+        safe = Regex("(?i)github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}|Bearer\\s+[A-Za-z0-9._~+/=-]+|Basic\\s+[A-Za-z0-9+/=]{12,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|npm_[A-Za-z0-9]{36}|AIza[0-9A-Za-z_-]{35}|eyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}")
             .replace(safe, "[REDACTED_CREDENTIAL]")
-        safe = Regex("(?i)(api[_-]?key|token|password|secret)(\\s*[:=]\\s*)((?!\\[REDACTED_CREDENTIAL\\])[^\\s,;]+)")
-            .replace(safe) { "${it.groupValues[1]}${it.groupValues[2]}[REDACTED]" }
+        safe = Regex("(?i)((?:api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|credential|authorization|token|password|secret)(\\s*[:=]\\s*))(?!\\[REDACTED_CREDENTIAL\\])(\"[^\"]*\"|'[^']*'|[^\\s,;]+)")
+            .replace(safe) { "${it.groupValues[1]}[REDACTED]" }
         return safe
     }
 }
