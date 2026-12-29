@@ -114,7 +114,7 @@ install_toolchain() {
   apt-get update
   apt-get install -y --no-install-recommends ca-certificates curl unzip file openjdk-17-jdk
   packages=""
-  for package in android-sdk android-sdk-platform-tools android-sdk-build-tools; do
+  for package in adb android-sdk android-sdk-platform-tools android-sdk-build-tools; do
     if apt-cache show "$package" >/dev/null 2>&1; then packages="$packages $package"; fi
   done
   if [ -n "$packages" ]; then
