@@ -637,19 +637,18 @@ class TerminalView(context: Context) : View(context) {
         }
     }
 
-    /** Absolute scrollback line currently at the top of the viewport. */
-    fun visibleTopAbsoluteLine(): Int {
-        val emu = session?.emulator ?: return 0
-        return (emu.totalLines() - emu.rows - scrollOffset).coerceAtLeast(0)
-    }
-
-    /** Stable monotonic identity of the line at the top of the visible viewport. */
-    fun visibleTopLineSerial(): Long {
-        val emu = session?.emulator ?: return 0L
+    /** Snapshot the viewport's current ring index and stable line serial atomically. */
+    fun visibleTopBookmarkPosition(): Pair<Int, Long> {
+        val emu = session?.emulator ?: return Pair(0, 0L)
         return synchronized(emu.lock) {
-            emu.totalPushed - emu.historySize() + visibleTopAbsoluteLine()
+            val absolute = (emu.totalLines() - emu.rows - scrollOffset).coerceAtLeast(0)
+            Pair(absolute, emu.totalPushed - emu.historySize() + absolute)
         }
     }
+
+    fun visibleTopAbsoluteLine(): Int = visibleTopBookmarkPosition().first
+
+    fun visibleTopLineSerial(): Long = visibleTopBookmarkPosition().second
 
     /** Navigate only while the original line is still retained in the scrollback ring. */
     fun scrollToLineSerial(lineSerial: Long): Boolean {
