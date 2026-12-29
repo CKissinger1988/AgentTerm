@@ -447,8 +447,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             .setTitle("Close " + target.title + "?")
             .setMessage("The terminal process in this tab will be stopped.")
             .setNegativeButton("Cancel", null)
-            .setPositiveButton("Close") { _, _ -> service?.closeSession(target) }
-            .show()
+            .setPositiveButton("Close") { _, _ -> service?.closeSession(target) }            .show()
     }
 
     private fun showKeyboardShortcuts() {
@@ -897,8 +896,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    installing = false
-                    overlayBar.isIndeterminate = false
+                    installing = false                    overlayBar.isIndeterminate = false
                     overlayBar.progress = 0
                     overlayStage.text = "Setup failed: ${e.message ?: e.javaClass.simpleName}\n\nCheck your connection and try again."
                     overlayRetry.visibility = View.VISIBLE
@@ -1347,8 +1345,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     active -> 0xFFEAF6FF.toInt()
                     else -> 0xFF9EADBD.toInt()
                 })
-                background = roundedSurface(
-                    if (active) 0xFF1A2A38.toInt() else 0xFF151C25.toInt(),
+                background = roundedSurface(                    if (active) 0xFF1A2A38.toInt() else 0xFF151C25.toInt(),
                     10f,
                     if (active) 0xFF31536B.toInt() else null,
                 )
@@ -1591,7 +1588,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 letterSpacing = 0.12f
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 setTextColor(0xFF83CFFF.toInt())
-                setPadding((2 * dp).toInt(), (20 * dp).toInt(), 0, (7 * dp).toInt())
+                setPadding((2 * dp).toInt(), (15 * dp).toInt(), 0, (5 * dp).toInt())
             })
             if (subtitle != null) content.addView(TextView(this).apply {
                 text = subtitle
@@ -1604,8 +1601,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         fun row(title: String, description: String? = null, action: () -> Unit) {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding((14 * dp).toInt(), (12 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
-                background = roundedSurface(0xFF151F2A.toInt(), 12f)
+                setPadding((12 * dp).toInt(), (8 * dp).toInt(), (10 * dp).toInt(), (8 * dp).toInt())
+                background = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
                 isClickable = true
                 isFocusable = true
                 tooltipText = description ?: title
@@ -1613,27 +1610,28 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             }
             item.addView(TextView(this).apply {
                 text = title
-                textSize = 14f
+                textSize = 13.5f
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 setTextColor(0xFFE7EEF6.toInt())
             })
             if (description != null) item.addView(TextView(this).apply {
                 text = description
-                textSize = 11.5f
+                textSize = 11f
                 setTextColor(0xFF91A1B3.toInt())
                 setPadding(0, (3 * dp).toInt(), 0, 0)
             })
             val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            lp.bottomMargin = (7 * dp).toInt()
+            lp.bottomMargin = (1 * dp).toInt()
             content.addView(item, lp)
+            content.addView(View(this).apply { setBackgroundColor(0xFF263442.toInt()) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (1 * dp).toInt()))
         }
 
         fun toggle(title: String, description: String, checked: Boolean, enabled: Boolean = true, changed: (Boolean) -> Unit) {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding((14 * dp).toInt(), (9 * dp).toInt(), (10 * dp).toInt(), (9 * dp).toInt())
-                background = roundedSurface(0xFF151F2A.toInt(), 12f)
+                setPadding((12 * dp).toInt(), (7 * dp).toInt(), (8 * dp).toInt(), (7 * dp).toInt())
+                background = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
                 isEnabled = enabled
             }
             val labels = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -1658,8 +1656,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 setOnCheckedChangeListener { _, value -> changed(value) }
             })
             val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            lp.bottomMargin = (7 * dp).toInt()
+            lp.bottomMargin = (1 * dp).toInt()
             content.addView(item, lp)
+            content.addView(View(this).apply { setBackgroundColor(0xFF263442.toInt()) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (1 * dp).toInt()))
         }
 
         section("Getting started", "Reopen the guided workspace configuration at any time.")
@@ -1672,7 +1671,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding((14 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt())
-            background = roundedSurface(0xFF151F2A.toInt(), 12f)
+            background = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
         }
         val fontInfo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fontInfo.addView(TextView(this).apply {
@@ -1689,7 +1688,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         fontRow.addView(fontInfo, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         fun fontButton(label: String, delta: Float) = Button(this).apply {
             text = label
-            minWidth = (44 * dp).toInt()
+            minWidth = (36 * dp).toInt()
+            minHeight = (34 * dp).toInt()
             tooltipText = when (label) {
                 "−" -> "Decrease terminal font size."
                 "+" -> "Increase terminal font size."
@@ -1797,8 +1797,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
 
         section("AI agents", "Profiles and instructions are saved on this device and survive app and Linux environment updates.")
-        row("Agent profiles & instructions", "Create named OpenCode, Codex, Claude Code or shell profiles with a project folder, model and reusable AGENTS.md instructions.") {
-            showAgentProfilesDialog()
+        row("Agent profiles & instructions", "Create named OpenCode, Codex, Claude Code or shell profiles with a project folder, model and reusable AGENTS.md instructions.") {            showAgentProfilesDialog()
         }
 
         section("AI agents", "Choose which terminal session opens by default.")
@@ -2247,8 +2246,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             else -> "opencode"
         }
         val args = if (profile.model.isBlank() || profile.agent == "SHELL") "" else " --model ${shellQuote(profile.model)}"
-        commands += "exec $agentCommand$args"
-        return commands.joinToString("; ") + "\r"
+        commands += "exec $agentCommand$args"        return commands.joinToString("; ") + "\r"
     }
 
     private fun openDeviceSettings() {
