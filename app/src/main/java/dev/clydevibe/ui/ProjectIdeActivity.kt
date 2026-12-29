@@ -595,6 +595,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 addView(actionItem("Checkout PR") { checkoutPullRequest() })
                 addView(actionItem("Create PR") { showCreatePullRequestDialog() })
                 addView(actionItem("Conflicts") { showMergeConflicts() })
+                addView(actionItem("Snapshot") { createProjectSnapshot() })
+                addView(actionItem("Restore") { showProjectSnapshots() })
             })
         }
         root.addView(gitActions, LinearLayout.LayoutParams(-1, dp(38)))
@@ -926,6 +928,105 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     .show()
             }
         })
+    }
+
+    private fun projectSnapshotDirectory(): File =
+        File(env.rootfs, "root/.clydevibe/snapshots")
+
+    private fun linuxPath(file: File): String {
+        val root = env.rootfs.canonicalFile
+        val target = file.canonicalFile
+        require(target == root || target.path.startsWith(root.path + File.separator)) {
+            "Snapshot path is outside the Ubuntu root filesystem."
+        }
+        val relative = target.relativeTo(root).path
+        return if (relative.isBlank() || relative == ".") "/" else "/$relative"
+    }
+
+    private fun createProjectSnapshot() {
+        val root = env.rootfs.canonicalFile
+        val project = projectRoot.canonicalFile
+        val home = File(env.rootfs, "root").canonicalFile
+        if (project == root || project == home) {
+            Toast.makeText(this, "Choose a project folder rather than the entire Ubuntu root or home folder.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val archive = File(projectSnapshotDirectory(), "${project.name}-${System.currentTimeMillis()}.tar.gz")
+        val projectLinux = linuxPath(project)
+        val archiveLinux = linuxPath(archive)
+        val command = "mkdir -p ${shellQuote(linuxPath(projectSnapshotDirectory()))} && " +
+            "tar --exclude='.git' --exclude='node_modules' --exclude='build' --exclude='.gradle' " +
+            "--exclude='.cxx' --exclude='.clydevibe/snapshots' -czf ${shellQuote(archiveLinux)} " +
+            "-C ${shellQuote(projectLinux)} ."
+        gitDiffText?.text = "Creating project snapshot…"
+        gitRunner.run(command, object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) { appendTo(gitDiffText, text) }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (error != null || exitCode != 0) {
+                    appendTo(gitDiffText, "\nSnapshot failed: ${error ?: "exit $exitCode"}\n")
+                    return
+                }
+                gitDiffText?.text = "Snapshot created: ${archive.name} · ${archive.length() / 1024} KB"
+                Toast.makeText(this@ProjectIdeActivity, "Project snapshot saved.", Toast.LENGTH_LONG).show()
+            }
+        })
+    }
+
+    private fun showProjectSnapshots() {
+        val snapshots = projectSnapshotDirectory().listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".tar.gz", true) }
+            ?.sortedByDescending { it.lastModified() }
+            .orEmpty()
+        if (snapshots.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("Project snapshots")
+                .setMessage("No project snapshots have been created yet. Use Snapshot to archive this project's files.")
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Restore a project snapshot")
+            .setItems(snapshots.map { file ->
+                val size = if (file.length() >= 1_048_576) "%.1f MB".format(file.length() / 1_048_576f)
+                    else "${file.length() / 1024} KB"
+                "${file.name} · $size"
+            }.toTypedArray()) { _, which ->
+                val archive = snapshots[which]
+                val target = File(projectRoot.parentFile, "${projectRoot.name}-restored-${System.currentTimeMillis()}")
+                val archiveLinux = linuxPath(archive)
+                val targetLinux = linuxPath(target)
+                AlertDialog.Builder(this)
+                    .setTitle("Restore into a new folder?")
+                    .setMessage("The original project will not be overwritten. Files will be extracted into $targetLinux.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Restore") { _, _ ->
+                        gitDiffText?.text = "Restoring project snapshot…"
+                        val command = "mkdir -p ${shellQuote(targetLinux)} && tar -xzf ${shellQuote(archiveLinux)} -C ${shellQuote(targetLinux)}"
+                        gitRunner.run(command, object : ProjectCommandRunner.Listener {
+                            override fun onOutput(text: String) { appendTo(gitDiffText, text) }
+                            override fun onFinished(exitCode: Int?, error: String?) {
+                                if (error != null || exitCode != 0) {
+                                    gitDiffText?.text = "Restore failed: ${error ?: "exit $exitCode"}"
+                                    return
+                                }
+                                gitDiffText?.text = "Snapshot restored to $targetLinux"
+                                AlertDialog.Builder(this@ProjectIdeActivity)
+                                    .setTitle("Snapshot restored")
+                                    .setMessage("The restored copy is ready at $targetLinux. Open it now?")
+                                    .setNegativeButton("Later", null)
+                                    .setPositiveButton("Open project") { _, _ ->
+                                        startActivity(Intent(this@ProjectIdeActivity, ProjectIdeActivity::class.java)
+                                            .putExtra(EXTRA_PROJECT, targetLinux))
+                                    }
+                                    .show()
+                            }
+                        })
+                    }
+                    .show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun showCheckpointDialog() {
