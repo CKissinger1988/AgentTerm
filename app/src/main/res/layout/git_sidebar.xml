@@ -114,6 +114,14 @@
                 android:minWidth="56dp" />
 
             <Button
+                android:id="@+id/git_pull"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Pull"
+                android:minWidth="0dp" />
+
+            <Button
                 android:id="@+id/git_push"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
