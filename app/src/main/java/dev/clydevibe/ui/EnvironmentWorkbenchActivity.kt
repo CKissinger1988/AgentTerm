@@ -9,6 +9,7 @@ import android.content.ServiceConnection
 import android.os.Bundle
 import android.os.IBinder
 import android.view.Gravity
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -24,6 +25,8 @@ import java.io.File
 class EnvironmentWorkbenchActivity : Activity() {
     private lateinit var runner: ProjectCommandRunner
     private lateinit var env: AppEnv
+    private lateinit var projectRoot: File
+    private var lastPreviewDirection: RemoteSyncDirection? = null
     private lateinit var output: TextView
     private lateinit var status: TextView
     private lateinit var remoteHost: EditText
@@ -48,9 +51,9 @@ class EnvironmentWorkbenchActivity : Activity() {
         val linuxPath = intent.getStringExtra(EXTRA_PROJECT).orEmpty().ifBlank { "/root" }
         val root = env.rootfs.canonicalFile
         val requested = File(root, linuxPath.trimStart('/')).canonicalFile
-        val project = if (requested == root || requested.path.startsWith(root.path + File.separator)) requested
+        projectRoot = if (requested == root || requested.path.startsWith(root.path + File.separator)) requested
             else File(root, "root")
-        runner = ProjectCommandRunner(env, project)
+        runner = ProjectCommandRunner(env, projectRoot)
         buildUi()
         runTool("doctor")
     }
@@ -142,6 +145,18 @@ class EnvironmentWorkbenchActivity : Activity() {
         remoteActions.addView(action("Saved profiles") { showSavedRemoteProfiles() }, LinearLayout.LayoutParams(0, dp(38), 1f))
         remoteActions.addView(action("SSH key help") { showRemoteKeyHelp() }, LinearLayout.LayoutParams(0, dp(38), 1f))
         root.addView(remoteActions)
+        val pushActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        pushActions.addView(action("Preview push") { runRemoteSync(readRemoteProfile(), RemoteSyncDirection.PUSH, preview = true) },
+            LinearLayout.LayoutParams(0, dp(38), 1f))
+        pushActions.addView(action("Apply push") { runRemoteSync(readRemoteProfile(), RemoteSyncDirection.PUSH, preview = false) },
+            LinearLayout.LayoutParams(0, dp(38), 1f))
+        root.addView(pushActions)
+        val pullActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        pullActions.addView(action("Preview pull") { runRemoteSync(readRemoteProfile(), RemoteSyncDirection.PULL, preview = true) },
+            LinearLayout.LayoutParams(0, dp(38), 1f))
+        pullActions.addView(action("Apply pull") { runRemoteSync(readRemoteProfile(), RemoteSyncDirection.PULL, preview = false) },
+            LinearLayout.LayoutParams(0, dp(38), 1f))
+        root.addView(pullActions)
         output = TextView(this).apply {
             text = "Choose a toolchain to install. Package installation runs inside Ubuntu PRoot."
             textSize = 12f
@@ -202,14 +217,32 @@ class EnvironmentWorkbenchActivity : Activity() {
     private fun connectRemote(profile: RemoteSshProfile?) {
         if (profile == null) return
         if (!File(env.rootfs, "usr/bin/ssh").isFile) {
-            AlertDialog.Builder(this)
-                .setTitle("OpenSSH client is not installed")
-                .setMessage("Install the Remote SSH toolchain first. This installs the OpenSSH client; it does not create or store a private key.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Install") { _, _ -> runTool("install remote") }
-                .show()
+            showRemoteInstallRequired()
             return
         }
+        startRemoteTerminalCommand(
+            profile,
+            "SSH ${profile.username}@${profile.host}",
+            profile.command(),
+            "Connecting to ${profile.displayName}… Host-key approval and key passphrase prompts appear in the terminal.",
+        )
+    }
+
+    private fun showRemoteInstallRequired() {
+        AlertDialog.Builder(this)
+            .setTitle("Remote tools are not installed")
+            .setMessage("Install the Remote SSH toolchain to add OpenSSH and rsync. This does not create or store a private key.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Install") { _, _ -> runTool("install remote") }
+            .show()
+    }
+
+    private fun startRemoteTerminalCommand(
+        profile: RemoteSshProfile,
+        title: String,
+        command: String,
+        message: String,
+    ) {
         val service = terminalService
         if (service == null) {
             Toast.makeText(this, "Terminal service is still starting. Try again in a moment.", Toast.LENGTH_LONG).show()
@@ -217,18 +250,88 @@ class EnvironmentWorkbenchActivity : Activity() {
         }
         val session = service.createSession(SessionKind.SHELL, 100, 30, workingDirectory = "/root")
         if (session == null) {
-            Toast.makeText(this, "Could not start an SSH terminal session.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Could not start the remote terminal session.", Toast.LENGTH_LONG).show()
             return
         }
-        session.customName = "SSH ${profile.username}@${profile.host}"
+        session.customName = title
         session.workspaceName = "Remote"
         service.rememberWorkspace("Remote")
         service.saveSessionProfile(session)
         service.setActiveSession(session)
-        session.write(profile.command() + "\r")
-        output.text = "Connecting to ${profile.displayName}…\n\nSSH host-key approval and private-key passphrase prompts will appear in the terminal. No password or key is stored by ClydeVibe."
-        status.text = "Remote SSH session started. Switch to the terminal to approve the host key and complete authentication."
+        session.write(command + "\r")
+        output.text = message
+        status.text = "Remote command started in a separate terminal session."
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+    }
+
+    private fun runRemoteSync(profile: RemoteSshProfile?, direction: RemoteSyncDirection, preview: Boolean) {
+        if (profile == null) return
+        if (!File(env.rootfs, "usr/bin/ssh").isFile || !File(env.rootfs, "usr/bin/rsync").isFile) {
+            showRemoteInstallRequired()
+            return
+        }
+        val localPath = "/" + projectRoot.relativeTo(env.rootfs).path
+        val command = runCatching { profile.rsyncCommand(localPath, direction, dryRun = preview) }.getOrElse {
+            Toast.makeText(this, it.message ?: "Could not prepare remote sync.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val directionLabel = if (direction == RemoteSyncDirection.PUSH) "push" else "pull"
+        if (preview) {
+            lastPreviewDirection = direction
+            startRemoteTerminalCommand(
+                profile,
+                "Sync preview · $directionLabel · ${profile.host}",
+                command,
+                "Rsync dry-run preview started. Review every listed file in the terminal. No files are changed by Preview.",
+            )
+            return
+        }
+        if (lastPreviewDirection != direction) {
+            Toast.makeText(this, "Run and review the matching Preview before applying this transfer.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val approval = CheckBox(this).apply {
+            text = "I reviewed the rsync preview and approve overwriting matching files."
+            setTextColor(0xffdce6f2.toInt())
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        val details = TextView(this).apply {
+            text = if (direction == RemoteSyncDirection.PUSH) {
+                "This copies the local project to the remote directory and can overwrite remote files with matching paths."
+            } else {
+                "This copies the remote project into the local workspace and can overwrite local files with matching paths."
+            } + "\n\nNo destination files are deleted. Git metadata, build output, APKs, SSH material, and .env files are excluded."
+            textSize = 12f
+            setTextColor(0xffaebdca.toInt())
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(details)
+            addView(approval)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Apply remote project $directionLabel?")
+            .setView(content)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Apply", null)
+            .create()
+        dialog.setOnShowListener {
+            val apply = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            apply.isEnabled = false
+            approval.setOnCheckedChangeListener { _, checked -> apply.isEnabled = checked }
+            apply.setOnClickListener {
+                dialog.dismiss()
+                lastPreviewDirection = null
+                startRemoteTerminalCommand(
+                    profile,
+                    "Sync $directionLabel · ${profile.host}",
+                    command,
+                    "Applying the reviewed rsync transfer. Check the terminal for progress and any SSH prompts.",
+                )
+            }
+        }
+        dialog.show()
     }
 
     private fun saveRemoteProfile(profile: RemoteSshProfile?) {
