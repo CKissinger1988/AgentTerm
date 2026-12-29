@@ -182,6 +182,7 @@ class DatabaseWorkbenchActivity : Activity() {
                 SQLiteDatabase.openDatabase(
                     file.path, null, SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.NO_LOCALIZED_COLLATORS
                 ).use { db ->
+                    db.setForeignKeyConstraintsEnabled(true)
                     db.beginTransaction()
                     try {
                         db.execSQL(sql)
