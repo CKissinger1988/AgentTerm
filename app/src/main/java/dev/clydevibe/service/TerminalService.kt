@@ -19,6 +19,8 @@ import dev.clydevibe.env.LinuxWorkingDirectory
 import dev.clydevibe.env.SessionKind
 import dev.clydevibe.external.ExternalDeviceManager
 import dev.clydevibe.term.TerminalSession
+import org.json.JSONObject
+import java.util.UUID
 
 /**
  * Owns all terminal sessions so they survive the Activity being closed or killed for memory,
@@ -52,6 +54,54 @@ class TerminalService : Service(), TerminalSession.Listener {
     private var nextId = 1
 
     private val workspacePrefs by lazy { getSharedPreferences("terminal_workspaces", MODE_PRIVATE) }
+    private val sessionProfileIds = mutableMapOf<TerminalSession, String>()
+
+    /**
+     * Persist launch metadata, not process state. Android can kill the app's PTYs; when the
+     * service is next opened we create fresh sessions in the same workspace and agent mode.
+     * No terminal output, environment variables, or credentials are stored here.
+     */
+    private fun persistSessionProfile(session: TerminalSession, profileId: String = UUID.randomUUID().toString()) {
+        val profiles = (workspacePrefs.getStringSet("session_profiles", emptySet()) ?: emptySet()).toMutableSet()
+        profiles.removeAll { raw ->
+            runCatching { JSONObject(raw).optString("id") == profileId }.getOrDefault(false)
+        }
+        profiles.add(
+            JSONObject()
+                .put("id", profileId)
+                .put("kind", session.kind.name)
+                .put("workingDirectory", session.workingDirectory)
+                .put("cols", session.emulator.columns)
+                .put("rows", session.emulator.rows)
+                .toString(),
+        )
+        workspacePrefs.edit().putStringSet("session_profiles", profiles).apply()
+        sessionProfileIds[session] = profileId
+    }
+
+    private fun removeSessionProfile(session: TerminalSession) {
+        val profileId = sessionProfileIds.remove(session) ?: return
+        val profiles = (workspacePrefs.getStringSet("session_profiles", emptySet()) ?: emptySet())
+            .filterNot { raw ->
+                runCatching { JSONObject(raw).optString("id") == profileId }.getOrDefault(false)
+            }.toSet()
+        workspacePrefs.edit().putStringSet("session_profiles", profiles).apply()
+    }
+
+    /** Reopen fresh PTYs from saved launch profiles after an unexpected process death. */
+    private fun restoreSavedSessions() {
+        val profiles = (workspacePrefs.getStringSet("session_profiles", emptySet()) ?: emptySet()).toList()
+        profiles.forEach { raw ->
+            val profile = runCatching { JSONObject(raw) }.getOrNull() ?: return@forEach
+            val profileId = profile.optString("id").takeIf { it.isNotBlank() } ?: return@forEach
+            val kind = runCatching { SessionKind.valueOf(profile.optString("kind")) }.getOrNull() ?: return@forEach
+            val directory = profile.optString("workingDirectory", "/root")
+                .takeIf { it.startsWith("/") } ?: "/root"
+            val cols = profile.optInt("cols", 80).coerceIn(20, 300)
+            val rows = profile.optInt("rows", 24).coerceIn(5, 200)
+            createSession(kind, cols, rows, directory, restoredProfileId = profileId)
+        }
+    }
 
     /** Workspace names are durable even when all PTY processes have exited or the app restarts. */
     fun savedWorkspaceNames(): List<String> =
@@ -115,6 +165,7 @@ class TerminalService : Service(), TerminalSession.Listener {
             startForeground(NOTIF_ID, buildNotification())
 
             env = AppEnv(this)
+            restoreSavedSessions()
         } catch (e: Exception) {
             startupFailure = e
             Log.e(TAG, "Core terminal service initialization failed", e)
@@ -155,7 +206,7 @@ class TerminalService : Service(), TerminalSession.Listener {
         }
     }
 
-    fun createSession(kind: SessionKind, cols: Int, rows: Int, workingDirectory: String = "/root"): TerminalSession? {
+    fun createSession(kind: SessionKind, cols: Int, rows: Int, workingDirectory: String = "/root", restoredProfileId: String? = null): TerminalSession? {
         val spec = try {
             LaunchBuilder.build(env, kind, workingDirectory)
         } catch (e: Exception) {
@@ -166,6 +217,7 @@ class TerminalService : Service(), TerminalSession.Listener {
         s.workingDirectory = LinuxWorkingDirectory.resolve(env.rootfs, workingDirectory)
         if (!s.start()) return null
         sessions.add(s)
+        persistSessionProfile(s, restoredProfileId ?: UUID.randomUUID().toString())
         acquireWakeLockIfWanted()
         updateNotification()
         notifySessionsChanged()
@@ -176,6 +228,8 @@ class TerminalService : Service(), TerminalSession.Listener {
 
     fun exitAll() {
         sessions.toList().forEach { it.kill() }
+        workspacePrefs.edit().remove("session_profiles").apply()
+        sessionProfileIds.clear()
         onExitRequested?.invoke()
         releaseWakeLock()
         stopForeground(true)
@@ -264,6 +318,7 @@ class TerminalService : Service(), TerminalSession.Listener {
     override fun onSessionOpenUrl(s: TerminalSession, url: String) { dispatchUi { it.onSessionOpenUrl(s, url) } }
 
     override fun onSessionFinished(s: TerminalSession, exitCode: Int) {
+        removeSessionProfile(s)
         sessions.remove(s)
         if (sessions.isEmpty()) releaseWakeLock() else updateNotification()
         dispatchUi { it.onSessionFinished(s, exitCode) }
