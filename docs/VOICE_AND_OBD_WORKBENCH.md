@@ -17,11 +17,11 @@ The initial implementation supports:
 - Standard Mode 01 supported-PID bitmap discovery across PID pages 00 through C0.
 - Standard Mode 01 live-data decoders for engine load, coolant temperature, short/long fuel trims for banks 1 and 2, fuel pressure, intake manifold pressure, engine speed, vehicle speed, timing advance, intake temperature, mass airflow, throttle position, engine runtime, distance with MIL on, fuel tank level, barometric pressure, control-module voltage, ambient temperature, oil temperature, and engine fuel rate. Live reads and CSV logging first discover supported PID pages and query only supported sensors.
 - Mode 02 freeze-frame reads for the implemented sensor catalogue when the ECU exposes a snapshot.
-- Mode 09 PID 02 VIN extraction and Mode 01 PID 01 MIL/stored-code/readiness-byte reporting.
+- Mode 09 PID 02 VIN extraction and Mode 01 PID 01 MIL/stored-code reporting with named spark-ignition and compression-ignition monitor readiness states.
 - Mode 03 stored, Mode 07 pending, and Mode 0A permanent generic trouble-code reads.
 - Standard Mode 04 clear/reset request behind an explicit confirmation.
-- Periodic live-data recording with CSV export through Android's share sheet.
-- Voice intents for VIN, readiness, live data, supported-PID discovery, freeze-frame data, stored/pending/permanent codes, clear confirmation, and starting/stopping a data log.
+- Periodic live-data recording with CSV export through Android's share sheet. The separate live-monitor control continuously refreshes only ECU-advertised sensor PIDs and plots up to 90 recent samples for engine RPM when available, otherwise the first supported decoded sensor. Live monitoring and CSV logging are mutually exclusive so they do not compete for the serial adapter.
+- Voice intents for VIN, readiness, live data, supported-PID discovery, freeze-frame data, stored/pending/permanent codes, clear confirmation, and starting/stopping a data log and starting/stopping the live sensor monitor.
 
 The generic ELM channel is not a universal ECU programming interface. Tuning/flashing requires a vehicle-specific ECU/TCU profile, supported adapter/interface, protocol and security implementation, verified calibration definitions, original readback/backup, stable external power, interruption recovery, and explicit user confirmation. The platform must not provide emissions-control defeat or safety-system defeat workflows. A future calibration workbench can safely start with file import, metadata, checksum/definition inspection, map visualization, diffs, and export without writing to a vehicle.
 
