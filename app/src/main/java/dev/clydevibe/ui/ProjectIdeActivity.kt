@@ -207,6 +207,7 @@ class ProjectIdeActivity : Activity() {
         }
         actions.addView(actionItem("Agent") {
             startActivity(Intent().setClassName(this, "dev.clydevibe.MainActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
                 .putExtra(EXTRA_OPEN_COMMAND_CENTER, true))
         })
         actions.addView(actionItem("Editor") { runEditorAction {} })
@@ -393,11 +394,23 @@ class ProjectIdeActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
             addView(label("Git changes", 16f, 0xff83cfff.toInt()), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(button("Refresh") { refreshGitChanges() })
-            addView(button("Checkpoint") { showCheckpointDialog() })
-            addView(button("Restore") { showRestoreCheckpointDialog() })
+            addView(actionItem("Refresh") { refreshGitChanges() })
+            addView(actionItem("Checkpoint") { showCheckpointDialog() })
+            addView(actionItem("Restore") { showRestoreCheckpointDialog() })
         }
-        root.addView(header, LinearLayout.LayoutParams(-1, dp(48)))
+        root.addView(header, LinearLayout.LayoutParams(-1, dp(44)))
+        val gitActions = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(LinearLayout(this@ProjectIdeActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(actionItem("Stage all") { runGitAction("git add -A") })
+                addView(actionItem("Unstage all") { runGitAction("git reset") })
+                addView(actionItem("Commit") { showCommitDialog() })
+                addView(actionItem("Pull") { runGitAction("git pull --ff-only") })
+                addView(actionItem("Push") { runGitAction("git push") })
+            })
+        }
+        root.addView(gitActions, LinearLayout.LayoutParams(-1, dp(38)))
         val branch = label("Checking working tree…", 12f, 0xffa9b8c9.toInt()).apply {
             setPadding(dp(10), dp(5), dp(10), dp(5))
         }
@@ -456,9 +469,26 @@ class ProjectIdeActivity : Activity() {
                     changes.forEach { line ->
                         val state = line.substring(0, 2)
                         val path = line.substring(3).trim()
-                        rows.addView(button("$state  $path") { showGitDiff(path, state == "??") }.apply {
-                            gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
-                        }, LinearLayout.LayoutParams(-1, dp(42)))
+                        val row = LinearLayout(this@ProjectIdeActivity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = android.view.Gravity.CENTER_VERTICAL
+                            setPadding(dp(8), 0, dp(4), 0)
+                            addView(label(state, 11f, if (state.contains('?') || state.contains('A')) 0xff8bd5a8.toInt() else 0xffffc477.toInt()).apply {
+                                typeface = Typeface.MONOSPACE
+                            }, LinearLayout.LayoutParams(dp(34), -1))
+                            addView(label(path, 12f).apply {
+                                maxLines = 1
+                                ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                                isClickable = true
+                                setOnClickListener { showGitDiff(path, state == "??") }
+                                tooltipText = "Inspect diff: $path"
+                            }, LinearLayout.LayoutParams(0, -1, 1f))
+                            addView(actionItem(if (state[0] == ' ' && state[1] != ' ') "Stage" else "Unstage") {
+                                val operation = if (state[0] == ' ' && state[1] != ' ') "git add --" else "git reset --"
+                                runGitAction("$operation ${shellQuote(path)}")
+                            })
+                        }
+                        rows.addView(row, LinearLayout.LayoutParams(-1, dp(40)))
                     }
                 }
                 if (exitCode != 0 && error == null && changes.isEmpty()) gitDiffText?.text = result.toString()
@@ -484,6 +514,25 @@ class ProjectIdeActivity : Activity() {
                 if (output.isEmpty()) gitDiffText?.text = error ?: "No diff output for $path."
             }
         })
+    }
+
+    private fun showCommitDialog() {
+        val input = EditText(this).apply {
+            hint = "Commit message"
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this).setTitle("Commit staged changes")
+            .setMessage("Only staged changes will be committed.")
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Commit") { _, _ ->
+                val message = input.text.toString().trim()
+                if (message.isBlank()) {
+                    Toast.makeText(this, "Enter a commit message.", Toast.LENGTH_SHORT).show()
+                } else {
+                    runGitAction("git commit -m ${shellQuote(message)}")
+                }
+            }.show()
     }
 
     private fun showCheckpointDialog() {
@@ -1016,7 +1065,10 @@ class ProjectIdeActivity : Activity() {
             return
         }
         val linuxPath = "/" + projectRoot.relativeTo(env.rootfs).path
+        // Bring the existing terminal host back to the foreground instead of creating
+        // a second MainActivity. Its other OpenCode/Codex/Claude/shell tabs stay alive.
         val intent = Intent().setClassName(this, "dev.clydevibe.MainActivity")
+            .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
             .putExtra(EXTRA_PROJECT, "/${projectRoot.relativeTo(env.rootfs).path}")
             .putExtra(EXTRA_COMMAND, "cd ${shellQuote(linuxPath)} && pwd")
         startActivity(intent)
