@@ -1550,13 +1550,13 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         )
         val search = EditText(this).apply {
             hint = "Search commands…"
-            singleLine = true
+            setSingleLine(true)
             textSize = 14f
-            setPadding((12 * dp).toInt(), (8 * dp).toInt(), (12 * dp).toInt(), (8 * dp).toInt())
+            setPadding(dp(12), dp(8), dp(12), dp(8))
         }
         val list = android.widget.ListView(this).apply {
             isTextFilterEnabled = true
-            dividerHeight = (1 * dp).toInt()
+            dividerHeight = dp(1)
         }
         val adapter = android.widget.ArrayAdapter(
             this,
@@ -1574,7 +1574,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(search, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(list, LinearLayout.LayoutParams(-1, minOf(420f, resources.displayMetrics.heightPixels / dp * 0.55f).toInt().coerceAtLeast(220)))
+            val listHeight = minOf(dp(420), (resources.displayMetrics.heightPixels * 0.55f).toInt())
+                .coerceAtLeast(dp(220))
+            addView(list, LinearLayout.LayoutParams(-1, listHeight))
         }
         val dialog = AlertDialog.Builder(this)
             .setTitle("Command palette")
