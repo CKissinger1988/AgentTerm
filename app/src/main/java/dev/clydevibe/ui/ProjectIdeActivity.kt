@@ -68,6 +68,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 VoiceCommandRouter.Action.OPEN_ANDROID_DEVICE -> { showPanel(WorkspacePanel.ANDROID); refreshAndroidDevices() }
                 VoiceCommandRouter.Action.OPEN_AGENT_CENTER -> dispatchMainVoiceAction("agent_center")
                 VoiceCommandRouter.Action.OPEN_DATABASE_WORKBENCH -> dispatchMainVoiceAction("database_workbench")
+                VoiceCommandRouter.Action.OPEN_LINUX_DESKTOP -> dispatchMainVoiceAction("linux_desktop")
+                VoiceCommandRouter.Action.OPEN_SPLIT_TERMINAL -> dispatchMainVoiceAction("split_terminal")
                 VoiceCommandRouter.Action.OPEN_IDE -> { VoiceFeedback.speak(this@ProjectIdeActivity, "The project IDE is already open."); Toast.makeText(this@ProjectIdeActivity, "Project IDE is already open.", Toast.LENGTH_SHORT).show() }
                 VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> dispatchMainVoiceAction("external_devices")
                 VoiceCommandRouter.Action.OPEN_SETTINGS -> dispatchMainVoiceAction("settings")
