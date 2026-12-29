@@ -71,7 +71,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 VoiceCommandRouter.Action.OPEN_AGENT_CENTER -> dispatchMainVoiceAction("agent_center")
                 VoiceCommandRouter.Action.OPEN_DATABASE_WORKBENCH -> dispatchMainVoiceAction("database_workbench")
                 VoiceCommandRouter.Action.OPEN_LINUX_DESKTOP -> dispatchMainVoiceAction("linux_desktop")
-                VoiceCommandRouter.Action.OPEN_SPLIT_TERMINAL -> dispatchMainVoiceAction("split_terminal")
+                VoiceCommandRouter.Action.OPEN_SPLIT_TERMINAL -> { VoiceFeedback.speak(this@ProjectIdeActivity, "Opening an independent split terminal."); openSplitTerminalPane() }
                 VoiceCommandRouter.Action.OPEN_IDE -> { VoiceFeedback.speak(this@ProjectIdeActivity, "The project IDE is already open."); Toast.makeText(this@ProjectIdeActivity, "Project IDE is already open.", Toast.LENGTH_SHORT).show() }
                 VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> dispatchMainVoiceAction("external_devices")
                 VoiceCommandRouter.Action.OPEN_SETTINGS -> dispatchMainVoiceAction("settings")
@@ -194,7 +194,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             terminalSessionsObserver = null
             terminalService = null
             terminalSession = null
+            splitTerminalSession = null
             if (::terminalView.isInitialized) terminalView.session = null
+            splitTerminalView?.session = null
             refreshTerminalSessions()
         }
     }
@@ -2451,6 +2453,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Open Android device testing" to { showPanel(WorkspacePanel.ANDROID) },
             "Toggle split workspace" to { toggleSplitWorkspace() },
             "Show terminal" to { toggleTerminalDock() },
+            "Open independent split terminal pane" to { terminalDock.visibility = View.VISIBLE; openSplitTerminalPane() },
+            "Create split terminal shell" to { terminalDock.visibility = View.VISIBLE; if (splitTerminalPane == null) openSplitTerminalPane(); createSplitShell() },
+            "Close split terminal pane" to { closeSplitTerminalPane() },
             "Open AI agent operations" to {
                 startActivity(Intent().setClassName(this, "dev.clydevibe.MainActivity")
                     .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
@@ -2523,6 +2528,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         menu.menu.add("Project preview")
         menu.menu.add("Toggle split workspace")
         menu.menu.add("Open terminal")
+        menu.menu.add("Open split terminal pane")
+        menu.menu.add("Close split terminal pane")
         menu.menu.add("Close IDE")
         menu.setOnMenuItemClickListener { item ->
             when (item.title.toString()) {
@@ -2539,7 +2546,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 "Git changes" -> showPanel(WorkspacePanel.CHANGES)
                 "Project preview" -> showPanel(WorkspacePanel.PREVIEW)
                 "Toggle split workspace" -> toggleSplitWorkspace()
-                "Open terminal" -> launchTask("shell")
+                "Open terminal" -> toggleTerminalDock()
+                "Open split terminal pane" -> { terminalDock.visibility = View.VISIBLE; openSplitTerminalPane() }
+                "Close split terminal pane" -> closeSplitTerminalPane()
                 "Close IDE" -> leaveIde()
             }
             true
