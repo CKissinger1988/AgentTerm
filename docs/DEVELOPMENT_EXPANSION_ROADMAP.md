@@ -1,6 +1,6 @@
 # ClydeVibe development expansion roadmap
 
-This roadmap defines the next capability program for ClydeVibe. The product remains a mobile-first AI development workstation with Samsung DeX as its primary desktop operating mode.
+This roadmap defines the capability program for ClydeVibe, a mobile-first AI development workstation with Samsung DeX as its primary desktop operating mode.
 
 ## Non-negotiable product constraints
 
@@ -12,81 +12,92 @@ This roadmap defines the next capability program for ClydeVibe. The product rema
 - Destructive actions require confirmation. Agent work should be isolated where practical and reviewable before merge.
 - A green CI build is not hardware release approval. The user must test on actual Galaxy hardware in DeX with keyboard and mouse before stable publication.
 
-## Delivery phases
+## Delivery phases and status
 
 ### Phase 1 — Agent Operations Center
-- Live list of persistent OpenCode, Codex, and Claude Code sessions.
-- Start additional agents without replacing the active terminal.
-- Switch to a selected session and explicitly close an individual session.
-- Multi-agent task dispatch remains available and is surfaced from the operations view.
-- Follow-up: per-agent activity events, task state, elapsed time, and independent review.
+**Implemented baseline**
+- Live list of persistent OpenCode, Codex, and Claude Code sessions owned by TerminalService.
+- Start additional agents without replacing the active terminal; switch to a selected session; close an individual session with confirmation.
+- Multi-agent dispatch remains available.
+- Named workspace groups, custom workspace catalog persistence, and per-project panel/split layout restoration.
+- Command palette entry points for common project and agent actions.
+
+**Remaining:** richer per-agent activity events, task state, elapsed time, and independent review.
 
 ### Phase 2 — Persistent terminal workspaces
-- Named terminal groups and saved workspace layouts.
-- Split terminal panes while retaining independent PTY sessions.
-- Restore session selection and panel arrangement after Activity recreation.
-- Background process inventory and safe stop/reconnect controls.
-- Terminal output search, bookmarks, and export.
+**Partially implemented**
+- Named terminal workspace groups and a persisted workspace-name catalog.
+- Session metadata includes workspace assignment and working directory.
+- The terminal remains a first-class interactive surface.
+
+**Remaining:** durable per-session assignment restoration, split terminal panes with independent PTYs, background process inventory, reconnect/stop controls, output search, bookmarks, and export. Running PTY processes are not claimed to survive app-process death.
 
 ### Phase 3 — DeX workspace system
-- Save and restore editor, Git, terminal, preview, and agent panel arrangements.
-- Resizable panels with sensible minimum sizes and persisted split ratios.
-- Global command palette and configurable keybindings.
-- Mouse context menus, keyboard navigation, and accessible focus states.
-- Keep compact phone navigation and touch affordances.
+**Foundation implemented**
+- Compact activity rail/collapsible panels, editor workspace, terminal dock, split workspace, command palette, and keyboard shortcuts.
+- Per-project panel selection, split state, and split ratio persistence.
+- Narrow phone and wide-layout policies.
+
+**Remaining:** fully resizable persisted panels, configurable keybindings, richer mouse context menus, and systematic Galaxy DeX acceptance testing.
 
 ### Phase 4 — Project intelligence and autonomous debugging
-- Searchable project map with dependencies, entry points, and key execution paths.
-- Agent-generated project context that is refreshable and visibly dated.
-- Bug triage from logs, stack traces, and test failures.
-- Reproduction plans, regression tests, and review-before-apply behavior.
-- Independent review agent for correctness, security, and missing tests.
+**Project intelligence baseline implemented**
+- Project stack/build-system and language detection with bounded read-only scanning.
+- Supported manifest discovery and declared dependency parsing for npm, Python, Rust, Go, and Gradle projects.
+- Conventional entry-point detection and a Project Intelligence panel.
+- Manifest reads are capped; project code is not executed during analysis.
+
+**Remaining:** searchable project map and execution paths, refreshable dated agent context, bug triage from logs and test failures, reproduction/regression workflows, approval-before-apply repair loops, and independent review.
 
 ### Phase 5 — Android device bridge and visual debugging
+**Not implemented**
 - ADB device discovery and explicit device selection.
-- Install/uninstall test APKs, launch activities, collect logcat, and capture screenshots.
-- Test execution and result history per device.
-- Visual issue reports linked to logs and build artifacts.
-- Clear permission and capability checks; no silent device-side changes.
+- Install/launch test APKs, collect logcat, capture screenshots, and retain per-device test history.
+- Clear capability/permission checks; no silent device-side changes.
 
 ### Phase 6 — Development workbenches
-- HTTP/API request collections, environments, and response inspection.
-- SQLite/database browsing with read-only defaults and explicit write confirmation.
-- Dependency and toolchain manager with version visibility and rollback guidance.
-- Environment doctor for Linux packages, PATH, storage, permissions, and CLI health.
-- Live web preview and preview-to-editor workflow.
+**Partially implemented**
+- Existing project build/test task runner, Git changes/diff view, preview, and artifact history.
+- Project dependency declarations are visible through Project Intelligence.
+
+**Remaining:** HTTP/API collections and environments, SQLite/database browsing with read-only defaults, dependency/toolchain manager, Linux environment doctor, and richer preview-to-editor workflow.
 
 ### Phase 7 — Checkpoints and isolated agent work
-- Project snapshots including Git state and selected workspace metadata.
-- Safe restore previews showing exactly what will change.
-- Per-agent isolated Git worktrees/branches where supported.
-- Conflict detection and guided integration.
-- Never overwrite uncommitted user work without explicit approval.
+**Partially implemented**
+- Existing Git checkpoints and restore entry points.
+- Isolated Git worktree creation, listing, agent launch in a selected worktree, and safe removal.
+- Worktree removal refuses active sessions and relies on Git's dirty-worktree protection; it does not force-delete user changes.
+- Agent launch validates canonical working directories remain inside the Ubuntu rootfs.
+
+**Remaining:** diff review and guided branch integration/merge, conflict workflow, richer snapshot metadata, and restore previews.
 
 ### Phase 8 — Workflow automation and release laboratory
-- Visual workflow builder for build, test, review, package, and notification steps.
-- Manual approval gates for destructive, publishing, and release actions.
-- APK metadata/signature/version comparison and artifact history.
-- Install test builds and record device test results.
-- Stable release remains gated on signing configuration, explicit user approval, and real DeX validation.
+**Partially implemented**
+- Existing build/test task history and APK artifact handling.
+- CI creates test-signed debug/release-variant APK artifacts and verifies ARM64 runtime packaging.
+
+**Remaining:** visual workflow recipes and triggers, manual approval gates, APK metadata/signature/version comparison, artifact history improvements, install/test result capture, and release-channel controls. Stable signing and publication remain disabled until configured and explicitly approved.
 
 ### Phase 9 — Remote development
-- Optional remote Linux environments over SSH.
-- Secure credential handling and explicit connection status.
-- Keep local PRoot usable when remote connectivity is unavailable.
-- Remote sessions must remain visibly distinct from local sessions.
+**Not implemented**
+- Optional remote Linux environments over SSH with secure credential handling.
+- Explicit local/remote session distinction and continued local PRoot operation when offline.
 
-## Current implementation slice
+## Next implementation priorities
 
-The Agent Operations Center is being added to the existing vibe-coding command center. It observes sessions owned by TerminalService, starts additional native CLI sessions, switches back to a selected session, and closes only the explicitly selected session after confirmation. It does not create a second terminal runtime.
+1. Worktree review and integration: inspect branch diff/stat, verify the current checkout is clean, confirm target branch, require explicit merge confirmation, and surface conflicts without automatic resolution.
+2. Autonomous debugging: connect build/test failures and logs to an agent-assisted diagnose → propose fix → review → apply → rerun loop. No silent destructive edits.
+3. Persistent terminal layout: independent split PTYs, durable session metadata, and safe reconnect/stop behavior.
+4. Environment and dependency workbench, then API/database tools.
+5. Device bridge, automation, Release Lab, and remote development.
 
 ## Validation gates
 
-For every phase:
+For every implementation slice:
 1. Kotlin/unit tests and Android build pass.
 2. Shell helpers and embedded provisioning scripts pass their existing checks.
 3. ARM64 runtime packaging verification passes.
-4. UI is checked in both narrow phone layout and wide DeX layout.
+4. UI is checked in narrow phone layout and wide DeX layout.
 5. Actual Galaxy + DeX keyboard/mouse testing is performed by the user before release acceptance.
 
-A phase is not considered complete merely because its documentation or UI entry point exists. Each feature must have working behavior, regression coverage where practical, and clear failure states.
+A phase is not complete merely because its documentation or UI entry point exists. Each feature must have working behavior, regression coverage where practical, and clear failure states. CI success is not a substitute for physical-device acceptance.
