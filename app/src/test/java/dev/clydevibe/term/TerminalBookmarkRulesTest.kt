@@ -8,7 +8,7 @@ import org.junit.Test
 
 class TerminalBookmarkRulesTest {
     private fun bookmark(line: Int = 5, session: Long = 100L, label: String = "Build failure") =
-        TerminalBookmark("bookmark-id", label, line, 200L, session)
+        TerminalBookmark("bookmark-id", label, line, 5L, 200L, session)
 
     @Test fun trimsAndBoundsLabels() {
         assertEquals("Build failure", TerminalBookmarkRules.normalizeLabel("  Build failure  "))
@@ -27,10 +27,11 @@ class TerminalBookmarkRulesTest {
         assertFalse(TerminalBookmarkRules.belongsToSession(bookmark(session = 0L), 0L))
     }
 
-    @Test fun clampsReferencesToAvailableScrollback() {
-        assertEquals(5, TerminalBookmarkRules.clampLine(bookmark(line = 5), 20))
-        assertEquals(9, TerminalBookmarkRules.clampLine(bookmark(line = 50), 10))
-        assertNull(TerminalBookmarkRules.clampLine(bookmark(line = 0), 0))
-        assertNull(TerminalBookmarkRules.clampLine(bookmark(line = -1), 10))
+    @Test fun resolvesOnlyLineSerialsStillRetainedInTheRingBuffer() {
+        assertEquals(5, TerminalBookmarkRules.currentLineIndex(5L, 10L, 10, 20))
+        assertEquals(9, TerminalBookmarkRules.currentLineIndex(19L, 20L, 10, 20))
+        assertNull(TerminalBookmarkRules.currentLineIndex(4L, 20L, 10, 20))
+        assertNull(TerminalBookmarkRules.currentLineIndex(100L, 20L, 10, 20))
+        assertNull(TerminalBookmarkRules.currentLineIndex(1L, 0L, 0, 0))
     }
 }
