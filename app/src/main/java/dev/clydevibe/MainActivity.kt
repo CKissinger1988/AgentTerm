@@ -51,6 +51,7 @@ import dev.clydevibe.env.SessionKind
 import dev.clydevibe.service.TerminalService
 import dev.clydevibe.term.AgentTaskState
 import dev.clydevibe.term.TerminalSession
+import dev.clydevibe.term.TerminalBookmarkRules
 import dev.clydevibe.term.SessionActivityFormatter
 import dev.clydevibe.ui.ExtraKeysView
 import dev.clydevibe.ui.LayoutPolicy
@@ -3995,14 +3996,14 @@ jobs:
             return
         }
         val labels = bookmarks.map { bookmark ->
-            val stale = bookmark.sessionStartedAtMs != session.startedAtMs
+            val stale = !TerminalBookmarkRules.belongsToSession(bookmark, session.startedAtMs)
             "${bookmark.label}  ·  line ${bookmark.absoluteLine + 1}" + if (stale) "  ·  previous session" else ""
         }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("Terminal bookmarks")
             .setItems(labels) { _, index ->
                 val bookmark = bookmarks[index]
-                if (bookmark.sessionStartedAtMs != session.startedAtMs) {
+                if (!TerminalBookmarkRules.belongsToSession(bookmark, session.startedAtMs)) {
                     AlertDialog.Builder(this)
                         .setTitle("Bookmark from a previous session")
                         .setMessage("This reference belongs to an earlier PTY session. The scrollback is not restored, so this position cannot be reopened.")
