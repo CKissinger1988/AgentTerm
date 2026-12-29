@@ -234,8 +234,12 @@ remote_build() {
 
 valid_endpoint() {
   endpoint="$1"
-  printf '%s\n' "$endpoint" | grep -Eq '^[A-Za-z0-9._:-]+:[0-9]{1,5}
-
+  printf '%s\\n' "$endpoint" | grep -Eq '^[A-Za-z0-9._:-]+:[0-9]{1,5}$' || return 1
+  host="${endpoint%:*}"
+  [ -n "$host" ] || return 1
+  port="${endpoint##*:}"
+  [ "$port" -ge 1 ] 2>/dev/null && [ "$port" -le 65535 ] 2>/dev/null
+}
 valid_serial() {
   case "$1" in ""|-*|*[!A-Za-z0-9._:-]*) return 1 ;; esac
   return 0
