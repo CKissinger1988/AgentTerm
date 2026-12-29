@@ -24,8 +24,9 @@ object VoiceFeedback {
                 synchronized(this) {
                     val created = engine ?: return@synchronized
                     if (result == TextToSpeech.SUCCESS) {
-                        ready = created.setLanguage(Locale.getDefault()) != TextToSpeech.LANG_MISSING_DATA &&
-                            created.setLanguage(Locale.getDefault()) != TextToSpeech.LANG_NOT_SUPPORTED
+                        val languageResult = created.setLanguage(Locale.getDefault())
+                        ready = languageResult != TextToSpeech.LANG_MISSING_DATA &&
+                            languageResult != TextToSpeech.LANG_NOT_SUPPORTED
                         val queued = pending
                         pending = null
                         if (ready && !queued.isNullOrBlank()) {
