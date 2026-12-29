@@ -909,7 +909,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         termView = TerminalView(this).apply {
             callbacks = this@MainActivity
             fontSizeSp = env.fontSizeSp
-            onFocusChangeListener = View.OnFocusChangeListener { _, hasFocus -> if (hasFocus) focusedTerminalView = this }
+            onFocusChangeListener = View.OnFocusChangeListener { _, hasFocus -> if (hasFocus) { focusedTerminalView = this; if (::extraKeys.isInitialized) extraKeys.setTerminalView(this) } }
         }
         terminalPanes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         terminalPanes.addView(termView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -2061,6 +2061,7 @@ jobs:
         }
         termView.session = current
         focusedTerminalView = termView
+        if (::extraKeys.isInitialized) extraKeys.setTerminalView(termView)
         renderSplitTerminal()
         updateStatusBar()
         refreshTabs()
