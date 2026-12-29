@@ -85,6 +85,48 @@ class ProjectIntelligenceTest {
         }
     }
 
+    @Test fun discoversDeclaredPackageMakeGradleAndPythonRunTargetsWithoutExecutingThem() {
+        val root = Files.createTempDirectory("clydevibe-run-targets").toFile()
+        try {
+            root.resolve("package.json").writeText(
+                """{"scripts":{"dev":"vite --host 0.0.0.0","test":"vitest run","build":"vite build"}}"""
+            )
+            root.resolve("Makefile").writeText(".PHONY: test\ntest:\n\tpytest\nlint: ## lint\n\tflake8\n")
+            root.resolve("build.gradle.kts").writeText(
+                "tasks.register(\"verify\") { }\ntask bundleRelease { }"
+            )
+            root.resolve("pyproject.toml").writeText(
+                "[project.scripts]\nserve = \"server.main:run\"\n"
+            )
+            root.resolve("Cargo.toml").writeText(
+                "[alias]\nxt = \"test --all\"\n"
+            )
+            val report = ProjectIntelligence.scan(root)
+            assertTrue(report.runTargets.any { it.startsWith("npm run dev") })
+            assertTrue(report.runTargets.any { it.startsWith("npm run test") })
+            assertTrue(report.runTargets.any { it.startsWith("make test") })
+            assertTrue(report.runTargets.any { it.startsWith("./gradlew verify") })
+            assertTrue(report.runTargets.any { it.startsWith("./gradlew bundleRelease") })
+            assertTrue(report.runTargets.any { it.startsWith("serve") })
+            assertTrue(report.runTargets.any { it.startsWith("cargo xt") })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun ignoresOversizedRunManifestsAndCapsTargetCount() {
+        val root = Files.createTempDirectory("clydevibe-run-target-limit").toFile()
+        try {
+            root.resolve("package.json").writeText(
+                """{"scripts":{""" + (1..80).joinToString(",") { "\"task$it\":\"echo $it\"" } + "}}"
+            )
+            val report = ProjectIntelligence.scan(root)
+            assertTrue(report.runTargets.size <= 30)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun ignoresOversizedManifest() {
         val root = Files.createTempDirectory("clydevibe-large").toFile()
         try {

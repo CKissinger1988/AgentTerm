@@ -12,6 +12,7 @@ internal object ProjectIntelligence {
         val manifests: List<String>,
         val dependencies: List<String>,
         val entryPoints: List<String>,
+        val runTargets: List<String>,
         val filesInspected: Int,
     )
 
@@ -111,8 +112,55 @@ internal object ProjectIntelligence {
             manifests = manifests.distinct(),
             dependencies = dependencies,
             entryPoints = entryPoints.toList(),
+            runTargets = parseRunTargets(project),
             filesInspected = inspected,
         )
+    }
+
+    /** Parse declared run/test targets only; never execute a build tool during project analysis. */
+    private fun parseRunTargets(project: File): List<String> {
+        val found = linkedSetOf<String>()
+        fun read(name: String): String? {
+            val file = File(project, name)
+            if (!file.isFile || file.length() > 256 * 1024) return null
+            return runCatching { file.readText().take(256 * 1024) }.getOrNull()
+        }
+        fun add(command: String, source: String) {
+            if (command.isNotBlank() && found.size < 30) found += command + " — " + source
+        }
+
+        read("package.json")?.let { content ->
+            val body = Regex("\"scripts\"\\s*:\\s*\\{([^}]*)}", RegexOption.DOT_MATCHES_ALL)
+                .find(content)?.groupValues?.getOrNull(1).orEmpty()
+            Regex("\"([A-Za-z0-9:_-]{1,64})\"\\s*:\\s*\"([^\"]{1,240})\"")
+                .findAll(body).forEach { add("npm run " + it.groupValues[1], it.groupValues[2]) }
+        }
+        read("Makefile")?.lineSequence()?.forEach { line ->
+            val match = Regex("^([A-Za-z0-9_.-]{1,64}):(?:\\s|$)").find(line.trimEnd())
+            val name = match?.groupValues?.getOrNull(1).orEmpty()
+            if (name.isNotBlank() && !name.startsWith(".") && name != "all") add("make " + name, "Makefile target")
+        }
+        listOf("build.gradle", "build.gradle.kts").forEach { name ->
+            read(name)?.let { content ->
+                Regex("tasks\\.register(?:<[^>]+>)?\\s*\\(\\s*[\"']([A-Za-z0-9_.-]{1,64})[\"']")
+                    .findAll(content).forEach { add("./gradlew " + it.groupValues[1], "Gradle task") }
+                Regex("(?m)^\\s*task\\s+([A-Za-z][A-Za-z0-9_.-]{0,63})\\b")
+                    .findAll(content).forEach { add("./gradlew " + it.groupValues[1], "Gradle task") }
+            }
+        }
+        read("pyproject.toml")?.let { content ->
+            val body = Regex("(?ms)^\\[project\\.scripts]\\s*(.*?)(?=^\\[|\\z)")
+                .find(content)?.groupValues?.getOrNull(1).orEmpty()
+            Regex("(?m)^([A-Za-z0-9_.-]{1,64})\\s*=\\s*[\"']([A-Za-z0-9_.-]+)(?::[^\"']*)?[\"']")
+                .findAll(body).forEach { add(it.groupValues[1], "Python entry: " + it.groupValues[2]) }
+        }
+        read("Cargo.toml")?.let { content ->
+            val body = Regex("(?ms)^\\[alias]\\s*(.*?)(?=^\\[|\\z)")
+                .find(content)?.groupValues?.getOrNull(1).orEmpty()
+            Regex("(?m)^([A-Za-z0-9_-]{1,64})\\s*=").findAll(body)
+                .forEach { add("cargo " + it.groupValues[1], "Cargo alias") }
+        }
+        return found.take(30)
     }
 
     private fun parseDependencies(project: File): List<String> {
