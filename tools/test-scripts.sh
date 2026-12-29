@@ -36,6 +36,7 @@ check sh -n "$scripts/clydevibe-android.sh"
 grep -F 'stream-logcat)' "$scripts/clydevibe-android.sh" >/dev/null
 grep -F 'exec "$adb_path" -s "$serial" logcat -v threadtime' "$scripts/clydevibe-android.sh" >/dev/null
 grep -F 'startAndroidLogcatStream' "$root/app/src/main/java/dev/clydevibe/ui/ProjectIdeActivity.kt" >/dev/null
+grep -F 'val command = "exec " + arguments.joinToString' "$root/app/src/main/java/dev/clydevibe/ui/ProjectIdeActivity.kt" >/dev/null
 grep -F 'stopAndroidLogcatStream' "$root/app/src/main/java/dev/clydevibe/ui/ProjectIdeActivity.kt" >/dev/null
 check sh -n "$scripts/clydevibe-tools.sh"
 grep -F "doctor)" "$scripts/clydevibe-tools.sh" >/dev/null
