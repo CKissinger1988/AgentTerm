@@ -1131,6 +1131,7 @@ class ProjectIdeActivity : Activity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (event.isCtrlPressed && event.isShiftPressed && keyCode == KeyEvent.KEYCODE_P) {
             startActivity(Intent().setClassName(this, "dev.clydevibe.MainActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
                 .putExtra(EXTRA_OPEN_COMMAND_CENTER, true))
             return true
         }
@@ -1140,7 +1141,14 @@ class ProjectIdeActivity : Activity() {
                 KeyEvent.KEYCODE_P -> { runEditorAction { showQuickOpen() }; return true }
                 KeyEvent.KEYCODE_F -> { runEditorAction { showFind() }; return true }
                 KeyEvent.KEYCODE_W -> { leaveIde(); return true }
+                KeyEvent.KEYCODE_GRAVE -> { launchTask("shell"); return true }
+                KeyEvent.KEYCODE_B -> { launchTask("build"); return true }
             }
+        }
+        if (keyCode == KeyEvent.KEYCODE_F5) {
+            showPanel(WorkspacePanel.PREVIEW)
+            loadPreview()
+            return true
         }
         return super.onKeyDown(keyCode, event)
     }
