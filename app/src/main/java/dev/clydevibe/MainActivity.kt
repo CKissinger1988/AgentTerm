@@ -58,6 +58,7 @@ import dev.clydevibe.ui.ProjectCommandRunner
 import dev.clydevibe.obd.ObdWorkbenchActivity
 import dev.clydevibe.voice.HeyClydeWakeService
 import dev.clydevibe.voice.VoiceCommandRouter
+import dev.clydevibe.voice.VoiceFeedback
 
 class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callbacks {
     private companion object {
@@ -121,7 +122,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             if (tail.isNotBlank()) {
                 val stopped = handleVoiceText(tail)
                 if (!stopped) resumeHeyClydeListener()
-            } else startVoiceCodingInput()
+            } else {
+                VoiceFeedback.speak(this@MainActivity, "I'm listening.")
+                startVoiceCodingInput()
+            }
         }
     }
 
@@ -385,21 +389,23 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     /** Route only explicit allow-listed IDE actions. Everything else remains editable dictation. */
     private fun handleVoiceText(spoken: String): Boolean {
         return when (VoiceCommandRouter.parse(spoken)) {
-            VoiceCommandRouter.Action.OPEN_IDE -> { openProjectIde(); false }
-            VoiceCommandRouter.Action.OPEN_OBD -> { startActivity(Intent(this, ObdWorkbenchActivity::class.java)); false }
-            VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> { showExternalDevices(); false }
-            VoiceCommandRouter.Action.OPEN_SETTINGS -> { showSettingsDialog(); false }
-            VoiceCommandRouter.Action.SHOW_SHORTCUTS -> { showKeyboardShortcuts(); false }
-            VoiceCommandRouter.Action.NEW_OPENCODE -> { openSession(SessionKind.OPENCODE); false }
-            VoiceCommandRouter.Action.NEW_CODEX -> { openSession(SessionKind.CODEX); false }
-            VoiceCommandRouter.Action.NEW_CLAUDE -> { openSession(SessionKind.CLAUDE); false }
-            VoiceCommandRouter.Action.NEW_SHELL -> { openSession(SessionKind.SHELL); false }
+            VoiceCommandRouter.Action.OPEN_IDE -> { VoiceFeedback.speak(this, "Opening the project IDE."); openProjectIde(); false }
+            VoiceCommandRouter.Action.OPEN_OBD -> { VoiceFeedback.speak(this, "Opening vehicle diagnostics."); startActivity(Intent(this, ObdWorkbenchActivity::class.java)); false }
+            VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> { VoiceFeedback.speak(this, "Opening external device connections."); showExternalDevices(); false }
+            VoiceCommandRouter.Action.OPEN_SETTINGS -> { VoiceFeedback.speak(this, "Opening settings."); showSettingsDialog(); false }
+            VoiceCommandRouter.Action.SHOW_SHORTCUTS -> { VoiceFeedback.speak(this, "Showing keyboard shortcuts."); showKeyboardShortcuts(); false }
+            VoiceCommandRouter.Action.NEW_OPENCODE -> { VoiceFeedback.speak(this, "Starting a new OpenCode session."); openSession(SessionKind.OPENCODE); false }
+            VoiceCommandRouter.Action.NEW_CODEX -> { VoiceFeedback.speak(this, "Starting a new Codex session."); openSession(SessionKind.CODEX); false }
+            VoiceCommandRouter.Action.NEW_CLAUDE -> { VoiceFeedback.speak(this, "Starting a new Claude Code session."); openSession(SessionKind.CLAUDE); false }
+            VoiceCommandRouter.Action.NEW_SHELL -> { VoiceFeedback.speak(this, "Starting a new shell session."); openSession(SessionKind.SHELL); false }
             VoiceCommandRouter.Action.BUILD_HELP, VoiceCommandRouter.Action.TEST_HELP -> {
+                VoiceFeedback.speak(this, "Opening the project workbench. Review the build or test task before running it.")
                 openProjectIde()
                 Toast.makeText(this, "Choose the Build or Test task in the project workbench; voice-triggered execution is not enabled yet.", Toast.LENGTH_LONG).show()
                 false
             }
             VoiceCommandRouter.Action.STOP_LISTENING -> {
+                VoiceFeedback.speak(this, "Hey Clyde is stopping.")
                 startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_STOP))
                 Toast.makeText(this, "Hey Clyde listener stopped.", Toast.LENGTH_SHORT).show()
                 true
@@ -408,6 +414,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe voice input", spoken))
                 termView.pasteFromClipboard()
+                VoiceFeedback.speak(this, "Dictation inserted. Review it before sending.")
                 Toast.makeText(this, "Dictation inserted. Review it before sending.", Toast.LENGTH_LONG).show()
                 false
             }
