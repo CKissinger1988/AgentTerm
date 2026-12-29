@@ -96,6 +96,7 @@ class EnvironmentWorkbenchActivity : Activity() {
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         actions.addView(action("Run doctor") { runTool("doctor") }, LinearLayout.LayoutParams(0, dp(38), 1f))
         actions.addView(action("List tools") { runTool("list") }, LinearLayout.LayoutParams(0, dp(38), 1f))
+        actions.addView(action("Processes") { showProcessInventory() }, LinearLayout.LayoutParams(0, dp(38), 1f))
         actions.addView(action("Stop") { runner.stop(); status.text = "Stopping command…" }, LinearLayout.LayoutParams(0, dp(38), 1f))
         root.addView(actions)
         root.addView(TextView(this).apply {
@@ -433,6 +434,32 @@ class EnvironmentWorkbenchActivity : Activity() {
             }
             .setNegativeButton("Close", null)
             .show()
+    }
+
+    /** Inspect Linux processes inside the selected Ubuntu/PRoot project environment. */
+    private fun showProcessInventory() {
+        status.text = "Inspecting Ubuntu processes…"
+        output.text = ""
+        val captured = StringBuilder()
+        runner.run(
+            "if command -v ps >/dev/null 2>&1; then " +
+                "printf 'PID  PPID  STATE  ELAPSED  CPU%  MEM%  COMMAND\\n'; " +
+                "COLUMNS=220 ps -ww -eo pid,ppid,stat,etime,pcpu,pmem,comm,args --sort=-pcpu | head -n 60; " +
+                "else echo 'procps is not installed. Install the Core CLI / environment tools first.'; exit 127; fi",
+            object : ProjectCommandRunner.Listener {
+                override fun onOutput(text: String) {
+                    if (captured.length < 32_000) captured.append(text.take(32_000 - captured.length))
+                    output.text = captured.toString()
+                }
+                override fun onFinished(exitCode: Int?, error: String?) {
+                    status.text = error ?: if (exitCode == 0) {
+                        "Process inventory refreshed · up to 59 processes · read-only"
+                    } else {
+                        "Process inventory failed (exit ${exitCode ?: "unknown"})."
+                    }
+                }
+            },
+        )
     }
 
     private fun runTool(arguments: String) {
