@@ -90,6 +90,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var splitPaneContainer: LinearLayout? = null
     private var splitPaneTitle: TextView? = null
     private var splitSession: TerminalSession? = null
+    private var focusedTerminalView: TerminalView? = null
     private lateinit var extraKeys: ExtraKeysView
     private lateinit var tabsRow: LinearLayout
     private lateinit var sessionRail: LinearLayout
@@ -908,6 +909,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         termView = TerminalView(this).apply {
             callbacks = this@MainActivity
             fontSizeSp = env.fontSizeSp
+            onFocusChangeListener = View.OnFocusChangeListener { _, hasFocus -> if (hasFocus) focusedTerminalView = this }
         }
         terminalPanes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         terminalPanes.addView(termView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -2058,6 +2060,7 @@ jobs:
             service?.setSplitSession(null)
         }
         termView.session = current
+        focusedTerminalView = termView
         renderSplitTerminal()
         updateStatusBar()
         refreshTabs()
@@ -2116,6 +2119,7 @@ jobs:
         val secondaryView = splitTerminalView ?: TerminalView(this).apply {
             callbacks = this@MainActivity
             fontSizeSp = env.fontSizeSp
+            onFocusChangeListener = View.OnFocusChangeListener { _, hasFocus -> if (hasFocus) focusedTerminalView = this }
         }.also { splitTerminalView = it }
         if (secondaryView.session !== secondary) secondaryView.session = secondary
         pane.addView(secondaryView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -2399,15 +2403,15 @@ jobs:
                 }
                 37 -> showKeyboardShortcuts()
                 36 -> showSettingsDialog()
-                1 -> termView.pasteFromClipboard()
+                1 -> activeTerminalView().pasteFromClipboard()
                 2 -> changeFont(+1f)
                 3 -> changeFont(-1f)
                 22 -> { termView.fontSizeSp = 14f; env.fontSizeSp = 14f }
                 19 -> termView.sendRaw("\u0003")
                 20 -> termView.sendRaw("\u000c")
-                23 -> termView.selectAll()
+                23 -> activeTerminalView().selectAll()
                 24 -> shareTerminalText()
-                31 -> termView.showKeyboard()
+                31 -> activeTerminalView().showKeyboard()
                 18 -> updateEverything()
                 6 -> requestStorage()
                 29 -> { current?.emulator?.clearScrollback(); Toast.makeText(this@MainActivity, "Scrollback cleared", Toast.LENGTH_SHORT).show() }
@@ -2419,10 +2423,10 @@ jobs:
                 35 -> copyDiagnostics()
                 13 -> showFindDialog()
                 32 -> showSendTextDialog()
-                14 -> { termView.copyAll(); Toast.makeText(this@MainActivity, "Terminal text copied", Toast.LENGTH_SHORT).show() }
+                14 -> { activeTerminalView().copyAll(); Toast.makeText(this@MainActivity, "Terminal text copied", Toast.LENGTH_SHORT).show() }
                 34 -> { copyVisibleScreen(); Toast.makeText(this@MainActivity, "Visible screen copied", Toast.LENGTH_SHORT).show() }
-                15 -> termView.scrollToTop()
-                16 -> termView.scrollToBottom()
+                15 -> activeTerminalView().scrollToTop()
+                16 -> activeTerminalView().scrollToBottom()
                     }
                 }
             }
@@ -3354,13 +3358,18 @@ jobs:
         }
     }
 
+    private fun activeTerminalView(): TerminalView = focusedTerminalView ?: termView
+
     private fun changeFont(delta: Float) {
-        termView.fontSizeSp = termView.fontSizeSp + delta
-        env.fontSizeSp = termView.fontSizeSp
+        val next = (activeTerminalView().fontSizeSp + delta).coerceIn(7f, 40f)
+        termView.fontSizeSp = next
+        splitTerminalView?.fontSizeSp = next
+        env.fontSizeSp = next
     }
 
     private fun applyKeepScreenOn() {
         termView.keepScreenOn = env.keepScreenOn
+        splitTerminalView?.keepScreenOn = env.keepScreenOn
         if (env.keepScreenOn) {
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
@@ -3914,7 +3923,10 @@ jobs:
         if (s === splitSession) splitTerminalView?.onSessionChanged()
     }
 
-    override fun onSessionTitle(s: TerminalSession) = refreshTabs()
+    override fun onSessionTitle(s: TerminalSession) {
+        refreshTabs()
+        if (s === splitSession) splitPaneTitle?.text = "SPLIT  ·  ${s.kind.label}  ·  ${s.displayTitle}"
+    }
 
     override fun onSessionBell(s: TerminalSession) {
         if ((s === current || s === splitSession) && env.vibrateOnBell) {
