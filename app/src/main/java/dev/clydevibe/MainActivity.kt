@@ -1188,6 +1188,7 @@ include(":app")
                         "build.gradle.kts" to """plugins {
     id("com.android.application") version "8.7.3" apply false
     id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+    id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
 }
 """,
                         "gradle.properties" to """org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
@@ -1197,6 +1198,7 @@ kotlin.code.style=official
                         "app/build.gradle.kts" to """plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 android {
     namespace = "dev.example.app"
@@ -1208,10 +1210,17 @@ android {
         versionCode = 1
         versionName = "1.0"
     }
+    buildFeatures { compose = true }
 }
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
-    implementation("androidx.activity:activity-ktx:1.9.3")
+    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation-layout")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    debugImplementation("androidx.compose.ui:ui-tooling")
 }
 """,
                         "app/src/main/AndroidManifest.xml" to """<manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -1228,19 +1237,32 @@ dependencies {
 """,
                         "app/src/main/java/dev/example/app/MainActivity.kt" to """package dev.example.app
 
-import android.app.Activity
 import android.os.Bundle
-import android.view.Gravity
-import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(TextView(this).apply {
-            text = "Hello from $projectName"
-            textSize = 24f
-            gravity = Gravity.CENTER
-        })
+        setContent {
+            MaterialTheme {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Hello from $projectName")
+                    }
+                }
+            }
+        }
     }
 }
 """,
@@ -1249,6 +1271,7 @@ class MainActivity : Activity() {
 Native Android application starter created by ClydeVibe.
 
 - Language: Kotlin
+- UI: Jetpack Compose + Material 3
 - Build system: Gradle Kotlin DSL
 - Minimum Android: API 26
 - Compile/target SDK: 35
