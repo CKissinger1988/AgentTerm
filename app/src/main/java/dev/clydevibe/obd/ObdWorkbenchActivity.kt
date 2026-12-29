@@ -58,6 +58,7 @@ class ObdWorkbenchActivity : Activity() {
         override fun onServiceDisconnected(name: ComponentName?) { deviceManager = null; connected = false }
     }
     private lateinit var status: TextView
+    private lateinit var adapterInfo: TextView
     private lateinit var readings: TextView
     private lateinit var connectButton: Button
     private lateinit var liveButton: Button
@@ -104,6 +105,14 @@ class ObdWorkbenchActivity : Activity() {
             setBackgroundColor(0xFF18222E.toInt())
         }
         root.addView(status)
+        adapterInfo = TextView(this).apply {
+            text = "Adapter details will appear after connection."
+            textSize = 12f
+            setTextColor(0xFF9BAABD.toInt())
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setBackgroundColor(0xFF111A24.toInt())
+        }
+        root.addView(adapterInfo)
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         connectButton = button("Connect") { connectAdapter() }
         liveButton = button("Read live data") { readLiveData() }.apply { isEnabled = false }
@@ -273,9 +282,14 @@ class ObdWorkbenchActivity : Activity() {
                 manager.obdCommand("ATH0")
                 manager.obdCommand("ATSP0")
                 val protocol = manager.obdCommand("0100")
+                val adapterIdentity = runCatching { ObdProtocol.cleanResponse(manager.obdCommand("ATI")).ifBlank { "Not reported" } }.getOrDefault("Not reported")
+                val adapterDescription = runCatching { ObdProtocol.cleanResponse(manager.obdCommand("AT@1")).ifBlank { "Not reported" } }.getOrDefault("Not reported")
+                val detectedProtocol = runCatching { ObdProtocol.cleanResponse(manager.obdCommand("ATDP")).ifBlank { "Not reported" } }.getOrDefault("Not reported")
+                val protocolNumber = runCatching { ObdProtocol.cleanResponse(manager.obdCommand("ATDPN")).ifBlank { "Not reported" } }.getOrDefault("Not reported")
                 runOnUiThread {
                     connected = true
                     status.text = "Adapter connected · ECU response: ${ObdProtocol.cleanResponse(protocol).ifBlank { "not detected" }}"
+                    adapterInfo.text = "Adapter-reported identity (unverified): $adapterIdentity\nDescription: $adapterDescription\nDetected protocol: $detectedProtocol · ELM protocol code: $protocolNumber"
                     liveButton.isEnabled = true
                     logButton.isEnabled = true
                     monitorButton.isEnabled = true
