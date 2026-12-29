@@ -972,7 +972,38 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         val output = StringBuilder()
         val command = """
             . /etc/os-release 2>/dev/null || true
-            printf 'OS\t%s\n' "${'
+            printf 'OS: '
+            grep '^PRETTY_NAME=' /etc/os-release | cut -d= -f2- | tr -d '"'
+            command -v git >/dev/null 2>&1 && echo 'OK git' || echo 'MISSING git'
+            command -v gh >/dev/null 2>&1 && echo 'OK gh' || echo 'MISSING gh'
+            command -v node >/dev/null 2>&1 && echo 'OK node' || echo 'MISSING node'
+            command -v npm >/dev/null 2>&1 && echo 'OK npm' || echo 'MISSING npm'
+            command -v python3 >/dev/null 2>&1 && echo 'OK python3' || echo 'MISSING python3'
+            command -v opencode >/dev/null 2>&1 && echo 'OK opencode' || echo 'MISSING opencode'
+            command -v codex >/dev/null 2>&1 && echo 'OK codex' || echo 'MISSING codex'
+            command -v claude >/dev/null 2>&1 && echo 'OK claude' || echo 'MISSING claude'
+            command -v clydevibe-test >/dev/null 2>&1 && echo 'OK clydevibe-test' || echo 'MISSING clydevibe-test'
+            printf 'DISK: '
+            df -h /root | tail -n 1
+        """.trimIndent()
+        runner.run(command, object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) { output.append(text) }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                val lines = output.toString().lineSequence().map { it.trim() }.filter { it.isNotBlank() }.toList()
+                val os = lines.firstOrNull { it.startsWith("Ubuntu") || it.startsWith("Debian") } ?: "Ubuntu status unavailable"
+                val ready = lines.filter { it.startsWith("OK ") }
+                val missing = lines.filter { it.startsWith("MISSING ") }.map { it.removePrefix("MISSING ") }
+                val disk = lines.firstOrNull { it.startsWith("DISK:") || it.startsWith("/dev/") }.orEmpty()
+                val status = if (error != null) error else "$os\n${ready.size} tools available" +
+                    (if (missing.isEmpty()) " · no missing tools" else "\nMissing: ${missing.joinToString()}")
+                dashboardEnvironment?.text = status + if (disk.isNotBlank()) "\n$disk" else ""
+                if (dashboardRunner === runner) dashboardRunner = null
+                runner.close()
+            }
+        })
+    }
+
+    private fun updateStatusBar() {
         if (!::statusDot.isInitialized) return
         val session = current
         val running = session?.isRunning == true
@@ -988,7 +1019,6 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         statusLabel.setTextColor(if (running) 0xFFB8C6D6.toInt() else 0xFFE3B45B.toInt())
         statusGrid.text = session?.let { "${it.emulator.cols} × ${it.emulator.rows}" } ?: "— × —"
     }
-
     private fun roundedSurface(color: Int, radiusDp: Float, stroke: Int? = null): GradientDrawable =
         GradientDrawable().apply {
             setColor(color)
