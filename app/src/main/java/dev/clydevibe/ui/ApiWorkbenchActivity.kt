@@ -23,6 +23,7 @@ class ApiWorkbenchActivity : Activity() {
     private lateinit var name: EditText
     private lateinit var url: EditText
     private lateinit var headers: EditText
+    private lateinit var environment: EditText
     private lateinit var body: EditText
     private lateinit var output: TextView
     private var sendButton: TextView? = null
@@ -72,8 +73,11 @@ class ApiWorkbenchActivity : Activity() {
         form.addView(methodRow)
         form.addView(name)
         form.addView(url)
+        environment = field("SESSION environment (KEY=value; use {{KEY}})", multiline = true).apply { minLines = 2; maxLines = 5 }
         headers = field("Headers (one Name: value per line)", multiline = true).apply { minLines = 3; maxLines = 6 }
         body = field("Request body", multiline = true).apply { minLines = 4; maxLines = 10 }
+        form.addView(sectionLabel("SESSION ENVIRONMENT · VALUES ARE NOT SAVED"))
+        form.addView(environment)
         form.addView(sectionLabel("HEADERS"))
         form.addView(headers)
         form.addView(sectionLabel("BODY"))
@@ -103,11 +107,27 @@ class ApiWorkbenchActivity : Activity() {
         val target = url.text.toString().trim()
         val rawHeaders = headers.text.toString()
         val payload = body.text.toString()
-        val parsedUrl = runCatching { ApiRequestSupport.validateUrl(target) }.getOrElse {
+        val variables = runCatching { ApiRequestSupport.parseEnvironment(environment.text.toString()) }.getOrElse {
             output.text = "Request not sent: ${it.message}"
             return
         }
-        val parsedHeaders = runCatching { ApiRequestSupport.parseHeaders(rawHeaders) }.getOrElse {
+        val expandedTarget = runCatching { ApiRequestSupport.expandTemplate(target, variables) }.getOrElse {
+            output.text = "Request not sent: ${it.message}"
+            return
+        }
+        val expandedHeaders = runCatching { ApiRequestSupport.expandTemplate(rawHeaders, variables) }.getOrElse {
+            output.text = "Request not sent: ${it.message}"
+            return
+        }
+        val expandedPayload = runCatching { ApiRequestSupport.expandTemplate(payload, variables) }.getOrElse {
+            output.text = "Request not sent: ${it.message}"
+            return
+        }
+        val parsedUrl = runCatching { ApiRequestSupport.validateUrl(expandedTarget) }.getOrElse {
+            output.text = "Request not sent: ${it.message}"
+            return
+        }
+        val parsedHeaders = runCatching { ApiRequestSupport.parseHeaders(expandedHeaders) }.getOrElse {
             output.text = "Request not sent: ${it.message}"
             return
         }
@@ -125,10 +145,10 @@ class ApiWorkbenchActivity : Activity() {
                 }
                 try {
                     parsedHeaders.forEach { (key, value) -> connection.setRequestProperty(key, value) }
-                    if (verb in setOf("POST", "PUT", "DELETE") && payload.isNotEmpty()) {
+                    if (verb in setOf("POST", "PUT", "DELETE") && expandedPayload.isNotEmpty()) {
                         connection.doOutput = true
                         connection.setRequestProperty("Content-Type", connection.getRequestProperty("Content-Type") ?: "application/json")
-                        connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                        connection.outputStream.use { it.write(expandedPayload.toByteArray(Charsets.UTF_8)) }
                     }
                     val code = connection.responseCode
                     val stream = if (code >= 400) connection.errorStream else connection.inputStream
@@ -180,8 +200,12 @@ class ApiWorkbenchActivity : Activity() {
         val requestName = name.text.toString().trim()
         val target = url.text.toString().trim()
         if (requestName.isBlank()) { output.text = "Enter a request name before saving."; return }
-        runCatching { ApiRequestSupport.validateUrl(target); ApiRequestSupport.parseHeaders(headers.text.toString()) }
-            .onFailure { output.text = "Cannot save request: ${it.message}"; return }
+        runCatching {
+            val variables = ApiRequestSupport.parseEnvironment(environment.text.toString())
+            ApiRequestSupport.validateUrl(ApiRequestSupport.expandTemplate(target, variables))
+            ApiRequestSupport.parseHeaders(ApiRequestSupport.expandTemplate(headers.text.toString(), variables))
+            ApiRequestSupport.expandTemplate(body.text.toString(), variables)
+        }.onFailure { output.text = "Cannot save request: ${it.message}"; return }
         runCatching {
             val file = collectionFile()
             val all = if (file.isFile) JSONArray(file.readText()) else JSONArray()
@@ -219,7 +243,7 @@ class ApiWorkbenchActivity : Activity() {
                     url.setText(saved.optString("url"))
                     headers.setText(saved.optString("headers"))
                     body.setText(saved.optString("body"))
-                    output.text = "Loaded saved request. Re-enter authorization, cookie, or API-key headers before sending; check the body for secrets before saving."
+                    output.text = "Loaded saved request. Re-enter authorization, cookie, or API-key headers and set this session environment before sending; environment values are not saved."
                 }
             }
             .setNegativeButton("Close", null)

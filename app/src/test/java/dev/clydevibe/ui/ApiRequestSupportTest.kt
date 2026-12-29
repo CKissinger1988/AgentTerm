@@ -32,6 +32,29 @@ class ApiRequestSupportTest {
         assertThrows(IllegalArgumentException::class.java) { ApiRequestSupport.parseHeaders("X-Test: safe\r\nInjected: yes") }
     }
 
+
+    @Test fun parsesSessionEnvironmentValuesAndComments() {
+        assertEquals(
+            mapOf("BASE_URL" to "https://example.com", "TOKEN" to "abc=123"),
+            ApiRequestSupport.parseEnvironment("# session only\nBASE_URL=https://example.com\nTOKEN=abc=123"),
+        )
+    }
+
+    @Test fun rejectsInvalidOrDuplicateEnvironmentKeys() {
+        assertThrows(IllegalArgumentException::class.java) { ApiRequestSupport.parseEnvironment("BAD-KEY=value") }
+        assertThrows(IllegalArgumentException::class.java) { ApiRequestSupport.parseEnvironment("TOKEN=a\nTOKEN=b") }
+        assertThrows(IllegalArgumentException::class.java) { ApiRequestSupport.parseEnvironment("missing-separator") }
+    }
+
+    @Test fun expandsTemplatesAndRejectsUnknownVariables() {
+        assertEquals(
+            "https://example.com/v1",
+            ApiRequestSupport.expandTemplate("{{BASE_URL}}/{{VERSION}}", mapOf("BASE_URL" to "https://example.com", "VERSION" to "v1")),
+        )
+        assertThrows(IllegalArgumentException::class.java) { ApiRequestSupport.expandTemplate("https://{{HOST}}", emptyMap()) }
+        assertThrows(IllegalArgumentException::class.java) { ApiRequestSupport.expandTemplate("{{BROKEN", emptyMap()) }
+    }
+
     @Test fun removesCredentialsFromSavedCollections() {
         val result = ApiRequestSupport.removeSensitiveHeaders(
             "Accept: application/json\nAuthorization: Bearer secret\nCookie: session=secret\nX-Api-Key: secret\nX-Trace: abc",
