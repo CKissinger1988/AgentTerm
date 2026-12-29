@@ -57,6 +57,35 @@ class TerminalService : Service(), TerminalSession.Listener {
     var uiListener: TerminalSession.Listener? = null
     var onSessionsChanged: (() -> Unit)? = null
     var onExitRequested: (() -> Unit)? = null
+    private val additionalUiListeners = linkedSetOf<TerminalSession.Listener>()
+    private val additionalSessionObservers = linkedSetOf<() -> Unit>()
+
+    fun addUiListener(listener: TerminalSession.Listener) {
+        additionalUiListeners.add(listener)
+    }
+
+    fun removeUiListener(listener: TerminalSession.Listener) {
+        additionalUiListeners.remove(listener)
+    }
+
+    fun addSessionsObserver(observer: () -> Unit) {
+        additionalSessionObservers.add(observer)
+        observer()
+    }
+
+    fun removeSessionsObserver(observer: () -> Unit) {
+        additionalSessionObservers.remove(observer)
+    }
+
+    private fun notifySessionsChanged() {
+        onSessionsChanged?.invoke()
+        additionalSessionObservers.toList().forEach { it.invoke() }
+    }
+
+    private inline fun dispatchUi(block: (TerminalSession.Listener) -> Unit) {
+        uiListener?.let(block)
+        additionalUiListeners.toList().forEach(block)
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -122,7 +151,7 @@ class TerminalService : Service(), TerminalSession.Listener {
         sessions.add(s)
         acquireWakeLockIfWanted()
         updateNotification()
-        onSessionsChanged?.invoke()
+        notifySessionsChanged()
         return s
     }
 
@@ -208,23 +237,23 @@ class TerminalService : Service(), TerminalSession.Listener {
 
     // ---- TerminalSession.Listener ---------------------------------------------------------------
 
-    override fun onSessionChanged(s: TerminalSession) { uiListener?.onSessionChanged(s) }
+    override fun onSessionChanged(s: TerminalSession) { dispatchUi { it.onSessionChanged(s) } }
     override fun onSessionTitle(s: TerminalSession) {
         updateNotification()
-        uiListener?.onSessionTitle(s)
+        dispatchUi { it.onSessionTitle(s) }
     }
-    override fun onSessionBell(s: TerminalSession) { uiListener?.onSessionBell(s) }
-    override fun onSessionClipboard(s: TerminalSession, text: String) { uiListener?.onSessionClipboard(s, text) }
-    override fun onSessionOpenUrl(s: TerminalSession, url: String) { uiListener?.onSessionOpenUrl(s, url) }
+    override fun onSessionBell(s: TerminalSession) { dispatchUi { it.onSessionBell(s) } }
+    override fun onSessionClipboard(s: TerminalSession, text: String) { dispatchUi { it.onSessionClipboard(s, text) } }
+    override fun onSessionOpenUrl(s: TerminalSession, url: String) { dispatchUi { it.onSessionOpenUrl(s, url) } }
 
     override fun onSessionFinished(s: TerminalSession, exitCode: Int) {
         sessions.remove(s)
         if (sessions.isEmpty()) releaseWakeLock() else updateNotification()
-        uiListener?.onSessionFinished(s, exitCode)
-        onSessionsChanged?.invoke()
+        dispatchUi { it.onSessionFinished(s, exitCode) }
+        notifySessionsChanged()
         if (sessions.isEmpty()) {
             updateNotification()
-            if (uiListener == null) { // nobody is looking: shut down
+            if (uiListener == null && additionalUiListeners.isEmpty()) { // nobody is looking: shut down
                 stopForeground(true)
                 stopSelf()
             }
