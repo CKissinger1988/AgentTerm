@@ -101,8 +101,10 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Exclusive OBD command channel prevents a terminal bridge client from consuming diagnostic responses at the same time.
 - ELM327 initialization and protocol auto-detection.
 - Standard Mode 01 live-data reads for load, coolant temperature, intake pressure, RPM, speed, intake temperature, and throttle position.
-- Standard Mode 03 stored trouble-code reads and Mode 04 clear request behind an explicit confirmation.
-- Parser regression tests for PID values and P/C/B/U trouble-code families.
+- Mode 09 VIN identification, Mode 01 MIL/readiness status, Mode 03 stored, Mode 07 pending, and Mode 0A permanent trouble-code reads.
+- Mode 04 clear request behind explicit confirmation.
+- Periodic live-data recording with CSV export and voice actions for common diagnostics.
+- Parser regression tests for PID values, VIN, readiness, and P/C/B/U trouble-code families.
 
 **Remaining:** vehicle/VIN identification, supported PID discovery, freeze-frame and readiness monitors, live graph/log export, service/actuator tests, manufacturer-specific profiles, calibration file editor and map visualizer, ECU/TCU programming adapters, backup/restore/recovery and stable-power interlocks. ECU flashing is not a generic ELM327 feature; it requires validated vehicle-specific protocols and compatible hardware. No emissions or safety-system defeat workflows.
 

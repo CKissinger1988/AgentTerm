@@ -24,4 +24,17 @@ class ObdProtocolTest {
     @Test fun supportsOtherDtcFamilies() {
         assertEquals(listOf("C1234", "B0001", "U0100"), ObdProtocol.decodeTroubleCodes("43 52 34 80 01 C1 00"))
     }
+    @Test fun parsesPendingAndPermanentTroubleCodes() {
+        assertEquals(listOf("P0133"), ObdProtocol.decodeTroubleCodes("47 01 33 00 00", "47"))
+        assertEquals(listOf("P0301"), ObdProtocol.decodeTroubleCodes("4A 03 01 00 00", "4A"))
+    }
+    @Test fun decodesMalfunctionIndicatorAndStoredCodeCount() {
+        val status = ObdProtocol.decodeReadiness("41 01 81 07 00 00")
+        assertEquals(true, status?.malfunctionIndicatorOn)
+        assertEquals(1, status?.storedTroubleCodeCount)
+        assertEquals(listOf(0x07, 0x00, 0x00), status?.monitorBytes)
+    }
+    @Test fun decodesVehicleIdentificationNumber() {
+        assertEquals("1HGCM82633A004352", ObdProtocol.decodeVin("49 02 01 31 48 47 43 4D 38 32 36 33 33 41 30 30 34 33 35 32"))
+    }
 }

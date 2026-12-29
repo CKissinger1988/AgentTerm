@@ -19,6 +19,14 @@ class VoiceCommandRouterTest {
         assertEquals(VoiceCommandRouter.Action.BUILD_HELP, VoiceCommandRouter.parse("build project"))
         assertEquals(VoiceCommandRouter.Action.TEST_HELP, VoiceCommandRouter.parse("run project tests"))
     }
+    @Test fun routesVehicleDiagnosticCommands() {
+        assertEquals(VoiceCommandRouter.Action.READ_VIN, VoiceCommandRouter.parse("Hey Clyde read VIN"))
+        assertEquals(VoiceCommandRouter.Action.READ_READINESS, VoiceCommandRouter.parse("check emissions readiness"))
+        assertEquals(VoiceCommandRouter.Action.READ_PENDING_CODES, VoiceCommandRouter.parse("read pending codes"))
+        assertEquals(VoiceCommandRouter.Action.CLEAR_CODES, VoiceCommandRouter.parse("clear trouble codes"))
+        assertEquals(VoiceCommandRouter.Action.START_DATA_LOG, VoiceCommandRouter.parse("start data logging"))
+        assertEquals(VoiceCommandRouter.Action.STOP_DATA_LOG, VoiceCommandRouter.parse("stop data logging"))
+    }
     @Test fun arbitrarySpeechIsNotAnExecutableCommand() {
         assertNull(VoiceCommandRouter.parse("delete all my files"))
     }
