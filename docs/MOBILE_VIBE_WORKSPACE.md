@@ -51,7 +51,7 @@ Phone layout is an adaptive presentation of the same capabilities: bottom naviga
 - Never publish a stable release merely because main received a commit. Stable release requires explicit approval after the owner tests on real Galaxy hardware in Samsung DeX.
 - CI is necessary but is not a substitute for keyboard/mouse and real-device validation.
 
-## Implemented foundation (PR #38; CI validation pending)
+## Merged foundation (PR #38; PR CI #422 and post-merge CI #423 passed)
 
 - Compact, flat project actions and a collapsible activity rail with Explorer, Search, Git, Builds, Preview, Agents, and Terminal sections.
 - Workspace search in the activity rail opens the project content search with the query carried into the editor.
@@ -60,7 +60,15 @@ Phone layout is an adaptive presentation of the same capabilities: bottom naviga
 - DeX keyboard shortcuts include Ctrl+Shift+P (agent command center), Ctrl+P (quick open), Ctrl+S (save), Ctrl+F (find), Ctrl+B (build), Ctrl+` (terminal), and F5 (preview).
 - Stable release asset preparation and publication now require a manual workflow dispatch with the explicit `publish_stable` approval input; a normal push to `main` no longer publishes a stable release.
 
-These are source changes, not yet a verified APK. Android CI and runtime checks must pass before merge; real Galaxy DeX validation remains a separate owner test.
+PR #38 is merged. Post-merge CI #423 built ClydeVibe 1.0.3 debug and release APK artifacts. Real Galaxy DeX validation remains a separate owner test.
+
+## Workspace dashboard and environment health (PR #39; validation pending)
+
+- The DeX workspace opens on a dashboard showing the active project, agent profile, live session counts, Git branch/change counts, Linux environment status, and saved workspaces.
+- Saved profiles can be selected directly from the dashboard to switch projects and open the native workspace.
+- The Linux health check runs inside the Ubuntu PRoot environment and reports Ubuntu version, Git/GitHub CLI, Node/npm, Python, OpenCode, Codex, Claude Code, ClydeVibe test tooling, and available storage.
+- The dashboard provides direct actions for the project IDE, agent command center, new agent session, Git refresh, Linux diagnostics, and environment settings.
+- Health checks use the existing project command runner and do not replace or terminate persistent CLI sessions.
 
 ## Implementation sequence
 
