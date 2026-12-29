@@ -656,8 +656,7 @@ class TerminalView(context: Context) : View(context) {
         val emu = session?.emulator ?: return false
         val absoluteLine = synchronized(emu.lock) {
             dev.clydevibe.term.TerminalBookmarkRules.currentLineIndex(
-                dev.clydevibe.term.TerminalBookmark("", "", 0, lineSerial, 1L, 1L),
-                emu.totalPushed, emu.historySize(), emu.totalLines()
+                lineSerial, emu.totalPushed, emu.historySize(), emu.totalLines()
             )
         } ?: return false
         scrollOffset = (emu.totalLines() - emu.rows - absoluteLine).coerceIn(0, emu.historySize())
