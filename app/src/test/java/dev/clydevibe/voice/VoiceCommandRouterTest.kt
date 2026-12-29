@@ -49,6 +49,8 @@ class VoiceCommandRouterTest {
         assertEquals(VoiceCommandRouter.Action.OPEN_ANDROID_DEVICE, VoiceCommandRouter.parse("hey clyde open device testing"))
         assertEquals(VoiceCommandRouter.Action.OPEN_AGENT_CENTER, VoiceCommandRouter.parse("open agent operations center"))
         assertEquals(VoiceCommandRouter.Action.OPEN_AGENT_CENTER, VoiceCommandRouter.parse("hey clyde show agent center"))
+        assertEquals(VoiceCommandRouter.Action.OPEN_DATABASE_WORKBENCH, VoiceCommandRouter.parse("open database browser"))
+        assertEquals(VoiceCommandRouter.Action.OPEN_DATABASE_WORKBENCH, VoiceCommandRouter.parse("hey clyde open sqlite workbench"))
     }
     @Test fun arbitrarySpeechIsNotAnExecutableCommand() {
         assertNull(VoiceCommandRouter.parse("delete all my files"))
