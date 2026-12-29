@@ -2479,7 +2479,7 @@ if __name__ == "__main__":
                 }
                 val state = if (target.isRunning && !target.userClosed) "RUNNING" else "STOPPED"
                 val detail = TextView(this).apply {
-                    text = "${target.kind.label.uppercase()}  ·  ${target.title}\n${target.workspaceName}  ·  $state  ·  session #${target.id}"
+                    text = "${target.kind.label.uppercase()}  ·  ${target.displayTitle}\n${target.workspaceName}  ·  $state  ·  session #${target.id}"
                     textSize = 12f
                     setTextColor(if (target.isRunning) 0xffdce6f2.toInt() else 0xff8293a6.toInt())
                     setPadding((6 * dp).toInt(), (5 * dp).toInt(), (6 * dp).toInt(), (5 * dp).toInt())
@@ -2524,7 +2524,7 @@ if __name__ == "__main__":
                                 "Rename session" -> {
                                     val name = EditText(this@MainActivity).apply {
                                         setSingleLine(true)
-                                        setText(target.title)
+                                        setText(target.displayTitle)
                                         hint = "Session name"
                                     }
                                     AlertDialog.Builder(this@MainActivity)
@@ -2533,7 +2533,7 @@ if __name__ == "__main__":
                                         .setNegativeButton("Cancel", null)
                                         .setPositiveButton("Save") { _, _ ->
                                             val value = name.text.toString().trim()
-                                            if (value.isNotEmpty()) target.title = value
+                                            target.customName = value.takeIf { it.isNotEmpty() }
                                             dialog?.dismiss()
                                             showAgentOperationsCenter()
                                         }
@@ -2630,7 +2630,7 @@ if __name__ == "__main__":
         } else {
             sessions.forEach { session ->
                 val check = CheckBox(this).apply {
-                    text = "${session.kind.label}  ·  ${session.title}  ·  ${session.workspaceName}"
+                    text = "${session.kind.label}  ·  ${session.displayTitle}  ·  ${session.workspaceName}"
                     textSize = 13f
                     setTextColor(0xffe3eaf2.toInt())
                     isChecked = session === current
