@@ -208,19 +208,38 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != voiceRequestCode) return
+        var stopped = false
         if (resultCode == RESULT_OK) {
             val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
                 ?.firstOrNull()?.trim().orEmpty()
             if (spoken.isNotBlank()) {
-                val start = editor.selectionStart.coerceAtLeast(0)
-                val end = editor.selectionEnd.coerceAtLeast(start)
-                editor.text.replace(start, end, spoken)
-                editor.setSelection((start + spoken.length).coerceAtMost(editor.length()))
-                editor.requestFocus()
-                Toast.makeText(this, "Dictation inserted into the file. Review and save when ready.", Toast.LENGTH_LONG).show()
+                when (VoiceCommandRouter.parse(spoken)) {
+                    VoiceCommandRouter.Action.OPEN_OBD -> startActivity(Intent(this, ObdWorkbenchActivity::class.java))
+                    VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> dispatchMainVoiceAction("external_devices")
+                    VoiceCommandRouter.Action.OPEN_SETTINGS -> dispatchMainVoiceAction("settings")
+                    VoiceCommandRouter.Action.SHOW_SHORTCUTS -> dispatchMainVoiceAction("shortcuts")
+                    VoiceCommandRouter.Action.NEW_OPENCODE -> dispatchMainVoiceAction("new_opencode")
+                    VoiceCommandRouter.Action.NEW_CODEX -> dispatchMainVoiceAction("new_codex")
+                    VoiceCommandRouter.Action.NEW_CLAUDE -> dispatchMainVoiceAction("new_claude")
+                    VoiceCommandRouter.Action.NEW_SHELL -> dispatchMainVoiceAction("new_shell")
+                    VoiceCommandRouter.Action.STOP_LISTENING -> {
+                        stopped = true
+                        startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_STOP))
+                    }
+                    VoiceCommandRouter.Action.BUILD_HELP, VoiceCommandRouter.Action.TEST_HELP ->
+                        Toast.makeText(this, "Use the Build/Test task controls; voice-triggered execution requires review.", Toast.LENGTH_LONG).show()
+                    else -> {
+                        val start = editor.selectionStart.coerceAtLeast(0)
+                        val end = editor.selectionEnd.coerceAtLeast(start)
+                        editor.text.replace(start, end, spoken)
+                        editor.setSelection((start + spoken.length).coerceAtMost(editor.length()))
+                        editor.requestFocus()
+                        Toast.makeText(this, "Dictation inserted into the file. Review and save when ready.", Toast.LENGTH_LONG).show()
+                    }
+                }
             }
         }
-        resumeHeyClydeListener()
+        if (!stopped) resumeHeyClydeListener()
     }
 
     private fun dispatchMainVoiceAction(action: String) {
