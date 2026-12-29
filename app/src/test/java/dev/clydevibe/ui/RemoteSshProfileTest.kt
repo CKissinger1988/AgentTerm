@@ -17,7 +17,7 @@ class RemoteSshProfileTest {
         assertTrue(command.startsWith("exec ssh -tt -p 2222"))
         assertTrue(command.contains("-o StrictHostKeyChecking=ask"))
         assertTrue(command.contains("builder@dev.example.com"))
-        assertTrue(command.contains("O'Reilly"))
+        assertTrue(command.contains("O'\\''Reilly"))
         assertTrue(command.contains("exec bash -l"))
         assertFalse(command.contains("password"))
         assertFalse(command.contains("private-key"))
