@@ -30,6 +30,29 @@ class RemoteSshProfileTest {
         assertTrue(profile.command().contains("-p 22"))
     }
 
+    @Test fun buildsDryRunPushAndPullWithoutDeletingOrCopyingSecrets() {
+        val profile = RemoteSshProfile("dev.example.com", "builder", 2222, "/srv/remote project")
+        val push = profile.rsyncCommand("/root/projects/My App", RemoteSyncDirection.PUSH, dryRun = true)
+        assertTrue(push.contains("--dry-run"))
+        assertTrue(push.contains("--exclude='.env'"))
+        assertTrue(push.contains("--exclude='*.pem'"))
+        assertFalse(push.contains("--delete"))
+        assertTrue(push.indexOf("'/root/projects/My App/'") < push.indexOf("builder@dev.example.com:"))
+
+        val pull = profile.rsyncCommand("/root/projects/My App", RemoteSyncDirection.PULL, dryRun = false)
+        assertFalse(pull.contains("--dry-run"))
+        assertTrue(pull.indexOf("builder@dev.example.com:") < pull.indexOf("'/root/projects/My App/'"))
+        assertFalse(pull.contains("--delete"))
+    }
+
+    @Test fun rejectsLocalProjectPathTraversalInSyncCommands() {
+        val profile = RemoteSshProfile("dev.example.com", "builder")
+        val rejected = runCatching {
+            profile.rsyncCommand("/root/projects/../private", RemoteSyncDirection.PUSH, dryRun = true)
+        }.isFailure
+        assertTrue(rejected)
+    }
+
     @Test fun rejectsHostAndUsernameShellInjection() {
         assertFalse(RemoteSshProfile("host;touch /tmp/pwned", "dev").validationError().isNullOrEmpty())
         assertFalse(RemoteSshProfile("dev.example.com", "dev;id").validationError().isNullOrEmpty())
