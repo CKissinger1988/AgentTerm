@@ -80,6 +80,14 @@ PR #38 is merged. Post-merge CI #423 built ClydeVibe 1.0.3 debug and release APK
 6. **Workspace dashboard and Linux health:** recent work, toolchains, storage, diagnostics, templates, and snapshots.
 7. **Release manager:** explicit test/stable channels and an owner-controlled hardware approval gate.
 
+## Build and test history (PR #40; validation pending)
+
+- The project task panel keeps the eight most recent build/test runs per project.
+- Each run records its task type, start time, duration, exit code, completion status, and bounded console output.
+- Run history is persisted locally and can be selected to review its output without rerunning the command.
+- Stop and replacement actions are recorded as stopped/cancelled runs rather than silently disappearing.
+- Existing build/test command detection and the persistent interactive terminal remain unchanged.
+
 ## Acceptance criteria
 
 - On a Galaxy device in DeX, all core navigation and actions work with a physical keyboard and mouse.
