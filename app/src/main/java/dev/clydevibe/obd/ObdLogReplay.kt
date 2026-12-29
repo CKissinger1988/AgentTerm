@@ -8,12 +8,15 @@ object ObdLogReplay {
     }
 
     fun parse(csv: String): Recording {
+        require(csv.length <= 10 * 1024 * 1024) { "The CSV exceeds the 10 MB import limit." }
         val rows = parseRows(csv)
+        require(rows.size <= 100_001) { "The CSV exceeds the 100,000-sample replay limit." }
         require(rows.size >= 2) { "The CSV must contain a header and at least one sample." }
         val headers = rows.first().mapIndexed { index, value ->
             value.trim().removePrefix("\uFEFF").ifBlank { if (index == 0) "timestamp_ms" else "Sensor ${index}" }
         }
         require(headers.size >= 2) { "The CSV does not contain any sensor columns." }
+        require(headers.drop(1).distinct().size == headers.size - 1) { "Sensor column names must be unique." }
         require(headers.first().equals("timestamp_ms", ignoreCase = true) ||
             headers.first().equals("timestamp", ignoreCase = true)) {
             "The first CSV column must be timestamp_ms or timestamp."
