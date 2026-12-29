@@ -10,7 +10,7 @@ object LaunchBuilder {
     private const val PATH = "/root/.opencode/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
     /** Builds the proot command line that drops the user into a login shell inside the Ubuntu rootfs. */
-    fun build(env: AppEnv, kind: SessionKind): LaunchSpec {
+    fun build(env: AppEnv, kind: SessionKind, workingDirectory: String = "/root"): LaunchSpec {
         RootfsConfigurator.refreshDynamic(env)
 
         val shell = if (env.hasBash()) "/bin/bash" else "/bin/sh"
@@ -24,7 +24,15 @@ object LaunchBuilder {
         }
         a += listOf("-b", "$rootfs/tmp:/dev/shm")
         if (env.storageAccessible()) a += listOf("-b", "/storage/emulated/0:/sdcard")
-        a += listOf("-w", "/root")
+        val requestedDirectory = File(env.rootfs, workingDirectory.trimStart('/')).canonicalFile
+        val canonicalRoot = env.rootfs.canonicalFile
+        require(requestedDirectory == canonicalRoot ||
+            requestedDirectory.path.startsWith(canonicalRoot.path + File.separator)) {
+            "Working directory must be inside the Ubuntu rootfs"
+        }
+        require(requestedDirectory.isDirectory) { "Working directory does not exist: $workingDirectory" }
+        val linuxWorkingDirectory = "/" + requestedDirectory.relativeTo(canonicalRoot).path
+        a += listOf("-w", linuxWorkingDirectory)
 
         val inner = ArrayList<String>()
         inner += listOf(
