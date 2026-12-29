@@ -13,13 +13,13 @@ object TerminalBookmarkRules {
 
     /** Resolve a bookmark against the current ring buffer; expired lines never jump elsewhere. */
     fun currentLineIndex(
-        bookmark: TerminalBookmark,
+        lineSerial: Long,
         totalPushed: Long,
         historySize: Int,
         totalLines: Int,
     ): Int? {
-        if (totalLines <= 0 || historySize < 0 || bookmark.lineSerial < 0L) return null
-        val index = bookmark.lineSerial - (totalPushed - historySize)
+        if (totalLines <= 0 || historySize < 0 || lineSerial < 0L) return null
+        val index = lineSerial - (totalPushed - historySize)
         return index.toInt().takeIf { index >= 0L && index < totalLines.toLong() }
     }
 }
