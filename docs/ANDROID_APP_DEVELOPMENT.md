@@ -3,7 +3,7 @@
 ClydeVibe can create native Android project source inside the Ubuntu workspace. Use **Dashboard → Create project from template → Android app (Kotlin)** for a starter project with:
 
 - Gradle Kotlin DSL and Android Gradle Plugin
-- Kotlin Android application module
+- Kotlin Android application module using Jetpack Compose and Material 3
 - Android manifest and launcher Activity
 - AndroidX dependencies and API 35 configuration
 - README with build instructions
