@@ -170,6 +170,9 @@ class ApiWorkbenchActivity : Activity() {
         val directory = File(projectRoot, ".clydevibe").apply { mkdirs() }
         val ignore = File(directory, ".gitignore")
         if (!ignore.exists()) ignore.writeText("*\n!.gitignore\n")
+        else if (!ignore.readText().lineSequence().any { it.trim() == "*" }) {
+            ignore.appendText("\n*\n!.gitignore\n")
+        }
         return File(directory, "api-requests.json")
     }
 
