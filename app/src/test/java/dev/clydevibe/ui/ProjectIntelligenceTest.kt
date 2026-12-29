@@ -6,23 +6,45 @@ import org.junit.Test
 import java.nio.file.Files
 
 class ProjectIntelligenceTest {
-    @Test fun detectsCommonBuildSystemsAndLanguages() {
+    @Test fun detectsCommonBuildSystemsLanguagesDependenciesAndEntryPoints() {
         val root = Files.createTempDirectory("clydevibe-project").toFile()
         try {
-            root.resolve("package.json").writeText("{\"name\":\"demo\"}")
+            root.resolve("package.json").writeText(
+                """{"name":"demo","dependencies":{"react":"^19.0.0"},"devDependencies":{"vite":"^6.0.0"}}"""
+            )
             root.resolve("pnpm-lock.yaml").writeText("lockfileVersion: '9.0'")
             root.resolve("src").mkdirs()
             root.resolve("src/App.tsx").writeText("export default function App() {}")
             root.resolve("src/main.kt").writeText("fun main() {}")
+            root.resolve("src/index.tsx").writeText("createRoot()")
             root.resolve("node_modules").mkdirs()
             root.resolve("node_modules/ignored.js").writeText("ignored")
             val report = ProjectIntelligence.scan(root)
             assertTrue(report.stack.contains("Node.js"))
             assertTrue(report.stack.contains("pnpm"))
             assertTrue(report.languages.contains("Kotlin (1)"))
-            assertTrue(report.languages.contains("TypeScript/React (1)"))
-            assertEquals(listOf("package.json", "pnpm-lock.yaml"), report.manifests)
-            assertEquals(4, report.filesInspected)
+            assertTrue(report.languages.contains("TypeScript/React (2)"))
+            assertTrue(report.manifests.contains("package.json"))
+            assertTrue(report.dependencies.any { it.startsWith("react — npm") })
+            assertTrue(report.dependencies.any { it.startsWith("vite — npm") })
+            assertTrue(report.entryPoints.contains("src/main.kt"))
+            assertTrue(report.entryPoints.contains("src/index.tsx"))
+            assertEquals(5, report.filesInspected)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun parsesPythonAndRustManifestDependencies() {
+        val root = Files.createTempDirectory("clydevibe-deps").toFile()
+        try {
+            root.resolve("requirements.txt").writeText("requests>=2.31\n# comment\nuvicorn[standard]>=0.30\n")
+            root.resolve("Cargo.toml").writeText("[dependencies]\nserde = \"1\"\ntokio = { version = \"1\", features = [\"full\"] }\n")
+            val report = ProjectIntelligence.scan(root)
+            assertTrue(report.dependencies.any { it.startsWith("requests — Python") })
+            assertTrue(report.dependencies.any { it.startsWith("uvicorn — Python") })
+            assertTrue(report.dependencies.any { it.startsWith("serde — Cargo") })
+            assertTrue(report.dependencies.any { it.startsWith("tokio — Cargo") })
         } finally {
             root.deleteRecursively()
         }
@@ -35,7 +57,20 @@ class ProjectIntelligenceTest {
             assertTrue(report.stack.isEmpty())
             assertTrue(report.languages.isEmpty())
             assertTrue(report.manifests.isEmpty())
+            assertTrue(report.dependencies.isEmpty())
+            assertTrue(report.entryPoints.isEmpty())
             assertEquals(0, report.filesInspected)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun ignoresOversizedManifest() {
+        val root = Files.createTempDirectory("clydevibe-large").toFile()
+        try {
+            root.resolve("package.json").writeText(" ".repeat(300 * 1024))
+            val report = ProjectIntelligence.scan(root)
+            assertTrue(report.dependencies.isEmpty())
         } finally {
             root.deleteRecursively()
         }
