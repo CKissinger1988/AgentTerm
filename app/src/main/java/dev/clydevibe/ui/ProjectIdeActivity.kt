@@ -2105,6 +2105,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Search project contents" to { runEditorAction { showProjectSearch() } },
             "Find in current file" to { runEditorAction { showFind() } },
             "Save current file" to { runEditorAction { saveCurrent() } },
+            "Close current editor tab" to { runEditorAction { closeActiveTab() } },
+            "Next editor tab" to { runEditorAction { cycleOpenTab(1) } },
+            "Previous editor tab" to { runEditorAction { cycleOpenTab(-1) } },
             "Build project" to { launchTask("build") },
             "Run project tests" to { launchTask("test") },
             "Review Git changes" to { showPanel(WorkspacePanel.CHANGES) },
@@ -2374,20 +2377,90 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 setPadding(dp(12), dp(12), dp(12), dp(8))
                 setOnClickListener { openFile(file) }
                 setOnLongClickListener {
-                    AlertDialog.Builder(this@ProjectIdeActivity).setItems(arrayOf("Close tab")) { _, _ ->
-                        openFiles.remove(path)
-                        if (activeFile?.path == path) {
-                            activeFile = null
-                            savedText = ""
-                            editor.setText("")
+                    PopupMenu(this@ProjectIdeActivity, this).apply {
+                        menu.add("Close tab")
+                        menu.add("Close other tabs")
+                        setOnMenuItemClickListener { item ->
+                            when (item.title.toString()) {
+                                "Close tab" -> closeTab(path)
+                                "Close other tabs" -> closeOtherTabs(path)
+                            }
+                            true
                         }
-                        refreshTabs()
                     }.show()
                     true
                 }
             })
         }
         activeFile?.let { openFiles[it.path] = editor.text.toString() }
+    }
+
+    private fun closeTab(path: String) {
+        if (activeFile?.path == path && editor.text.toString() != savedText) {
+            AlertDialog.Builder(this).setTitle("Unsaved changes")
+                .setMessage("Save changes to ${File(path).name} before closing this tab?")
+                .setNegativeButton("Cancel", null)
+                .setNeutralButton("Discard") { _, _ -> closeTabNow(path) }
+                .setPositiveButton("Save and close") { _, _ ->
+                    if (saveCurrent()) closeTabNow(path)
+                }.show()
+            return
+        }
+        closeTabNow(path)
+    }
+
+    private fun closeTabNow(path: String) {
+        val wasActive = activeFile?.path == path
+        openFiles.remove(path)
+        if (wasActive) {
+            activeFile = null
+            savedText = ""
+            editor.setText("")
+            val nextPath = openFiles.keys.lastOrNull()
+            if (nextPath != null) openFile(File(nextPath))
+            else {
+                refreshTabs()
+                updateStatus()
+            }
+        } else refreshTabs()
+    }
+
+    private fun closeOtherTabs(keepPath: String) {
+        val hasUnsavedActive = activeFile?.path != keepPath && editor.text.toString() != savedText
+        if (hasUnsavedActive) {
+            AlertDialog.Builder(this).setTitle("Unsaved changes")
+                .setMessage("Save the current file before closing the other tabs?")
+                .setNegativeButton("Cancel", null)
+                .setNeutralButton("Discard") { _, _ -> closeOtherTabsNow(keepPath) }
+                .setPositiveButton("Save and close") { _, _ ->
+                    if (saveCurrent()) closeOtherTabsNow(keepPath)
+                }.show()
+        } else closeOtherTabsNow(keepPath)
+    }
+
+    private fun closeOtherTabsNow(keepPath: String) {
+        val keep = openFiles[keepPath] ?: return
+        openFiles.clear()
+        openFiles[keepPath] = keep
+        if (activeFile?.path != keepPath) {
+            activeFile = null
+            savedText = ""
+            editor.setText("")
+            openFile(File(keepPath))
+        } else refreshTabs()
+    }
+
+    private fun cycleOpenTab(direction: Int) {
+        val paths = openFiles.keys.toList()
+        if (paths.size < 2) return
+        val current = activeFile?.path?.let(paths::indexOf)?.takeIf { it >= 0 } ?: 0
+        val next = (current + direction + paths.size) % paths.size
+        openFile(File(paths[next]))
+    }
+
+    private fun closeActiveTab() {
+        val path = activeFile?.path ?: return
+        closeTab(path)
     }
 
     private fun saveCurrent(): Boolean {
@@ -2585,12 +2658,20 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             showCommandPalette()
             return true
         }
+        if (event.isCtrlPressed && event.isShiftPressed) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_P -> { showCommandPalette(); return true }
+                KeyEvent.KEYCODE_TAB -> { runEditorAction { cycleOpenTab(-1) }; return true }
+                KeyEvent.KEYCODE_W -> { leaveIde(); return true }
+            }
+        }
         if (event.isCtrlPressed && !event.isShiftPressed) {
             when (keyCode) {
                 KeyEvent.KEYCODE_S -> { runEditorAction { saveCurrent() }; return true }
                 KeyEvent.KEYCODE_P -> { runEditorAction { showQuickOpen() }; return true }
                 KeyEvent.KEYCODE_F -> { runEditorAction { showFind() }; return true }
-                KeyEvent.KEYCODE_W -> { leaveIde(); return true }
+                KeyEvent.KEYCODE_W -> { runEditorAction { closeActiveTab() }; return true }
+                KeyEvent.KEYCODE_TAB -> { runEditorAction { cycleOpenTab(1) }; return true }
                 KeyEvent.KEYCODE_GRAVE -> { launchTask("shell"); return true }
                 KeyEvent.KEYCODE_B -> { launchTask("build"); return true }
             }
