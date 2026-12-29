@@ -293,7 +293,7 @@ class ObdWorkbenchActivity : Activity() {
         if (replayRecording == null) return
         for (index in 0..replayIndex) {
             val recording = replayRecording ?: return
-            val sample = recording.samples.getOrNull(index) ?: continue
+            if (recording.samples.getOrNull(index) == null) continue
             val header = replayChartSensor ?: recording.sensorHeaders.firstOrNull() ?: continue
             val point = ObdLogReplay.chartPoint(recording, header, index) ?: continue
             liveChart.addSample(point.label, point.displayValue, point.numericValue)
