@@ -200,6 +200,15 @@ class EnvironmentWorkbenchActivity : Activity() {
 
     private fun connectRemote(profile: RemoteSshProfile?) {
         if (profile == null) return
+        if (!File(env.rootfs, "usr/bin/ssh").isFile) {
+            AlertDialog.Builder(this)
+                .setTitle("OpenSSH client is not installed")
+                .setMessage("Install the Remote SSH toolchain first. This installs the OpenSSH client; it does not create or store a private key.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Install") { _, _ -> runTool("install remote") }
+                .show()
+            return
+        }
         val service = terminalService
         if (service == null) {
             Toast.makeText(this, "Terminal service is still starting. Try again in a moment.", Toast.LENGTH_LONG).show()
@@ -212,6 +221,7 @@ class EnvironmentWorkbenchActivity : Activity() {
         }
         session.customName = "SSH ${profile.username}@${profile.host}"
         session.workspaceName = "Remote"
+        service.rememberWorkspace("Remote")
         service.saveSessionProfile(session)
         service.setActiveSession(session)
         session.write(profile.command() + "\r")
