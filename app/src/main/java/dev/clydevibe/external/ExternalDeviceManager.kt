@@ -33,6 +33,8 @@ import java.util.UUID
 import java.util.ArrayDeque
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -57,6 +59,9 @@ class ExternalDeviceManager(private val context: Context) {
     private val usbManager: UsbManager? = context.getSystemService(UsbManager::class.java)
     private val bluetoothManager: BluetoothManager? = context.getSystemService(BluetoothManager::class.java)
     private val clients = CopyOnWriteArrayList<Socket>()
+    private val obdResponses = LinkedBlockingQueue<ByteArray>()
+    private val obdCommandLock = Any()
+    @Volatile private var obdSession = false
     private val activeClient = AtomicReference<Socket?>()
     private val deviceLock = Any()
     private val bleLock = Any()
@@ -530,6 +535,8 @@ class ExternalDeviceManager(private val context: Context) {
     }
 
     fun disconnect() {
+        obdSession = false
+        obdResponses.clear()
         writeTransport = null
         usbSerialPort?.let { try { it.close() } catch (_: IOException) {} }
         usbSerialPort = null
@@ -539,6 +546,42 @@ class ExternalDeviceManager(private val context: Context) {
         bleGatt?.let(::closeGatt)
         activeName = "No external device"
         activeClient.getAndSet(null)?.let { try { it.close() } catch (_: IOException) {} }
+    }
+
+    /**
+     * Reserve the serial transport for the native OBD workbench. Refuses to take
+     * over a live shell bridge connection so terminal traffic cannot be corrupted.
+     */
+    fun beginObdSession(): Boolean = synchronized(deviceLock) {
+        if (writeTransport == null || activeClient.get() != null || obdSession) return@synchronized false
+        obdResponses.clear()
+        obdSession = true
+        true
+    }
+
+    @Throws(IOException::class)
+    fun obdCommand(command: String, timeoutMs: Long = 6000): String = synchronized(obdCommandLock) {
+        if (!obdSession) throw IOException("OBD session is not active")
+        val transport = writeTransport ?: throw IOException("Vehicle adapter disconnected")
+        transport((command.trim() + "\\r").toByteArray(Charsets.US_ASCII))
+        val output = StringBuilder()
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val chunk = obdResponses.poll(minOf(250L, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS)
+                ?: continue
+            output.append(String(chunk, Charsets.US_ASCII))
+            if (output.contains(">")) break
+            if (output.length >= 8192) break
+        }
+        if (output.isEmpty()) throw IOException("No response from OBD adapter for $command")
+        output.toString()
+    }
+
+    fun endObdSession() {
+        synchronized(deviceLock) {
+            obdSession = false
+            obdResponses.clear()
+        }
     }
 
     fun status(): String =
@@ -552,7 +595,7 @@ class ExternalDeviceManager(private val context: Context) {
             tcpReady = true
             while (!closed) {
                 val socket = try { server.accept() } catch (_: IOException) { break }
-                if (writeTransport == null || !activeClient.compareAndSet(null, socket)) {
+                if (obdSession || writeTransport == null || !activeClient.compareAndSet(null, socket)) {
                     try { socket.close() } catch (_: IOException) {}
                     continue
                 }
@@ -585,6 +628,10 @@ class ExternalDeviceManager(private val context: Context) {
     }
 
     private fun broadcast(data: ByteArray) {
+        if (obdSession) {
+            obdResponses.offer(data.copyOf())
+            return
+        }
         synchronized(deviceLock) {
             clients.toList().forEach { socket ->
                 try { socket.getOutputStream().write(data); socket.getOutputStream().flush() }
