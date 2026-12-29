@@ -24,15 +24,7 @@ object LaunchBuilder {
         }
         a += listOf("-b", "$rootfs/tmp:/dev/shm")
         if (env.storageAccessible()) a += listOf("-b", "/storage/emulated/0:/sdcard")
-        val requestedDirectory = File(env.rootfs, workingDirectory.trimStart('/')).canonicalFile
-        val canonicalRoot = env.rootfs.canonicalFile
-        require(requestedDirectory == canonicalRoot ||
-            requestedDirectory.path.startsWith(canonicalRoot.path + File.separator)) {
-            "Working directory must be inside the Ubuntu rootfs"
-        }
-        require(requestedDirectory.isDirectory) { "Working directory does not exist: $workingDirectory" }
-        val linuxWorkingDirectory = "/" + requestedDirectory.relativeTo(canonicalRoot).path
-        a += listOf("-w", linuxWorkingDirectory)
+        a += listOf("-w", LinuxWorkingDirectory.resolve(env.rootfs, workingDirectory))
 
         val inner = ArrayList<String>()
         inner += listOf(
@@ -55,5 +47,20 @@ object LaunchBuilder {
         if (!env.useSeccomp) e += "PROOT_NO_SECCOMP=1"
 
         return LaunchSpec(env.prootBin.absolutePath, a, e, env.home.absolutePath)
+    }
+}
+
+
+/** Canonicalizes a Linux path and rejects missing or rootfs-escaping working directories. */
+internal object LinuxWorkingDirectory {
+    fun resolve(rootfs: File, requested: String): String {
+        val canonicalRoot = rootfs.canonicalFile
+        val requestedDirectory = File(canonicalRoot, requested.trimStart('/')).canonicalFile
+        require(requestedDirectory == canonicalRoot ||
+            requestedDirectory.path.startsWith(canonicalRoot.path + File.separator)) {
+            "Working directory must be inside the Ubuntu rootfs"
+        }
+        require(requestedDirectory.isDirectory) { "Working directory does not exist: $requested" }
+        return "/" + requestedDirectory.relativeTo(canonicalRoot).path
     }
 }
