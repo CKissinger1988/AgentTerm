@@ -4,6 +4,7 @@ import android.app.Activity
 import android.os.Bundle
 import android.database.sqlite.SQLiteDatabase
 import android.view.Gravity
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -18,6 +19,8 @@ class DatabaseWorkbenchActivity : Activity() {
     private lateinit var query: EditText
     private lateinit var output: TextView
     private lateinit var runButton: TextView
+    private lateinit var writeEnabled: CheckBox
+    private lateinit var writeButton: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,7 +41,7 @@ class DatabaseWorkbenchActivity : Activity() {
             setPadding(dp(12), dp(8), dp(12), dp(10))
         }
         root.addView(TextView(this).apply {
-            text = "SQLite database browser · read-only"
+            text = "SQLite database browser · read-only by default"
             textSize = 17f
             setTextColor(0xff83cfff.toInt())
             gravity = Gravity.CENTER_VERTICAL
@@ -54,8 +57,20 @@ class DatabaseWorkbenchActivity : Activity() {
         root.addView(query)
         runButton = action("Run read-only query") { runQuery() }
         root.addView(runButton, LinearLayout.LayoutParams(-1, dp(42)))
+        writeEnabled = CheckBox(this).apply {
+            text = "Enable explicit write transactions (off by default)"
+            setTextColor(0xffffc27a.toInt())
+            textSize = 12f
+            setPadding(dp(4), dp(6), dp(4), dp(6))
+            setOnCheckedChangeListener { _, checked ->
+                writeButton.isEnabled = checked
+            }
+        }
+        root.addView(writeEnabled)
+        writeButton = action("Apply write transaction…") { confirmWriteTransaction() }.apply { isEnabled = false }
+        root.addView(writeButton, LinearLayout.LayoutParams(-1, dp(42)))
         output = TextView(this).apply {
-            text = "Select a project SQLite database and run a SELECT or EXPLAIN query. The database is opened read-only."
+            text = "Select a project SQLite database and run a SELECT or EXPLAIN query. The database is read-only unless you explicitly enable and confirm a write transaction."
             textSize = 12f
             typeface = android.graphics.Typeface.MONOSPACE
             setTextColor(0xffd5e0eb.toInt())
@@ -89,6 +104,7 @@ class DatabaseWorkbenchActivity : Activity() {
             return
         }
         runButton.isEnabled = false
+        writeButton.isEnabled = false
         output.text = "Opening database read-only…"
         executor.execute {
             val result = runCatching {
@@ -116,6 +132,71 @@ class DatabaseWorkbenchActivity : Activity() {
             runOnUiThread {
                 output.text = result
                 runButton.isEnabled = true
+                writeButton.isEnabled = writeEnabled.isChecked
+            }
+        }
+    }
+
+    private fun confirmWriteTransaction() {
+        if (!writeEnabled.isChecked) {
+            output.text = "Enable explicit write transactions before applying changes."
+            return
+        }
+        val relative = databasePath.text.toString().trim()
+        val sql = runCatching { DatabaseQuerySupport.validateWriteStatement(query.text.toString()) }.getOrElse {
+            output.text = "Transaction not run: ${it.message}"
+            return
+        }
+        if (relative.isBlank() || File(relative).isAbsolute) {
+            output.text = "Enter a relative database path inside the current project."
+            return
+        }
+        val file = runCatching { File(projectRoot, relative).canonicalFile }.getOrElse {
+            output.text = "Invalid database path: ${it.message}"
+            return
+        }
+        if (!file.path.startsWith(projectRoot.path + File.separator) || !file.isFile ||
+            file.length() > MAX_DATABASE_BYTES || file.extension.lowercase() !in setOf("db", "sqlite", "sqlite3")
+        ) {
+            output.text = "Database must be an existing .db, .sqlite, or .sqlite3 file inside this project and no larger than 64 MB."
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Commit SQLite write transaction?")
+            .setMessage(
+                "Database: ${file.relativeTo(projectRoot).path}\n\nThe statement runs inside one SQLite transaction. It commits only if the statement succeeds; otherwise it rolls back.\n\nSQL:\n${sql.take(1800)}" +
+                    if (sql.length > 1800) "\n… (statement truncated in this confirmation)" else ""
+            )
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Execute & commit") { _, _ -> executeWriteTransaction(file, sql) }
+            .show()
+    }
+
+    private fun executeWriteTransaction(file: File, sql: String) {
+        runButton.isEnabled = false
+        writeButton.isEnabled = false
+        output.text = "Executing explicit SQLite transaction…"
+        executor.execute {
+            val result = runCatching {
+                var affected = 0L
+                SQLiteDatabase.openDatabase(
+                    file.path, null, SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+                ).use { db ->
+                    db.beginTransaction()
+                    try {
+                        db.execSQL(sql)
+                        affected = db.compileStatement("SELECT changes()").simpleQueryForLong()
+                        db.setTransactionSuccessful()
+                    } finally {
+                        db.endTransaction()
+                    }
+                }
+                "Transaction committed. SQLite changes(): $affected\n\nRun a read-only query to inspect the updated schema or rows."
+            }.getOrElse { "Transaction rolled back: ${it.javaClass.simpleName}: ${it.message ?: "unknown error"}" }
+            runOnUiThread {
+                output.text = result
+                runButton.isEnabled = true
+                writeButton.isEnabled = writeEnabled.isChecked
             }
         }
     }
