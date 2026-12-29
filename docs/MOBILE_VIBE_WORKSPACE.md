@@ -62,14 +62,6 @@ Phone layout is an adaptive presentation of the same capabilities: bottom naviga
 
 These are source changes, not yet a verified APK. Android CI and runtime checks must pass before merge; real Galaxy DeX validation remains a separate owner test.
 
-## Multi-agent dispatch (PR #41; validation pending)
-
-- The AI command center can open a multi-agent dispatch panel.
-- Select one or more currently running OpenCode, Codex, or Claude sessions and send them the same task prompt.
-- Start additional persistent agent sessions directly from the dispatch panel.
-- Dispatch uses each existing terminal session; it does not replace, close, or merge their independent contexts.
-- Session tabs remain the place to inspect and compare each agent's output.
-
 ## Implementation sequence
 
 1. **DeX interaction foundation:** compact action surfaces, command palette, consistent navigation/back behavior, keyboard shortcuts, resizable panels, and a persistent terminal dock.
@@ -89,3 +81,12 @@ These are source changes, not yet a verified APK. Android CI and runtime checks 
 - No essential vibe-coding feature is removed merely to make the UI look like a conventional IDE.
 - Layouts are compact and information-dense on DeX, while phone mode remains usable without horizontal overflow.
 - CI builds and unit tests pass; final acceptance still requires owner testing on actual Galaxy hardware.
+
+## Multi-agent dispatch (PR #41; validation pending)
+
+- The AI command center can open a multi-agent dispatch panel.
+- Select one or more currently running OpenCode, Codex, or Claude sessions and send them the same task prompt.
+- Start additional persistent agent sessions directly from the dispatch panel.
+- Dispatch uses each existing terminal session; it does not replace, close, or merge their independent contexts.
+- Session tabs remain the place to inspect and compare each agent's output.
+
