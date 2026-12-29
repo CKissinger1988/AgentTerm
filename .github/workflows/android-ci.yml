@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish_stable:
+        description: "Publish a stable release after owner approval and device validation"
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -273,7 +279,7 @@ jobs:
           echo "CV_TEST_SIGNED=true" >> "$GITHUB_ENV"
 
       - name: Configure stable ClydeVibe release signing
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_stable == true))
         shell: bash
         env:
           CLYDEVIBE_KEYSTORE_BASE64: ${{ secrets.CLYDEVIBE_KEYSTORE_BASE64 }}
@@ -430,7 +436,7 @@ jobs:
           fail_on_unmatched_files: true
 
       - name: Prepare ClydeVibe release asset
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.CV_RELEASE_SIGNED == 'true'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_stable == true && env.CV_RELEASE_SIGNED == 'true'
         shell: bash
         run: |
           set -euo pipefail
