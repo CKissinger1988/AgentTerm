@@ -50,13 +50,14 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 **Remaining:** searchable project map and execution paths, refreshable dated agent context, bug triage from logs and test failures, reproduction/regression workflows, approval-before-apply repair loops, and independent review.
 
 ### Phase 5 — Android device bridge and visual debugging
-**Partially implemented — CLI ADB bridge**
+**Implemented foundation — CLI and native IDE ADB bridge**
 - ADB device listing, explicit wireless pairing/connection, and persisted explicit target selection through `clydevibe-android device`.
 - Guarded APK install and launcher-intent app launch against one authorized, online selected device.
-- Bounded logcat snapshots, screenshots, and per-project capture history; captured logs/screenshots are ignored by Git by default.
-- Fake-ADB shell tests cover target selection, authorization failures, install/launch, capture, history, malformed endpoints, and disconnect.
+- Bounded logcat snapshots, optional validated tag/priority filters, screenshots, and per-project capture history; captured logs/screenshots are ignored by Git by default.
+- Native IDE panel exposes device selection, install/launch, logcat, filtered logcat, screenshot, capture, and history actions through a dedicated command runner without replacing terminal or agent sessions.
+- Fake-ADB shell tests cover target selection, authorization failures, install/launch, filtered and unfiltered logcat, capture, history, malformed endpoints, and disconnect.
 
-**Remaining:** native in-IDE device panel and progress/result presentation, direct Android USB permission forwarding into the Linux environment, richer device metadata/selection UX, filtered live logcat, screenshot viewing/annotation, and device test history UI. Wireless debugging still requires the device owner's pairing approval; no Android authorization is bypassed.
+**Remaining:** direct Android USB permission forwarding into the Linux environment, richer device metadata/selection UX, live logcat streaming, screenshot viewing/annotation, and richer device test history UI. Wireless debugging still requires the device owner's pairing approval; no Android authorization is bypassed.
 
 ### Phase 6 — Development workbenches
 **Partially implemented**
