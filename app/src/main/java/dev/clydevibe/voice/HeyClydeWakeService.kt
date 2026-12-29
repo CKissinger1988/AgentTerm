@@ -57,12 +57,21 @@ class HeyClydeWakeService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         startForeground(NOTIFICATION_ID, notification("Listening for “Hey Clyde” · Microphone active", open, stop))
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            stopSelf()
+            return
+        }
         recognizer = try {
             if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
             } else SpeechRecognizer.createSpeechRecognizer(this)
         } catch (_: Exception) { null }
-        recognizer?.setRecognitionListener(listener)
+        val engine = recognizer
+        if (engine == null) {
+            stopSelf()
+            return
+        }
+        engine.setRecognitionListener(listener)
         startListening()
     }
 
