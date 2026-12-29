@@ -2644,6 +2644,11 @@ jobs:
             showAgentProfilesDialog()
         }
 
+        section("AI agents", "Agent session behavior and voice feedback.")
+        toggle("Speak when an agent finishes", "Use Android text-to-speech to announce agent session completion. Off by default.", env.speakAgentCompletions) {
+            env.speakAgentCompletions = it
+        }
+
         section("AI agents", "Choose which terminal session opens by default.")
         row("Default agent: ${runCatching { SessionKind.valueOf(env.defaultSessionKind).label }.getOrDefault("OpenCode")}", "OpenCode is recommended; Codex, Claude Code and Shell remain available.") {
             val choices = arrayOf("OpenCode", "Codex", "Claude Code", "Shell")
@@ -3809,6 +3814,10 @@ jobs:
 
     override fun onSessionFinished(s: TerminalSession, exitCode: Int) {
         finishGitOperation(s, exitCode)
+        if (env.speakAgentCompletions && isAgentSession(s)) {
+            val outcome = if (exitCode == 0) "finished successfully" else "finished with exit code $exitCode"
+            VoiceFeedback.speak(this, "${s.kind.label} session $outcome.")
+        }
         val svc = service
         if (s === current) Toast.makeText(this, "${s.title} exited ($exitCode)", Toast.LENGTH_SHORT).show()
         if (s === current) {
