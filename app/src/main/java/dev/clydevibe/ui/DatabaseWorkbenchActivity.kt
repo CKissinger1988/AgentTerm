@@ -148,9 +148,9 @@ class DatabaseWorkbenchActivity : Activity() {
 
     companion object {
         const val EXTRA_PROJECT = "dev.clydevibe.DATABASE_PROJECT"
-        private const val MAX_ROWS = 300
-        private const val MAX_COLUMNS = 40
-        private const val MAX_CELL_CHARS = 400
+        private const val MAX_ROWS = 100
+        private const val MAX_COLUMNS = 20
+        private const val MAX_CELL_CHARS = 256
         private const val MAX_DATABASE_BYTES = 64L * 1024L * 1024L
     }
 }
