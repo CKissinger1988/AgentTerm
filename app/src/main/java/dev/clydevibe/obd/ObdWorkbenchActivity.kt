@@ -64,6 +64,7 @@ class ObdWorkbenchActivity : Activity() {
     private val logHandler = Handler(Looper.getMainLooper())
     private val logRows = mutableListOf<String>()
     private var logging = false
+    private var loggingPids: List<String> = emptyList()
     private var pendingVoiceAction: String? = null
     private var connected = false
 
@@ -431,12 +432,12 @@ class ObdWorkbenchActivity : Activity() {
             if (!logging || !connected) return
             worker.execute {
                 val timestamp = System.currentTimeMillis()
-                val pids = listOf("0C", "0D", "05", "04", "11")
+                val pids = loggingPids
                 val values = pids.map { pid ->
                     runCatching { ObdProtocol.decodeSensor(pid, command("01$pid"))?.value.orEmpty() }.getOrDefault("")
                 }
                 synchronized(logRows) {
-                    logRows.add((listOf(timestamp.toString()) + values).joinToString(",") { csv(it) })
+                    if (logging) logRows.add((listOf(timestamp.toString()) + values).joinToString(",") { csv(it) })
                 }
                 runOnUiThread {
                     if (logging) {
@@ -457,14 +458,45 @@ class ObdWorkbenchActivity : Activity() {
             status.text = "Data log stopped · ${logRows.size - 1} samples"
             exportDataLog()
         } else {
-            synchronized(logRows) {
-                logRows.clear()
-                logRows.add("timestamp_ms,engine_speed,vehicle_speed,coolant_temperature,engine_load,throttle_position")
-            }
             logging = true
+            loggingPids = emptyList()
+            synchronized(logRows) { logRows.clear() }
             logButton.text = "Stop and export log"
-            status.text = "Starting vehicle data log…"
-            logHandler.post(logTick)
+            status.text = "Discovering supported sensors for the data log…"
+            worker.execute {
+                val supported = linkedSetOf<Int>()
+                var base = 0
+                while (base <= 0xC0 && logging) {
+                    val page = runCatching {
+                        ObdProtocol.decodeSupportedPids(command("01%02X".format(base)), base)
+                    }.getOrDefault(emptyList())
+                    if (page.isEmpty()) break
+                    supported += page
+                    if (base + 0x20 !in page) break
+                    base += 0x20
+                }
+                val selected = ObdProtocol.liveSensorDefinitions
+                    .map { it.pid }
+                    .filter { it.toInt(16) in supported }
+                runOnUiThread {
+                    if (!logging) return@runOnUiThread
+                    if (selected.isEmpty()) {
+                        logging = false
+                        logButton.text = "Start data log"
+                        status.text = "No supported live sensors were found; data logging was not started."
+                        return@runOnUiThread
+                    }
+                    loggingPids = selected
+                    val headers = selected.mapNotNull { pid ->
+                        ObdProtocol.liveSensorDefinitions.firstOrNull { it.pid == pid }?.label
+                    }
+                    synchronized(logRows) {
+                        logRows.add((listOf("timestamp_ms") + headers).joinToString(",") { csv(it) })
+                    }
+                    status.text = "Recording \${selected.size} supported sensors…"
+                    logHandler.post(logTick)
+                }
+            }
         }
     }
 
