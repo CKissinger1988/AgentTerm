@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.speech.RecognizerIntent
 import android.content.ServiceConnection
 import android.graphics.Color
 import android.graphics.Typeface
@@ -59,6 +60,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         const val REQUEST_BLE_SCAN = 3
         const val REQUEST_NOTIFICATION_PERMISSION = 4
         const val REQUEST_APP_INSTALL_PERMISSION = 5
+        const val REQUEST_VOICE_INPUT = 6
     }
 
     private data class GitOperation(
@@ -254,6 +256,19 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     @Deprecated("Uses the system package installer permission activity")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_VOICE_INPUT) {
+            if (resultCode == RESULT_OK) {
+                val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                    ?.firstOrNull()?.trim().orEmpty()
+                if (spoken.isNotBlank()) {
+                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe voice input", spoken))
+                    termView.pasteFromClipboard()
+                    Toast.makeText(this, "Voice text inserted — review it, then press Enter to send.", Toast.LENGTH_LONG).show()
+                }
+            }
+            return
+        }
         if (requestCode != REQUEST_APP_INSTALL_PERMISSION) return
         val apkUrl = pendingAppUpdateUrl
         pendingAppUpdateUrl = null
@@ -262,6 +277,29 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             downloadAppUpdate(apkUrl)
         } else {
             Toast.makeText(this, "Install permission wasn’t granted. ClydeVibe wasn’t updated.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /**
+     * Uses the device's configured speech-recognition service (Google Speech Services when
+     * selected by Android). Recognized text is pasted, never executed automatically.
+     */
+    private fun startVoiceCodingInput() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault().toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak a coding prompt or terminal command")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+        }
+        try {
+            if (intent.resolveActivity(packageManager) == null) {
+                Toast.makeText(this, "No speech-recognition service is available. Install or enable one in Android settings.", Toast.LENGTH_LONG).show()
+                return
+            }
+            startActivityForResult(intent, REQUEST_VOICE_INPUT)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Could not start speech recognition. Check the Android voice-input settings.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -426,6 +464,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     showVibeCodingCommandCenter()
                     return true
                 }
+                shift && event.keyCode == KeyEvent.KEYCODE_V -> {
+                    startVoiceCodingInput()
+                    return true
+                }
                 shift && event.keyCode == KeyEvent.KEYCODE_S -> {
                     showSettingsDialog()
                     return true
@@ -476,6 +518,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 "Ctrl + 1–9     Switch to session\n" +
                 "Ctrl + Shift + N     New default session\n" +
                 "Ctrl + Shift + P     Vibe coding command center\n" +
+                "Ctrl + Shift + V     Voice coding dictation\n" +
                 "Ctrl + Shift + E     Open project IDE\n" +
                 "Ctrl + Shift + S     Settings\n" +
                 "Ctrl + Shift + W     Close current session\n" +
@@ -612,6 +655,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         val next = barButton("›") { switchAdjacentTab(1) }.apply {
             visibility = if (isDesktopLayout) View.GONE else View.VISIBLE
         }
+        val voice = barButton("🎙") { startVoiceCodingInput() }.apply {
+            textSize = 16f
+            contentDescription = "Dictate a coding prompt or terminal command"
+            tooltipText = "Voice input · Ctrl+Shift+V"
+        }
         val vibe = barButton("✦") { showVibeCodingCommandCenter() }.apply {
             textSize = 19f
             setTextColor(0xFF9BE7C4.toInt())
@@ -630,6 +678,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         bar.addView(prev)
         bar.addView(tabsScroll, LinearLayout.LayoutParams(0, (barHeight * dp).toInt(), 1f))
         bar.addView(next)
+        bar.addView(voice)
         bar.addView(vibe)
         bar.addView(plus)
         bar.addView(more)
