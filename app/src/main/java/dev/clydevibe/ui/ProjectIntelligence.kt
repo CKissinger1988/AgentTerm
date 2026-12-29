@@ -10,6 +10,8 @@ internal object ProjectIntelligence {
         val stack: List<String>,
         val languages: List<String>,
         val manifests: List<String>,
+        val dependencies: List<String>,
+        val entryPoints: List<String>,
         val filesInspected: Int,
     )
 
@@ -26,6 +28,12 @@ internal object ProjectIntelligence {
         "swift" to "Swift", "c" to "C", "h" to "C/C++ headers",
         "cc" to "C++", "cpp" to "C++", "cs" to "C#", "html" to "HTML",
         "css" to "CSS", "scss" to "SCSS", "sh" to "Shell",
+    )
+    private val entryFileNames = setOf(
+        "main.kt", "main.java", "main.py", "main.go", "main.rs", "lib.rs",
+        "index.js", "index.ts", "index.jsx", "index.tsx", "app.js", "app.ts",
+        "app.jsx", "app.tsx", "App.kt", "App.java", "Main.kt", "Main.java",
+        "Program.cs", "manage.py", "wsgi.py", "asgi.py",
     )
 
     fun scan(root: File, maxFiles: Int = 2_000): Report {
@@ -58,6 +66,7 @@ internal object ProjectIntelligence {
         manifests += topNames.filter { it.endsWith(".sln") || it.endsWith(".csproj") }.sorted()
 
         val counts = linkedMapOf<String, Int>()
+        val entryPoints = linkedSetOf<String>()
         var inspected = 0
         val limit = maxFiles.coerceAtLeast(1)
         val pending = ArrayDeque<File>()
@@ -72,6 +81,9 @@ internal object ProjectIntelligence {
                 } else if (child.isFile) {
                     inspected++
                     languageByExtension[child.extension.lowercase()]?.let { counts[it] = (counts[it] ?: 0) + 1 }
+                    if (child.name in entryFileNames && entryPoints.size < 12) {
+                        entryPoints += child.relativeTo(project).invariantSeparatorsPath
+                    }
                 }
             }
         }
@@ -79,13 +91,63 @@ internal object ProjectIntelligence {
             compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }
         ).map { "${it.key} (${it.value})" }
 
+        val dependencies = parseDependencies(project, manifests)
+
         return Report(
             name = project.name.ifBlank { project.path },
             root = project.path,
             stack = stack.distinct(),
             languages = languages,
             manifests = manifests.distinct(),
+            dependencies = dependencies,
+            entryPoints = entryPoints.toList(),
             filesInspected = inspected,
         )
+    }
+
+    private fun parseDependencies(project: File, manifests: List<String>): List<String> {
+        val found = linkedSetOf<String>()
+        fun read(name: String): String? {
+            val file = File(project, name)
+            if (!file.isFile || file.length() > 256 * 1024) return null
+            return runCatching { file.readText().take(256 * 1024) }.getOrNull()
+        }
+        fun add(name: String, source: String) {
+            if (name.isNotBlank() && found.size < 40) found += "$name — $source"
+        }
+
+        read("package.json")?.let { content ->
+            for (section in listOf("dependencies", "devDependencies", "peerDependencies")) {
+                val body = Regex("\"\\$section\"\\s*:\\s*\\{([^}]*)}", RegexOption.DOT_MATCHES_ALL)
+                    .find(content)?.groupValues?.getOrNull(1) ?: continue
+                Regex("\"([^\"]+)\"\\s*:\\s*\"([^\"]+)\"").findAll(body).forEach {
+                    add(it.groupValues[1], "npm ${it.groupValues[2]}")
+                }
+            }
+        }
+        read("requirements.txt")?.lineSequence()?.forEach { line ->
+            val value = line.substringBefore("#").trim()
+            if (value.isNotEmpty() && !value.startsWith("-") && !value.startsWith("http")) {
+                add(value.substringBefore(Regex("[<>=!~;\\[]")).trim(), "Python")
+            }
+        }
+        read("Cargo.toml")?.let { content ->
+            val body = Regex("(?ms)^\\[dependencies]\\s*(.*?)(?=^\\[|\\z)").find(content)?.groupValues?.get(1).orEmpty()
+            Regex("(?m)^([A-Za-z0-9_-]+)\\s*=").findAll(body).forEach { add(it.groupValues[1], "Cargo") }
+        }
+        read("go.mod")?.let { content ->
+            Regex("(?m)^\\s*([A-Za-z0-9._/-]+)\\s+v[0-9]").findAll(content)
+                .forEach { add(it.groupValues[1], "Go module") }
+        }
+        read("build.gradle")?.plus("\\n" + (read("build.gradle.kts") ?: ""))?.let { content ->
+            Regex("(?:implementation|api|runtimeOnly|testImplementation|classpath)\\s*\\(?\\s*[\"']([^\"']+)[\"']")
+                .findAll(content).forEach { add(it.groupValues[1], "Gradle") }
+        }
+        read("pyproject.toml")?.let { content ->
+            val body = Regex("(?ms)^dependencies\\s*=\\s*\\[(.*?)]").find(content)?.groupValues?.get(1).orEmpty()
+            Regex("[\"']([A-Za-z0-9_.-]+)(?:[<>=!~][^\"']*)?[\"']").findAll(body)
+                .forEach { add(it.groupValues[1], "Python") }
+        }
+        return found.toList().sorted()
     }
 }
