@@ -3106,6 +3106,7 @@ jobs:
                         val menu = PopupMenu(this@MainActivity, anchor)
                         menu.menu.add("Switch to session").isEnabled = target.isRunning
                         menu.menu.add("Rename session")
+                        menu.menu.add("Speak recent output").isEnabled = target.lastOutputAtMs > 0L
                         menu.menu.add("Set / edit task")
                         menu.menu.add("Update task state").isEnabled = target.taskTitle != null
                         menu.menu.add("Clear task").isEnabled = target.taskTitle != null
@@ -3139,6 +3140,10 @@ jobs:
                                             showAgentOperationsCenter()
                                         }
                                         .show()
+                                    true
+                                }
+                                "Speak recent output" -> {
+                                    speakRecentAgentOutput(target)
                                     true
                                 }
                                 "Set / edit task" -> {
@@ -3274,6 +3279,23 @@ jobs:
             .setNegativeButton("Done", null)
             .create()
         dialog?.show()
+    }
+
+    private fun speakRecentAgentOutput(target: TerminalSession) {
+        val emulator = target.emulator
+        val recent = synchronized(emulator.lock) {
+            val total = emulator.totalLines()
+            if (total <= 0) "" else {
+                val start = (total - 12).coerceAtLeast(0)
+                emulator.getText(start, 0, total - 1, (emulator.cols - 1).coerceAtLeast(0))
+            }
+        }
+        val spoken = dev.clydevibe.voice.TerminalSpeechSupport.summarize(recent)
+        if (spoken.isBlank()) {
+            Toast.makeText(this, "No recent agent output to speak.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        VoiceFeedback.speak(this, spoken)
     }
 
     private fun showMultiAgentDispatchDialog() {
