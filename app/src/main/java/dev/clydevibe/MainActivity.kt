@@ -273,15 +273,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         if (intent.getBooleanExtra(ProjectIdeActivity.EXTRA_OPEN_COMMAND_CENTER, false)) {
             if (service == null) pendingCommandCenter = true else showVibeCodingCommandCenter()
         }
+        intent.getStringExtra("dev.clydevibe.VOICE_ACTION")?.let { action ->
+            if (service != null) dispatchMainVoiceAction(action) else pendingVoiceAction = action
+        }
         handlePendingSendIntent(intent)
-    }
-
-    @Deprecated("Uses the system package installer permission activity")
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        val action = intent.getStringExtra("dev.clydevibe.VOICE_ACTION") ?: return
-        if (service != null) dispatchMainVoiceAction(action) else pendingVoiceAction = action
     }
 
     private fun dispatchMainVoiceAction(action: String) {
@@ -298,6 +293,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
     }
 
+    @Deprecated("Uses the system package installer permission activity")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_VOICE_INPUT) {
