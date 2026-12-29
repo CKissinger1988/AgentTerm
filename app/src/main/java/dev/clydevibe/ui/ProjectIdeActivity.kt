@@ -1146,23 +1146,82 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             Toast.makeText(this, "Could not load the device screenshot.", Toast.LENGTH_LONG).show()
             return
         }
-        val image = ImageView(this).apply {
-            setImageBitmap(bitmap)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            adjustViewBounds = true
-            setBackgroundColor(0xff080c11.toInt())
-            setPadding(dp(4), dp(4), dp(4), dp(4))
+        val image = ScreenshotAnnotationView(this, bitmap)
+        val toolbar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        val drawToggle = actionItem("Draw") {
+            image.drawingEnabled = !image.drawingEnabled
+            (it as? TextView)?.text = if (image.drawingEnabled) "Drawing on" else "Draw"
+            Toast.makeText(this@ProjectIdeActivity,
+                if (image.drawingEnabled) "Draw on the screenshot with touch or mouse." else "Screenshot drawing paused.",
+                Toast.LENGTH_SHORT).show()
+        }
+        toolbar.addView(drawToggle)
+        toolbar.addView(actionItem("Undo") { image.undoAnnotation() })
+        toolbar.addView(actionItem("Clear") { image.clearAnnotations() })
+        toolbar.addView(actionItem("Save copy") { saveAnnotatedScreenshot(screenshot, image) })
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(toolbar, LinearLayout.LayoutParams(-1, dp(40)))
+            addView(ScrollView(this@ProjectIdeActivity).apply {
+                addView(image, ScrollView.LayoutParams(-1, -2))
+            }, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         val dialog = AlertDialog.Builder(this)
-            .setTitle("Device screenshot")
-            .setView(ScrollView(this).apply { addView(image) })
+            .setTitle("Device screenshot · annotate")
+            .setView(content)
             .setPositiveButton("Close", null)
             .create()
         dialog.setOnDismissListener {
-            image.setImageDrawable(null)
+            image.clearAnnotations()
             bitmap.recycle()
         }
         dialog.show()
+    }
+
+    private fun saveAnnotatedScreenshot(original: File, image: ScreenshotAnnotationView) {
+        val project = runCatching { projectRoot.canonicalFile }.getOrNull()
+        val root = runCatching { env.rootfs.canonicalFile }.getOrNull()
+        if (project == null || root == null || !project.path.startsWith(root.path + File.separator)) {
+            Toast.makeText(this, "Project path is invalid.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val directory = runCatching {
+            File(project, ".clydevibe/device-tests/annotations").canonicalFile
+        }.getOrNull() ?: return
+        val historyRoot = File(project, ".clydevibe/device-tests").canonicalFile
+        if (!directory.path.startsWith(historyRoot.path + File.separator)) {
+            Toast.makeText(this, "Annotation directory escapes the project history folder.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!directory.exists() && !directory.mkdirs()) {
+            Toast.makeText(this, "Could not create the screenshot annotation folder.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val safeName = original.nameWithoutExtension.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80)
+        val target = File(directory, safeName + "-annotated-" + System.currentTimeMillis() + ".png")
+        if (!target.canonicalPath.startsWith(directory.canonicalPath + File.separator) || !target.createNewFile()) {
+            Toast.makeText(this, "Could not create a new annotation copy.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val annotated = runCatching { image.renderAnnotatedBitmap() }.getOrElse {
+            target.delete()
+            Toast.makeText(this, "Could not render screenshot annotations.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val saved = runCatching {
+            target.outputStream().use { annotated.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }.getOrDefault(false)
+        annotated.recycle()
+        if (!saved) {
+            target.delete()
+            Toast.makeText(this, "Could not save the annotated screenshot.", Toast.LENGTH_LONG).show()
+        } else {
+            Toast.makeText(this, "Saved annotation copy: " + target.name, Toast.LENGTH_LONG).show()
+        }
+    }
     }
 
     private fun gitPanelView(): View {
