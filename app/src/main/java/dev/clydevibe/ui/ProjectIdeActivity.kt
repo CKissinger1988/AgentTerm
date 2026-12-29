@@ -938,7 +938,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             },
             "Screenshot" to { runAndroidDeviceCommand("screenshot") },
             "Capture" to { runAndroidDeviceCommand("capture", "ide-test") },
-            "History" to { runAndroidDeviceCommand("history") },
+            "History" to { showDeviceTestHistory() },
         )
 
         val outputView = outputText(
@@ -994,12 +994,75 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         })
     }
 
+    private fun showDeviceTestHistory() {
+        val result = DeviceTestHistory.load(env.rootfs, projectRoot)
+        result.warning?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
+        if (result.captures.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("Device test history")
+                .setMessage(result.warning ?: "No device test captures are available for this project yet.")
+                .setPositiveButton("Close", null)
+                .show()
+            return
+        }
+        val captures = result.captures.asReversed()
+        val labels = captures.map { "${it.timestamp} · ${it.serial}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Device test history (${captures.size})")
+            .setItems(labels) { _, index -> showDeviceCaptureDetails(captures[index]) }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showDeviceCaptureDetails(capture: DeviceTestHistory.Capture) {
+        AlertDialog.Builder(this)
+            .setTitle("${capture.timestamp} · ${capture.serial}")
+            .setItems(arrayOf("View screenshot", "View logcat")) { _, index ->
+                when (index) {
+                    0 -> showDeviceScreenshot(capture.screenshotFile)
+                    1 -> showDeviceLogcat(capture.logFile)
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showDeviceLogcat(file: File) {
+        if (!DeviceTestHistory.isSafeCaptureFile(env.rootfs, projectRoot, file, DeviceTestHistory.MAX_CAPTURE_LOG_BYTES)) {
+            Toast.makeText(this, "Logcat file is invalid or outside device history.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val content = runCatching { file.readText(Charsets.UTF_8) }.getOrElse {
+            Toast.makeText(this, "Could not read the selected logcat capture.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val text = TextView(this).apply {
+            text = content
+            textSize = 11f
+            setTextColor(0xffdce6f2.toInt())
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextIsSelectable(true)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(file.name)
+            .setView(ScrollView(this).apply { addView(text) })
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
     private fun showDeviceScreenshot(linuxPath: String) {
         val screenshot = runCatching { File(env.rootfs, linuxPath.trimStart('/')).canonicalFile }.getOrNull()
-        if (screenshot == null || !screenshot.path.startsWith(projectRoot.path + File.separator) ||
-            !screenshot.isFile || screenshot.length() <= 0L || screenshot.length() > 32L * 1024L * 1024L
-        ) {
+        if (screenshot == null) {
             Toast.makeText(this, "Screenshot path is invalid or outside the current project.", Toast.LENGTH_LONG).show()
+            return
+        }
+        showDeviceScreenshot(screenshot)
+    }
+
+    private fun showDeviceScreenshot(screenshot: File) {
+        if (!DeviceTestHistory.isSafeCaptureFile(env.rootfs, projectRoot, screenshot, DeviceTestHistory.MAX_CAPTURE_SCREENSHOT_BYTES)) {
+            Toast.makeText(this, "Screenshot path is invalid or outside device history.", Toast.LENGTH_LONG).show()
             return
         }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
