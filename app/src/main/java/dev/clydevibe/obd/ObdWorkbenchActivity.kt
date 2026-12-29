@@ -265,7 +265,7 @@ class ObdWorkbenchActivity : Activity() {
         if (chartHeader != null && numeric != null) liveChart.addSample(chartHeader, chartValue, numeric)
         readings.text = "Offline CSV replay · sample ${index + 1} / ${recording.samples.size}\n" +
             "Recorded: ${sample.timestampMs}\n\n" +
-            sample.values.entries.joinToString("\\n") { "${it.key}:  ${it.value}" }
+            sample.values.entries.joinToString("\n") { "${it.key}:  ${it.value}" }
         status.text = "Offline replay · ${index + 1} / ${recording.samples.size}"
     }
 
@@ -787,6 +787,7 @@ class ObdWorkbenchActivity : Activity() {
         replaying = false
         logHandler.removeCallbacks(logTick)
         logHandler.removeCallbacks(monitorTick)
+        logHandler.removeCallbacks(replayTick)
         if (::monitorButton.isInitialized) monitorButton.text = "Start monitor"
         try { unregisterReceiver(heyClydeReceiver) } catch (_: IllegalArgumentException) {}
         deviceManager?.endObdSession()
