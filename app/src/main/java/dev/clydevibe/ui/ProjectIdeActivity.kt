@@ -63,6 +63,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             }
             when (VoiceCommandRouter.parse(tail)) {
                 VoiceCommandRouter.Action.OPEN_OBD -> { VoiceFeedback.speak(this@ProjectIdeActivity, "Opening vehicle diagnostics."); startActivity(Intent(this@ProjectIdeActivity, ObdWorkbenchActivity::class.java)) }
+                VoiceCommandRouter.Action.OPEN_ANDROID_DEVICE -> { showPanel(WorkspacePanel.ANDROID); refreshAndroidDevices() }
                 VoiceCommandRouter.Action.OPEN_IDE -> { VoiceFeedback.speak(this@ProjectIdeActivity, "The project IDE is already open."); Toast.makeText(this@ProjectIdeActivity, "Project IDE is already open.", Toast.LENGTH_SHORT).show() }
                 VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> dispatchMainVoiceAction("external_devices")
                 VoiceCommandRouter.Action.OPEN_SETTINGS -> dispatchMainVoiceAction("settings")
@@ -365,6 +366,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "open_file" -> openFileByVoice(spoken)
             "search_query" -> searchProjectByVoice(spoken)
             "find_query" -> findInFileByVoice(spoken)
+            "android_device" -> { showPanel(WorkspacePanel.ANDROID); refreshAndroidDevices() }
         }
     }
 
