@@ -83,6 +83,25 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Optional remote Linux environments over SSH with secure credential handling.
 - Explicit local/remote session distinction and continued local PRoot operation when offline.
 
+### Phase 10 — Voice coding
+**Implemented baseline**
+- Microphone action in the terminal and native source-editor toolbars.
+- Android's configured speech-recognition service, including Google Speech Services when selected by the device.
+- Dictation inserts at the terminal/editor cursor; terminal text is never auto-executed and editor text is not auto-saved.
+- Compact DeX-friendly access and keyboard shortcut.
+
+**Remaining:** streaming dictation, voice command routing (navigate/build/test/explain), optional spoken agent responses, and user-configurable recognition/language preferences.
+
+### Phase 11 — Native Android app development
+**Foundation implemented**
+- Kotlin Android starter project from the New Project picker, including Gradle Kotlin DSL, Android Gradle Plugin, manifest, launcher Activity, AndroidX and SDK configuration.
+- Android toolchain doctor/install helper and IDE build-task integration.
+- Local Gradle APK assembly where host-compatible SDK binaries exist.
+- GitHub Actions Android build workflow and remote-build helper for ARM64 devices where x86_64-only Android SDK binaries cannot run inside PRoot.
+- APKs downloaded into project artifacts and installed through Android's package installer.
+
+**Remaining:** dedicated ADB/device discovery, one-click install/launch, logcat, screenshots, device test history, AAB/signing configuration, and app-run/debug feedback loop.
+
 ## Next implementation priorities
 
 1. Worktree review and integration: inspect branch diff/stat, verify the current checkout is clean, confirm target branch, require explicit merge confirmation, and surface conflicts without automatic resolution.
