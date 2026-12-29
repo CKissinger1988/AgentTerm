@@ -112,10 +112,11 @@ class CalibrationWorkbenchActivity : Activity() {
                 val displayName = queryDisplayName(uri) ?: "$slot-image.bin"
                 val directory = File(filesDir, "calibration").apply { mkdirs() }
                 val target = File(directory, "$slot-image.bin")
+                val temporary = File(directory, "$slot-image.importing")
                 val input = contentResolver.openInputStream(uri) ?: error("The selected document could not be opened")
                 var total = 0L
                 input.use { source ->
-                    FileOutputStream(target).use { output ->
+                    FileOutputStream(temporary).use { output ->
                         val buffer = ByteArray(64 * 1024)
                         while (true) {
                             val count = source.read(buffer)
@@ -126,6 +127,7 @@ class CalibrationWorkbenchActivity : Activity() {
                         }
                     }
                 }
+                require(temporary.renameTo(target)) { "Could not finalize the imported calibration image" }
                 val info = CalibrationFileAnalyzer.inspect(target)
                 val selected = SelectedFile(target, displayName, info)
                 runOnUiThread {
