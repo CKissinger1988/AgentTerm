@@ -3972,6 +3972,10 @@ jobs:
 
     private fun addTerminalBookmark(view: TerminalView = activeTerminalView()) {
         val session = view.session ?: return
+        if (session.emulator.altScreen) {
+            Toast.makeText(this, "Bookmarks are unavailable while a full-screen terminal app owns the display.", Toast.LENGTH_LONG).show()
+            return
+        }
         val label = EditText(this).apply {
             hint = "e.g. Build failure, migration step, agent output"
             setSingleLine(true)
@@ -4025,7 +4029,7 @@ jobs:
                 }
             }
             .setNeutralButton("Clear all") { _, _ ->
-                bookmarks.forEach { service?.removeTerminalBookmark(session, it.id) }
+                service?.clearTerminalBookmarks(session)
             }
             .setNegativeButton("Close", null)
             .show()
