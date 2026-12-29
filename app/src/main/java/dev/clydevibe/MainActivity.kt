@@ -35,6 +35,7 @@ import android.widget.TextView
 import android.widget.Switch
 import android.widget.Toast
 import android.widget.EditText
+import java.io.File
 import dev.clydevibe.env.AppEnv
 import dev.clydevibe.env.AgentProfile
 import dev.clydevibe.env.AgentProfileStore
@@ -48,6 +49,7 @@ import dev.clydevibe.ui.ExtraKeysView
 import dev.clydevibe.ui.LayoutPolicy
 import dev.clydevibe.ui.TerminalView
 import dev.clydevibe.ui.ProjectIdeActivity
+import dev.clydevibe.ui.ProjectCommandRunner
 
 class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callbacks {
     private companion object {
@@ -89,6 +91,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var suppressAutoOpen = false
     private var isDesktopLayout = false
     private var pendingGitOperation: GitOperation? = null
+    private var dashboardProject: TextView? = null
+    private var dashboardAgent: TextView? = null
+    private var dashboardSessions: TextView? = null
+    private var dashboardGitStatus: TextView? = null
+    private var dashboardEnvironment: TextView? = null
+    private var dashboardSavedProfiles: LinearLayout? = null
+    private var dashboardRunner: ProjectCommandRunner? = null
 
     private val dp get() = resources.displayMetrics.density
 
@@ -498,6 +507,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 it.onExitRequested = null
             }
         }
+        dashboardRunner?.close()
+        dashboardRunner = null
         try { unbindService(connection) } catch (_: IllegalArgumentException) {}
         super.onDestroy()
     }
@@ -669,11 +680,113 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             }
         }
 
-        val explorerContent = sectionContent(
-            "Project explorer",
-            "Browse the active workspace and open the project IDE for files, editing, and on-device testing.",
-            "Open project IDE",
-        ) { openProjectIde() }
+        val dashboardContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (16 * dp).toInt(), (16 * dp).toInt(), (12 * dp).toInt())
+            addView(TextView(this@MainActivity).apply {
+                text = "WORKSPACE"
+                textSize = 10f
+                letterSpacing = 0.08f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(0xff83cfff.toInt())
+            })
+            fun heading(value: String) {
+                addView(TextView(this@MainActivity).apply {
+                    text = value
+                    textSize = 13f
+                    setTextColor(0xff91a2b5.toInt())
+                    setPadding(0, (12 * dp).toInt(), 0, (3 * dp).toInt())
+                })
+            }
+            dashboardProject = TextView(this@MainActivity).apply {
+                textSize = 13f
+                setTextColor(0xffe3eaf2.toInt())
+                maxLines = 2
+            }
+            heading("Active project")
+            addView(dashboardProject)
+            dashboardAgent = TextView(this@MainActivity).apply {
+                textSize = 13f
+                setTextColor(0xffe3eaf2.toInt())
+            }
+            heading("Agent profile")
+            addView(dashboardAgent)
+            dashboardSessions = TextView(this@MainActivity).apply {
+                textSize = 13f
+                setTextColor(0xffe3eaf2.toInt())
+            }
+            heading("Live sessions")
+            addView(dashboardSessions)
+            dashboardGitStatus = TextView(this@MainActivity).apply {
+                text = "Refresh to load repository status"
+                textSize = 12f
+                setTextColor(0xffb9c9d9.toInt())
+                maxLines = 2
+            }
+            heading("Git status")
+            addView(dashboardGitStatus)
+            dashboardEnvironment = TextView(this@MainActivity).apply {
+                text = if (env.isInstalled()) "Ubuntu rootfs installed · health not checked" else "Ubuntu rootfs not installed"
+                textSize = 12f
+                setTextColor(0xffb9c9d9.toInt())
+                maxLines = 4
+            }
+            heading("Linux environment")
+            addView(dashboardEnvironment)
+            dashboardSavedProfiles = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+            heading("Saved workspaces")
+            addView(dashboardSavedProfiles)
+            fun action(label: String, description: String, callback: () -> Unit) {
+                addView(TextView(this@MainActivity).apply {
+                    text = label
+                    textSize = 13f
+                    setTextColor(0xff8bd5ff.toInt())
+                    minHeight = (40 * dp).toInt()
+                    gravity = Gravity.CENTER_VERTICAL
+                    isClickable = true
+                    isFocusable = true
+                    tooltipText = description
+                    setOnClickListener { callback() }
+                })
+            }
+            action("Open project IDE", "Open the active project in the native editor.") { openProjectIde() }
+            action("Open agent command center", "Open agent and session controls.") { showVibeCodingCommandCenter() }
+            action("New default agent session", "Start another persistent coding session.") {
+                val kind = runCatching { SessionKind.valueOf(env.defaultSessionKind) }.getOrDefault(SessionKind.OPENCODE)
+                openSession(kind)
+            }
+            action("Refresh Git status", "Refresh branch and staged/modified file counts.") { runGitOperation("status") }
+            action("Run Linux health check", "Check Ubuntu, CLI tools, and available storage.") { runEnvironmentHealthCheck() }
+            action("Linux environment settings", "Open Linux setup and toolchain settings.") { showSettingsDialog() }
+        }
+        val explorerContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (16 * dp).toInt(), (16 * dp).toInt(), 0)
+            addView(TextView(this@MainActivity).apply {
+                text = "Project explorer"
+                textSize = 15f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(0xFFE3EAF2.toInt())
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "Browse the active workspace and open the project IDE for files, editing, and on-device testing."
+                textSize = 12f
+                setTextColor(0xFF91A2B5.toInt())
+                setPadding(0, (8 * dp).toInt(), 0, (16 * dp).toInt())
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "Open project IDE"
+                textSize = 13f
+                setTextColor(0xFF8BD5FF.toInt())
+                minHeight = (40 * dp).toInt()
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { openProjectIde() }
+            })
+        }
         val searchContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((16 * dp).toInt(), (16 * dp).toInt(), (16 * dp).toInt(), 0)
@@ -734,13 +847,14 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             openSession(SessionKind.SHELL, initCommand = "gh auth login\r")
         }
 
+        workspaceSidebar.addSection("Workspace", "⌂", "Workspace dashboard", dashboardContent)
         workspaceSidebar.addSection("Explorer", "▤", "Explorer", explorerContent)
         workspaceSidebar.addSection("Search", "⌕", "Search", searchContent)
         workspaceSidebar.addSection("Git", "⑂", "Source Control", gitSidebar)
         workspaceSidebar.addSection("Sessions", "◷", "Sessions", sessionRail)
         workspaceSidebar.addSection("Extensions", "◇", "Extensions", extensionsContent)
         workspaceSidebar.addSection("Agents", "✧", "Agents", agentsContent)
-        if (isDesktopLayout) workspaceSidebar.showSection("Sessions") else workspaceSidebar.collapsePanel()
+        if (isDesktopLayout) workspaceSidebar.showSection("Workspace") else workspaceSidebar.collapsePanel()
         workspace.addView(
             workspaceSidebar,
             LinearLayout.LayoutParams(
@@ -799,9 +913,95 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         root.addView(statusBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (30 * dp).toInt()))
 
         setContentView(root)
+        refreshDashboardStats()
+        rebuildDashboardProfiles()
         applyKeepScreenOn()
     }
 
+    private fun refreshDashboardStats() {
+        val profile = agentProfiles.active()
+        dashboardProject?.text = profile?.projectPath?.ifBlank { "/root" } ?: "/root"
+        dashboardAgent?.text = profile?.let { it.name + " · " + it.agent } ?: env.defaultSessionKind
+        val live = service?.sessions?.count { it.isRunning && !it.userClosed } ?: 0
+        val total = service?.sessions?.size ?: 0
+        dashboardSessions?.text = live.toString() + " active · " + total + " total"
+    }
+
+    private fun rebuildDashboardProfiles() {
+        val container = dashboardSavedProfiles ?: return
+        container.removeAllViews()
+        val profiles = agentProfiles.all().take(6)
+        if (profiles.isEmpty()) {
+            container.addView(TextView(this).apply {
+                text = "No saved profiles yet"
+                textSize = 12f
+                setTextColor(0xff718096.toInt())
+            })
+            return
+        }
+        profiles.forEach { profile ->
+            container.addView(TextView(this).apply {
+                text = profile.name + "   ·   " + profile.projectPath
+                textSize = 12f
+                setTextColor(if (profile.id == agentProfiles.activeId) 0xff8bd5ff.toInt() else 0xffb9c9d9.toInt())
+                maxLines = 2
+                minHeight = (38 * dp).toInt()
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
+                tooltipText = "Activate " + profile.name + " and open its workspace."
+                setOnClickListener {
+                    agentProfiles.activeId = profile.id
+                    refreshDashboardStats()
+                    rebuildDashboardProfiles()
+                    openProjectIde()
+                }
+            })
+        }
+    }
+
+    private fun runEnvironmentHealthCheck() {
+        if (!env.isInstalled()) {
+            dashboardEnvironment?.text = "Ubuntu rootfs is not installed or needs repair."
+            return
+        }
+        dashboardRunner?.close()
+        val runner = ProjectCommandRunner(env, File(env.rootfs, "root"))
+        dashboardRunner = runner
+        dashboardEnvironment?.text = "Checking Ubuntu, CLI tools, and storage…"
+        val output = StringBuilder()
+        val command = """
+            . /etc/os-release 2>/dev/null || true
+            printf 'OS: '
+            grep '^PRETTY_NAME=' /etc/os-release | cut -d= -f2- | tr -d '"'
+            command -v git >/dev/null 2>&1 && echo 'OK git' || echo 'MISSING git'
+            command -v gh >/dev/null 2>&1 && echo 'OK gh' || echo 'MISSING gh'
+            command -v node >/dev/null 2>&1 && echo 'OK node' || echo 'MISSING node'
+            command -v npm >/dev/null 2>&1 && echo 'OK npm' || echo 'MISSING npm'
+            command -v python3 >/dev/null 2>&1 && echo 'OK python3' || echo 'MISSING python3'
+            command -v opencode >/dev/null 2>&1 && echo 'OK opencode' || echo 'MISSING opencode'
+            command -v codex >/dev/null 2>&1 && echo 'OK codex' || echo 'MISSING codex'
+            command -v claude >/dev/null 2>&1 && echo 'OK claude' || echo 'MISSING claude'
+            command -v clydevibe-test >/dev/null 2>&1 && echo 'OK clydevibe-test' || echo 'MISSING clydevibe-test'
+            printf 'DISK: '
+            df -h /root | tail -n 1
+        """.trimIndent()
+        runner.run(command, object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) { output.append(text) }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                val lines = output.toString().lineSequence().map { it.trim() }.filter { it.isNotBlank() }.toList()
+                val os = lines.firstOrNull { it.startsWith("OS:") }?.removePrefix("OS:")?.trim()?.takeIf { it.isNotBlank() } ?: "Ubuntu status unavailable"
+                val ready = lines.filter { it.startsWith("OK ") }
+                val missing = lines.filter { it.startsWith("MISSING ") }.map { it.removePrefix("MISSING ") }
+                val disk = lines.firstOrNull { it.startsWith("DISK:") || it.startsWith("/dev/") }.orEmpty()
+                val status = if (error != null) error else os + "\n" + ready.size + " tools available" +
+                    (if (missing.isEmpty()) " · no missing tools" else "\nMissing: " + missing.joinToString())
+                dashboardEnvironment?.text = status + if (disk.isNotBlank()) "\n" + disk else ""
+                if (dashboardRunner === runner) dashboardRunner = null
+                runner.close()
+            }
+        })
+    }
     private fun updateStatusBar() {
         if (!::statusDot.isInitialized) return
         val session = current
@@ -1017,8 +1217,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 val staged = changes.count { it[0] != ' ' && it[0] != '?' }
                 val modified = changes.count { it[1] != ' ' || it.startsWith("??") }
                 gitSidebar.updateStatus(branch, modified, staged)
+                dashboardGitStatus?.text = "$branch · $modified modified · $staged staged"
             } else {
-                gitSidebar.showStatusMessage(output.ifBlank { "Not a Git repository" }.take(180))
+                val message = output.ifBlank { "Not a Git repository" }.take(180)
+                gitSidebar.showStatusMessage(message)
+                dashboardGitStatus?.text = message
             }
             return
         }
@@ -1039,6 +1242,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                         else AgentProfile(name = clonedPath.substringAfterLast('/'), projectPath = clonedPath)
                     agentProfiles.save(updatedProfile)
                     agentProfiles.activeId = updatedProfile.id
+                    refreshDashboardStats()
+                    rebuildDashboardProfiles()
                     openProjectIde()
                 }
             }
@@ -1208,6 +1413,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 )
                 agentProfiles.save(profile)
                 agentProfiles.activeId = profile.id
+                refreshDashboardStats()
+                rebuildDashboardProfiles()
                 env.firstRunComplete = true
                 val shouldConnectGitHub = connectGitHub.isChecked
                 dialog.dismiss()
@@ -1290,6 +1497,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     private fun refreshTabs() {
         updateStatusBar()
+        refreshDashboardStats()
         val svc = service
         tabsRow.removeAllViews()
         val list = svc?.sessions?.filterNot { it.userClosed } ?: return
