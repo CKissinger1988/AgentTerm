@@ -210,6 +210,8 @@ class ObdWorkbenchActivity : Activity() {
             VoiceCommandRouter.Action.CLEAR_CODES -> runVoiceVehicleAction("clear")
             VoiceCommandRouter.Action.START_DATA_LOG -> runVoiceVehicleAction("log")
             VoiceCommandRouter.Action.STOP_DATA_LOG -> runVoiceVehicleAction("stoplog")
+            VoiceCommandRouter.Action.START_LIVE_MONITOR -> runVoiceVehicleAction("monitor")
+            VoiceCommandRouter.Action.STOP_LIVE_MONITOR -> runVoiceVehicleAction("stopmonitor")
             VoiceCommandRouter.Action.STOP_LISTENING -> {
                 VoiceFeedback.speak(this, "Hey Clyde is stopping.")
                 startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_STOP))
@@ -513,6 +515,8 @@ class ObdWorkbenchActivity : Activity() {
             "clear" -> confirmClearCodes()
             "log" -> if (!logging) toggleDataLogging()
             "stoplog" -> if (logging) toggleDataLogging() else status.text = "No vehicle data log is active."
+            "monitor" -> if (!monitoring) toggleLiveMonitor() else status.text = "Live monitor is already running."
+            "stopmonitor" -> if (monitoring) toggleLiveMonitor() else status.text = "No live monitor is active."
         }
     }
 
