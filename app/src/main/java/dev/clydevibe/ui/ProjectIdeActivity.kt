@@ -1442,6 +1442,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             setPadding(dp(10), dp(5), dp(10), dp(5))
         }
         root.addView(taskStatus)
+        root.addView(actionItem("Prepare agent diagnosis") { copyLatestFailureDiagnosis() },
+            LinearLayout.LayoutParams(-1, dp(36)))
         val artifactHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
@@ -1659,7 +1661,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             durationMs = (System.currentTimeMillis() - started).coerceAtLeast(0),
             exitCode = exitCode,
             status = status,
-            output = activeTaskOutput.toString(),
+            output = activeTaskOutput.toString() + (error?.let { "\n\nRunner error: $it\n" } ?: ""),
         ))
         while (taskHistory.size > 8) taskHistory.removeAt(taskHistory.lastIndex)
         activeTaskName = null
@@ -1667,6 +1669,28 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         activeTaskOutput = StringBuilder()
         saveTaskHistory()
         renderTaskHistory()
+    }
+
+    private fun copyLatestFailureDiagnosis() {
+        val failed = taskHistory.firstOrNull { it.status == "failed" }
+        if (failed == null) {
+            Toast.makeText(this, "No failed build or test run is available to diagnose.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val prompt = DebugAssist.createPrompt(
+            projectName = projectRoot.name,
+            task = failed.task,
+            exitCode = failed.exitCode ?: -1,
+            error = null,
+            output = failed.output,
+        )
+        if (prompt == null) {
+            Toast.makeText(this, "The selected run did not contain a failure.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe agent diagnosis", prompt))
+        Toast.makeText(this, "Secret-redacted diagnosis prompt copied. Review it before pasting into an agent.", Toast.LENGTH_LONG).show()
     }
 
     private fun loadTaskHistory() {
