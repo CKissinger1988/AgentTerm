@@ -71,7 +71,7 @@ class TerminalService : Service(), TerminalSession.Listener {
                 .put("id", profileId)
                 .put("kind", session.kind.name)
                 .put("workingDirectory", session.workingDirectory)
-                .put("cols", session.emulator.columns)
+                .put("cols", session.emulator.cols)
                 .put("rows", session.emulator.rows)
                 .toString(),
         )
