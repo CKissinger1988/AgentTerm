@@ -75,6 +75,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         const val REQUEST_APP_INSTALL_PERMISSION = 5
         const val REQUEST_VOICE_INPUT = 6
         const val REQUEST_WAKE_MICROPHONE = 7
+        const val REQUEST_EXPORT_TRANSCRIPT = 8
     }
 
     private data class GitOperation(
@@ -114,6 +115,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var pendingCommandCenter = false
     private var pendingVoiceAction: String? = null
     private var pendingAppUpdateUrl: String? = null
+    private var pendingTranscriptExport: String? = null
     private var suppressAutoOpen = false
     private var isDesktopLayout = false
     private var pendingGitOperation: GitOperation? = null
@@ -362,6 +364,21 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     if (!stopped) resumeHeyClydeListener()
                 } else resumeHeyClydeListener()
             } else resumeHeyClydeListener()
+            return
+        }
+        if (requestCode == REQUEST_EXPORT_TRANSCRIPT) {
+            val transcript = pendingTranscriptExport
+            pendingTranscriptExport = null
+            if (resultCode == RESULT_OK && data?.data != null && transcript != null) {
+                runCatching {
+                    contentResolver.openOutputStream(data.data!!)?.bufferedWriter()?.use { it.write(transcript) }
+                        ?: error("Could not open the selected document.")
+                }.onSuccess {
+                    Toast.makeText(this, "Terminal transcript saved.", Toast.LENGTH_LONG).show()
+                }.onFailure {
+                    Toast.makeText(this, "Transcript export failed: ${it.message}", Toast.LENGTH_LONG).show()
+                }
+            }
             return
         }
         if (requestCode != REQUEST_APP_INSTALL_PERMISSION) return
@@ -2410,6 +2427,9 @@ jobs:
                 43 -> toggleHeyClydeListener()
                 44 -> startActivity(Intent(this@MainActivity, CalibrationWorkbenchActivity::class.java))
                 48 -> showSplitTerminalDialog()
+                49 -> exportTerminalTranscript()
+                50 -> addTerminalBookmark()
+                51 -> showTerminalBookmarks()
                 47 -> {
                     val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"
                     startActivity(Intent(this@MainActivity, EnvironmentWorkbenchActivity::class.java)
@@ -2493,6 +2513,9 @@ jobs:
         action("Select all", "Select terminal text for copying.", 23)
         action("Copy visible screen", "Copy the current visible terminal screen.", 34)
         action("Copy all terminal text", "Copy the terminal buffer.", 14)
+        action("Save terminal transcript…", "Export bounded terminal scrollback to a text file.", 49)
+        action("Bookmark this position…", "Save a named reference to the current scrollback position.", 50)
+        action("Terminal bookmarks…", "Jump to or remove saved scrollback references.", 51)
         action("Share terminal text", "Share terminal output with another app.", 24)
         action("Send Ctrl+C", "Send an interrupt to the active process.", 19)
         action("Clear screen", "Clear the visible terminal screen.", 20)
@@ -3922,6 +3945,79 @@ jobs:
         }
         try { startActivity(Intent.createChooser(intent, "Share terminal text")) }
         catch (_: Exception) { Toast.makeText(this, "No app can share text", Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun exportTerminalTranscript(view: TerminalView = activeTerminalView()) {
+        val session = view.session ?: return
+        val emulator = session.emulator
+        val transcript = synchronized(emulator.lock) {
+            val start = (emulator.totalLines() - TerminalService.SCROLLBACK_LINES).coerceAtLeast(0)
+            val end = (emulator.totalLines() - 1).coerceAtLeast(start)
+            emulator.getText(start, 0, end, (emulator.cols - 1).coerceAtLeast(0)).take(1_000_000)
+        }
+        if (transcript.isBlank()) {
+            Toast.makeText(this, "There is no terminal output to export.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        pendingTranscriptExport = transcript
+        val safeName = session.displayTitle.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifBlank { "terminal" }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TITLE, "clydevibe-$safeName-transcript.txt")
+        }
+        startActivityForResult(intent, REQUEST_EXPORT_TRANSCRIPT)
+    }
+
+    private fun addTerminalBookmark(view: TerminalView = activeTerminalView()) {
+        val session = view.session ?: return
+        val label = EditText(this).apply {
+            hint = "e.g. Build failure, migration step, agent output"
+            setSingleLine(true)
+            setPadding((16 * dp).toInt(), (10 * dp).toInt(), (16 * dp).toInt(), (10 * dp).toInt())
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Bookmark terminal position")
+            .setView(label)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ ->
+                val accepted = service?.addTerminalBookmark(session, label.text.toString(), view.visibleTopAbsoluteLine()) == true
+                Toast.makeText(this, if (accepted) "Terminal bookmark saved." else "Enter a bookmark label.", Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
+    private fun showTerminalBookmarks(view: TerminalView = activeTerminalView()) {
+        val session = view.session ?: return
+        val bookmarks = synchronized(session.bookmarks) { session.bookmarks.toList().asReversed() }
+        if (bookmarks.isEmpty()) {
+            Toast.makeText(this, "No bookmarks for this terminal session.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = bookmarks.map { bookmark ->
+            val stale = bookmark.sessionStartedAtMs != session.startedAtMs
+            "${bookmark.label}  ·  line ${bookmark.absoluteLine + 1}" + if (stale) "  ·  previous session" else ""
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Terminal bookmarks")
+            .setItems(labels) { _, index ->
+                val bookmark = bookmarks[index]
+                if (bookmark.sessionStartedAtMs != session.startedAtMs) {
+                    AlertDialog.Builder(this)
+                        .setTitle("Bookmark from a previous session")
+                        .setMessage("This reference belongs to an earlier PTY session. The scrollback is not restored, so this position cannot be reopened.")
+                        .setPositiveButton("Remove") { _, _ -> service?.removeTerminalBookmark(session, bookmark.id); showTerminalBookmarks(view) }
+                        .setNegativeButton("Keep", null)
+                        .show()
+                } else {
+                    view.scrollToAbsoluteLine(bookmark.absoluteLine)
+                }
+            }
+            .setNeutralButton("Clear all") { _, _ ->
+                bookmarks.forEach { service?.removeTerminalBookmark(session, it.id) }
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun copyVisibleScreen(view: TerminalView = termView) {
