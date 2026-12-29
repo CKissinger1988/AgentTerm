@@ -1,0 +1,27 @@
+package dev.clydevibe.obd
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class ObdProtocolTest {
+    @Test fun parsesEngineSpeed() {
+        assertEquals("1726 rpm", ObdProtocol.decodeSensor("0C", "41 0C 1A F8")?.value)
+    }
+    @Test fun parsesTemperatureAndSpeed() {
+        assertEquals("90 °C", ObdProtocol.decodeSensor("05", "41055A")?.value)
+        assertEquals("88 km/h", ObdProtocol.decodeSensor("0D", "410D58")?.value)
+    }
+    @Test fun parsesThrottlePercentage() {
+        assertEquals("50.2%", ObdProtocol.decodeSensor("11", "411180")?.value)
+    }
+    @Test fun rejectsMissingPid() {
+        assertNull(ObdProtocol.decodeSensor("0C", "NO DATA"))
+    }
+    @Test fun decodesTroubleCodesAndSkipsPadding() {
+        assertEquals(listOf("P0133", "P0301"), ObdProtocol.decodeTroubleCodes("43 01 33 03 01 00 00"))
+    }
+    @Test fun supportsOtherDtcFamilies() {
+        assertEquals(listOf("C1234", "B0001", "U0100"), ObdProtocol.decodeTroubleCodes("43 52 34 80 01 C1 00"))
+    }
+}
