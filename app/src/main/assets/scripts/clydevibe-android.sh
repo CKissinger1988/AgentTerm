@@ -161,15 +161,12 @@ remote_build() {
   gh run watch "$run_id" --exit-status
   mkdir -p "$project/dist/remote"
   gh run download "$run_id" --dir "$project/dist/remote"
-  found=0
-  while IFS= read -r -d '' apk; do
-    cp -f "$apk" "$project/dist/"
-    echo "APK: $project/dist/${apk##*/}"
-    found=1
-  done <<EOF
-$(find "$project/dist/remote" -type f -name '*.apk' -print0)
-EOF
-  [ "$found" -eq 1 ] || { echo "Workflow succeeded but no APK artifact was downloaded." >&2; exit 4; }
+  find "$project/dist/remote" -type f -name '*.apk' -exec cp -f {} "$project/dist/" \\;
+  if ! find "$project/dist" -maxdepth 1 -type f -name '*.apk' | grep -q .; then
+    echo "Workflow succeeded but no APK artifact was downloaded." >&2
+    exit 4
+  fi
+  find "$project/dist" -maxdepth 1 -type f -name '*.apk' -print
 }
 
 case "${1:-help}" in
