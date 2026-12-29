@@ -316,6 +316,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         actions.addView(actionItem("Search") { runEditorAction { showProjectSearch() } })
         actions.addView(actionItem("Analyze") { showProjectIntelligence() })
         actions.addView(actionItem("Worktrees") { showAgentWorktreeDialog() })
+        actions.addView(actionItem("Manage") { showAgentWorktrees() })
         actions.addView(actionItem("Save") { runEditorAction { saveCurrent() } })
         actions.addView(actionItem("Build") { launchTask("build") })
         actions.addView(actionItem("Test") { launchTask("test") })
@@ -657,6 +658,90 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         return root
     }
 
+    private fun showAgentWorktrees() {
+        val output = StringBuilder()
+        worktreeRunner.run("git worktree list --porcelain", object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) { output.append(text) }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (exitCode != 0) {
+                    Toast.makeText(this@ProjectIdeActivity, error ?: "Could not list Git worktrees.", Toast.LENGTH_LONG).show()
+                    return
+                }
+                val managedRoot = "/" + File(projectRoot.parentFile, ".clydevibe-worktrees")
+                    .canonicalFile.relativeTo(env.rootfs.canonicalFile).path + "/"
+                val worktrees = GitWorktreeParser.parse(output.toString())
+                    .filter { it.path.startsWith(managedRoot) }
+                if (worktrees.isEmpty()) {
+                    AlertDialog.Builder(this@ProjectIdeActivity)
+                        .setTitle("Agent worktrees")
+                        .setMessage("No ClydeVibe-managed agent worktrees exist for this project yet.")
+                        .setPositiveButton("Close", null)
+                        .show()
+                    return
+                }
+                val labels = worktrees.map { "${it.branch}  ·  ${it.path.substringAfterLast('/')}" }
+                AlertDialog.Builder(this@ProjectIdeActivity)
+                    .setTitle("Agent worktrees")
+                    .setItems(labels.toTypedArray()) { _, which ->
+                        showAgentWorktreeActions(worktrees[which])
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
+            }
+        })
+    }
+
+    private fun showAgentWorktreeActions(worktree: GitWorktree) {
+        val actions = arrayOf("Start OpenCode", "Start Codex", "Start Claude Code", "Remove clean worktree")
+        AlertDialog.Builder(this)
+            .setTitle(worktree.branch)
+            .setItems(actions) { _, which ->
+                when (which) {
+                    0, 1, 2 -> {
+                        val kind = when (which) {
+                            1 -> SessionKind.CODEX
+                            2 -> SessionKind.CLAUDE
+                            else -> SessionKind.OPENCODE
+                        }
+                        startActivity(
+                            Intent().setClassName(this, "dev.clydevibe.MainActivity")
+                                .setAction("dev.clydevibe.OPEN_SESSION")
+                                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                                .putExtra("kind", kind.name)
+                                .putExtra(EXTRA_WORKING_DIRECTORY, worktree.path)
+                        )
+                    }
+                    3 -> AlertDialog.Builder(this)
+                        .setTitle("Remove this worktree?")
+                        .setMessage("Git will refuse removal if the worktree has uncommitted changes. Its branch will be kept.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Remove") { _, _ ->
+                            val output = StringBuilder()
+                            worktreeRunner.run("git worktree remove -- ${shellQuote(worktree.path)}", object : ProjectCommandRunner.Listener {
+                                override fun onOutput(text: String) { output.append(text) }
+                                override fun onFinished(exitCode: Int?, error: String?) {
+                                    if (exitCode == 0) {
+                                        Toast.makeText(this@ProjectIdeActivity, "Worktree removed; branch preserved.", Toast.LENGTH_LONG).show()
+                                        showAgentWorktrees()
+                                    } else {
+                                        AlertDialog.Builder(this@ProjectIdeActivity)
+                                            .setTitle("Worktree was not removed")
+                                            .setMessage(error ?: output.toString().trim().takeLast(700).ifBlank {
+                                                "Git could not remove this worktree. Check for uncommitted changes."
+                                            })
+                                            .setPositiveButton("Close", null)
+                                            .show()
+                                    }
+                                }
+                            })
+                        }
+                        .show()
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
     private fun showAgentWorktreeDialog() {
         val name = EditText(this).apply {
             hint = "Feature or task name"
@@ -678,7 +763,12 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 }
                 val linuxRoot = env.rootfs.canonicalFile
                 val parent = File(projectRoot.parentFile, ".clydevibe-worktrees").canonicalFile
-                val worktree = File(parent, "${projectRoot.name}-$slug").canonicalFile
+                val projectSlug = projectRoot.name.lowercase()
+                    .replace(Regex("[^a-z0-9]+"), "-")
+                    .trim('-')
+                    .take(24)
+                    .ifBlank { "project" }
+                val worktree = File(parent, "$projectSlug-$slug").canonicalFile
                 if (!parent.path.startsWith(linuxRoot.path + File.separator) ||
                     !worktree.path.startsWith(linuxRoot.path + File.separator)) {
                     Toast.makeText(this, "Worktree location must remain inside the Ubuntu environment.", Toast.LENGTH_LONG).show()
