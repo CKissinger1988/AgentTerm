@@ -33,7 +33,8 @@ internal object AndroidHostDiagnostics {
         val memory = ActivityManager.MemoryInfo()
         (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.getMemoryInfo(memory)
         val runtime = Runtime.getRuntime()
-        val display = activity.windowManager.defaultDisplay
+        val display = if (Build.VERSION.SDK_INT >= 30) activity.display ?: activity.windowManager.defaultDisplay
+            else activity.windowManager.defaultDisplay
         val metrics = android.util.DisplayMetrics()
         @Suppress("DEPRECATION")
         display.getMetrics(metrics)
