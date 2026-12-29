@@ -1573,7 +1573,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(search, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(list, LinearLayout.LayoutParams(-1, (minOf(420, resources.displayMetrics.heightPixels / dp * 0.55f)).toInt().coerceAtLeast(220)))
+            addView(list, LinearLayout.LayoutParams(-1, minOf(420f, resources.displayMetrics.heightPixels / dp * 0.55f).toInt().coerceAtLeast(220)))
         }
         val dialog = AlertDialog.Builder(this)
             .setTitle("Command palette")
