@@ -9,6 +9,7 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.speech.RecognizerIntent
 import android.content.ServiceConnection
 import android.graphics.Typeface
 import android.os.Build
@@ -89,6 +90,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var previewWebView: WebView? = null
     private val panelViews = mutableMapOf<WorkspacePanel, View>()
     private val density get() = resources.displayMetrics.density
+    private val voiceRequestCode = 91
     private fun dp(value: Int) = (value * density).toInt()
 
     private enum class WorkspacePanel { EDITOR, CHANGES, TASKS, PREVIEW }
@@ -142,6 +144,40 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             terminalService = null
         }
         super.onStop()
+    }
+
+    private fun startVoiceDictation() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault().toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Dictate code or text into the current file")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        try {
+            if (intent.resolveActivity(packageManager) == null) {
+                Toast.makeText(this, "No speech-recognition service is available.", Toast.LENGTH_LONG).show()
+                return
+            }
+            startActivityForResult(intent, voiceRequestCode)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Could not start speech recognition. Check Android voice-input settings.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Deprecated("Speech recognition returns its result through the activity callback.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != voiceRequestCode) return
+        if (resultCode != RESULT_OK) return
+        val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            ?.firstOrNull()?.trim().orEmpty()
+        if (spoken.isBlank()) return
+        val start = editor.selectionStart.coerceAtLeast(0)
+        val end = editor.selectionEnd.coerceAtLeast(start)
+        editor.text.replace(start, end, spoken)
+        editor.setSelection((start + spoken.length).coerceAtMost(editor.length()))
+        editor.requestFocus()
+        Toast.makeText(this, "Dictation inserted into the file. Review and save when ready.", Toast.LENGTH_LONG).show()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -317,6 +353,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         actions.addView(actionItem("Analyze") { showProjectIntelligence() })
         actions.addView(actionItem("Worktrees") { showAgentWorktreeDialog() })
         actions.addView(actionItem("Manage") { showAgentWorktrees() })
+        actions.addView(actionItem("Voice") { startVoiceDictation() })
         actions.addView(actionItem("Save") { runEditorAction { saveCurrent() } })
         actions.addView(actionItem("Build") { launchTask("build") })
         actions.addView(actionItem("Test") { launchTask("test") })
