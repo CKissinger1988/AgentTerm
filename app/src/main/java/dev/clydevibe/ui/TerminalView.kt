@@ -637,6 +637,31 @@ class TerminalView(context: Context) : View(context) {
         }
     }
 
+    /** Snapshot the viewport's current ring index and stable line serial atomically. */
+    fun visibleTopBookmarkPosition(): Pair<Int, Long> {
+        val emu = session?.emulator ?: return Pair(0, 0L)
+        return synchronized(emu.lock) {
+            val absolute = (emu.totalLines() - emu.rows - scrollOffset).coerceAtLeast(0)
+            Pair(absolute, emu.totalPushed - emu.historySize() + absolute)
+        }
+    }
+
+    /** Navigate only while the original line is still retained in the scrollback ring. */
+    fun scrollToLineSerial(lineSerial: Long): Boolean {
+        val emu = session?.emulator ?: return false
+        val found = synchronized(emu.lock) {
+            val absoluteLine = dev.clydevibe.term.TerminalBookmarkRules.currentLineIndex(
+                lineSerial, emu.totalPushed, emu.historySize(), emu.totalLines()
+            ) ?: return@synchronized false
+            scrollOffset = (emu.totalLines() - emu.rows - absoluteLine).coerceIn(0, emu.historySize())
+            true
+        }
+        if (!found) return false
+        clearSelection()
+        postInvalidateOnAnimation()
+        return true
+    }
+
     fun scrollToTop() {
         val emu = session?.emulator ?: return
         scrollOffset = emu.historySize()
