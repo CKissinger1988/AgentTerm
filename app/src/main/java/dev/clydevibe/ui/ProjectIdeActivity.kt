@@ -1,6 +1,8 @@
 package dev.clydevibe.ui
 
 import android.app.Activity
+import android.text.Editable
+import android.text.TextWatcher
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -1524,6 +1526,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
     /** Keyboard-first command search for DeX; the phone toolbar exposes the same core actions. */
+    /** Searchable keyboard-first command palette for DeX and touch navigation. */
     private fun showCommandPalette() {
         val commands = listOf<Pair<String, () -> Unit>>(
             "Back to terminal" to { leaveIde() },
@@ -1544,13 +1547,52 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     .putExtra(EXTRA_OPEN_COMMAND_CENTER, true))
             },
         )
-        AlertDialog.Builder(this)
-            .setTitle("Command palette")
-            .setItems(commands.map { it.first }.toTypedArray()) { _, which ->
-                commands.getOrNull(which)?.second?.invoke()
+        val search = EditText(this).apply {
+            hint = "Search commands…"
+            singleLine = true
+            textSize = 14f
+            setPadding((12 * dp).toInt(), (8 * dp).toInt(), (12 * dp).toInt(), (8 * dp).toInt())
+        }
+        val list = android.widget.ListView(this).apply {
+            isTextFilterEnabled = true
+            dividerHeight = (1 * dp).toInt()
+        }
+        val adapter = android.widget.ArrayAdapter(
+            this,
+            android.R.layout.simple_list_item_1,
+            commands.map { it.first },
+        )
+        list.adapter = adapter
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) {
+                adapter.filter.filter(text)
             }
+            override fun afterTextChanged(editable: Editable?) = Unit
+        })
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(search, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(list, LinearLayout.LayoutParams(-1, (minOf(420, resources.displayMetrics.heightPixels / dp * 0.55f)).toInt().coerceAtLeast(220)))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Command palette")
+            .setView(content)
             .setNegativeButton("Close", null)
-            .show()
+            .create()
+        list.setOnItemClickListener { _, _, position, _ ->
+            val label = adapter.getItem(position) ?: return@setOnItemClickListener
+            dialog.dismiss()
+            commands.firstOrNull { it.first == label }?.second?.invoke()
+        }
+        dialog.setOnShowListener {
+            search.requestFocus()
+            search.post {
+                val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+                imm.showSoftInput(search, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+            }
+        }
+        dialog.show()
     }
 
     private fun showIdeMenu(anchor: View) {
