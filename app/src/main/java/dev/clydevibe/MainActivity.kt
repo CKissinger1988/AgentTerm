@@ -1584,15 +1584,18 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             setPadding((18 * dp).toInt(), (8 * dp).toInt(), (18 * dp).toInt(), (22 * dp).toInt())
         }
 
+        val sectionAnchors = linkedMapOf<String, View>()
         fun section(title: String, subtitle: String? = null) {
-            content.addView(TextView(this).apply {
+            val heading = TextView(this).apply {
                 text = title.uppercase()
                 textSize = 11f
                 letterSpacing = 0.12f
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 setTextColor(0xFF83CFFF.toInt())
                 setPadding((2 * dp).toInt(), (15 * dp).toInt(), 0, (5 * dp).toInt())
-            })
+            }
+            sectionAnchors[title] = heading
+            content.addView(heading)
             if (subtitle != null) content.addView(TextView(this).apply {
                 text = subtitle
                 textSize = 12f
@@ -1841,15 +1844,67 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         row("Copy diagnostics", "Copy device and runtime details without terminal output or project files.") { copyDiagnostics() }
         row("About ClydeVibe", "Version and open-source runtime information.") { showAbout() }
         scroll.addView(content)
+
+        // Keep category navigation pinned while the settings content scrolls.
+        // These are lightweight text tabs rather than large tile buttons.
+        val settingsShell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF0D141D.toInt())
+        }
+        val categoryScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            setBackgroundColor(0xFF101923.toInt())
+        }
+        val categoryRail = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding((8 * dp).toInt(), 0, (8 * dp).toInt(), 0)
+        }
+        val categories = listOf(
+            "Getting started", "Appearance", "Terminal & input", "Linux environment",
+            "Developer workspace", "AI context", "AI agents", "Devices", "App & support"
+        )
+        categories.forEach { category ->
+            val tab = TextView(this).apply {
+                text = category
+                textSize = 12f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(0xFFB8C6D6.toInt())
+                gravity = Gravity.CENTER
+                setPadding((11 * dp).toInt(), 0, (11 * dp).toInt(), 0)
+                minHeight = (42 * dp).toInt()
+                isClickable = true
+                isFocusable = true
+                tooltipText = "Jump to $category"
+                setOnClickListener {
+                    sectionAnchors[category]?.let { anchor ->
+                        scroll.post { scroll.smoothScrollTo(0, anchor.top) }
+                    }
+                }
+            }
+            categoryRail.addView(tab)
+        }
+        categoryScroll.addView(categoryRail)
+        settingsShell.addView(categoryScroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, (42 * dp).toInt()
+        ))
+        settingsShell.addView(View(this).apply {
+            setBackgroundColor(0xFF263442.toInt())
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (1 * dp).toInt()))
+        settingsShell.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+
         val dialog = AlertDialog.Builder(this)
             .setTitle("Settings")
-            .setView(scroll)
+            .setView(settingsShell)
             .setNegativeButton("Done", null)
             .create()
         dialog.show()
         dialog.window?.setLayout(
-            (resources.displayMetrics.widthPixels * 0.94f).toInt(),
-            (resources.displayMetrics.heightPixels * 0.88f).toInt(),
+            (resources.displayMetrics.widthPixels * 0.96f).toInt(),
+            (resources.displayMetrics.heightPixels * 0.92f).toInt(),
         )
     }
 
