@@ -52,13 +52,11 @@ class HeyClydeWakeService : Service() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        startForeground(NOTIFICATION_ID, notification("Listening for “Hey Clyde”", open))
         val stop = PendingIntent.getService(
             this, 1, Intent(this, HeyClydeWakeService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(NOTIFICATION_ID, notification("Listening for “Hey Clyde” · Microphone active", open, stop))
+        startForeground(NOTIFICATION_ID, notification("Listening for “Hey Clyde” · Microphone active", open, stop))
         recognizer = try {
             if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
@@ -159,13 +157,13 @@ class HeyClydeWakeService : Service() {
         stop: PendingIntent? = null,
     ): Notification {
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL)
-        else @Suppress("DEPRECATION") Notification.Builder(this)
+        else Notification.Builder(this)
         builder.setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("ClydeVibe voice control")
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
-        if (stop != null) builder.addAction(Notification.Action.Builder(null, "Stop listening", stop).build())
+        if (stop != null) builder.addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, R.mipmap.ic_launcher), "Stop listening", stop).build())
         return builder.build()
     }
 
