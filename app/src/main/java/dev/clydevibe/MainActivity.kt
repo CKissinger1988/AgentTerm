@@ -990,7 +990,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             override fun onOutput(text: String) { output.append(text) }
             override fun onFinished(exitCode: Int?, error: String?) {
                 val lines = output.toString().lineSequence().map { it.trim() }.filter { it.isNotBlank() }.toList()
-                val os = lines.firstOrNull { it.startsWith("Ubuntu") || it.startsWith("Debian") } ?: "Ubuntu status unavailable"
+                val os = lines.firstOrNull { it.startsWith("OS:") }?.removePrefix("OS:")?.trim()?.takeIf { it.isNotBlank() } ?: "Ubuntu status unavailable"
                 val ready = lines.filter { it.startsWith("OK ") }
                 val missing = lines.filter { it.startsWith("MISSING ") }.map { it.removePrefix("MISSING ") }
                 val disk = lines.firstOrNull { it.startsWith("DISK:") || it.startsWith("/dev/") }.orEmpty()
