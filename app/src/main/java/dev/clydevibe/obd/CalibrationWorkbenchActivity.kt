@@ -14,6 +14,8 @@ import android.widget.TextView
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.Executors
 
 /**
@@ -127,7 +129,7 @@ class CalibrationWorkbenchActivity : Activity() {
                         }
                     }
                 }
-                require(temporary.renameTo(target)) { "Could not finalize the imported calibration image" }
+                Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
                 val info = CalibrationFileAnalyzer.inspect(target)
                 val selected = SelectedFile(target, displayName, info)
                 runOnUiThread {
