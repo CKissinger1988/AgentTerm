@@ -21,6 +21,10 @@ The initial implementation supports:
 
 The generic ELM channel is not a universal ECU programming interface. Tuning/flashing requires a vehicle-specific ECU/TCU profile, supported adapter/interface, protocol and security implementation, verified calibration definitions, original readback/backup, stable external power, interruption recovery, and explicit user confirmation. The platform must not provide emissions-control defeat or safety-system defeat workflows. A future calibration workbench can safely start with file import, metadata, checksum/definition inspection, map visualization, diffs, and export without writing to a vehicle.
 
+## Calibration file workbench
+
+The calibration workbench currently imports ECU/TCU image files through Android's document picker, enforces a 128 MB inspection limit, stores private working copies, computes SHA-256 and header previews, compares original/modified images byte-for-byte, and exports a text report. It is intentionally read-only: no map definitions are guessed, no checksum correction is attempted, and no file is flashed to a vehicle. Map visualization/editing requires trusted definitions for the exact ECU software and calibration strategy.
+
 ## Validation and hardware requirements
 
 - Parser unit tests use fixed standard OBD-II response vectors.
