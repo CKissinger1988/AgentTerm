@@ -45,6 +45,10 @@ grep -F 'android.permission.RECORD_AUDIO' "$root/app/src/main/AndroidManifest.xm
 grep -F 'beginObdSession' "$root/app/src/main/java/dev/clydevibe/external/ExternalDeviceManager.kt" >/dev/null
 grep -F 'OBD / OBD-II WORKBENCH' "$root/app/src/main/java/dev/clydevibe/obd/ObdWorkbenchActivity.kt" >/dev/null
 grep -F 'Mode 04' "$root/app/src/main/java/dev/clydevibe/obd/ObdWorkbenchActivity.kt" >/dev/null
+grep -F 'decodeVin' "$root/app/src/main/java/dev/clydevibe/obd/ObdProtocol.kt" >/dev/null
+grep -F 'decodeReadiness' "$root/app/src/main/java/dev/clydevibe/obd/ObdProtocol.kt" >/dev/null
+grep -F 'exportDataLog' "$root/app/src/main/java/dev/clydevibe/obd/ObdWorkbenchActivity.kt" >/dev/null
+grep -F 'READ_PENDING_CODES' "$root/app/src/main/java/dev/clydevibe/voice/VoiceCommandRouter.kt" >/dev/null
 
 clydevibe-profile list | grep -F 'No saved profiles' >/dev/null
 clydevibe-profile show | grep -F 'No profile selected' >/dev/null
