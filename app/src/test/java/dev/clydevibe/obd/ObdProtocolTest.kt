@@ -77,4 +77,34 @@ class ObdProtocolTest {
             ObdProtocol.liveSensorDefinitions.map { it.pid })
     }
 
+
+    @Test fun parsesRecordedCsvWithQuotedSensorLabelsAndValues() {
+        val recording = ObdLogReplay.parse(
+            "timestamp_ms,\\"Engine speed\\",\\"Coolant, temperature\\"\n" +
+                "1000,\\"1726 rpm\\",\\"50 °C\\"\n" +
+                "1500,\\"1800 rpm\\",\\"51 °C\\"\n"
+        )
+        assertEquals(listOf("Engine speed", "Coolant, temperature"), recording.sensorHeaders)
+        assertEquals(2, recording.samples.size)
+        assertEquals(1000L, recording.samples.first().timestampMs)
+        assertEquals("1726 rpm", recording.samples.first().values["Engine speed"])
+    }
+
+    @Test fun rejectsInvalidObdCsvHeadersAndRows() {
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            ObdLogReplay.parse("time,rpm\n1000,800\n")
+        }
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            ObdLogReplay.parse("timestamp_ms,rpm\nnot-a-time,800\n")
+        }
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            ObdLogReplay.parse("timestamp_ms,rpm\n1000\n")
+        }
+    }
+
+    @Test fun parsesEscapedQuotesAndSkipsBlankCsvRows() {
+        val recording = ObdLogReplay.parse("timestamp_ms,note\n1000,\\"ECU says \\"\\"ready\\"\\"\\"\n\n")
+        assertEquals("ECU says \\"ready\\"", recording.samples.single().values["note"])
+    }
+
 }
