@@ -285,7 +285,6 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         content.addView(Button(this).apply {
             text = "Copy startup details"
             setOnClickListener {
-                selected.forEach { target -> service?.updateAgentTask(target, task, AgentTaskState.IN_PROGRESS) }
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe startup failure", details))
                 Toast.makeText(this@MainActivity, "Startup details copied", Toast.LENGTH_SHORT).show()
@@ -3353,6 +3352,7 @@ jobs:
                 val previous = current
                 selected.forEach { target ->
                     if (target.isRunning) {
+                        service?.updateAgentTask(target, task, AgentTaskState.IN_PROGRESS)
                         current = target
                         attachCurrent()
                         termView.pasteFromClipboard()
