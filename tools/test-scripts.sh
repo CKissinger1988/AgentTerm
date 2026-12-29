@@ -138,7 +138,7 @@ if [ "$1" = "-s" ]; then
   case "$1" in
     install) printf 'Success\n'; exit 0 ;;
     shell) printf 'Launching: Intent { act=android.intent.action.MAIN }\n'; exit 0 ;;
-    logcat) printf '--------- beginning of main\nI Test: fake log line\n'; exit 0 ;;
+    logcat) printf '%s\n' '--------- beginning of main' 'I Test: fake log line'; exit 0 ;;
     exec-out) printf '\211PNG\r\n\032\nFAKEPNG'; exit 0 ;;
   esac
 fi
