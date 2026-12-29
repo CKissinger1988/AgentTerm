@@ -1,7 +1,7 @@
 #!/bin/sh
 # Optional Ubuntu developer tool packs. Expensive stacks are opt-in.
 set -e
-usage() { echo "clydevibe-tools list | install core|lazygit|web|python|native|go|rust|java|database|mcp|llama|cloud|all | update"; }
+usage() { echo "clydevibe-tools doctor | list | install core|lazygit|web|python|native|go|rust|java|database|mcp|llama|cloud|all | update"; }
 pkg() { clydevibe-pkg install "$@"; }
 install_lazygit() {
   command -v lazygit >/dev/null 2>&1 && return 0
@@ -51,10 +51,32 @@ install_profile() {
 }
 cmd="${1:-help}"
 case "$cmd" in
+  doctor)
+    echo "ClydeVibe Ubuntu environment"
+    printf "Architecture: %s\n" "$(uname -m)"
+    if [ -r /etc/apt/apt.conf.d/99-clydevibe-proot ]; then
+      echo "[ok] PRoot APT compatibility configuration"
+    else
+      echo "[warn] PRoot APT compatibility configuration is missing"
+    fi
+    if command -v df >/dev/null 2>&1; then
+      df -h / | awk 'NR == 2 { printf "Root filesystem: %s available of %s\n", $4, $2 }'
+    fi
+    missing=0
+    for tool in bash apt-get curl git; do
+      if command -v "$tool" >/dev/null 2>&1; then printf "[ok] %s\n" "$tool"
+      else printf "[missing] %s\n" "$tool"; missing=1; fi
+    done
+    for tool in gh node npm python3 clang cmake go rustc cargo java sqlite3 opencode codex claude adb; do
+      if command -v "$tool" >/dev/null 2>&1; then printf "[installed] %s\n" "$tool"
+      else printf "[optional] %s is not installed\n" "$tool"; fi
+    done
+    [ "$missing" -eq 0 ] || exit 1
+    ;;
   list)
     echo "Installed developer commands:"
-    for tool in git gh lazygit node npm python3 gcc clang cmake go rustc cargo java gradle sqlite3 uv rclone llama-server; do
-      if command -v "$tool" >/dev/null 2>&1; then printf "  [x] %s\\n" "$tool"; else printf "  [ ] %s\\n" "$tool"; fi
+    for tool in git gh lazygit node npm python3 gcc clang cmake go rustc cargo java gradle sqlite3 uv rclone llama-server opencode codex claude adb; do
+      if command -v "$tool" >/dev/null 2>&1; then printf "  [x] %s\n" "$tool"; else printf "  [ ] %s\n" "$tool"; fi
     done
     echo "Optional profiles: core web python native go rust java database mcp llama cloud"
     ;;

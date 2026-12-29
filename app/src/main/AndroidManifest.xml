@@ -34,6 +34,11 @@
         android:theme="@style/AppTheme">
 
         <activity
+            android:name=".ui.EnvironmentWorkbenchActivity"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
             android:name=".ui.DatabaseWorkbenchActivity"
             android:exported="false"
             android:resizeableActivity="true"
