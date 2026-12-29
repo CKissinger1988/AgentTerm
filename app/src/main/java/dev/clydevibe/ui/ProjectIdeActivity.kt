@@ -312,6 +312,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         actions.addView(actionItem("Open") { runEditorAction { showQuickOpen() } })
         actions.addView(actionItem("Find") { runEditorAction { showFind() } })
         actions.addView(actionItem("Search") { runEditorAction { showProjectSearch() } })
+        actions.addView(actionItem("Analyze") { showProjectIntelligence() })
         actions.addView(actionItem("Save") { runEditorAction { saveCurrent() } })
         actions.addView(actionItem("Build") { launchTask("build") })
         actions.addView(actionItem("Test") { launchTask("test") })
@@ -396,6 +397,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         val workspaceSidebar = WorkspaceSidebar(this)
         workspaceSidebar.addSection("Explorer", "▤", "Project explorer", explorerPane)
+        workspaceSidebar.addSection("Project", "⌘", "Project intelligence", sidebarActionPanel(
+            "Project intelligence",
+            "Detect the project stack, build systems, languages, and dependency manifests without changing project files.",
+            "Analyze project",
+        ) { showProjectIntelligence() })
         workspaceSidebar.addSection("Search", "⌕", "Search project", sidebarActionPanel(
             "Search workspace",
             "Find text across project files and open matching files in the editor.",
@@ -646,6 +652,32 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         root.addView(diffScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.tag = branch
         return root
+    }
+
+    private fun showProjectIntelligence() {
+        val report = ProjectIntelligence.scan(projectRoot)
+        val details = buildString {
+            appendLine("Project: ${report.name}")
+            appendLine("Root: ${report.root}")
+            appendLine()
+            appendLine("Detected stack")
+            appendLine(report.stack.ifEmpty { listOf("No known build manifest detected") }.joinToString("\n") { "• $it" })
+            appendLine()
+            appendLine("Languages")
+            appendLine(report.languages.ifEmpty { listOf("No source files detected in the scan limit") }.joinToString("\n") { "• $it" })
+            appendLine()
+            appendLine("Dependency manifests")
+            appendLine(report.manifests.ifEmpty { listOf("None found") }.joinToString("\n") { "• $it" })
+            appendLine()
+            appendLine("Files inspected: ${report.filesInspected}")
+            appendLine("Scan is read-only and limited to the project tree; generated/vendor folders are skipped.")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Project intelligence")
+            .setMessage(details)
+            .setPositiveButton("Close", null)
+            .setNeutralButton("Open terminal") { _, _ -> toggleTerminalDock() }
+            .show()
     }
 
     private fun sidebarActionPanel(

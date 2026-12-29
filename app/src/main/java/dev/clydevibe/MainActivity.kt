@@ -2541,9 +2541,10 @@ if __name__ == "__main__":
                                     true
                                 }
                                 "Move to workspace" -> {
-                                    val workspaces = ((service?.sessions.orEmpty().map { it.workspaceName } +
-                                        listOf("Default", "Feature work", "Debugging", "Review")).distinct() +
-                                        "Create workspace…")
+                                    val workspaces = ((service?.savedWorkspaceNames().orEmpty() +
+                                        service?.sessions.orEmpty().map { it.workspaceName } +
+                                        listOf("Default", "Feature work", "Debugging", "Review")).distinct()
+                                        .sortedBy { it.lowercase() } + "Create workspace…")
                                     AlertDialog.Builder(this@MainActivity)
                                         .setTitle("Move session to workspace")
                                         .setItems(workspaces.toTypedArray()) { _, which ->
@@ -2558,13 +2559,17 @@ if __name__ == "__main__":
                                                     .setNegativeButton("Cancel", null)
                                                     .setPositiveButton("Create") { _, _ ->
                                                         val value = name.text.toString().trim()
-                                                        if (value.isNotEmpty()) target.workspaceName = value
+                                                        if (value.isNotEmpty()) {
+                                                            target.workspaceName = value
+                                                            service?.rememberWorkspace(value)
+                                                        }
                                                         dialog?.dismiss()
                                                         showAgentOperationsCenter()
                                                     }
                                                     .show()
                                             } else {
                                                 target.workspaceName = workspaces[which]
+                                                service?.rememberWorkspace(workspaces[which])
                                                 dialog?.dismiss()
                                                 showAgentOperationsCenter()
                                             }
