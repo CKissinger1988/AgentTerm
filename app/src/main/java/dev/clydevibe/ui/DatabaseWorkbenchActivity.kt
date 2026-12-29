@@ -59,7 +59,7 @@ class DatabaseWorkbenchActivity : Activity() {
             textSize = 12f
             typeface = android.graphics.Typeface.MONOSPACE
             setTextColor(0xffd5e0eb.toInt())
-            textIsSelectable = true
+            setTextIsSelectable(true)
             setPadding(dp(10), dp(10), dp(10), dp(10))
             setBackgroundColor(0xff111923.toInt())
         }
