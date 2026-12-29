@@ -28,6 +28,18 @@ internal data class RemoteSshProfile(
         return null
     }
 
+    /** Run a user-reviewed one-line build/test/task command on the remote project. */
+    fun taskCommand(remoteTask: String): String {
+        require(validationError() == null) { validationError() ?: "Invalid SSH profile" }
+        require(remoteTask.isNotBlank() && remoteTask.length <= 4096 &&
+            remoteTask.none { it.code < 0x20 || it.code == 0x7f }
+        ) { "Remote task must be a non-empty single-line command of at most 4096 characters." }
+        val remoteCommand = "cd -- ${shellQuote(remotePath)} && bash -lc ${shellQuote(remoteTask)}; " +
+            "task_status=\$?; printf 'ClydeVibe remote task exit: %s\\n' \"\$task_status\"; exec bash -l"
+        return "exec ssh -tt -p $port -o ServerAliveInterval=30 -o ServerAliveCountMax=3 " +
+            "-o StrictHostKeyChecking=ask ${shellQuote(destination)} ${shellQuote(remoteCommand)}"
+    }
+
     /** Build a reviewed rsync transfer; no delete option is ever emitted. */
     fun rsyncCommand(localProjectPath: String, direction: RemoteSyncDirection, dryRun: Boolean): String {
         require(validationError() == null) { validationError() ?: "Invalid SSH profile" }
