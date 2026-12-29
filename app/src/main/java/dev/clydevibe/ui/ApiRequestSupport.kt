@@ -37,6 +37,34 @@ object ApiRequestSupport {
         return result
     }
 
+    fun parseEnvironment(raw: String): Map<String, String> {
+        require(raw.length <= 20000) { "Environment is limited to 20,000 characters." }
+        require(raw.none { it == '\\r' || it == '\\u0000' }) { "Environment values cannot contain carriage returns or NUL characters." }
+        val values = linkedMapOf<String, String>()
+        raw.lineSequence().forEachIndexed { index, line ->
+            if (line.isBlank() || line.trimStart().startsWith("#")) return@forEachIndexed
+            val separator = line.indexOf('=')
+            require(separator > 0) { "Environment line ${index + 1} must use KEY=value format." }
+            val key = line.substring(0, separator).trim()
+            val value = line.substring(separator + 1)
+            require(key.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) { "Environment key on line ${index + 1} is invalid." }
+            require(value.length <= 4096) { "Environment value on line ${index + 1} exceeds 4,096 characters." }
+            require(key !in values) { "Environment key '$key' is defined more than once." }
+            values[key] = value
+        }
+        require(values.size <= 100) { "Environment is limited to 100 variables." }
+        return values
+    }
+
+    fun expandTemplate(template: String, values: Map<String, String>): String {
+        val pattern = Regex("""\\{\\{([A-Za-z_][A-Za-z0-9_]*)\\}\\}""")
+        val expanded = pattern.replace(template) { match ->
+            values[match.groupValues[1]] ?: throw IllegalArgumentException("Environment variable '${match.groupValues[1]}' is not defined.")
+        }
+        require(!expanded.contains("{{") && !expanded.contains("}}")) { "Environment placeholder syntax is invalid." }
+        return expanded
+    }
+
     fun removeSensitiveHeaders(raw: String): String =
         raw.lineSequence().filter { line ->
             val separator = line.indexOf(':')
