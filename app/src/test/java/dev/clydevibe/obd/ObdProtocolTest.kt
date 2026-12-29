@@ -49,7 +49,7 @@ class ObdProtocolTest {
         assertEquals("384 kPa", ObdProtocol.decodeSensor("0A", "410A80")?.value)
     }
     @Test fun decodesMassAirFlowAndTimingAdvance() {
-        assertEquals("12.80 g/s", ObdProtocol.decodeSensor("10", "41100320")?.value)
+        assertEquals("8.00 g/s", ObdProtocol.decodeSensor("10", "41100320")?.value)
         assertEquals("0.0°", ObdProtocol.decodeSensor("0E", "410E80")?.value)
     }
     @Test fun decodesRuntimeFuelLevelAndVoltage() {
