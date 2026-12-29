@@ -1,0 +1,30 @@
+package dev.clydevibe.ui
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DebugAssistTest {
+    @Test fun refusesToCreateDiagnosisForSuccessfulTask() {
+        assertNull(DebugAssist.createPrompt("demo", "test", 0, null, "All tests passed"))
+    }
+
+    @Test fun createsAnalysisOnlyPromptForFailure() {
+        val prompt = DebugAssist.createPrompt("demo", "test", 1, null, "AssertionError: expected 2 but was 1")
+        requireNotNull(prompt)
+        assertTrue(prompt.contains("AssertionError"))
+        assertTrue(prompt.contains("unified diff"))
+        assertTrue(prompt.contains("do not apply it"))
+        assertTrue(prompt.contains("Wait for explicit user approval"))
+    }
+
+    @Test fun redactsCredentialsAndBoundsCapturedOutput() {
+        val token = "github_pat_" + "a".repeat(30)
+        val prompt = DebugAssist.createPrompt("demo", "build", 2, null, "token=$token\n" + "x".repeat(20_000))
+        requireNotNull(prompt)
+        assertFalse(prompt.contains(token))
+        assertTrue(prompt.contains("[REDACTED_CREDENTIAL]"))
+        assertTrue(prompt.length < 13_000)
+    }
+}
