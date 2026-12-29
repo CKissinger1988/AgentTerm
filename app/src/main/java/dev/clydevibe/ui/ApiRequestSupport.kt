@@ -13,6 +13,9 @@ object ApiRequestSupport {
         val scheme = uri.scheme?.lowercase()
         require(scheme == "https" || scheme == "http") { "Only HTTP and HTTPS URLs are supported." }
         require(!uri.host.isNullOrBlank()) { "URL must include a host." }
+        if (scheme == "http") require(uri.host.lowercase() in setOf("localhost", "127.0.0.1")) {
+            "Cleartext HTTP is restricted to localhost; use HTTPS for remote APIs."
+        }
         require(uri.rawUserInfo == null) { "Credentials in URL are not allowed; use a request header instead." }
         require(uri.port == -1 || uri.port in 1..65535) { "URL port is invalid." }
         return uri.toURL()
