@@ -138,6 +138,7 @@ remote_build() {
   }
   command -v gh >/dev/null 2>&1 || { echo "GitHub CLI is missing; install it with clydevibe-setup." >&2; exit 127; }
   gh auth status >/dev/null 2>&1 || { echo "Sign in with 'gh auth login' before remote builds." >&2; exit 2; }
+  gh auth setup-git
   git remote get-url origin >/dev/null 2>&1 || { echo "No Git remote named origin is configured." >&2; exit 2; }
   if [ ! -f .github/workflows/android-build.yml ]; then
     workflow_template="/usr/local/share/clydevibe/android-build.yml"
