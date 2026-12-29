@@ -154,9 +154,9 @@ class TerminalService : Service(), TerminalSession.Listener {
         }
     }
 
-    fun createSession(kind: SessionKind, cols: Int, rows: Int): TerminalSession? {
+    fun createSession(kind: SessionKind, cols: Int, rows: Int, workingDirectory: String = "/root"): TerminalSession? {
         val spec = try {
-            LaunchBuilder.build(env, kind)
+            LaunchBuilder.build(env, kind, workingDirectory)
         } catch (e: Exception) {
             Log.e(TAG, "Could not build launch command for $kind", e)
             return null
