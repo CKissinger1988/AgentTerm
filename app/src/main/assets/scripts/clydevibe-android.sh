@@ -11,7 +11,8 @@ usage() {
 ClydeVibe Android development
   clydevibe-android doctor          Inspect Java, Gradle, Android SDK and build tools
   clydevibe-android install         Install Java/Gradle and available Ubuntu Android SDK packages
-  clydevibe-android build [DIR]     Build an Android project and copy APKs into DIR/dist
+  clydevibe-android build [DIR]     Build locally and copy APKs into DIR/dist
+  clydevibe-android remote-build    Push a clean branch, run GitHub Actions, download its APK
 
 New projects: Dashboard -> Create project from template -> Android app (Kotlin).
 The Android SDK is host-architecture-sensitive. On ARM64, some Google SDK build
@@ -124,10 +125,58 @@ build_project() {
   [ "$found" -eq 1 ] || { echo "Build finished but no APK artifact was found." >&2; exit 3; }
 }
 
+remote_build() {
+  project="$(pwd -P)"
+  branch="$(git branch --show-current 2>/dev/null || true)"
+  [ -n "$branch" ] || { echo "Remote builds require a Git branch." >&2; exit 2; }
+  if [ "${1:-$branch}" != "$branch" ]; then
+    echo "Switch to the requested branch before running remote-build; refusing to push a different branch implicitly." >&2
+    exit 2
+  fi
+  [ "$branch" != "main" ] && [ "$branch" != "master" ] || {
+    echo "Create a feature branch first; remote-build will not push directly to the default branch." >&2; exit 2;
+  }
+  command -v gh >/dev/null 2>&1 || { echo "GitHub CLI is missing; install it with clydevibe-setup." >&2; exit 127; }
+  gh auth status >/dev/null 2>&1 || { echo "Sign in with 'gh auth login' before remote builds." >&2; exit 2; }
+  git remote get-url origin >/dev/null 2>&1 || { echo "No Git remote named origin is configured." >&2; exit 2; }
+  git ls-files --error-unmatch .github/workflows/android-build.yml >/dev/null 2>&1 || {
+    echo "Commit .github/workflows/android-build.yml first. The Android starter includes this workflow." >&2; exit 2;
+  }
+  if [ -n "$(git status --porcelain)" ]; then
+    echo "Commit or stash project changes before remote-build; no files were pushed." >&2
+    exit 2
+  fi
+  head_sha="$(git rev-parse HEAD)"
+  echo "Pushing branch $branch ($head_sha) to origin for an Android build…"
+  git push -u origin "$branch"
+  run_id=""
+  attempt=0
+  while [ "$attempt" -lt 30 ]; do
+    run_id="$(gh run list --workflow android-build.yml --branch "$branch" --limit 10 --json databaseId,headSha --jq ".[] | select(.headSha == \"$head_sha\") | .databaseId" 2>/dev/null | head -n 1 || true)"
+    [ -n "$run_id" ] && break
+    attempt=$((attempt + 1))
+    sleep 5
+  done
+  [ -n "$run_id" ] || { echo "No GitHub Actions run appeared for commit $head_sha." >&2; exit 3; }
+  gh run watch "$run_id" --exit-status
+  mkdir -p "$project/dist/remote"
+  gh run download "$run_id" --dir "$project/dist/remote"
+  found=0
+  while IFS= read -r -d '' apk; do
+    cp -f "$apk" "$project/dist/"
+    echo "APK: $project/dist/${apk##*/}"
+    found=1
+  done <<EOF
+$(find "$project/dist/remote" -type f -name '*.apk' -print0)
+EOF
+  [ "$found" -eq 1 ] || { echo "Workflow succeeded but no APK artifact was downloaded." >&2; exit 4; }
+}
+
 case "${1:-help}" in
   doctor) doctor ;;
   install) install_toolchain ;;
   build) shift; build_project "${1:-.}" ;;
+  remote-build) shift; remote_build "${1:-}" ;;
   help|-h|--help) usage ;;
   *) usage >&2; exit 2 ;;
 esac
