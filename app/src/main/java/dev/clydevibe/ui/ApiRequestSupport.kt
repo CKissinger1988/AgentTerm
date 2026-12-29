@@ -39,7 +39,7 @@ object ApiRequestSupport {
 
     fun parseEnvironment(raw: String): Map<String, String> {
         require(raw.length <= 20000) { "Environment is limited to 20,000 characters." }
-        require(raw.none { it == '\\r' || it == '\\u0000' }) { "Environment values cannot contain carriage returns or NUL characters." }
+        require(raw.none { it == '\r' || it == '\u0000' }) { "Environment values cannot contain carriage returns or NUL characters." }
         val values = linkedMapOf<String, String>()
         raw.lineSequence().forEachIndexed { index, line ->
             if (line.isBlank() || line.trimStart().startsWith("#")) return@forEachIndexed
@@ -57,7 +57,7 @@ object ApiRequestSupport {
     }
 
     fun expandTemplate(template: String, values: Map<String, String>): String {
-        val pattern = Regex("""\\{\\{([A-Za-z_][A-Za-z0-9_]*)\\}\\}""")
+        val pattern = Regex("""\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}""")
         val expanded = pattern.replace(template) { match ->
             values[match.groupValues[1]] ?: throw IllegalArgumentException("Environment variable '${match.groupValues[1]}' is not defined.")
         }
