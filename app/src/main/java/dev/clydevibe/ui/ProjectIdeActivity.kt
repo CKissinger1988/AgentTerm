@@ -5,6 +5,8 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.app.AlertDialog
 import android.content.ClipData
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
@@ -31,6 +33,10 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.core.content.FileProvider
 import dev.clydevibe.WorkspaceSidebar
+import dev.clydevibe.MainActivity
+import dev.clydevibe.obd.ObdWorkbenchActivity
+import dev.clydevibe.voice.HeyClydeWakeService
+import dev.clydevibe.voice.VoiceCommandRouter
 import dev.clydevibe.env.AppEnv
 import dev.clydevibe.env.SessionKind
 import dev.clydevibe.service.TerminalService
@@ -45,6 +51,30 @@ import java.nio.charset.StandardCharsets
  * PRoot project directory; build/test actions are delegated to the existing Linux session.
  */
 class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Callbacks {
+    private val heyClydeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val phrase = intent?.getStringExtra(HeyClydeWakeService.EXTRA_UTTERANCE).orEmpty()
+            val tail = phrase.replace(Regex("(?i).*?\\bhey\\s+clyde\\b"), "").trim()
+            if (tail.isBlank()) {
+                startVoiceDictation()
+                return
+            }
+            when (VoiceCommandRouter.parse(tail)) {
+                VoiceCommandRouter.Action.OPEN_OBD -> startActivity(Intent(this@ProjectIdeActivity, ObdWorkbenchActivity::class.java))
+                VoiceCommandRouter.Action.OPEN_IDE -> Toast.makeText(this@ProjectIdeActivity, "Project IDE is already open.", Toast.LENGTH_SHORT).show()
+                VoiceCommandRouter.Action.STOP_LISTENING -> startService(Intent(this@ProjectIdeActivity, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_STOP))
+                VoiceCommandRouter.Action.BUILD_HELP, VoiceCommandRouter.Action.TEST_HELP ->
+                    Toast.makeText(this@ProjectIdeActivity, "Use the Build/Test task controls; voice-triggered execution requires review.", Toast.LENGTH_LONG).show()
+                else -> {
+                    editor.requestFocus()
+                    editor.text.insert(editor.selectionStart.coerceAtLeast(0), tail)
+                    Toast.makeText(this@ProjectIdeActivity, "Voice text inserted into the editor. Review and save when ready.", Toast.LENGTH_LONG).show()
+                }
+            }
+            if (VoiceCommandRouter.parse(tail) != VoiceCommandRouter.Action.STOP_LISTENING) resumeHeyClydeListener()
+        }
+    }
+
     private lateinit var env: AppEnv
     private lateinit var projectRoot: File
     private lateinit var explorer: LinearLayout
@@ -147,6 +177,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun startVoiceDictation() {
+        if (HeyClydeWakeService.isEnabled(this)) {
+            startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_PAUSE))
+        }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault().toLanguageTag())
@@ -168,16 +201,37 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != voiceRequestCode) return
-        if (resultCode != RESULT_OK) return
-        val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            ?.firstOrNull()?.trim().orEmpty()
-        if (spoken.isBlank()) return
-        val start = editor.selectionStart.coerceAtLeast(0)
-        val end = editor.selectionEnd.coerceAtLeast(start)
-        editor.text.replace(start, end, spoken)
-        editor.setSelection((start + spoken.length).coerceAtMost(editor.length()))
-        editor.requestFocus()
-        Toast.makeText(this, "Dictation inserted into the file. Review and save when ready.", Toast.LENGTH_LONG).show()
+        if (resultCode == RESULT_OK) {
+            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()?.trim().orEmpty()
+            if (spoken.isNotBlank()) {
+                val start = editor.selectionStart.coerceAtLeast(0)
+                val end = editor.selectionEnd.coerceAtLeast(start)
+                editor.text.replace(start, end, spoken)
+                editor.setSelection((start + spoken.length).coerceAtMost(editor.length()))
+                editor.requestFocus()
+                Toast.makeText(this, "Dictation inserted into the file. Review and save when ready.", Toast.LENGTH_LONG).show()
+            }
+        }
+        resumeHeyClydeListener()
+    }
+
+    private fun resumeHeyClydeListener() {
+        if (HeyClydeWakeService.isEnabled(this)) {
+            startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_RESUME))
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val filter = IntentFilter(HeyClydeWakeService.ACTION_WAKE)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(heyClydeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(heyClydeReceiver, filter)
+    }
+
+    override fun onPause() {
+        try { unregisterReceiver(heyClydeReceiver) } catch (_: IllegalArgumentException) {}
+        super.onPause()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
