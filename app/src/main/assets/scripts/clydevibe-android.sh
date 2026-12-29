@@ -329,7 +329,7 @@ device_bridge() {
       serial="$(selected_device)" || return $?
       adb_call -s "$serial" shell monkey -p "$package" -c android.intent.category.LAUNCHER 1
       ;;
-    logcat|live-logcat|screenshot|capture)
+    logcat|live-logcat|screenshot|capture|stream-logcat)
       serial="$(selected_device)" || return $?
       directory="$PWD/.clydevibe/device-tests"
       mkdir -p "$directory"
