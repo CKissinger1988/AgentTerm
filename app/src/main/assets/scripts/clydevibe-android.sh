@@ -26,6 +26,7 @@ Android device bridge (ADB over USB or Android Wireless Debugging):
   clydevibe-android device launch APPLICATION_ID
   clydevibe-android device logcat [TAG:PRIORITY]
   clydevibe-android device live-logcat [SECONDS 5-120] [TAG:PRIORITY]
+  clydevibe-android device stream-logcat [TAG:PRIORITY]  Stream logcat until the caller stops the process
   clydevibe-android device screenshot
   clydevibe-android device capture [LABEL]
   clydevibe-android device history
@@ -372,6 +373,19 @@ device_bridge() {
           fi
           if [ "$status" -ne 0 ] && [ "$status" -ne 124 ] && [ "$status" -ne 130 ]; then rm -f "$output"; echo "Live logcat failed with exit code $status." >&2; return "$status"; fi
           echo "Live logcat saved after up to ${seconds}s: $output"
+          ;;
+        stream-logcat)
+          filter="${1:-}"
+          if [ -n "$filter" ] && ! valid_logcat_filter "$filter"; then
+            echo "Invalid logcat filter. Use TAG:PRIORITY." >&2
+            return 2
+          fi
+          adb_path="$(find_adb)" || return 127
+          echo "Streaming logcat from $serial. Use Stop stream in ClydeVibe to end the session."
+          if [ -n "$filter" ]; then
+            exec "$adb_path" -s "$serial" logcat -v threadtime "$filter"
+          fi
+          exec "$adb_path" -s "$serial" logcat -v threadtime
           ;;
         screenshot)
           output="$directory/${stamp}_${safe_serial}${suffix}.png"
