@@ -85,6 +85,12 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private lateinit var env: AppEnv
     private lateinit var agentProfiles: AgentProfileStore
     private lateinit var termView: TerminalView
+    private lateinit var terminalPanes: LinearLayout
+    private var splitTerminalView: TerminalView? = null
+    private var splitPaneContainer: LinearLayout? = null
+    private var splitPaneTitle: TextView? = null
+    private var splitSession: TerminalSession? = null
+    private var focusedTerminalView: TerminalView? = null
     private lateinit var extraKeys: ExtraKeysView
     private lateinit var tabsRow: LinearLayout
     private lateinit var sessionRail: LinearLayout
@@ -144,10 +150,19 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     return
                 }
                 svc.uiListener = this@MainActivity
-                svc.onSessionsChanged = { refreshTabs() }
+                svc.onSessionsChanged = { refreshTabs(); refreshSplitTerminal() }
                 svc.onExitRequested = { finish() }
-                if (current == null || current?.isRunning != true) current = svc.sessions.lastOrNull { !it.userClosed }
+                if (current?.let { candidate -> candidate in svc.sessions && candidate.isRunning } != true) {
+                    current = svc.savedActiveSession() ?: svc.sessions.lastOrNull { !it.userClosed }
+                }
+                val restoredSplit = svc.savedSplitSession()
+                if (restoredSplit != null && current === restoredSplit) {
+                    current = svc.sessions.firstOrNull { it !== restoredSplit && !it.userClosed } ?: restoredSplit
+                }
+                splitSession = restoredSplit?.takeIf { it !== current }
+                if (restoredSplit != null && splitSession == null) svc.setSplitSession(null)
                 attachCurrent()
+                renderSplitTerminal()
                 maybeStartFirstSession()
                 pendingInitCommand?.let { command ->
                     pendingInitCommand = null
@@ -169,7 +184,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             }
         }
 
-        override fun onServiceDisconnected(name: ComponentName) { service = null }
+        override fun onServiceDisconnected(name: ComponentName) {
+            service = null
+            splitSession = null
+            renderSplitTerminal()
+        }
     }
 
     // =========================================================================================
@@ -896,8 +915,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         termView = TerminalView(this).apply {
             callbacks = this@MainActivity
             fontSizeSp = env.fontSizeSp
+            onFocusChangeListener = View.OnFocusChangeListener { _, hasFocus -> if (hasFocus) { focusedTerminalView = this; if (::extraKeys.isInitialized) extraKeys.setTerminalView(this) } }
         }
-        frame.addView(termView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        terminalPanes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        terminalPanes.addView(termView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        frame.addView(terminalPanes, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         overlay = buildOverlay()
         overlay.visibility = View.GONE
         frame.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -2039,12 +2061,108 @@ jobs:
     }
 
     private fun attachCurrent() {
+        if (splitSession === current) {
+            splitSession = null
+            service?.setSplitSession(null)
+        }
+        service?.setActiveSession(current)
         termView.session = current
+        focusedTerminalView = termView
+        if (::extraKeys.isInitialized) extraKeys.setTerminalView(termView)
+        renderSplitTerminal()
         updateStatusBar()
         refreshTabs()
         termView.requestFocus()
         val physicalKeyboard = resources.configuration.keyboard != Configuration.KEYBOARD_NOKEYS
         if (physicalKeyboard) termView.hideKeyboard()
+    }
+
+    private fun setSplitTerminalSession(session: TerminalSession?) {
+        val selected = session?.takeIf { it !== current && it in (service?.sessions ?: emptyList()) && !it.userClosed }
+        splitSession = selected
+        service?.setSplitSession(selected)
+        renderSplitTerminal()
+    }
+
+    private fun refreshSplitTerminal() {
+        val selected = splitSession
+        if (selected != null && (selected !in (service?.sessions ?: emptyList()) || selected.userClosed || selected === current)) {
+            splitSession = null
+            service?.setSplitSession(null)
+        }
+        renderSplitTerminal()
+    }
+
+    private fun renderSplitTerminal() {
+        if (!::terminalPanes.isInitialized) return
+        val secondary = splitSession?.takeIf { it !== current && !it.userClosed }
+        terminalPanes.removeAllViews()
+        if (secondary == null) {
+            splitTerminalView?.session = null
+            focusedTerminalView = termView
+            terminalPanes.addView(termView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            return
+        }
+
+        termView.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+        terminalPanes.addView(termView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        terminalPanes.addView(View(this).apply { setBackgroundColor(0xFF26313D.toInt()) },
+            LinearLayout.LayoutParams((1 * dp).toInt().coerceAtLeast(1), ViewGroup.LayoutParams.MATCH_PARENT))
+
+        val pane = splitPaneContainer ?: LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF0B0F14.toInt())
+        }.also { splitPaneContainer = it }
+        pane.removeAllViews()
+        val header = splitPaneTitle ?: TextView(this).apply {
+            textSize = 11f
+            setTextColor(0xFF9FB2C5.toInt())
+            setPadding((8 * dp).toInt(), 0, (8 * dp).toInt(), 0)
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0xFF121B25.toInt())
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }.also { splitPaneTitle = it }
+        header.text = "SPLIT  ·  ${secondary.kind.label}  ·  ${secondary.displayTitle}"
+        pane.addView(header, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (28 * dp).toInt()))
+        val secondaryView = splitTerminalView ?: TerminalView(this).apply {
+            callbacks = this@MainActivity
+            fontSizeSp = env.fontSizeSp
+            onFocusChangeListener = View.OnFocusChangeListener { _, hasFocus -> if (hasFocus) focusedTerminalView = this }
+        }.also { splitTerminalView = it }
+        if (secondaryView.session !== secondary) secondaryView.session = secondary
+        pane.addView(secondaryView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        terminalPanes.addView(pane, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+    }
+
+    private fun showSplitTerminalDialog() {
+        val svc = service
+        if (svc == null) {
+            Toast.makeText(this, "Terminal service is not ready.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val candidates = svc.sessions.filter { it !== current && !it.userClosed }
+        val labels = candidates.map { "${it.kind.label} · ${it.displayTitle} · ${it.workspaceName}" }.toMutableList()
+        val createIndex = labels.size
+        labels.add("New independent shell session…")
+        val closeIndex = if (splitSession != null) labels.size.also { labels.add("Close split pane (keep session running)") } else -1
+        AlertDialog.Builder(this)
+            .setTitle(if (splitSession == null) "Choose second terminal" else "Change split terminal")
+            .setItems(labels.toTypedArray()) { _, which ->
+                when {
+                    which < candidates.size -> setSplitTerminalSession(candidates[which])
+                    which == createIndex -> {
+                        val kind = SessionKind.SHELL
+                        val directory = current?.workingDirectory ?: "/root"
+                        val created = svc.createSession(kind, termView.gridCols.coerceIn(20, 300), termView.gridRows.coerceIn(5, 200), directory)
+                        if (created == null) Toast.makeText(this, "Could not start the second terminal.", Toast.LENGTH_SHORT).show()
+                        else setSplitTerminalSession(created)
+                    }
+                    which == closeIndex -> setSplitTerminalSession(null)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun switchAdjacentTab(delta: Int) {
@@ -2276,6 +2394,7 @@ jobs:
                 42 -> startActivity(Intent(this@MainActivity, ObdWorkbenchActivity::class.java))
                 43 -> toggleHeyClydeListener()
                 44 -> startActivity(Intent(this@MainActivity, CalibrationWorkbenchActivity::class.java))
+                48 -> showSplitTerminalDialog()
                 47 -> {
                     val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"
                     startActivity(Intent(this@MainActivity, EnvironmentWorkbenchActivity::class.java)
@@ -2293,19 +2412,19 @@ jobs:
                 }
                 37 -> showKeyboardShortcuts()
                 36 -> showSettingsDialog()
-                1 -> termView.pasteFromClipboard()
+                1 -> activeTerminalView().pasteFromClipboard()
                 2 -> changeFont(+1f)
                 3 -> changeFont(-1f)
-                22 -> { termView.fontSizeSp = 14f; env.fontSizeSp = 14f }
-                19 -> termView.sendRaw("\u0003")
-                20 -> termView.sendRaw("\u000c")
-                23 -> termView.selectAll()
+                22 -> { termView.fontSizeSp = 14f; splitTerminalView?.fontSizeSp = 14f; env.fontSizeSp = 14f }
+                19 -> activeTerminalView().sendRaw("\u0003")
+                20 -> activeTerminalView().sendRaw("\u000c")
+                23 -> activeTerminalView().selectAll()
                 24 -> shareTerminalText()
-                31 -> termView.showKeyboard()
+                31 -> activeTerminalView().showKeyboard()
                 18 -> updateEverything()
                 6 -> requestStorage()
-                29 -> { current?.emulator?.clearScrollback(); Toast.makeText(this@MainActivity, "Scrollback cleared", Toast.LENGTH_SHORT).show() }
-                33 -> { current?.emulator?.let { it.clearScreen(); it.clearScrollback() }; Toast.makeText(this@MainActivity, "Screen and scrollback cleared", Toast.LENGTH_SHORT).show() }
+                29 -> { activeTerminalView().session?.emulator?.clearScrollback(); Toast.makeText(this@MainActivity, "Scrollback cleared", Toast.LENGTH_SHORT).show() }
+                33 -> { activeTerminalView().session?.emulator?.let { it.clearScreen(); it.clearScrollback() }; Toast.makeText(this@MainActivity, "Screen and scrollback cleared", Toast.LENGTH_SHORT).show() }
                 25 -> confirmCloseAllTabs()
                 9 -> showAbout()
                 12 -> showExternalDevices()
@@ -2313,10 +2432,10 @@ jobs:
                 35 -> copyDiagnostics()
                 13 -> showFindDialog()
                 32 -> showSendTextDialog()
-                14 -> { termView.copyAll(); Toast.makeText(this@MainActivity, "Terminal text copied", Toast.LENGTH_SHORT).show() }
-                34 -> { copyVisibleScreen(); Toast.makeText(this@MainActivity, "Visible screen copied", Toast.LENGTH_SHORT).show() }
-                15 -> termView.scrollToTop()
-                16 -> termView.scrollToBottom()
+                14 -> { activeTerminalView().copyAll(); Toast.makeText(this@MainActivity, "Terminal text copied", Toast.LENGTH_SHORT).show() }
+                34 -> { copyVisibleScreen(activeTerminalView()); Toast.makeText(this@MainActivity, "Visible screen copied", Toast.LENGTH_SHORT).show() }
+                15 -> activeTerminalView().scrollToTop()
+                16 -> activeTerminalView().scrollToBottom()
                     }
                 }
             }
@@ -2350,7 +2469,8 @@ jobs:
         action("API workbench", "Send HTTP requests, inspect responses, and save project collections.", 45)
         action("Database browser", "Browse project SQLite files with read-only SQL queries.", 46)
         action("Environment & toolchains", "Diagnose Ubuntu and install optional developer toolchains.", 47)
-        section("Terminal", "Input, selection and screen controls")
+        section("Terminal", "Independent PTY panes, input, selection and screen controls")
+        action("Split terminal…", "Show a second independent terminal or agent session beside the current one.", 48)
         action("Paste", "Paste clipboard text into the terminal.", 1)
         action("Find in terminal", "Search the current terminal buffer.", 13)
         action("Send text…", "Send a block of text to the active session.", 32)
@@ -3247,13 +3367,18 @@ jobs:
         }
     }
 
+    private fun activeTerminalView(): TerminalView = focusedTerminalView ?: termView
+
     private fun changeFont(delta: Float) {
-        termView.fontSizeSp = termView.fontSizeSp + delta
-        env.fontSizeSp = termView.fontSizeSp
+        val next = (activeTerminalView().fontSizeSp + delta).coerceIn(7f, 40f)
+        termView.fontSizeSp = next
+        splitTerminalView?.fontSizeSp = next
+        env.fontSizeSp = next
     }
 
     private fun applyKeepScreenOn() {
         termView.keepScreenOn = env.keepScreenOn
+        splitTerminalView?.keepScreenOn = env.keepScreenOn
         if (env.keepScreenOn) {
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
@@ -3710,8 +3835,8 @@ jobs:
         catch (_: Exception) { Toast.makeText(this, "No app can share text", Toast.LENGTH_SHORT).show() }
     }
 
-    private fun copyVisibleScreen() {
-        val emu = current?.emulator ?: return
+    private fun copyVisibleScreen(view: TerminalView = termView) {
+        val emu = view.session?.emulator ?: return
         val text = synchronized(emu.lock) {
             val start = (emu.totalLines() - emu.rows).coerceAtLeast(0)
             val end = (emu.totalLines() - 1).coerceAtLeast(start)
@@ -3804,12 +3929,18 @@ jobs:
             termView.onSessionChanged()
             updateStatusBar()
         }
+        if (s === splitSession) splitTerminalView?.onSessionChanged()
     }
 
-    override fun onSessionTitle(s: TerminalSession) = refreshTabs()
+    override fun onSessionTitle(s: TerminalSession) {
+        refreshTabs()
+        if (s === splitSession) splitPaneTitle?.text = "SPLIT  ·  ${s.kind.label}  ·  ${s.displayTitle}"
+    }
 
     override fun onSessionBell(s: TerminalSession) {
-        if (s === current && env.vibrateOnBell) termView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        if ((s === current || s === splitSession) && env.vibrateOnBell) {
+            (if (s === splitSession) splitTerminalView else termView)?.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        }
     }
 
     override fun onSessionClipboard(s: TerminalSession, text: String) {
@@ -3821,6 +3952,7 @@ jobs:
     override fun onSessionOpenUrl(s: TerminalSession, url: String) = confirmOpenUrl(url)
 
     override fun onSessionFinished(s: TerminalSession, exitCode: Int) {
+        if (s === splitSession) setSplitTerminalSession(null)
         finishGitOperation(s, exitCode)
         if (env.speakAgentCompletions && isAgentSession(s)) {
             val outcome = if (exitCode == 0) "finished successfully" else "finished with exit code $exitCode"
@@ -3847,7 +3979,10 @@ jobs:
 
     override fun onModifiersChanged() = extraKeys.refresh()
 
-    override fun onFontSizeChanged(sp: Float) { env.fontSizeSp = sp }
+    override fun onFontSizeChanged(sp: Float) {
+        env.fontSizeSp = sp
+        splitTerminalView?.fontSizeSp = sp
+    }
 
     private fun confirmOpenUrl(url: String) {
         if (!(url.startsWith("https://") || url.startsWith("http://"))) return
