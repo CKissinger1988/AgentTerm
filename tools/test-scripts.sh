@@ -49,6 +49,9 @@ grep -F 'decodeVin' "$root/app/src/main/java/dev/clydevibe/obd/ObdProtocol.kt" >
 grep -F 'decodeReadiness' "$root/app/src/main/java/dev/clydevibe/obd/ObdProtocol.kt" >/dev/null
 grep -F 'exportDataLog' "$root/app/src/main/java/dev/clydevibe/obd/ObdWorkbenchActivity.kt" >/dev/null
 grep -F 'READ_PENDING_CODES' "$root/app/src/main/java/dev/clydevibe/voice/VoiceCommandRouter.kt" >/dev/null
+grep -F 'CalibrationFileAnalyzer' "$root/app/src/main/java/dev/clydevibe/obd/CalibrationFileAnalyzer.kt" >/dev/null
+grep -F 'CalibrationWorkbenchActivity' "$root/app/src/main/AndroidManifest.xml" >/dev/null
+grep -F 'Files.move' "$root/app/src/main/java/dev/clydevibe/obd/CalibrationWorkbenchActivity.kt" >/dev/null
 
 clydevibe-profile list | grep -F 'No saved profiles' >/dev/null
 clydevibe-profile show | grep -F 'No profile selected' >/dev/null
