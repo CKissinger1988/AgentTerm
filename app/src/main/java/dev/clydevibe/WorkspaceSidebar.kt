@@ -31,7 +31,7 @@ class WorkspaceSidebar(context: Context) : LinearLayout(context) {
         activityBar.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
         activityBar.setPadding(0, dp(8), 0, dp(8))
         activityBar.setBackgroundColor(0xFF0D131B.toInt())
-        addView(activityBar, LayoutParams(dp(48), ViewGroup.LayoutParams.MATCH_PARENT))
+        addView(activityBar, LayoutParams(dp(40), ViewGroup.LayoutParams.MATCH_PARENT))
 
         panel.orientation = VERTICAL
         panel.setBackgroundColor(0xFF111923.toInt())
@@ -46,7 +46,7 @@ class WorkspaceSidebar(context: Context) : LinearLayout(context) {
         panel.addView(divider, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
         panelBody.orientation = VERTICAL
         panel.addView(panelBody, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        addView(panel, LayoutParams(dp(268), ViewGroup.LayoutParams.MATCH_PARENT))
+        addView(panel, LayoutParams(dp(220), ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
     fun addSection(key: String, glyph: String, label: String, content: View) {
@@ -60,7 +60,7 @@ class WorkspaceSidebar(context: Context) : LinearLayout(context) {
             tooltipText = label
             isClickable = true
             isFocusable = true
-            minHeight = dp(48)
+            minHeight = dp(40)
             setOnClickListener {
                 if (activeSection == key && isPanelVisible) collapsePanel() else showSection(key)
             }
@@ -74,7 +74,7 @@ class WorkspaceSidebar(context: Context) : LinearLayout(context) {
         activeSection = key
         isPanelVisible = true
         panel.visibility = VISIBLE
-        updateOuterWidth(dp(316))
+        updateOuterWidth(dp(260))
         panelTitle.text = key.uppercase()
         panelBody.removeAllViews()
         (content.parent as? ViewGroup)?.removeView(content)
