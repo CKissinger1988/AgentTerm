@@ -711,31 +711,40 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                                 .putExtra(EXTRA_WORKING_DIRECTORY, worktree.path)
                         )
                     }
-                    3 -> AlertDialog.Builder(this)
-                        .setTitle("Remove this worktree?")
-                        .setMessage("Git will refuse removal if the worktree has uncommitted changes. Its branch will be kept.")
-                        .setNegativeButton("Cancel", null)
-                        .setPositiveButton("Remove") { _, _ ->
-                            val output = StringBuilder()
-                            worktreeRunner.run("git worktree remove -- ${shellQuote(worktree.path)}", object : ProjectCommandRunner.Listener {
-                                override fun onOutput(text: String) { output.append(text) }
-                                override fun onFinished(exitCode: Int?, error: String?) {
-                                    if (exitCode == 0) {
-                                        Toast.makeText(this@ProjectIdeActivity, "Worktree removed; branch preserved.", Toast.LENGTH_LONG).show()
-                                        showAgentWorktrees()
-                                    } else {
-                                        AlertDialog.Builder(this@ProjectIdeActivity)
-                                            .setTitle("Worktree was not removed")
-                                            .setMessage(error ?: output.toString().trim().takeLast(700).ifBlank {
-                                                "Git could not remove this worktree. Check for uncommitted changes."
-                                            })
-                                            .setPositiveButton("Close", null)
-                                            .show()
-                                    }
-                                }
-                            })
+                    3 -> {
+                        val activeSessions = terminalService?.sessions.orEmpty().filter {
+                            it.isRunning && it.workingDirectory.trimEnd('/') == worktree.path.trimEnd('/')
                         }
-                        .show()
+                        if (activeSessions.isNotEmpty()) {
+                            Toast.makeText(this, "Close the active CLI session in this worktree before removing it.", Toast.LENGTH_LONG).show()
+                        } else {
+                            AlertDialog.Builder(this)
+                                .setTitle("Remove this worktree?")
+                                .setMessage("Git will refuse removal if the worktree has uncommitted changes. Its branch will be kept.")
+                                .setNegativeButton("Cancel", null)
+                                .setPositiveButton("Remove") { _, _ ->
+                                    val output = StringBuilder()
+                                    worktreeRunner.run("git worktree remove -- ${shellQuote(worktree.path)}", object : ProjectCommandRunner.Listener {
+                                        override fun onOutput(text: String) { output.append(text) }
+                                        override fun onFinished(exitCode: Int?, error: String?) {
+                                            if (exitCode == 0) {
+                                                Toast.makeText(this@ProjectIdeActivity, "Worktree removed; branch preserved.", Toast.LENGTH_LONG).show()
+                                                showAgentWorktrees()
+                                            } else {
+                                                AlertDialog.Builder(this@ProjectIdeActivity)
+                                                    .setTitle("Worktree was not removed")
+                                                    .setMessage(error ?: output.toString().trim().takeLast(700).ifBlank {
+                                                        "Git could not remove this worktree. Check for uncommitted changes."
+                                                    })
+                                                    .setPositiveButton("Close", null)
+                                                    .show()
+                                            }
+                                        }
+                                    })
+                                }
+                                .show()
+                        }
+                    }
                 }
             }
             .setNegativeButton("Close", null)
