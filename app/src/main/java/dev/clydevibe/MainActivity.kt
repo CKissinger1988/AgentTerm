@@ -294,7 +294,21 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             "new_codex" -> openSession(SessionKind.CODEX)
             "new_claude" -> openSession(SessionKind.CLAUDE)
             "new_shell" -> openSession(SessionKind.SHELL)
+            "obd_live" -> openObdVoiceAction("live")
+            "obd_vin" -> openObdVoiceAction("vin")
+            "obd_readiness" -> openObdVoiceAction("readiness")
+            "obd_stored" -> openObdVoiceAction("stored")
+            "obd_pending" -> openObdVoiceAction("pending")
+            "obd_permanent" -> openObdVoiceAction("permanent")
+            "obd_clear" -> openObdVoiceAction("clear")
+            "obd_log" -> openObdVoiceAction("log")
         }
+    }
+
+    private fun openObdVoiceAction(action: String) {
+        VoiceFeedback.speak(this, "Opening vehicle diagnostics.")
+        startActivity(Intent(this, ObdWorkbenchActivity::class.java)
+            .putExtra("dev.clydevibe.obd.VOICE_ACTION", action))
     }
 
     @Deprecated("Uses the system package installer permission activity")
@@ -398,6 +412,14 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             VoiceCommandRouter.Action.NEW_CODEX -> { VoiceFeedback.speak(this, "Starting a new Codex session."); openSession(SessionKind.CODEX); false }
             VoiceCommandRouter.Action.NEW_CLAUDE -> { VoiceFeedback.speak(this, "Starting a new Claude Code session."); openSession(SessionKind.CLAUDE); false }
             VoiceCommandRouter.Action.NEW_SHELL -> { VoiceFeedback.speak(this, "Starting a new shell session."); openSession(SessionKind.SHELL); false }
+            VoiceCommandRouter.Action.READ_LIVE_DATA -> { openObdVoiceAction("live"); false }
+            VoiceCommandRouter.Action.READ_VIN -> { openObdVoiceAction("vin"); false }
+            VoiceCommandRouter.Action.READ_READINESS -> { openObdVoiceAction("readiness"); false }
+            VoiceCommandRouter.Action.READ_STORED_CODES -> { openObdVoiceAction("stored"); false }
+            VoiceCommandRouter.Action.READ_PENDING_CODES -> { openObdVoiceAction("pending"); false }
+            VoiceCommandRouter.Action.READ_PERMANENT_CODES -> { openObdVoiceAction("permanent"); false }
+            VoiceCommandRouter.Action.CLEAR_CODES -> { openObdVoiceAction("clear"); false }
+            VoiceCommandRouter.Action.START_DATA_LOG -> { openObdVoiceAction("log"); false }
             VoiceCommandRouter.Action.BUILD_HELP, VoiceCommandRouter.Action.TEST_HELP -> {
                 VoiceFeedback.speak(this, "Opening the project workbench. Review the build or test task before running it.")
                 openProjectIde()
