@@ -196,7 +196,7 @@ class ApiWorkbenchActivity : Activity() {
             }
             if (!replaced) all.put(saved)
             file.writeText(all.toString(2))
-            output.text = "Saved '$requestName' in .clydevibe/api-requests.json. Authorization, cookie, and API-key headers are not saved; re-enter them before sending."
+            output.text = "Saved '$requestName' in .clydevibe/api-requests.json. Authorization, cookie, and API-key headers are not saved; re-enter them before sending. Request bodies are saved locally in this project's ignored .clydevibe folder, so do not put secrets in the body."
         }.onFailure { output.text = "Could not save request: ${it.message}" }
     }
 
@@ -216,7 +216,7 @@ class ApiWorkbenchActivity : Activity() {
                     url.setText(saved.optString("url"))
                     headers.setText(saved.optString("headers"))
                     body.setText(saved.optString("body"))
-                    output.text = "Loaded saved request. Re-enter any authorization, cookie, or API-key headers before sending."
+                    output.text = "Loaded saved request. Re-enter authorization, cookie, or API-key headers before sending; check the body for secrets before saving."
                 }
             }
             .setNegativeButton("Close", null)
