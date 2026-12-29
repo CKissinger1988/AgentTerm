@@ -14,6 +14,7 @@ import android.content.Intent
 import android.speech.RecognizerIntent
 import android.content.ServiceConnection
 import android.graphics.Typeface
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
@@ -1165,7 +1166,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             orientation = LinearLayout.VERTICAL
             addView(toolbar, LinearLayout.LayoutParams(-1, dp(40)))
             addView(ScrollView(this@ProjectIdeActivity).apply {
-                addView(image, ScrollView.LayoutParams(-1, -2))
+                addView(image, ViewGroup.LayoutParams(-1, -2))
             }, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         val dialog = AlertDialog.Builder(this)
