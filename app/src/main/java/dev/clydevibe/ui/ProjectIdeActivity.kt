@@ -575,6 +575,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 addView(actionItem("Commit") { showCommitDialog() })
                 addView(actionItem("Pull") { runGitAction("git pull --ff-only") })
                 addView(actionItem("Push") { runGitAction("git push") })
+                addView(actionItem("PRs") { showPullRequests() })
+                addView(actionItem("Checkout PR") { checkoutPullRequest() })
+                addView(actionItem("Create PR") { showCreatePullRequestDialog() })
+                addView(actionItem("Conflicts") { showMergeConflicts() })
             })
         }
         root.addView(gitActions, LinearLayout.LayoutParams(-1, dp(38)))
@@ -755,6 +759,157 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     runGitAction("git commit -m ${shellQuote(message)}")
                 }
             }.show()
+    }
+
+    private fun showPullRequests() {
+        val output = StringBuilder()
+        gitRunner.run("gh pr list --limit 20 --json number,title,headRefName,url", object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) { output.append(text) }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (error != null || exitCode != 0) {
+                    AlertDialog.Builder(this@ProjectIdeActivity)
+                        .setTitle("GitHub pull requests unavailable")
+                        .setMessage((output.toString() + "\n" + (error ?: "gh exited with code $exitCode")).trim())
+                        .setPositiveButton("OK", null).show()
+                    return
+                }
+                val items = runCatching { JSONArray(output.toString()) }.getOrNull()
+                val prs = items?.let { array ->
+                    (0 until array.length()).mapNotNull { index ->
+                        val item = array.optJSONObject(index) ?: return@mapNotNull null
+                        Triple(item.optInt("number"), item.optString("title"), item.optString("url"))
+                    }
+                }.orEmpty()
+                if (prs.isEmpty()) {
+                    AlertDialog.Builder(this@ProjectIdeActivity)
+                        .setTitle("GitHub pull requests")
+                        .setMessage("No open pull requests were returned for this repository.")
+                        .setPositiveButton("OK", null).show()
+                    return
+                }
+                AlertDialog.Builder(this@ProjectIdeActivity)
+                    .setTitle("Open pull request")
+                    .setItems(prs.map { "#${it.first} · ${it.second}" }.toTypedArray()) { _, which ->
+                        val url = prs[which].third
+                        if (url.startsWith("https://github.com/")) {
+                            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                                .onFailure { Toast.makeText(this@ProjectIdeActivity, "Could not open the pull request URL.", Toast.LENGTH_LONG).show() }
+                        }
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
+            }
+        })
+    }
+
+    private fun checkoutPullRequest() {
+        val output = StringBuilder()
+        gitRunner.run("gh pr list --limit 20 --json number,title,headRefName", object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) { output.append(text) }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (error != null || exitCode != 0) {
+                    gitDiffText?.text = error ?: output.toString().ifBlank { "GitHub CLI could not list pull requests." }
+                    return
+                }
+                val array = runCatching { JSONArray(output.toString()) }.getOrNull()
+                val prs = array?.let { values ->
+                    (0 until values.length()).mapNotNull { index ->
+                        val item = values.optJSONObject(index) ?: return@mapNotNull null
+                        item.optInt("number").takeIf { it > 0 }?.let { number ->
+                            number to item.optString("title")
+                        }
+                    }
+                }.orEmpty()
+                if (prs.isEmpty()) {
+                    Toast.makeText(this@ProjectIdeActivity, "No open pull requests to check out.", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                AlertDialog.Builder(this@ProjectIdeActivity)
+                    .setTitle("Check out pull request")
+                    .setItems(prs.map { "#${it.first} · ${it.second}" }.toTypedArray()) { _, which ->
+                        val number = prs[which].first
+                        AlertDialog.Builder(this@ProjectIdeActivity)
+                            .setTitle("Switch to PR #$number?")
+                            .setMessage("GitHub CLI will change the current project branch. Commit or stash any work you want to keep first.")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Checkout") { _, _ -> runGitAction("gh pr checkout $number") }
+                            .show()
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
+            }
+        })
+    }
+
+    private fun showCreatePullRequestDialog() {
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(4))
+        }
+        val title = EditText(this).apply { hint = "Pull request title"; setSingleLine(true) }
+        val body = EditText(this).apply {
+            hint = "Describe the changes and testing"
+            minLines = 4
+            maxLines = 8
+            gravity = android.view.Gravity.TOP
+        }
+        val base = EditText(this).apply { hint = "Base branch"; setText("main"); setSingleLine(true) }
+        form.addView(title)
+        form.addView(body)
+        form.addView(base)
+        val scroll = ScrollView(this).apply { addView(form) }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Create GitHub pull request")
+            .setView(scroll)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Create", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val prTitle = title.text.toString().trim()
+                val prBody = body.text.toString().trim()
+                val target = base.text.toString().trim()
+                if (prTitle.isBlank() || target.isBlank()) {
+                    Toast.makeText(this, "Enter a title and base branch.", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                runGitAction("gh pr create --title ${shellQuote(prTitle)} --body ${shellQuote(prBody)} --base ${shellQuote(target)}")
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showMergeConflicts() {
+        val output = StringBuilder()
+        gitRunner.run("git diff --name-only --diff-filter=U", object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) { output.append(text) }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (error != null || exitCode != 0) {
+                    gitDiffText?.text = error ?: output.toString()
+                    return
+                }
+                val files = output.toString().lineSequence().map { it.trim() }.filter { it.isNotBlank() }.toList()
+                if (files.isEmpty()) {
+                    Toast.makeText(this@ProjectIdeActivity, "No unresolved merge conflicts.", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                AlertDialog.Builder(this@ProjectIdeActivity)
+                    .setTitle("${files.size} conflicted file(s)")
+                    .setItems(files.toTypedArray()) { _, which ->
+                        val file = files[which]
+                        val diff = StringBuilder()
+                        gitRunner.run("git diff --cc -- ${shellQuote(file)}", object : ProjectCommandRunner.Listener {
+                            override fun onOutput(text: String) { diff.append(text); gitDiffText?.text = boundedText(diff.toString()) }
+                            override fun onFinished(exitCode: Int?, error: String?) {
+                                if (diff.isEmpty()) gitDiffText?.text = error ?: "No combined diff available for $file."
+                            }
+                        })
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
+            }
+        })
     }
 
     private fun showCheckpointDialog() {
