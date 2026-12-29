@@ -62,6 +62,13 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             when (VoiceCommandRouter.parse(tail)) {
                 VoiceCommandRouter.Action.OPEN_OBD -> startActivity(Intent(this@ProjectIdeActivity, ObdWorkbenchActivity::class.java))
                 VoiceCommandRouter.Action.OPEN_IDE -> Toast.makeText(this@ProjectIdeActivity, "Project IDE is already open.", Toast.LENGTH_SHORT).show()
+                VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> dispatchMainVoiceAction("external_devices")
+                VoiceCommandRouter.Action.OPEN_SETTINGS -> dispatchMainVoiceAction("settings")
+                VoiceCommandRouter.Action.SHOW_SHORTCUTS -> dispatchMainVoiceAction("shortcuts")
+                VoiceCommandRouter.Action.NEW_OPENCODE -> dispatchMainVoiceAction("new_opencode")
+                VoiceCommandRouter.Action.NEW_CODEX -> dispatchMainVoiceAction("new_codex")
+                VoiceCommandRouter.Action.NEW_CLAUDE -> dispatchMainVoiceAction("new_claude")
+                VoiceCommandRouter.Action.NEW_SHELL -> dispatchMainVoiceAction("new_shell")
                 VoiceCommandRouter.Action.STOP_LISTENING -> startService(Intent(this@ProjectIdeActivity, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_STOP))
                 VoiceCommandRouter.Action.BUILD_HELP, VoiceCommandRouter.Action.TEST_HELP ->
                     Toast.makeText(this@ProjectIdeActivity, "Use the Build/Test task controls; voice-triggered execution requires review.", Toast.LENGTH_LONG).show()
@@ -214,6 +221,14 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             }
         }
         resumeHeyClydeListener()
+    }
+
+    private fun dispatchMainVoiceAction(action: String) {
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra("dev.clydevibe.VOICE_ACTION", action),
+        )
     }
 
     private fun resumeHeyClydeListener() {
