@@ -172,8 +172,8 @@ class ObdWorkbenchActivity : Activity() {
     }
 
     private fun openCsvReplay() {
-        if (logging || monitoring) {
-            status.text = "Stop live monitoring and CSV recording before importing a replay."
+        if (logging || monitoring || replaying) {
+            status.text = "Stop live monitoring, CSV recording, and any current replay before importing another file."
             return
         }
         val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -485,10 +485,10 @@ class ObdWorkbenchActivity : Activity() {
 
     private fun toggleLiveMonitor() {
         if (!connected) return
+        if (!monitoring && replaying) { status.text = "Pause the offline replay before starting live monitoring."; return }
         if (monitoring) {
             monitoring = false
             logHandler.removeCallbacks(monitorTick)
-        logHandler.removeCallbacks(replayTick)
             monitorButton.text = "Start monitor"
             logButton.isEnabled = true
             status.text = "Live monitor stopped · ${liveChart.sampleCount} chart samples retained"
@@ -677,6 +677,7 @@ class ObdWorkbenchActivity : Activity() {
     private fun toggleDataLogging() {
         if (!connected) return
         if (!logging && monitoring) { status.text = "Stop the live monitor before starting CSV logging."; return }
+        if (!logging && replaying) { status.text = "Pause the offline replay before starting CSV logging."; return }
         if (logging) {
             logging = false
             logHandler.removeCallbacks(logTick)
