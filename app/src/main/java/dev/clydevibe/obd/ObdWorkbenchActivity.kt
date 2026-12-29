@@ -225,9 +225,15 @@ class ObdWorkbenchActivity : Activity() {
             liveChart.clear()
             showReplaySample(0)
         }
+        if (recording.samples.size == 1) {
+            replayButton.text = "Replay again"
+            status.text = "Replay complete · 1 sample"
+            return
+        }
         replaying = true
         replayButton.text = "Pause replay"
-        logHandler.post(replayTick)
+        val firstDelay = (recording.samples[1].timestampMs - recording.samples[0].timestampMs).coerceIn(100L, 2000L)
+        logHandler.postDelayed(replayTick, firstDelay)
     }
 
     private val replayTick: Runnable = object : Runnable {
@@ -240,7 +246,6 @@ class ObdWorkbenchActivity : Activity() {
                 status.text = "Replay complete · ${recording.samples.size} samples"
                 return
             }
-            val previousTime = recording.samples[replayIndex].timestampMs
             replayIndex++
             showReplaySample(replayIndex)
             if (replayIndex >= recording.samples.lastIndex) {
@@ -248,8 +253,9 @@ class ObdWorkbenchActivity : Activity() {
                 replayButton.text = "Replay again"
                 status.text = "Replay complete · ${recording.samples.size} samples"
             } else {
+                val currentTime = recording.samples[replayIndex].timestampMs
                 val nextTime = recording.samples[replayIndex + 1].timestampMs
-                val delay = (nextTime - previousTime).coerceIn(100L, 2000L)
+                val delay = (nextTime - currentTime).coerceIn(100L, 2000L)
                 logHandler.postDelayed(this, delay)
             }
         }
