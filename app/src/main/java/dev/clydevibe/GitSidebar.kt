@@ -3,7 +3,6 @@ package dev.clydevibe
 import android.content.Context
 import android.util.AttributeSet
 import android.view.LayoutInflater
-import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -54,7 +53,7 @@ class GitSidebar @JvmOverloads constructor(
         statusText = findViewById(R.id.git_status)
         commitInput = findViewById(R.id.git_commit_input)
         repoSpinner = findViewById(R.id.git_repo_spinner)
-        findViewById<Button>(R.id.git_repos_refresh).setOnClickListener { onListRepositories?.invoke() }
+        findViewById<TextView>(R.id.git_repos_refresh).setOnClickListener { onListRepositories?.invoke() }
         findViewById<Button>(R.id.git_connect).setOnClickListener { onConnectGitHub?.invoke() }
         findViewById<Button>(R.id.git_clone).setOnClickListener {
             val selected = repoSpinner.selectedItem?.toString().orEmpty()
