@@ -20,11 +20,11 @@ class DebugAssistTest {
     }
 
     @Test fun agentInputIsSingleLineAndCannotSubmitEmbeddedTerminalControls() {
-        val input = DebugAssist.toAgentInput("first line\\nsecond\\rline\\u001b[31m")
+        val input = DebugAssist.toAgentInput("first line\nsecond\rline\u001b[31m")
         assertTrue(input.contains("first line second line"))
-        assertFalse(input.contains("\\n"))
-        assertFalse(input.contains("\\r"))
-        assertFalse(input.contains("\\u001b"))
+        assertFalse(input.contains("\n"))
+        assertFalse(input.contains("\r"))
+        assertFalse(input.contains("\u001b"))
     }
 
     @Test fun redactsCommonCloudTokensJwtAndPrivateKeys() {
