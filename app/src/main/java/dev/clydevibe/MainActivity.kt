@@ -1689,10 +1689,17 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
         fontInfo.addView(fontValue)
         fontRow.addView(fontInfo, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        fun fontButton(label: String, delta: Float) = Button(this).apply {
+        fun fontButton(label: String, delta: Float) = TextView(this).apply {
             text = label
+            gravity = Gravity.CENTER
             minWidth = (36 * dp).toInt()
             minHeight = (34 * dp).toInt()
+            setPadding((6 * dp).toInt(), 0, (6 * dp).toInt(), 0)
+            textSize = 13f
+            setTextColor(0xFFB8C6D6.toInt())
+            background = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
+            isClickable = true
+            isFocusable = true
             tooltipText = when (label) {
                 "−" -> "Decrease terminal font size."
                 "+" -> "Increase terminal font size."
