@@ -109,6 +109,10 @@ class ObdWorkbenchActivity : Activity() {
         identifyActions.addView(button("Read VIN") { readVin() }, weight())
         identifyActions.addView(button("Read readiness") { readReadiness() }, weight())
         root.addView(identifyActions)
+        val advancedActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        advancedActions.addView(button("Supported PIDs") { readSupportedPids() }, weight())
+        advancedActions.addView(button("Freeze-frame data") { readFreezeFrame() }, weight())
+        root.addView(advancedActions)
         val dtcActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         dtcActions.addView(button("Stored codes") { readTroubleCodes() }, weight())
         dtcActions.addView(button("Pending codes") { readTroubleCodes("07", "47", "Pending") }, weight())
@@ -292,6 +296,51 @@ class ObdWorkbenchActivity : Activity() {
                 } else values.joinToString("\n") { "${it.label}:  ${it.value}" }
                 status.text = "Live-data read complete · ${values.size} values"
                 liveButton.isEnabled = connected
+            }
+        }
+    }
+
+    private fun readSupportedPids() {
+        if (!connected) return
+        status.text = "Discovering supported standard OBD-II PIDs…"
+        worker.execute {
+            val supported = linkedSetOf<Int>()
+            var base = 0
+            while (base <= 0xC0) {
+                val response = runCatching { command("01%02X".format(base)) }.getOrNull() ?: break
+                val page = ObdProtocol.decodeSupportedPids(response, base)
+                if (page.isEmpty()) break
+                supported += page
+                if (base + 0x20 !in page) break
+                base += 0x20
+            }
+            runOnUiThread {
+                readings.text = if (supported.isEmpty()) {
+                    "The ECU did not return a valid supported-PID bitmap. Check ignition state, protocol, and adapter."
+                } else {
+                    "Supported standard Mode 01 PIDs (\u0024{supported.size}):\n\n" +
+                        supported.sorted().joinToString("  ") { "%02X".format(it) } +
+                        "\n\nLive-data decoding is currently available for PIDs 04, 05, 0B, 0C, 0D, 0F, and 11."
+                }
+                status.text = "PID discovery complete · \u0024{supported.size} supported"
+            }
+        }
+    }
+
+    private fun readFreezeFrame() {
+        if (!connected) return
+        status.text = "Reading Mode 02 freeze-frame snapshot…"
+        worker.execute {
+            val pids = listOf("02", "04", "05", "0B", "0C", "0D", "0F", "11")
+            val values = pids.mapNotNull { pid ->
+                val response = runCatching { command("02\u0024{pid}00") }.getOrNull() ?: return@mapNotNull null
+                ObdProtocol.decodeFreezeFrameSensor(pid, response)
+            }
+            runOnUiThread {
+                readings.text = if (values.isEmpty()) {
+                    "No supported freeze-frame values were returned. Freeze-frame availability depends on ECU support and stored fault conditions."
+                } else "Freeze-frame snapshot (Mode 02):\n\n" + values.joinToString("\n") { "\u0024{it.label}:  \u0024{it.value}" }
+                status.text = "Freeze-frame read complete · \u0024{values.size} values"
             }
         }
     }
