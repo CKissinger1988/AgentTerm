@@ -623,13 +623,14 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                             Toast.makeText(this, "Enter the server and username.", Toast.LENGTH_SHORT).show()
                             return@setOnClickListener
                         }
-                        if (!linuxClientInstalled("/usr/bin/xfreerdp")) {
+                        if (!linuxRdpClientInstalled()) {
                             dialog.dismiss()
                             showDesktopInstallNeeded("RDP")
                             return@setOnClickListener
                         }
                         dialog.dismiss()
-                        val command = "xfreerdp /v:${shellQuote(server)} /u:${shellQuote(username)} /dynamic-resolution /cert:tofu"
+                        val rdpBinary = if (linuxClientInstalled("/usr/bin/xfreerdp3")) "xfreerdp3" else "xfreerdp"
+                        val command = "$rdpBinary /v:${shellQuote(server)} /u:${shellQuote(username)} /dynamic-resolution /cert:tofu"
                         startActivity(Intent(this, dev.clydevibe.ui.LinuxDesktopActivity::class.java)
                             .putExtra(dev.clydevibe.ui.LinuxDesktopActivity.EXTRA_RDP_COMMAND, command)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -641,6 +642,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     private fun linuxClientInstalled(path: String): Boolean =
         java.io.File(env.rootfs, path.removePrefix("/")).isFile
+
+    private fun linuxRdpClientInstalled(): Boolean =
+        linuxClientInstalled("/usr/bin/xfreerdp") || linuxClientInstalled("/usr/bin/xfreerdp3")
 
     private fun showDesktopInstallNeeded(client: String) {
         AlertDialog.Builder(this)
