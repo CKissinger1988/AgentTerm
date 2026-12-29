@@ -57,6 +57,7 @@ import dev.clydevibe.ui.ProjectIdeActivity
 import dev.clydevibe.ui.ProjectCommandRunner
 import dev.clydevibe.ui.ApiWorkbenchActivity
 import dev.clydevibe.ui.DatabaseWorkbenchActivity
+import dev.clydevibe.ui.EnvironmentWorkbenchActivity
 import dev.clydevibe.obd.ObdWorkbenchActivity
 import dev.clydevibe.obd.CalibrationWorkbenchActivity
 import dev.clydevibe.voice.HeyClydeWakeService
@@ -2273,6 +2274,11 @@ jobs:
                 42 -> startActivity(Intent(this@MainActivity, ObdWorkbenchActivity::class.java))
                 43 -> toggleHeyClydeListener()
                 44 -> startActivity(Intent(this@MainActivity, CalibrationWorkbenchActivity::class.java))
+                47 -> {
+                    val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"
+                    startActivity(Intent(this@MainActivity, EnvironmentWorkbenchActivity::class.java)
+                        .putExtra(EnvironmentWorkbenchActivity.EXTRA_PROJECT, project))
+                }
                 46 -> {
                     val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"
                     startActivity(Intent(this@MainActivity, DatabaseWorkbenchActivity::class.java)
@@ -2341,6 +2347,7 @@ jobs:
         section("API development", "Build and save HTTP requests for the active project")
         action("API workbench", "Send HTTP requests, inspect responses, and save project collections.", 45)
         action("Database browser", "Browse project SQLite files with read-only SQL queries.", 46)
+        action("Environment & toolchains", "Diagnose Ubuntu and install optional developer toolchains.", 47)
         section("Terminal", "Input, selection and screen controls")
         action("Paste", "Paste clipboard text into the terminal.", 1)
         action("Find in terminal", "Search the current terminal buffer.", 13)
