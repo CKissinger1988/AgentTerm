@@ -18,6 +18,7 @@ import android.widget.TextView
 import android.widget.Toast
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import dev.clydevibe.WorkspaceSidebar
 import dev.clydevibe.env.AppEnv
 import org.json.JSONObject
 import java.io.File
@@ -300,9 +301,47 @@ class ProjectIdeActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0xff0b1119.toInt())
         }
-        if (wide) {
-            body.addView(explorerPane, LinearLayout.LayoutParams(dp(248), -1))
-        }
+        val workspaceSidebar = WorkspaceSidebar(this)
+        workspaceSidebar.addSection("Explorer", "▤", "Project explorer", explorerPane)
+        workspaceSidebar.addSection("Search", "⌕", "Search project", sidebarActionPanel(
+            "Search workspace",
+            "Find text across project files and open matching files in the editor.",
+            "Search project",
+        ) { showProjectSearch() })
+        workspaceSidebar.addSection("Git", "⑂", "Source control", sidebarActionPanel(
+            "Source control",
+            "Review changed files, stage or unstage, commit, switch branches, and sync with a remote.",
+            "Open Git changes",
+        ) { showPanel(WorkspacePanel.CHANGES) })
+        workspaceSidebar.addSection("Builds", "⚒", "Build and test", sidebarActionPanel(
+            "Build and test",
+            "Run project builds and tests, inspect live output, and stop long-running tasks.",
+            "Open task manager",
+        ) { showPanel(WorkspacePanel.TASKS) })
+        workspaceSidebar.addSection("Preview", "◫", "Project preview", sidebarActionPanel(
+            "Project preview",
+            "Start a development server and inspect the project in the built-in browser.",
+            "Open preview",
+        ) { showPanel(WorkspacePanel.PREVIEW) })
+        workspaceSidebar.addSection("Agents", "✧", "AI coding agents", sidebarActionPanel(
+            "AI coding agents",
+            "Return to the persistent OpenCode, Codex, Claude Code, and shell sessions.",
+            "Open agent workspace",
+        ) {
+            startActivity(Intent().setClassName(this, "dev.clydevibe.MainActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                .putExtra(EXTRA_OPEN_COMMAND_CENTER, true))
+        })
+        workspaceSidebar.addSection("Terminal", "›_", "Interactive terminal", sidebarActionPanel(
+            "Interactive terminal",
+            "Return to the live Linux terminal. Existing CLI sessions remain available.",
+            "Open terminal",
+        ) { launchTask("shell") })
+        if (wide) workspaceSidebar.showSection("Explorer") else workspaceSidebar.collapsePanel()
+        body.addView(
+            workspaceSidebar,
+            LinearLayout.LayoutParams(dp(if (wide) 260 else 40), -1),
+        )
         body.addView(contentArea, LinearLayout.LayoutParams(0, -1, 1f))
         root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         if (!wide) {
@@ -430,6 +469,26 @@ class ProjectIdeActivity : Activity() {
         root.addView(diffScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.tag = branch
         return root
+    }
+
+    private fun sidebarActionPanel(
+        title: String,
+        detail: String,
+        actionLabel: String,
+        action: () -> Unit,
+    ): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(14), dp(14), dp(12), dp(8))
+        addView(label(title, 15f, 0xffe5edf7.toInt()).apply {
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        addView(label(detail, 12f, 0xff91a4b8.toInt()).apply {
+            setPadding(0, dp(8), 0, dp(14))
+        })
+        addView(actionItem(actionLabel, action).apply {
+            gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(8), dp(12), dp(8))
+        })
     }
 
     private fun panelSurface() = LinearLayout(this).apply {
