@@ -1,5 +1,7 @@
 package dev.clydevibe.ui
 
+enum class RemoteSyncDirection { PUSH, PULL }
+
 /** Non-secret SSH connection metadata. Passwords and private keys are never stored here. */
 internal data class RemoteSshProfile(
     val host: String,
@@ -24,6 +26,35 @@ internal data class RemoteSshProfile(
             remotePath.split('/').any { it == ".." }
         ) return "Remote project path must be an absolute path without control characters or '..' segments."
         return null
+    }
+
+    /** Build a reviewed rsync transfer; no delete option is ever emitted. */
+    fun rsyncCommand(localProjectPath: String, direction: RemoteSyncDirection, dryRun: Boolean): String {
+        require(validationError() == null) { validationError() ?: "Invalid SSH profile" }
+        require(localProjectPath.startsWith("/") && localProjectPath.length > 1 &&
+            localProjectPath.split('/').none { it == ".." } &&
+            localProjectPath.none { it.code < 0x20 || it.code == 0x7f }
+        ) { "Local project path must be an absolute, traversal-free path." }
+
+        val local = shellQuote(localProjectPath.trimEnd('/') + "/")
+        val remotePathArgument = shellQuote(remotePath.trimEnd('/') + "/")
+        val remote = shellQuote("$destination:$remotePathArgument")
+        val sshTransport = "ssh -p $port -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=ask"
+        val excludes = listOf(
+            ".git/", ".clydevibe/", "node_modules/", "build/", ".gradle/", "dist/",
+            ".idea/", ".vscode/", "*.apk", "*.pem", "*.key", "id_rsa*", "id_ed25519*",
+            ".ssh/", ".env", ".env.*",
+        ).joinToString(" ") { "--exclude=${shellQuote(it)}" }
+        val options = buildString {
+            append("rsync -az --itemize-changes --safe-links --no-owner --no-group --no-perms ")
+            if (dryRun) append("--dry-run ")
+            append(excludes)
+            append(" -e ").append(shellQuote(sshTransport))
+        }
+        return when (direction) {
+            RemoteSyncDirection.PUSH -> "$options $local $remote"
+            RemoteSyncDirection.PULL -> "$options $remote $local"
+        }
     }
 
     /** SSH prompts for host-key approval and key passphrases in the interactive terminal. */
