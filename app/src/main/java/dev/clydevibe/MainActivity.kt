@@ -2466,7 +2466,7 @@ if __name__ == "__main__":
                 }
                 val state = if (target.isRunning && !target.userClosed) "RUNNING" else "STOPPED"
                 val detail = TextView(this).apply {
-                    text = "${target.kind.label.uppercase()}  ·  ${target.title}\n$state  ·  session #${target.id}"
+                    text = "${target.kind.label.uppercase()}  ·  ${target.title}\n${target.workspaceName}  ·  $state  ·  session #${target.id}"
                     textSize = 12f
                     setTextColor(if (target.isRunning) 0xffdce6f2.toInt() else 0xff8293a6.toInt())
                     setPadding((6 * dp).toInt(), (5 * dp).toInt(), (6 * dp).toInt(), (5 * dp).toInt())
@@ -2495,6 +2495,8 @@ if __name__ == "__main__":
                     setOnClickListener { anchor ->
                         val menu = PopupMenu(this@MainActivity, anchor)
                         menu.menu.add("Switch to session").isEnabled = target.isRunning
+                        menu.menu.add("Rename session")
+                        menu.menu.add("Move to workspace")
                         menu.menu.add("Close session")
                         menu.setOnMenuItemClickListener { item ->
                             when (item.title.toString()) {
@@ -2504,6 +2506,39 @@ if __name__ == "__main__":
                                         attachCurrent()
                                         dialog?.dismiss()
                                     }
+                                    true
+                                }
+                                "Rename session" -> {
+                                    val name = EditText(this@MainActivity).apply {
+                                        setSingleLine(true)
+                                        setText(target.title)
+                                        hint = "Session name"
+                                    }
+                                    AlertDialog.Builder(this@MainActivity)
+                                        .setTitle("Rename session")
+                                        .setView(name)
+                                        .setNegativeButton("Cancel", null)
+                                        .setPositiveButton("Save") { _, _ ->
+                                            val value = name.text.toString().trim()
+                                            if (value.isNotEmpty()) target.title = value
+                                            dialog?.dismiss()
+                                            showAgentOperationsCenter()
+                                        }
+                                        .show()
+                                    true
+                                }
+                                "Move to workspace" -> {
+                                    val workspaces = (service?.sessions.orEmpty().map { it.workspaceName } +
+                                        listOf("Default", "Feature work", "Debugging", "Review")).distinct()
+                                    AlertDialog.Builder(this@MainActivity)
+                                        .setTitle("Move session to workspace")
+                                        .setItems(workspaces.toTypedArray()) { _, which ->
+                                            target.workspaceName = workspaces[which]
+                                            dialog?.dismiss()
+                                            showAgentOperationsCenter()
+                                        }
+                                        .setNegativeButton("Cancel", null)
+                                        .show()
                                     true
                                 }
                                 "Close session" -> {
@@ -2563,7 +2598,7 @@ if __name__ == "__main__":
         } else {
             sessions.forEach { session ->
                 val check = CheckBox(this).apply {
-                    text = "${session.kind.label}  ·  ${session.title}"
+                    text = "${session.kind.label}  ·  ${session.title}  ·  ${session.workspaceName}"
                     textSize = 13f
                     setTextColor(0xffe3eaf2.toInt())
                     isChecked = session === current
