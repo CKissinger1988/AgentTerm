@@ -21,7 +21,7 @@ class DebugAssistTest {
 
     @Test fun redactsCredentialsAndBoundsCapturedOutput() {
         val token = "github_pat_" + "a".repeat(30)
-        val prompt = DebugAssist.createPrompt("demo", "build", 2, null, "token=$token\n" + "x".repeat(20_000))
+        val prompt = DebugAssist.createPrompt("demo", "build", 2, null, "x".repeat(20_000) + "\\ntoken=$token"))
         requireNotNull(prompt)
         assertFalse(prompt.contains(token))
         assertTrue(prompt.contains("[REDACTED_CREDENTIAL]"))
