@@ -288,7 +288,21 @@ class ObdWorkbenchActivity : Activity() {
         liveButton.isEnabled = false
         status.text = "Reading standard live-data PIDs…"
         worker.execute {
-            val pids = listOf("04", "05", "0B", "0C", "0D", "0F", "11")
+            // Query only PIDs the ECU advertised; unsupported requests waste adapter time.
+            val supported = linkedSetOf<Int>()
+            var base = 0
+            while (base <= 0xC0) {
+                val page = runCatching {
+                    ObdProtocol.decodeSupportedPids(command("01%02X".format(base)), base)
+                }.getOrDefault(emptyList())
+                if (page.isEmpty()) break
+                supported += page
+                if (base + 0x20 !in page) break
+                base += 0x20
+            }
+            val pids = ObdProtocol.liveSensorDefinitions
+                .map { it.pid }
+                .filter { it.toInt(16) in supported }
             val values = pids.mapNotNull { pid ->
                 runCatching { ObdProtocol.decodeSensor(pid, command("01$pid")) }.getOrNull()
             }
@@ -296,7 +310,7 @@ class ObdWorkbenchActivity : Activity() {
                 readings.text = if (values.isEmpty()) {
                     "No supported live-data responses. The vehicle may not support these PIDs, the ignition may be off, or the adapter/protocol may be incompatible."
                 } else values.joinToString("\n") { "${it.label}:  ${it.value}" }
-                status.text = "Live-data read complete · ${values.size} values"
+                status.text = "Live-data read complete · ${values.size} supported sensor values"
                 liveButton.isEnabled = connected
             }
         }
