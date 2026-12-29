@@ -2175,9 +2175,15 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         if (session == null) {
             AlertDialog.Builder(this)
                 .setTitle("Vibe coding")
-                .setMessage("Start an AI session to send it a project prompt.")
-                .setPositiveButton("Open OpenCode") { _, _ -> openSession(SessionKind.OPENCODE) }
-                .setNeutralButton("Open Codex") { _, _ -> openSession(SessionKind.CODEX) }
+                .setMessage("Start an AI session, or open multi-agent dispatch to create and coordinate several persistent CLI sessions.")
+                .setItems(arrayOf("Open OpenCode", "Open Codex", "Open Claude", "Multi-agent dispatch")) { _, which ->
+                    when (which) {
+                        0 -> openSession(SessionKind.OPENCODE)
+                        1 -> openSession(SessionKind.CODEX)
+                        2 -> openSession(SessionKind.CLAUDE)
+                        3 -> showMultiAgentDispatchDialog()
+                    }
+                }
                 .setNegativeButton("Cancel", null)
                 .show()
             return
@@ -2187,6 +2193,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             attachCurrent()
         }
         val templates = listOf(
+            "Dispatch to multiple agents" to "",
             "Plan a feature" to "Act as my senior software engineer. Inspect the current project and understand its architecture before proposing anything. Do not edit files yet. Give me a concise implementation plan, files likely to change, risks, and tests to run. Ask only essential clarifying questions.\n\nFeature request: ",
             "Implement a feature" to "Implement the following request in the current project. First inspect the existing code and conventions, then make the smallest coherent change. Add or update regression tests, run relevant checks, fix failures, and summarize changed files and results. Preserve existing behavior unless the request requires changing it. Do not delete user data or perform destructive Git operations.\n\nRequest: ",
             "Debug a problem" to "Debug the following problem in the current project. Inspect the relevant code and reproduce the failure where possible. Identify the root cause before changing code, implement a focused fix, add a regression test, run relevant checks, and explain the result. Do not hide errors or replace a real fix with a workaround.\n\nProblem and reproduction: ",
@@ -2197,10 +2204,128 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         AlertDialog.Builder(this)
             .setTitle("Vibe coding")
             .setItems(templates.map { it.first }.toTypedArray()) { _, which ->
-                showVibePromptEditor(templates[which].first, templates[which].second)
+                if (which == 0) showMultiAgentDispatchDialog()
+                else showVibePromptEditor(templates[which].first, templates[which].second)
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    private fun showMultiAgentDispatchDialog() {
+        val sessions = service?.sessions?.filter(::isAgentSession).orEmpty()
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+        }
+        form.addView(TextView(this).apply {
+            text = "Choose the running agent sessions that should receive the same task. Each session remains independent and can be switched from the session tabs."
+            textSize = 12f
+            setTextColor(0xff91a1b3.toInt())
+            setPadding(0, 0, 0, (8 * dp).toInt())
+        })
+        val choices = mutableListOf<Pair<TerminalSession, CheckBox>>()
+        if (sessions.isEmpty()) {
+            form.addView(TextView(this).apply {
+                text = "No running agent sessions. Start one below, then dispatch a task to multiple agents."
+                textSize = 12f
+                setTextColor(0xffffc078.toInt())
+                setPadding(0, 0, 0, (8 * dp).toInt())
+            })
+        } else {
+            sessions.forEach { session ->
+                val check = CheckBox(this).apply {
+                    text = "${session.kind.label}  ·  ${session.title}"
+                    textSize = 13f
+                    setTextColor(0xffe3eaf2.toInt())
+                    isChecked = session === current
+                    contentDescription = "Send task to ${session.kind.label} session ${session.title}"
+                }
+                choices += session to check
+                form.addView(check)
+            }
+        }
+        form.addView(TextView(this).apply {
+            text = "Start another agent"
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xff83cfff.toInt())
+            setPadding(0, (10 * dp).toInt(), 0, (4 * dp).toInt())
+        })
+        val starters = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        var dialogRef: AlertDialog? = null
+        fun starter(label: String, kind: SessionKind) {
+            starters.addView(TextView(this@MainActivity).apply {
+                text = label
+                textSize = 12f
+                setTextColor(0xff8bd5ff.toInt())
+                gravity = Gravity.CENTER
+                minHeight = (38 * dp).toInt()
+                setPadding((9 * dp).toInt(), 0, (9 * dp).toInt(), 0)
+                isClickable = true
+                isFocusable = true
+                tooltipText = "Start a persistent ${kind.label} session."
+                setOnClickListener {
+                    dialogRef?.dismiss()
+                    openSession(kind, makeCurrent = false)
+                    termView.postDelayed({ showMultiAgentDispatchDialog() }, 700)
+                }
+            })
+        }
+        starter("＋ OpenCode", SessionKind.OPENCODE)
+        starter("＋ Codex", SessionKind.CODEX)
+        starter("＋ Claude", SessionKind.CLAUDE)
+        form.addView(starters)
+        val prompt = EditText(this).apply {
+            hint = "Describe the task to delegate to selected agents"
+            minLines = 4
+            maxLines = 9
+            gravity = Gravity.TOP
+            textSize = 13f
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        form.addView(prompt, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val scroll = android.widget.ScrollView(this).apply { addView(form) }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Multi-agent task dispatch")
+            .setView(scroll)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Dispatch", null)
+            .create()
+        dialogRef = dialog
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val task = prompt.text.toString().trim()
+                val selected = choices.filter { it.second.isChecked && it.first.isRunning }.map { it.first }
+                if (task.isBlank()) {
+                    Toast.makeText(this, "Describe the task before dispatching.", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                if (selected.isEmpty()) {
+                    Toast.makeText(this, "Select at least one running agent session.", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe delegated task", task))
+                val previous = current
+                selected.forEach { target ->
+                    if (target.isRunning) {
+                        current = target
+                        attachCurrent()
+                        termView.pasteFromClipboard()
+                        termView.sendRaw("\r")
+                    }
+                }
+                if (previous?.isRunning == true) {
+                    current = previous
+                    attachCurrent()
+                }
+                Toast.makeText(this, "Task dispatched to ${selected.size} agent session(s). Switch tabs to compare their work.", Toast.LENGTH_LONG).show()
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
     }
 
     private fun showVibePromptEditor(title: String, template: String) {

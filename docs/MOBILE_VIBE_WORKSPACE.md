@@ -89,3 +89,12 @@ PR #38 is merged. Post-merge CI #423 built ClydeVibe 1.0.3 debug and release APK
 - No essential vibe-coding feature is removed merely to make the UI look like a conventional IDE.
 - Layouts are compact and information-dense on DeX, while phone mode remains usable without horizontal overflow.
 - CI builds and unit tests pass; final acceptance still requires owner testing on actual Galaxy hardware.
+
+## Multi-agent dispatch (PR #41; validation pending)
+
+- The AI command center can open a multi-agent dispatch panel.
+- Select one or more currently running OpenCode, Codex, or Claude sessions and send them the same task prompt.
+- Start additional persistent agent sessions directly from the dispatch panel.
+- Dispatch uses each existing terminal session; it does not replace, close, or merge their independent contexts.
+- Session tabs remain the place to inspect and compare each agent's output.
+
