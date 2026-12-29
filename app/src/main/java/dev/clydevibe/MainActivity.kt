@@ -1242,6 +1242,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                         else AgentProfile(name = clonedPath.substringAfterLast('/'), projectPath = clonedPath)
                     agentProfiles.save(updatedProfile)
                     agentProfiles.activeId = updatedProfile.id
+                    refreshDashboardStats()
+                    rebuildDashboardProfiles()
                     openProjectIde()
                 }
             }
@@ -1411,6 +1413,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 )
                 agentProfiles.save(profile)
                 agentProfiles.activeId = profile.id
+                refreshDashboardStats()
+                rebuildDashboardProfiles()
                 env.firstRunComplete = true
                 val shouldConnectGitHub = connectGitHub.isChecked
                 dialog.dismiss()
