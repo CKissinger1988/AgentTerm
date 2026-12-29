@@ -61,6 +61,11 @@ class EnvironmentWorkbenchActivity : Activity() {
         runTool("doctor")
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::hostSummary.isInitialized) refreshHostSummary()
+    }
+
     override fun onStart() {
         super.onStart()
         if (!terminalBound) {
