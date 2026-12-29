@@ -406,6 +406,23 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     /** Route only explicit allow-listed IDE actions. Everything else remains editable dictation. */
     private fun handleVoiceText(spoken: String): Boolean {
         return when (VoiceCommandRouter.parse(spoken)) {
+            VoiceCommandRouter.Action.OPEN_COMMAND_PALETTE -> { openProjectIde(voiceAction = "command_palette", voiceText = spoken); false }
+            VoiceCommandRouter.Action.OPEN_PROJECT_FILES -> { openProjectIde(voiceAction = "files", voiceText = spoken); false }
+            VoiceCommandRouter.Action.QUICK_OPEN_FILE -> { openProjectIde(voiceAction = "quick_open", voiceText = spoken); false }
+            VoiceCommandRouter.Action.SEARCH_PROJECT -> { openProjectIde(voiceAction = "search", voiceText = spoken); false }
+            VoiceCommandRouter.Action.FIND_IN_FILE -> { openProjectIde(voiceAction = "find", voiceText = spoken); false }
+            VoiceCommandRouter.Action.SAVE_CURRENT_FILE -> { openProjectIde(voiceAction = "save", voiceText = spoken); false }
+            VoiceCommandRouter.Action.BUILD_PROJECT -> { VoiceFeedback.speak(this, "Starting the project build."); openProjectIde(voiceAction = "build", voiceText = spoken); false }
+            VoiceCommandRouter.Action.RUN_PROJECT_TESTS -> { VoiceFeedback.speak(this, "Starting project tests."); openProjectIde(voiceAction = "test", voiceText = spoken); false }
+            VoiceCommandRouter.Action.SHOW_GIT_CHANGES -> { openProjectIde(voiceAction = "changes", voiceText = spoken); false }
+            VoiceCommandRouter.Action.SHOW_TASKS -> { openProjectIde(voiceAction = "tasks", voiceText = spoken); false }
+            VoiceCommandRouter.Action.SHOW_PREVIEW -> { openProjectIde(voiceAction = "preview", voiceText = spoken); false }
+            VoiceCommandRouter.Action.SHOW_TERMINAL -> { openProjectIde(voiceAction = "terminal", voiceText = spoken); false }
+            VoiceCommandRouter.Action.TOGGLE_SPLIT_WORKSPACE -> { openProjectIde(voiceAction = "split", voiceText = spoken); false }
+            VoiceCommandRouter.Action.REFRESH_GIT -> { openProjectIde(voiceAction = "refresh_git", voiceText = spoken); false }
+            VoiceCommandRouter.Action.OPEN_FILE_BY_NAME -> { openProjectIde(voiceAction = "open_file", voiceText = spoken); false }
+            VoiceCommandRouter.Action.SEARCH_PROJECT_FOR -> { openProjectIde(voiceAction = "search_query", voiceText = spoken); false }
+            VoiceCommandRouter.Action.FIND_TEXT_IN_FILE -> { openProjectIde(voiceAction = "find_query", voiceText = spoken); false }
             VoiceCommandRouter.Action.OPEN_IDE -> { VoiceFeedback.speak(this, "Opening the project IDE."); openProjectIde(); false }
             VoiceCommandRouter.Action.OPEN_OBD -> { VoiceFeedback.speak(this, "Opening vehicle diagnostics."); startActivity(Intent(this, ObdWorkbenchActivity::class.java)); false }
             VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> { VoiceFeedback.speak(this, "Opening external device connections."); showExternalDevices(); false }
@@ -466,11 +483,17 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         super.onPause()
     }
 
-    private fun openProjectIde(searchQuery: String? = null) {
+    private fun openProjectIde(
+        searchQuery: String? = null,
+        voiceAction: String? = null,
+        voiceText: String? = null,
+    ) {
         val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"
         val intent = Intent(this, ProjectIdeActivity::class.java)
             .putExtra(ProjectIdeActivity.EXTRA_PROJECT, project)
         if (!searchQuery.isNullOrBlank()) intent.putExtra(ProjectIdeActivity.EXTRA_SEARCH_QUERY, searchQuery)
+        if (!voiceAction.isNullOrBlank()) intent.putExtra(ProjectIdeActivity.EXTRA_VOICE_ACTION, voiceAction)
+        if (!voiceText.isNullOrBlank()) intent.putExtra(ProjectIdeActivity.EXTRA_VOICE_TEXT, voiceText)
         startActivity(intent)
     }
 
