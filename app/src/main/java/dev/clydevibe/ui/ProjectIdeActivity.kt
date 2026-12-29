@@ -923,14 +923,15 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "History" to { runAndroidDeviceCommand("history") },
         )
 
-        deviceOutput = outputText(
+        val outputView = outputText(
             "Connect with Android Wireless Debugging or another authorized ADB transport. " +
                 "List devices, then explicitly select one before installing or launching an app. " +
                 "Captures are saved under .clydevibe/device-tests/ in this project."
         )
+        deviceOutput = outputView
         val outputScroll = ScrollView(this).apply {
             isFillViewport = true
-            addView(deviceOutput)
+            addView(outputView)
         }
         root.addView(outputScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         return root
