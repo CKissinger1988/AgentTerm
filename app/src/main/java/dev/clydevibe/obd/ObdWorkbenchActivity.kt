@@ -67,6 +67,8 @@ class ObdWorkbenchActivity : Activity() {
     private lateinit var replayButton: Button
     private var replayRecording: ObdLogReplay.Recording? = null
     private var replayIndex = 0
+    private var replayChartSensor: String? = null
+    private lateinit var replaySensorButton: Button
     private var replaying = false
     private lateinit var liveChart: ObdLiveChartView
     private var monitoring = false
@@ -132,6 +134,8 @@ class ObdWorkbenchActivity : Activity() {
         replayButton = button("Play replay") { toggleCsvReplay() }.apply { isEnabled = false }
         replayActions.addView(replayButton, weight())
         root.addView(replayActions)
+        replaySensorButton = button("Replay chart: automatic") { chooseReplayChartSensor() }.apply { isEnabled = false }
+        root.addView(replaySensorButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         liveChart = ObdLiveChartView(this)
         root.addView(liveChart, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(190)))
         val identifyActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -195,6 +199,9 @@ class ObdWorkbenchActivity : Activity() {
             logHandler.removeCallbacks(replayTick)
             replayRecording = recording
             replayIndex = 0
+            replayChartSensor = ObdLogReplay.defaultChartSensor(recording)
+            replaySensorButton.isEnabled = true
+            replaySensorButton.text = "Replay chart: ${replayChartSensor ?: "automatic"}"
             replayButton.isEnabled = true
             replayButton.text = "Play replay"
             liveChart.clear()
@@ -202,6 +209,9 @@ class ObdWorkbenchActivity : Activity() {
             status.text = "CSV replay loaded · ${recording.samples.size} samples · ${recording.sensorHeaders.size} sensors"
         } catch (e: Exception) {
             replayRecording = null
+            replayChartSensor = null
+            replaySensorButton.isEnabled = false
+            replaySensorButton.text = "Replay chart: automatic"
             replayButton.isEnabled = false
             status.text = "Could not import OBD CSV: ${e.message ?: e.javaClass.simpleName}"
         }
@@ -261,14 +271,41 @@ class ObdWorkbenchActivity : Activity() {
         }
     }
 
+    private fun chooseReplayChartSensor() {
+        val recording = replayRecording ?: return
+        val options = listOf("Automatic") + recording.sensorHeaders
+        val selected = (replayChartSensor?.let { recording.sensorHeaders.indexOf(it) + 1 } ?: 0).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("Choose replay chart sensor")
+            .setSingleChoiceItems(options.toTypedArray(), selected) { dialog, which ->
+                replayChartSensor = options.getOrNull(which)?.takeUnless { it == "Automatic" }
+                    ?: ObdLogReplay.defaultChartSensor(recording)
+                replaySensorButton.text = "Replay chart: ${replayChartSensor ?: "automatic"}"
+                redrawReplayChart()
+                dialog.dismiss()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun redrawReplayChart() {
+        liveChart.clear()
+        if (replayRecording == null) return
+        for (index in 0..replayIndex) {
+            val recording = replayRecording ?: return
+            if (recording.samples.getOrNull(index) == null) continue
+            val header = replayChartSensor ?: recording.sensorHeaders.firstOrNull() ?: continue
+            val point = ObdLogReplay.chartPoint(recording, header, index) ?: continue
+            liveChart.addSample(point.label, point.displayValue, point.numericValue)
+        }
+    }
+
     private fun showReplaySample(index: Int) {
         val recording = replayRecording ?: return
         val sample = recording.samples.getOrNull(index) ?: return
-        val chartHeader = recording.sensorHeaders.firstOrNull { it.contains("engine speed", ignoreCase = true) }
-            ?: recording.sensorHeaders.firstOrNull()
-        val chartValue = chartHeader?.let { sample.values[it].orEmpty() }.orEmpty()
-        val numeric = Regex("-?\\\\d+(?:\\\\.\\\\d+)?").find(chartValue)?.value?.toFloatOrNull()
-        if (chartHeader != null && numeric != null) liveChart.addSample(chartHeader, chartValue, numeric)
+        val chartHeader = replayChartSensor ?: recording.sensorHeaders.firstOrNull()
+        val point = chartHeader?.let { ObdLogReplay.chartPoint(recording, it, index) }
+        if (point != null) liveChart.addSample(point.label, point.displayValue, point.numericValue)
         readings.text = "Offline CSV replay · sample ${index + 1} / ${recording.samples.size}\n" +
             "Recorded: ${sample.timestampMs}\n\n" +
             sample.values.entries.joinToString("\n") { "${it.key}:  ${it.value}" }
