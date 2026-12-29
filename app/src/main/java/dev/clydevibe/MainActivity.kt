@@ -56,6 +56,7 @@ import dev.clydevibe.ui.TerminalView
 import dev.clydevibe.ui.ProjectIdeActivity
 import dev.clydevibe.ui.ProjectCommandRunner
 import dev.clydevibe.ui.ApiWorkbenchActivity
+import dev.clydevibe.ui.DatabaseWorkbenchActivity
 import dev.clydevibe.obd.ObdWorkbenchActivity
 import dev.clydevibe.obd.CalibrationWorkbenchActivity
 import dev.clydevibe.voice.HeyClydeWakeService
@@ -289,6 +290,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         when (action) {
             "open_ide" -> openProjectIde()
             "agent_center" -> showVibeCodingCommandCenter()
+            "database_workbench" -> {
+                val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"
+                startActivity(Intent(this@MainActivity, DatabaseWorkbenchActivity::class.java)
+                    .putExtra(DatabaseWorkbenchActivity.EXTRA_PROJECT, project))
+            }
             "open_obd" -> startActivity(Intent(this, ObdWorkbenchActivity::class.java))
             "external_devices" -> showExternalDevices()
             "settings" -> showSettingsDialog()
@@ -427,6 +433,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             VoiceCommandRouter.Action.FIND_TEXT_IN_FILE -> { openProjectIde(voiceAction = "find_query", voiceText = spoken); false }
             VoiceCommandRouter.Action.OPEN_ANDROID_DEVICE -> { VoiceFeedback.speak(this, "Opening Android device testing."); openProjectIde(voiceAction = "android_device", voiceText = spoken); false }
             VoiceCommandRouter.Action.OPEN_AGENT_CENTER -> { VoiceFeedback.speak(this, "Opening the agent operations center."); showVibeCodingCommandCenter(); false }
+            VoiceCommandRouter.Action.OPEN_DATABASE_WORKBENCH -> { VoiceFeedback.speak(this, "Opening the read-only database browser."); val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"; startActivity(Intent(this, DatabaseWorkbenchActivity::class.java).putExtra(DatabaseWorkbenchActivity.EXTRA_PROJECT, project)); false }
             VoiceCommandRouter.Action.OPEN_IDE -> { VoiceFeedback.speak(this, "Opening the project IDE."); openProjectIde(); false }
             VoiceCommandRouter.Action.OPEN_OBD -> { VoiceFeedback.speak(this, "Opening vehicle diagnostics."); startActivity(Intent(this, ObdWorkbenchActivity::class.java)); false }
             VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> { VoiceFeedback.speak(this, "Opening external device connections."); showExternalDevices(); false }
@@ -2266,6 +2273,11 @@ jobs:
                 42 -> startActivity(Intent(this@MainActivity, ObdWorkbenchActivity::class.java))
                 43 -> toggleHeyClydeListener()
                 44 -> startActivity(Intent(this@MainActivity, CalibrationWorkbenchActivity::class.java))
+                46 -> {
+                    val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"
+                    startActivity(Intent(this@MainActivity, DatabaseWorkbenchActivity::class.java)
+                        .putExtra(DatabaseWorkbenchActivity.EXTRA_PROJECT, project))
+                }
                 45 -> {
                     val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"
                     startActivity(Intent(this@MainActivity, ApiWorkbenchActivity::class.java)
@@ -2328,6 +2340,7 @@ jobs:
         action("Calibration workbench", "Inspect and compare ECU/TCU image files without writing to a vehicle.", 44)
         section("API development", "Build and save HTTP requests for the active project")
         action("API workbench", "Send HTTP requests, inspect responses, and save project collections.", 45)
+        action("Database browser", "Browse project SQLite files with read-only SQL queries.", 46)
         section("Terminal", "Input, selection and screen controls")
         action("Paste", "Paste clipboard text into the terminal.", 1)
         action("Find in terminal", "Search the current terminal buffer.", 13)
