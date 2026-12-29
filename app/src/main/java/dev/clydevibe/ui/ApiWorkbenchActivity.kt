@@ -31,7 +31,7 @@ class ApiWorkbenchActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val linuxPath = intent.getStringExtra(EXTRA_PROJECT).orEmpty().ifBlank { "/root" }
-        val rootfs = File(filesDir, "usr")
+        val rootfs = File(filesDir, "rootfs")
         val relative = linuxPath.trimStart('/').ifBlank { "root" }
         projectRoot = File(rootfs, relative).canonicalFile
         val canonicalRoot = rootfs.canonicalFile
@@ -114,7 +114,8 @@ class ApiWorkbenchActivity : Activity() {
         sendButton?.isEnabled = false
         output.text = "Sending $verb $parsedUrl …"
         executor.execute {
-            val result = runCatching {
+            val startedAt = System.currentTimeMillis()
+        val result = runCatching {
                 val connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
                     requestMethod = verb
                     connectTimeout = 15000
@@ -147,7 +148,7 @@ class ApiWorkbenchActivity : Activity() {
                     buildString {
                         append("HTTP ").append(code).append(" ").append(connection.responseMessage ?: "").append('\n')
                         append("URL: ").append(parsedUrl).append('\n')
-                        append("Duration: ").append(connection.getHeaderField("Date") ?: "completed").append('\n')
+                        append("Duration: ").append(System.currentTimeMillis() - startedAt).append(" ms").append('\n')
                         connection.headerFields.filterKeys { it != null }.forEach { (key, values) ->
                             append(key).append(": ").append(values.joinToString(", ")).append('\n')
                         }
