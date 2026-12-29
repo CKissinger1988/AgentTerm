@@ -407,6 +407,32 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             setBackgroundColor(0xff0d151f.toInt())
             visibility = View.GONE
         }
+        val terminalGrip = View(this).apply {
+            setBackgroundColor(0xff34485d.toInt())
+            contentDescription = "Drag to resize terminal panel"
+            var dragStartY = 0f
+            var dragStartHeight = dp(if (wide) 280 else 220)
+            setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        dragStartY = event.rawY
+                        dragStartHeight = terminalDock.layoutParams.height
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        val maxHeight = (resources.displayMetrics.heightPixels * 0.65f).toInt()
+                        val height = (dragStartHeight + dragStartY - event.rawY).toInt()
+                            .coerceIn(dp(120), maxHeight)
+                        terminalDock.layoutParams = terminalDock.layoutParams.apply { this.height = height }
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_UP,
+                    android.view.MotionEvent.ACTION_CANCEL -> true
+                    else -> false
+                }
+            }
+        }
+        terminalDock.addView(terminalGrip, LinearLayout.LayoutParams(-1, dp(6)))
         val terminalHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
