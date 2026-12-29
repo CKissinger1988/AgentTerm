@@ -34,11 +34,13 @@ object ObdProtocol {
         }
     }
 
-    fun decodeTroubleCodes(response: String): List<String> {
+    fun decodeTroubleCodes(response: String, responsePrefix: String = "43"): List<String> {
+        val prefix = responsePrefix.uppercase().filter { it in "0123456789ABCDEF" }
+        if (prefix.length != 2) return emptyList()
         val compact = response.uppercase().replace(Regex("[^0-9A-F]"), "")
-        val start = compact.indexOf("43")
+        val start = compact.indexOf(prefix)
         if (start < 0) return emptyList()
-        val payload = compact.substring(start + 2)
+        val payload = compact.substring(start + prefix.length)
         if (payload.length < 4 || payload.length % 4 != 0) return emptyList()
         return payload.chunked(4).mapNotNull { word ->
             val first = word.substring(0, 2).toIntOrNull(16) ?: return@mapNotNull null
@@ -47,6 +49,38 @@ object ObdProtocol {
             val family = charArrayOf('P', 'C', 'B', 'U')[(first shr 6) and 0x03]
             "$family${(first shr 4) and 0x03}${first and 0x0F}${(second shr 4) and 0x0F}${second and 0x0F}"
         }.distinct()
+    }
+
+    data class Readiness(val malfunctionIndicatorOn: Boolean, val storedTroubleCodeCount: Int, val monitorBytes: List<Int>)
+
+    fun decodeReadiness(response: String): Readiness? {
+        val bytes = parsePid(response, "01") ?: return null
+        if (bytes.size < 4) return null
+        val first = bytes[0].toInt() and 0xFF
+        return Readiness(
+            malfunctionIndicatorOn = first and 0x80 != 0,
+            storedTroubleCodeCount = first and 0x7F,
+            monitorBytes = bytes.drop(1).take(3).map { it.toInt() and 0xFF },
+        )
+    }
+
+    /** Decode the multi-frame Mode 09 PID 02 VIN payload returned by ELM adapters. */
+    fun decodeVin(response: String): String? {
+        val compact = response.uppercase().replace(Regex("[^0-9A-F]"), "")
+        val frames = Regex("4902([0-9A-F]{2})").findAll(compact).toList()
+        if (frames.isEmpty()) return null
+        val chars = StringBuilder()
+        frames.forEachIndexed { index, frame ->
+            val end = frames.getOrNull(index + 1)?.range?.first ?: compact.length
+            val payload = compact.substring(frame.range.last + 1, end)
+            payload.chunked(2).forEach { byte ->
+                if (byte.length == 2) {
+                    val value = byte.toIntOrNull(16) ?: return@forEach
+                    if (value in 0x20..0x7E) chars.append(value.toChar())
+                }
+            }
+        }
+        return chars.toString().filter { it.isLetterOrDigit() }.takeIf { it.length == 17 }
     }
 
     fun cleanResponse(response: String): String = response
