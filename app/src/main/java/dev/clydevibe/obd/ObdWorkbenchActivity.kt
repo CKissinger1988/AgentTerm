@@ -197,6 +197,7 @@ class ObdWorkbenchActivity : Activity() {
             status.text = "Device bridge is starting. Wait a moment and retry."
             return
         }
+        if (connected) manager.endObdSession()
         if (!manager.beginObdSession()) {
             status.text = "No adapter is connected, or another terminal client owns the serial bridge. Connect an adapter in External devices and close any clydevibe-device terminal bridge."
             return
