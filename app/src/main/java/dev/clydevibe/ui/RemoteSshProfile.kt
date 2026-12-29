@@ -46,7 +46,7 @@ internal data class RemoteSshProfile(
             ".ssh/", ".env", ".env.*",
         ).joinToString(" ") { "--exclude=${shellQuote(it)}" }
         val options = buildString {
-            append("rsync -az --itemize-changes --safe-links --no-owner --no-group --no-perms ")
+            append("rsync -az --itemize-changes --safe-links --no-owner --no-group ")
             if (dryRun) append("--dry-run ")
             append(excludes)
             append(" -e ").append(shellQuote(sshTransport))
