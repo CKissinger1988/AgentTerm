@@ -1,8 +1,37 @@
 package dev.clydevibe.obd
 
+import java.util.Locale
+
 /** Standard SAE J1979 response parsing; generic ELM traffic is diagnostic-only. */
 object ObdProtocol {
     data class SensorValue(val label: String, val value: String)
+    data class SensorDefinition(val pid: String, val label: String)
+
+    /** Scalar Mode 01 PIDs with implemented, standards-based decoders. */
+    val liveSensorDefinitions = listOf(
+        SensorDefinition("04", "Engine load"),
+        SensorDefinition("05", "Coolant temperature"),
+        SensorDefinition("06", "Short-term fuel trim · bank 1"),
+        SensorDefinition("07", "Long-term fuel trim · bank 1"),
+        SensorDefinition("08", "Short-term fuel trim · bank 2"),
+        SensorDefinition("09", "Long-term fuel trim · bank 2"),
+        SensorDefinition("0A", "Fuel pressure"),
+        SensorDefinition("0B", "Intake manifold pressure"),
+        SensorDefinition("0C", "Engine speed"),
+        SensorDefinition("0D", "Vehicle speed"),
+        SensorDefinition("0E", "Timing advance"),
+        SensorDefinition("0F", "Intake air temperature"),
+        SensorDefinition("10", "Mass air flow"),
+        SensorDefinition("11", "Throttle position"),
+        SensorDefinition("1F", "Engine run time"),
+        SensorDefinition("21", "Distance with MIL on"),
+        SensorDefinition("2F", "Fuel tank level"),
+        SensorDefinition("33", "Barometric pressure"),
+        SensorDefinition("42", "Control module voltage"),
+        SensorDefinition("46", "Ambient air temperature"),
+        SensorDefinition("5C", "Engine oil temperature"),
+        SensorDefinition("5E", "Engine fuel rate"),
+    )
 
     fun parsePid(response: String, pid: String): ByteArray? {
         val normalizedPid = pid.uppercase().filter { it in "0123456789ABCDEF" }
@@ -28,17 +57,33 @@ object ObdProtocol {
     private fun decodeSensorBytes(pid: String, bytes: ByteArray?): SensorValue? {
         bytes ?: return null
         val a = bytes.getOrNull(0)?.toInt()?.and(0xFF) ?: return null
+        val b = bytes.getOrNull(1)?.toInt()?.and(0xFF)
+        val raw16 = if (b == null) null else a * 256 + b
+        val percent = { value: Int -> String.format(Locale.US, "%.1f%%", value * 100.0 / 255.0) }
+        val trim = String.format(Locale.US, "%.1f%%", (a - 128) * 100.0 / 128.0)
         return when (pid.uppercase()) {
-            "04" -> SensorValue("Engine load", "${"%.1f".format(java.util.Locale.US, a * 100.0 / 255.0)}%")
+            "04" -> SensorValue("Engine load", percent(a))
             "05" -> SensorValue("Coolant temperature", "${a - 40} °C")
+            "06" -> SensorValue("Short-term fuel trim · bank 1", trim)
+            "07" -> SensorValue("Long-term fuel trim · bank 1", trim)
+            "08" -> SensorValue("Short-term fuel trim · bank 2", trim)
+            "09" -> SensorValue("Long-term fuel trim · bank 2", trim)
+            "0A" -> SensorValue("Fuel pressure", "${a * 3} kPa")
             "0B" -> SensorValue("Intake manifold pressure", "$a kPa")
-            "0C" -> {
-                val b = bytes.getOrNull(1)?.toInt()?.and(0xFF) ?: return null
-                SensorValue("Engine speed", "${(a * 256 + b) / 4} rpm")
-            }
+            "0C" -> SensorValue("Engine speed", "${(raw16 ?: return null) / 4} rpm")
             "0D" -> SensorValue("Vehicle speed", "$a km/h")
+            "0E" -> SensorValue("Timing advance", String.format(Locale.US, "%.1f°", a / 2.0 - 64.0))
             "0F" -> SensorValue("Intake air temperature", "${a - 40} °C")
-            "11" -> SensorValue("Throttle position", "${"%.1f".format(java.util.Locale.US, a * 100.0 / 255.0)}%")
+            "10" -> SensorValue("Mass air flow", String.format(Locale.US, "%.2f g/s", (raw16 ?: return null) / 100.0))
+            "11" -> SensorValue("Throttle position", percent(a))
+            "1F" -> SensorValue("Engine run time", "${raw16 ?: return null} s")
+            "21" -> SensorValue("Distance with MIL on", "${raw16 ?: return null} km")
+            "2F" -> SensorValue("Fuel tank level", percent(a))
+            "33" -> SensorValue("Barometric pressure", "$a kPa")
+            "42" -> SensorValue("Control module voltage", String.format(Locale.US, "%.3f V", (raw16 ?: return null) / 1000.0))
+            "46" -> SensorValue("Ambient air temperature", "${a - 40} °C")
+            "5C" -> SensorValue("Engine oil temperature", "${a - 40} °C")
+            "5E" -> SensorValue("Engine fuel rate", String.format(Locale.US, "%.2f L/h", (raw16 ?: return null) * 0.05))
             else -> null
         }
     }

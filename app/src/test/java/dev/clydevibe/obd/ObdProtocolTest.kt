@@ -44,4 +44,26 @@ class ObdProtocolTest {
     @Test fun decodesVehicleIdentificationNumber() {
         assertEquals("1HGCM82633A004352", ObdProtocol.decodeVin("49 02 01 31 48 47 43 4D 38 32 36 33 33 41 30 30 34 33 35 32"))
     }
+    @Test fun decodesFuelTrimAndPressureSensors() {
+        assertEquals("0.0%", ObdProtocol.decodeSensor("06", "410680")?.value)
+        assertEquals("384 kPa", ObdProtocol.decodeSensor("0A", "410A80")?.value)
+    }
+    @Test fun decodesMassAirFlowAndTimingAdvance() {
+        assertEquals("8.00 g/s", ObdProtocol.decodeSensor("10", "41100320")?.value)
+        assertEquals("0.0°", ObdProtocol.decodeSensor("0E", "410E80")?.value)
+    }
+    @Test fun decodesRuntimeFuelLevelAndVoltage() {
+        assertEquals("258 s", ObdProtocol.decodeSensor("1F", "411F0102")?.value)
+        assertEquals("50.2%", ObdProtocol.decodeSensor("2F", "412F80")?.value)
+        assertEquals("14.000 V", ObdProtocol.decodeSensor("42", "414236B0")?.value)
+    }
+    @Test fun decodesTemperatureAndFuelRateSensors() {
+        assertEquals("60 °C", ObdProtocol.decodeSensor("5C", "415C64")?.value)
+        assertEquals("10.00 L/h", ObdProtocol.decodeSensor("5E", "415E00C8")?.value)
+    }
+    @Test fun liveSensorCatalogueContainsOnlyImplementedPids() {
+        assertEquals(listOf("04", "05", "06", "07", "08", "09", "0A", "0B", "0C", "0D", "0E", "0F", "10", "11", "1F", "21", "2F", "33", "42", "46", "5C", "5E"),
+            ObdProtocol.liveSensorDefinitions.map { it.pid })
+    }
+
 }
