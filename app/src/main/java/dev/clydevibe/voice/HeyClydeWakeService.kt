@@ -26,6 +26,7 @@ class HeyClydeWakeService : Service() {
         const val ACTION_WAKE = "dev.clydevibe.voice.HEY_CLYDE"
         const val ACTION_STOP = "dev.clydevibe.voice.STOP"
         const val ACTION_RESUME = "dev.clydevibe.voice.RESUME"
+        const val ACTION_PAUSE = "dev.clydevibe.voice.PAUSE"
         const val EXTRA_UTTERANCE = "utterance"
         private const val CHANNEL = "hey_clyde_voice"
         private const val NOTIFICATION_ID = 47
@@ -33,7 +34,7 @@ class HeyClydeWakeService : Service() {
         private const val PREF_ENABLED = "enabled"
 
         fun isEnabled(context: android.content.Context): Boolean =
-            context.getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(PREF_ENABLED, false)
+            context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).getBoolean(PREF_ENABLED, false)
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -70,6 +71,11 @@ class HeyClydeWakeService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> stopSelf()
+            ACTION_PAUSE -> {
+                waitingForCommand = true
+                handler.removeCallbacks(restart)
+                try { recognizer?.cancel() } catch (_: Exception) {}
+            }
             ACTION_RESUME -> {
                 waitingForCommand = false
                 handler.removeCallbacks(restart)
