@@ -234,7 +234,7 @@ remote_build() {
 
 valid_endpoint() {
   endpoint="$1"
-  printf '%s\\n' "$endpoint" | grep -Eq '^[A-Za-z0-9._:-]+:[0-9]{1,5}$' || return 1
+  printf '%s\n' "$endpoint" | grep -Eq '^[A-Za-z0-9._:-]+:[0-9]{1,5}$' || return 1
   host="${endpoint%:*}"
   [ -n "$host" ] || return 1
   port="${endpoint##*:}"
@@ -323,7 +323,7 @@ device_bridge() {
       serial="$(selected_device)" || return $?
       directory="$PWD/.clydevibe/device-tests"
       mkdir -p "$directory"
-      if [ ! -f "$directory/.gitignore" ]; then printf '*\\n!.gitignore\\n' > "$directory/.gitignore"; fi
+      if [ ! -f "$directory/.gitignore" ]; then printf '*\n!.gitignore\n' > "$directory/.gitignore"; fi
       stamp="$(date +%Y%m%d-%H%M%S)-$"
       safe_serial="$(printf '%s' "$serial" | tr -c 'A-Za-z0-9._-' '_')"
       label="${1:-}"
