@@ -64,7 +64,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Existing project build/test task runner, Git changes/diff view, preview, and artifact history.
 - Project dependency declarations are visible through Project Intelligence.
 
-**Implemented next slice:** native HTTP/API request workbench with saved project collections and secret-header redaction; SQLite database browser with bounded read-only query defaults; Linux environment/toolchain doctor.\n\n**Remaining:** richer API environments and secret references, schema-aware database editing behind explicit transactions, dependency/toolchain manager UX, and richer preview-to-editor workflow.
+**Implemented next slice:** native HTTP/API request workbench with saved project collections and secret-header redaction; SQLite database browser with bounded read-only query defaults; Linux environment/toolchain doctor.\n\n**Implemented next slice:** named API environments are encrypted with an Android Keystore AES-GCM key and can be saved, loaded, and deleted independently of request collections.\n\n**Remaining:** named secret references in requests, schema-aware database editing behind explicit transactions, dependency/toolchain manager UX, and richer preview-to-editor workflow.
 
 ### Phase 7 — Checkpoints and isolated agent work
 **Partially implemented**
