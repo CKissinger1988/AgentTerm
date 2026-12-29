@@ -162,6 +162,7 @@ class TerminalService : Service(), TerminalSession.Listener {
             return null
         }
         val s = TerminalSession(nextId++, kind, spec, cols, rows, SCROLLBACK_LINES, this)
+        s.workingDirectory = LinuxWorkingDirectory.resolve(env.rootfs, workingDirectory)
         if (!s.start()) return null
         sessions.add(s)
         acquireWakeLockIfWanted()
