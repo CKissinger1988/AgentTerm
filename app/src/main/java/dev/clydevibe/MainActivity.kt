@@ -55,6 +55,7 @@ import dev.clydevibe.ui.LayoutPolicy
 import dev.clydevibe.ui.TerminalView
 import dev.clydevibe.ui.ProjectIdeActivity
 import dev.clydevibe.ui.ProjectCommandRunner
+import dev.clydevibe.ui.ApiWorkbenchActivity
 import dev.clydevibe.obd.ObdWorkbenchActivity
 import dev.clydevibe.obd.CalibrationWorkbenchActivity
 import dev.clydevibe.voice.HeyClydeWakeService
@@ -2263,6 +2264,11 @@ jobs:
                 42 -> startActivity(Intent(this@MainActivity, ObdWorkbenchActivity::class.java))
                 43 -> toggleHeyClydeListener()
                 44 -> startActivity(Intent(this@MainActivity, CalibrationWorkbenchActivity::class.java))
+                45 -> {
+                    val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"
+                    startActivity(Intent(this@MainActivity, ApiWorkbenchActivity::class.java)
+                        .putExtra(ApiWorkbenchActivity.EXTRA_PROJECT, project))
+                }
                 37 -> showKeyboardShortcuts()
                 36 -> showSettingsDialog()
                 1 -> termView.pasteFromClipboard()
@@ -2318,6 +2324,8 @@ jobs:
         action("OBD-II workbench", "Read live vehicle data and diagnostic trouble codes.", 42)
         action(if (HeyClydeWakeService.isEnabled(this)) "Disable Hey Clyde" else "Enable Hey Clyde", "Opt-in wake phrase listener with a persistent microphone notification.", 43)
         action("Calibration workbench", "Inspect and compare ECU/TCU image files without writing to a vehicle.", 44)
+        section("API development", "Build and save HTTP requests for the active project")
+        action("API workbench", "Send HTTP requests, inspect responses, and save project collections.", 45)
         section("Terminal", "Input, selection and screen controls")
         action("Paste", "Paste clipboard text into the terminal.", 1)
         action("Find in terminal", "Search the current terminal buffer.", 13)
