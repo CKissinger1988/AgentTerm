@@ -133,13 +133,15 @@ remote_build() {
     echo "Switch to the requested branch before running remote-build; refusing to push a different branch implicitly." >&2
     exit 2
   fi
-  [ "$branch" != "main" ] && [ "$branch" != "master" ] || {
-    echo "Create a feature branch first; remote-build will not push directly to the default branch." >&2; exit 2;
-  }
   command -v gh >/dev/null 2>&1 || { echo "GitHub CLI is missing; install it with clydevibe-setup." >&2; exit 127; }
   gh auth status >/dev/null 2>&1 || { echo "Sign in with 'gh auth login' before remote builds." >&2; exit 2; }
   gh auth setup-git
   git remote get-url origin >/dev/null 2>&1 || { echo "No Git remote named origin is configured." >&2; exit 2; }
+  default_branch="$(gh repo view --json defaultBranchRef --jq '.defaultBranchRef.name' 2>/dev/null || true)"
+  [ -n "$default_branch" ] || { echo "Could not determine the GitHub repository's default branch." >&2; exit 2; }
+  [ "$branch" != "$default_branch" ] || {
+    echo "Create a feature branch first; remote-build will not push directly to the default branch ($default_branch)." >&2; exit 2;
+  }
   if [ ! -f .github/workflows/android-build.yml ]; then
     workflow_template="/usr/local/share/clydevibe/android-build.yml"
     [ -f "$workflow_template" ] || { echo "Android remote-build workflow template is missing from this ClydeVibe installation." >&2; exit 2; }
