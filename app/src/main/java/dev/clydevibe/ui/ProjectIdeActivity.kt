@@ -983,7 +983,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         if (deviceLogcatStreaming) stopAndroidLogcatStream()
         val arguments = listOf("clydevibe-android", "device", "stream-logcat") +
             if (filter.isBlank()) emptyList() else listOf(filter)
-        val command = arguments.joinToString(" ") { shellQuote(it) }
+        val command = "exec " + arguments.joinToString(" ") { shellQuote(it) }
         val output = StringBuilder()
         deviceLogcatStreaming = true
         deviceOutput?.text = "Starting continuous logcat stream… Use Stop stream to end it."
