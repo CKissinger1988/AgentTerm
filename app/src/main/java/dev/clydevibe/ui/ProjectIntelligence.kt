@@ -91,7 +91,7 @@ internal object ProjectIntelligence {
             compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }
         ).map { "${it.key} (${it.value})" }
 
-        val dependencies = parseDependencies(project, manifests)
+        val dependencies = parseDependencies(project)
 
         return Report(
             name = project.name.ifBlank { project.path },
@@ -105,7 +105,7 @@ internal object ProjectIntelligence {
         )
     }
 
-    private fun parseDependencies(project: File, manifests: List<String>): List<String> {
+    private fun parseDependencies(project: File): List<String> {
         val found = linkedSetOf<String>()
         fun read(name: String): String? {
             val file = File(project, name)
@@ -118,7 +118,7 @@ internal object ProjectIntelligence {
 
         read("package.json")?.let { content ->
             for (section in listOf("dependencies", "devDependencies", "peerDependencies")) {
-                val body = Regex("\"\\$section\"\\s*:\\s*\\{([^}]*)}", RegexOption.DOT_MATCHES_ALL)
+                val body = Regex("\"${section}\"\\s*:\\s*\\{([^}]*)}", RegexOption.DOT_MATCHES_ALL)
                     .find(content)?.groupValues?.getOrNull(1) ?: continue
                 Regex("\"([^\"]+)\"\\s*:\\s*\"([^\"]+)\"").findAll(body).forEach {
                     add(it.groupValues[1], "npm ${it.groupValues[2]}")
@@ -128,7 +128,8 @@ internal object ProjectIntelligence {
         read("requirements.txt")?.lineSequence()?.forEach { line ->
             val value = line.substringBefore("#").trim()
             if (value.isNotEmpty() && !value.startsWith("-") && !value.startsWith("http")) {
-                add(value.substringBefore(Regex("[<>=!~;\\[]")).trim(), "Python")
+                val delimiter = Regex("[<>=!~;\\[]").find(value)?.range?.first ?: value.length
+                add(value.substring(0, delimiter).trim(), "Python")
             }
         }
         read("Cargo.toml")?.let { content ->
