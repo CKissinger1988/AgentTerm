@@ -85,6 +85,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private lateinit var env: AppEnv
     private lateinit var agentProfiles: AgentProfileStore
     private lateinit var termView: TerminalView
+    private lateinit var terminalPanes: LinearLayout
+    private var splitTerminalView: TerminalView? = null
+    private var splitPaneContainer: LinearLayout? = null
+    private var splitPaneTitle: TextView? = null
+    private var splitSession: TerminalSession? = null
     private lateinit var extraKeys: ExtraKeysView
     private lateinit var tabsRow: LinearLayout
     private lateinit var sessionRail: LinearLayout
@@ -144,10 +149,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     return
                 }
                 svc.uiListener = this@MainActivity
-                svc.onSessionsChanged = { refreshTabs() }
+                svc.onSessionsChanged = { refreshTabs(); refreshSplitTerminal() }
                 svc.onExitRequested = { finish() }
                 if (current == null || current?.isRunning != true) current = svc.sessions.lastOrNull { !it.userClosed }
                 attachCurrent()
+                splitSession = svc.savedSplitSession()?.takeIf { it !== current }
+                if (splitSession == null) svc.setSplitSession(null)
+                renderSplitTerminal()
                 maybeStartFirstSession()
                 pendingInitCommand?.let { command ->
                     pendingInitCommand = null
@@ -169,7 +177,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             }
         }
 
-        override fun onServiceDisconnected(name: ComponentName) { service = null }
+        override fun onServiceDisconnected(name: ComponentName) {
+            service = null
+            splitSession = null
+            renderSplitTerminal()
+        }
     }
 
     // =========================================================================================
@@ -897,7 +909,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             callbacks = this@MainActivity
             fontSizeSp = env.fontSizeSp
         }
-        frame.addView(termView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        terminalPanes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        terminalPanes.addView(termView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        frame.addView(terminalPanes, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         overlay = buildOverlay()
         overlay.visibility = View.GONE
         frame.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
