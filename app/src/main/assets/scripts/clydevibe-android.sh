@@ -139,8 +139,16 @@ remote_build() {
   command -v gh >/dev/null 2>&1 || { echo "GitHub CLI is missing; install it with clydevibe-setup." >&2; exit 127; }
   gh auth status >/dev/null 2>&1 || { echo "Sign in with 'gh auth login' before remote builds." >&2; exit 2; }
   git remote get-url origin >/dev/null 2>&1 || { echo "No Git remote named origin is configured." >&2; exit 2; }
+  if [ ! -f .github/workflows/android-build.yml ]; then
+    workflow_template="/usr/local/share/clydevibe/android-build.yml"
+    [ -f "$workflow_template" ] || { echo "Android remote-build workflow template is missing from this ClydeVibe installation." >&2; exit 2; }
+    mkdir -p .github/workflows
+    cp "$workflow_template" .github/workflows/android-build.yml
+    echo "Created .github/workflows/android-build.yml. Review, commit, and push it, then rerun clydevibe-android remote-build."
+    exit 2
+  fi
   git ls-files --error-unmatch .github/workflows/android-build.yml >/dev/null 2>&1 || {
-    echo "Commit .github/workflows/android-build.yml first. The Android starter includes this workflow." >&2; exit 2;
+    echo "Commit .github/workflows/android-build.yml first, then rerun remote-build." >&2; exit 2;
   }
   if [ -n "$(git status --porcelain)" ]; then
     echo "Commit or stash project changes before remote-build; no files were pushed." >&2
