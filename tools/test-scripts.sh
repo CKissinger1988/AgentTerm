@@ -74,6 +74,9 @@ check test "$(clydevibe-test detect)" = 'Detected project: unknown'
 : > "$tmp/project/package.json"
 check test "$(clydevibe-test detect)" = 'Detected project: npm'
 clydevibe-android help | grep -F 'Android development' >/dev/null
+clydevibe-android help | grep -F 'remote-build' >/dev/null
+grep -F 'android-actions/setup-android@v3' "$scripts/android-build.yml" >/dev/null
+grep -F 'actions/upload-artifact@v4' "$scripts/android-build.yml" >/dev/null
 clydevibe-android doctor | grep -F 'Android SDK root:' >/dev/null
 if clydevibe-android build "$tmp/project" >/dev/null 2>&1; then
   echo "Android build accepted a folder without a Gradle Android project" >&2; exit 1
