@@ -246,6 +246,32 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Configure persistent ClydeVibe test signing
+        if: github.ref != 'refs/heads/main'
+        shell: bash
+        env:
+          CLYDEVIBE_TEST_KEYSTORE_BASE64: ${{ secrets.CLYDEVIBE_TEST_KEYSTORE_BASE64 }}
+          CLYDEVIBE_TEST_KEYSTORE_PASSWORD: ${{ secrets.CLYDEVIBE_TEST_KEYSTORE_PASSWORD }}
+          CLYDEVIBE_TEST_KEY_ALIAS: ${{ secrets.CLYDEVIBE_TEST_KEY_ALIAS }}
+          CLYDEVIBE_TEST_KEY_PASSWORD: ${{ secrets.CLYDEVIBE_TEST_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CLYDEVIBE_TEST_KEYSTORE_BASE64" ] || [ -z "$CLYDEVIBE_TEST_KEYSTORE_PASSWORD" ] || \
+             [ -z "$CLYDEVIBE_TEST_KEY_ALIAS" ] || [ -z "$CLYDEVIBE_TEST_KEY_PASSWORD" ]; then
+            echo "CV_TEST_SIGNED=false" >> "$GITHUB_ENV"
+            echo "::warning::Persistent test signing is not configured; this build must not be used as an in-place update."
+            exit 0
+          fi
+          KEYSTORE="$RUNNER_TEMP/clydevibe-test.jks"
+          printf '%s' "$CLYDEVIBE_TEST_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          cat > keystore.properties <<EOF
+          storeFile=$KEYSTORE
+          storePassword=$CLYDEVIBE_TEST_KEYSTORE_PASSWORD
+          keyAlias=$CLYDEVIBE_TEST_KEY_ALIAS
+          keyPassword=$CLYDEVIBE_TEST_KEY_PASSWORD
+          EOF
+          echo "CV_TEST_SIGNED=true" >> "$GITHUB_ENV"
+
       - name: Configure stable ClydeVibe release signing
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: bash
@@ -274,11 +300,16 @@ jobs:
 
       - name: Run unit tests and build debug and release APKs
         run: |
+          set -euo pipefail
           chmod +x ./gradlew
-          CV_VERSION="1.0.1"
-          CV_VERSION_CODE="20001"
+          CV_VERSION="1.0.2"
+          CV_VERSION_CODE="20002"
           echo "CV_VERSION=$CV_VERSION" >> "$GITHUB_ENV"
           ./gradlew --no-daemon -PclydevibeVersionName="$CV_VERSION" -PclydevibeVersionCode="$CV_VERSION_CODE" testDebugUnitTest assembleDebug assembleRelease
+          if [ "${GITHUB_REF}" != "refs/heads/main" ] && [ "${CV_TEST_SIGNED:-false}" != "true" ]; then
+            echo "::error::Persistent test signing is required before a test APK can be distributed."
+            exit 1
+          fi
 
       - name: Verify ARM64 runtime in release APK
         shell: bash
