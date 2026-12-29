@@ -58,6 +58,7 @@ class TerminalService : Service(), TerminalSession.Listener {
     private var nextId = 1
     private data class CompletedSession(val startedAtMs: Long, val exitCode: Int)
     private val completedSessions = LinkedHashMap<Int, CompletedSession>()
+    private val completedSessionsLock = Any()
 
     private val workspacePrefs by lazy { getSharedPreferences("terminal_workspaces", MODE_PRIVATE) }
     private val sessionProfileIds = mutableMapOf<TerminalSession, String>()
@@ -265,7 +266,9 @@ class TerminalService : Service(), TerminalSession.Listener {
 
     /** Exit status for recently completed PTYs, retained briefly for workflows that outlive a tab. */
     fun completedSessionExitCode(sessionId: Int, startedAtMs: Long): Int? =
-        completedSessions[sessionId]?.takeIf { it.startedAtMs == startedAtMs }?.exitCode
+        synchronized(completedSessionsLock) {
+            completedSessions[sessionId]?.takeIf { it.startedAtMs == startedAtMs }?.exitCode
+        }
 
     /** The visible Activity, if any. Receives every session callback after the service has handled it. */
     var uiListener: TerminalSession.Listener? = null
@@ -468,8 +471,10 @@ class TerminalService : Service(), TerminalSession.Listener {
     override fun onSessionOpenUrl(s: TerminalSession, url: String) { dispatchUi { it.onSessionOpenUrl(s, url) } }
 
     override fun onSessionFinished(s: TerminalSession, exitCode: Int) {
-        completedSessions[s.id] = CompletedSession(s.startedAtMs, exitCode)
-        while (completedSessions.size > 100) completedSessions.remove(completedSessions.keys.first())
+        synchronized(completedSessionsLock) {
+            completedSessions[s.id] = CompletedSession(s.startedAtMs, exitCode)
+            while (completedSessions.size > 100) completedSessions.remove(completedSessions.keys.first())
+        }
         removeSessionProfile(s)
         sessions.remove(s)
         if (sessions.isEmpty()) releaseWakeLock() else updateNotification()
