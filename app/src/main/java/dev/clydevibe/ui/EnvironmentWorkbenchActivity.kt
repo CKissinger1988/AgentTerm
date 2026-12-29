@@ -20,7 +20,7 @@ import dev.clydevibe.env.SessionKind
 import dev.clydevibe.service.TerminalService
 import java.io.File
 
-/** In-app view of the Ubuntu toolchain with explicit, user-triggered optional installs. */
+/** In-app view of the Ubuntu toolchain with explicit, user-triggered installs. */
 class EnvironmentWorkbenchActivity : Activity() {
     private lateinit var runner: ProjectCommandRunner
     private lateinit var env: AppEnv
@@ -95,7 +95,7 @@ class EnvironmentWorkbenchActivity : Activity() {
         actions.addView(action("Stop") { runner.stop(); status.text = "Stopping command…" }, LinearLayout.LayoutParams(0, dp(38), 1f))
         root.addView(actions)
         root.addView(TextView(this).apply {
-            text = "Install optional toolchains"
+            text = "Install toolchains"
             textSize = 13f
             setTextColor(0xff83cfff.toInt())
             setPadding(0, dp(12), 0, dp(4))
@@ -274,8 +274,6 @@ class EnvironmentWorkbenchActivity : Activity() {
             .setNegativeButton("Close", null)
             .show()
     }
-
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     private fun runTool(arguments: String) {
         status.text = "Running clydevibe-tools $arguments…"
