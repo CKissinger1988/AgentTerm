@@ -320,11 +320,11 @@ class ObdWorkbenchActivity : Activity() {
                 readings.text = if (supported.isEmpty()) {
                     "The ECU did not return a valid supported-PID bitmap. Check ignition state, protocol, and adapter."
                 } else {
-                    "Supported standard Mode 01 PIDs (\u0024{supported.size}):\n\n" +
+                    "Supported standard Mode 01 PIDs (${supported.size}):\n\n" +
                         supported.sorted().joinToString("  ") { "%02X".format(it) } +
                         "\n\nLive-data decoding is currently available for PIDs 04, 05, 0B, 0C, 0D, 0F, and 11."
                 }
-                status.text = "PID discovery complete · \u0024{supported.size} supported"
+                status.text = "PID discovery complete · ${supported.size} supported"
             }
         }
     }
@@ -335,14 +335,14 @@ class ObdWorkbenchActivity : Activity() {
         worker.execute {
             val pids = listOf("02", "04", "05", "0B", "0C", "0D", "0F", "11")
             val values = pids.mapNotNull { pid ->
-                val response = runCatching { command("02\u0024{pid}00") }.getOrNull() ?: return@mapNotNull null
+                val response = runCatching { command("02${pid}00") }.getOrNull() ?: return@mapNotNull null
                 ObdProtocol.decodeFreezeFrameSensor(pid, response)
             }
             runOnUiThread {
                 readings.text = if (values.isEmpty()) {
                     "No supported freeze-frame values were returned. Freeze-frame availability depends on ECU support and stored fault conditions."
-                } else "Freeze-frame snapshot (Mode 02):\n\n" + values.joinToString("\n") { "\u0024{it.label}:  \u0024{it.value}" }
-                status.text = "Freeze-frame read complete · \u0024{values.size} values"
+                } else "Freeze-frame snapshot (Mode 02):\n\n" + values.joinToString("\n") { "${it.label}:  ${it.value}" }
+                status.text = "Freeze-frame read complete · ${values.size} values"
             }
         }
     }
