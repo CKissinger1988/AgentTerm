@@ -152,10 +152,16 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 svc.uiListener = this@MainActivity
                 svc.onSessionsChanged = { refreshTabs(); refreshSplitTerminal() }
                 svc.onExitRequested = { finish() }
-                if (current == null || current?.isRunning != true) current = svc.sessions.lastOrNull { !it.userClosed }
+                if (current == null || current?.isRunning != true) {
+                    current = svc.savedActiveSession() ?: svc.sessions.lastOrNull { !it.userClosed }
+                }
+                val restoredSplit = svc.savedSplitSession()
+                if (restoredSplit != null && current === restoredSplit) {
+                    current = svc.sessions.firstOrNull { it !== restoredSplit && !it.userClosed } ?: restoredSplit
+                }
+                splitSession = restoredSplit?.takeIf { it !== current }
+                if (restoredSplit != null && splitSession == null) svc.setSplitSession(null)
                 attachCurrent()
-                splitSession = svc.savedSplitSession()?.takeIf { it !== current }
-                if (splitSession == null) svc.setSplitSession(null)
                 renderSplitTerminal()
                 maybeStartFirstSession()
                 pendingInitCommand?.let { command ->
@@ -2059,6 +2065,7 @@ jobs:
             splitSession = null
             service?.setSplitSession(null)
         }
+        service?.setActiveSession(current)
         termView.session = current
         focusedTerminalView = termView
         if (::extraKeys.isInitialized) extraKeys.setTerminalView(termView)
