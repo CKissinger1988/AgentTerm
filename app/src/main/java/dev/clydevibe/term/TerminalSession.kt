@@ -39,6 +39,8 @@ class TerminalSession(
     val emulator = TerminalEmulator(cols, rows, scrollback, this)
 
     @Volatile var title: String = kind.label
+    /** User-assigned logical terminal workspace; does not affect the PTY process. */
+    @Volatile var workspaceName: String = "Default"
     @Volatile var exitCode: Int? = null
         private set
     @Volatile var userClosed: Boolean = false
