@@ -73,6 +73,8 @@ class TerminalService : Service(), TerminalSession.Listener {
                 .put("workingDirectory", session.workingDirectory)
                 .put("cols", session.emulator.cols)
                 .put("rows", session.emulator.rows)
+                .put("customName", session.customName ?: "")
+                .put("workspaceName", session.workspaceName)
                 .toString(),
         )
         workspacePrefs.edit().putStringSet("session_profiles", profiles).apply()
@@ -99,7 +101,12 @@ class TerminalService : Service(), TerminalSession.Listener {
                 .takeIf { it.startsWith("/") } ?: "/root"
             val cols = profile.optInt("cols", 80).coerceIn(20, 300)
             val rows = profile.optInt("rows", 24).coerceIn(5, 200)
-            createSession(kind, cols, rows, directory, restoredProfileId = profileId)
+            createSession(
+                kind, cols, rows, directory,
+                restoredProfileId = profileId,
+                restoredCustomName = profile.optString("customName").takeIf { it.isNotBlank() },
+                restoredWorkspaceName = profile.optString("workspaceName").takeIf { it.isNotBlank() },
+            )
         }
     }
 
@@ -206,7 +213,7 @@ class TerminalService : Service(), TerminalSession.Listener {
         }
     }
 
-    fun createSession(kind: SessionKind, cols: Int, rows: Int, workingDirectory: String = "/root", restoredProfileId: String? = null): TerminalSession? {
+    fun createSession(kind: SessionKind, cols: Int, rows: Int, workingDirectory: String = "/root", restoredProfileId: String? = null, restoredCustomName: String? = null, restoredWorkspaceName: String? = null): TerminalSession? {
         val spec = try {
             LaunchBuilder.build(env, kind, workingDirectory)
         } catch (e: Exception) {
@@ -215,6 +222,8 @@ class TerminalService : Service(), TerminalSession.Listener {
         }
         val s = TerminalSession(nextId++, kind, spec, cols, rows, SCROLLBACK_LINES, this)
         s.workingDirectory = LinuxWorkingDirectory.resolve(env.rootfs, workingDirectory)
+        s.customName = restoredCustomName
+        s.workspaceName = restoredWorkspaceName ?: "Default"
         if (!s.start()) return null
         sessions.add(s)
         persistSessionProfile(s, restoredProfileId ?: UUID.randomUUID().toString())
