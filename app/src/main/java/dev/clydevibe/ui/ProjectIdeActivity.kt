@@ -982,7 +982,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 output.append("\n[exit code: ").append(exitCode ?: "unknown").append("]")
                 deviceOutput?.text = output.toString().take(50000)
                 if (exitCode == 0 && action in setOf("screenshot", "capture")) {
-                    val path = Regex("""(?:Screenshot saved:|Screenshot:)\\s*(/[^\\r\\n]+\\.png)""")
+                    val path = Regex("""(?:Screenshot saved:|Screenshot:)\s*(/[^\r\n]+\.png)""")
                         .find(output.toString())?.groupValues?.get(1)?.trim()
                     if (!path.isNullOrBlank()) showDeviceScreenshot(path)
                 }
