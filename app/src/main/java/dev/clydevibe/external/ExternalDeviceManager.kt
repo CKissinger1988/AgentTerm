@@ -567,7 +567,7 @@ class ExternalDeviceManager(private val context: Context) {
         val output = StringBuilder()
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            val chunk = obdResponses.poll(minOf(250L, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS)
+            val chunk = obdResponses.poll(minOf(250L, deadline - System.currentTimeMillis()).coerceAtLeast(1L), TimeUnit.MILLISECONDS)
                 ?: continue
             output.append(String(chunk, Charsets.US_ASCII))
             if (output.contains(">")) break
@@ -595,7 +595,10 @@ class ExternalDeviceManager(private val context: Context) {
             tcpReady = true
             while (!closed) {
                 val socket = try { server.accept() } catch (_: IOException) { break }
-                if (obdSession || writeTransport == null || !activeClient.compareAndSet(null, socket)) {
+                val accepted = synchronized(deviceLock) {
+                    !obdSession && writeTransport != null && activeClient.compareAndSet(null, socket)
+                }
+                if (!accepted) {
                     try { socket.close() } catch (_: IOException) {}
                     continue
                 }
