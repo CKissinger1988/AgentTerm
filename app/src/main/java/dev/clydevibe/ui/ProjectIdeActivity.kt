@@ -359,7 +359,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "preview" -> { showPanel(WorkspacePanel.PREVIEW); loadPreview() }
             "terminal" -> toggleTerminalDock()
             "split" -> toggleSplitWorkspace()
-            "refresh_git" -> { showPanel(WorkspacePanel.CHANGES); refreshGitChanges() }
+            "refresh_git" -> showPanel(WorkspacePanel.CHANGES)
             "open_file" -> openFileByVoice(spoken)
             "search_query" -> searchProjectByVoice(spoken)
             "find_query" -> findInFileByVoice(spoken)
@@ -414,7 +414,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun findInFileByVoice(spoken: String) {
-        val query = spoken.removePrefix("find ").removeSuffix(" in current file").trim()
+        val query = spoken.substringAfter("find ", "").removeSuffix(" in current file").trim()
         if (query.isBlank()) {
             runEditorAction { showFind() }
             return
