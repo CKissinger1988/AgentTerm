@@ -29,6 +29,7 @@ class EnvironmentWorkbenchActivity : Activity() {
     private var lastPreviewDirection: RemoteSyncDirection? = null
     private lateinit var output: TextView
     private lateinit var status: TextView
+    private lateinit var hostSummary: TextView
     private lateinit var remoteHost: EditText
     private lateinit var remoteUser: EditText
     private lateinit var remotePort: EditText
@@ -56,6 +57,7 @@ class EnvironmentWorkbenchActivity : Activity() {
             else File(root, "root")
         runner = ProjectCommandRunner(env, projectRoot)
         buildUi()
+        refreshHostSummary()
         runTool("doctor")
     }
 
@@ -87,6 +89,20 @@ class EnvironmentWorkbenchActivity : Activity() {
             setTextColor(0xff83cfff.toInt())
             gravity = Gravity.CENTER_VERTICAL
         }, LinearLayout.LayoutParams(-1, dp(44)))
+        val hostRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(2), 0, dp(6))
+        }
+        hostSummary = TextView(this).apply {
+            text = "Checking Android host…"
+            textSize = 11f
+            setTextColor(0xffaebdca.toInt())
+            maxLines = 2
+        }
+        hostRow.addView(hostSummary, LinearLayout.LayoutParams(0, -2, 1f))
+        hostRow.addView(action("Host details") { showHostDetails() }, LinearLayout.LayoutParams(dp(96), dp(34)))
+        root.addView(hostRow)
         status = TextView(this).apply {
             text = "Checking environment…"
             textSize = 12f
@@ -173,6 +189,20 @@ class EnvironmentWorkbenchActivity : Activity() {
         root.addView(ScrollView(this).apply { addView(output) },
             LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
+    }
+
+    private fun refreshHostSummary() {
+        val abis = android.os.Build.SUPPORTED_ABIS.toList()
+        hostSummary.text = "Android host: " + android.os.Build.MODEL + " · " +
+            AndroidHostDiagnostics.compatibilitySummary(abis, android.os.Build.VERSION.SDK_INT)
+    }
+
+    private fun showHostDetails() {
+        AlertDialog.Builder(this)
+            .setTitle("Android device compatibility")
+            .setMessage(AndroidHostDiagnostics.collect(this, env.rootfs))
+            .setPositiveButton("Close", null)
+            .show()
     }
 
     private fun remoteInput(hintText: String) = EditText(this).apply {
