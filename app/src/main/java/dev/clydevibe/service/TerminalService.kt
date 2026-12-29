@@ -39,6 +39,20 @@ class TerminalService : Service(), TerminalSession.Listener {
     }
 
     private val binder = LocalBinder()
+    private val workspacePrefs by lazy { getSharedPreferences("terminal_workspaces", MODE_PRIVATE) }
+
+    /** Workspace names are durable even when all PTY processes have exited or the app restarts. */
+    fun savedWorkspaceNames(): List<String> =
+        (workspacePrefs.getStringSet("names", emptySet()) ?: emptySet())
+            .filter { it.isNotBlank() }
+            .sortedBy { it.lowercase() }
+
+    fun rememberWorkspace(name: String) {
+        val normalized = name.trim().take(48)
+        if (normalized.isEmpty()) return
+        val names = (workspacePrefs.getStringSet("names", emptySet()) ?: emptySet()).toMutableSet()
+        if (names.add(normalized)) workspacePrefs.edit().putStringSet("names", names).apply()
+    }
     private lateinit var env: AppEnv
     private lateinit var externalDevicesInternal: ExternalDeviceManager
     /** Read-only bridge access for the Activity; null until service initialization succeeds. */
