@@ -1,6 +1,11 @@
 package dev.clydevibe.obd
 
 import android.app.Activity
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.IBinder
 import android.app.AlertDialog
 import android.graphics.Typeface
 import android.os.Bundle
@@ -10,16 +15,22 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import java.io.ByteArrayOutputStream
-import java.io.IOException
-import java.net.InetSocketAddress
-import java.net.Socket
+import dev.clydevibe.external.ExternalDeviceManager
+import dev.clydevibe.service.TerminalService
 import java.util.concurrent.Executors
 
 /** ELM327-compatible diagnostics over ClydeVibe's existing USB/Bluetooth serial bridge. */
 class ObdWorkbenchActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
-    @Volatile private var socket: Socket? = null
+    @Volatile private var deviceManager: ExternalDeviceManager? = null
+    private var bound = false
+    private val serviceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            deviceManager = (binder as? TerminalService.LocalBinder)?.service?.externalDevices
+            status.text = if (deviceManager == null) "Device bridge is unavailable. Restart the terminal service." else "Ready · connect an adapter from External devices."
+        }
+        override fun onServiceDisconnected(name: ComponentName?) { deviceManager = null; connected = false }
+    }
     private lateinit var status: TextView
     private lateinit var readings: TextView
     private lateinit var connectButton: Button
@@ -83,24 +94,30 @@ class ObdWorkbenchActivity : Activity() {
             setPadding(dp(4), dp(10), dp(4), dp(4))
         })
         setContentView(root)
+        bound = bindService(Intent(this, TerminalService::class.java), serviceConnection, Context.BIND_AUTO_CREATE)
     }
 
     private fun connectAdapter() {
+        val manager = deviceManager
+        if (manager == null) {
+            status.text = "Device bridge is starting. Wait a moment and retry."
+            return
+        }
+        if (!manager.beginObdSession()) {
+            status.text = "No adapter is connected, or another terminal client owns the serial bridge. Connect an adapter in External devices and close any clydevibe-device terminal bridge."
+            return
+        }
         status.text = "Connecting to the selected serial adapter…"
         connectButton.isEnabled = false
         worker.execute {
             try {
-                val candidate = Socket()
-                candidate.connect(InetSocketAddress("127.0.0.1", 35001), 2500)
-                candidate.soTimeout = 3500
-                socket = candidate
-                val reset = command("ATZ")
-                command("ATE0")
-                command("ATL0")
-                command("ATS0")
-                command("ATH0")
-                command("ATSP0")
-                val protocol = command("0100")
+                manager.obdCommand("ATZ", 8000)
+                manager.obdCommand("ATE0")
+                manager.obdCommand("ATL0")
+                manager.obdCommand("ATS0")
+                manager.obdCommand("ATH0")
+                manager.obdCommand("ATSP0")
+                val protocol = manager.obdCommand("0100")
                 runOnUiThread {
                     connected = true
                     status.text = "Adapter connected · ECU response: ${ObdProtocol.cleanResponse(protocol).ifBlank { "not detected" }}"
@@ -109,8 +126,9 @@ class ObdWorkbenchActivity : Activity() {
                     connectButton.isEnabled = true
                 }
             } catch (e: Exception) {
-                closeSocket()
+                manager.endObdSession()
                 runOnUiThread {
+                    connected = false
                     status.text = "Connection failed: ${e.message ?: e.javaClass.simpleName}. Check External devices and adapter power."
                     connectButton.isEnabled = true
                 }
@@ -174,29 +192,8 @@ class ObdWorkbenchActivity : Activity() {
             .show()
     }
 
-    @Synchronized
-    @Throws(IOException::class)
-    private fun command(value: String): String {
-        val active = socket ?: throw IOException("Adapter bridge is not connected")
-        active.getOutputStream().write((value + "\r").toByteArray(Charsets.US_ASCII))
-        active.getOutputStream().flush()
-        val output = ByteArrayOutputStream()
-        val input = active.getInputStream()
-        val deadline = System.currentTimeMillis() + 6000
-        while (System.currentTimeMillis() < deadline) {
-            val next = try { input.read() } catch (_: java.net.SocketTimeoutException) { break }
-            if (next < 0) throw IOException("Adapter disconnected")
-            if (next == '>'.code) break
-            if (output.size() < 8192) output.write(next)
-        }
-        return output.toString("US-ASCII")
-    }
-
-    private fun closeSocket() {
-        connected = false
-        try { socket?.close() } catch (_: Exception) {}
-        socket = null
-    }
+    private fun command(value: String): String =
+        deviceManager?.obdCommand(value) ?: throw IllegalStateException("Vehicle adapter is not connected")
 
     private fun button(label: String, click: () -> Unit) = Button(this).apply {
         text = label
@@ -212,7 +209,8 @@ class ObdWorkbenchActivity : Activity() {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
-        closeSocket()
+        deviceManager?.endObdSession()
+        if (bound) try { unbindService(serviceConnection) } catch (_: IllegalArgumentException) {}
         worker.shutdownNow()
         super.onDestroy()
     }
