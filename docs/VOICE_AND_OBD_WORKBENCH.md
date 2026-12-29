@@ -1,0 +1,26 @@
+# ClydeVibe voice and vehicle workbenches
+
+## Hey Clyde voice control
+
+The Android RecognizerIntent integration is push-to-talk dictation, not a wake-word engine and not a Google Assistant replacement. A true "Hey Clyde" experience requires a separately enabled on-device wake-word detector or a continuously running speech recognizer. It must be opt-in, disclose microphone use, expose a persistent foreground notification and immediate mute/stop control, and stop when disabled. Google speech services may provide command recognition after activation, but availability and offline behavior depend on the device's selected recognition provider.
+
+Voice commands should be routed through an allow-listed intent layer. Navigation, search, explain, summarize, and read-only inspection can run directly. Shell commands, file writes, Git mutations, package installation, clearing vehicle DTCs, and any ECU programming require an explicit review/confirmation step. Voice recognition must never turn arbitrary spoken text into an automatically executed shell command.
+
+## OBD-II workbench
+
+The app already supports USB serial, Bluetooth SPP, and supported BLE UART adapters through ExternalDeviceManager and its loopback-only TCP bridge. The OBD workbench reuses this transport and speaks ELM327-compatible serial commands.
+
+The initial implementation supports:
+- ELM adapter initialization and protocol auto-detection.
+- Standard Mode 01 live-data PIDs for engine load, coolant temperature, intake manifold pressure, engine speed, vehicle speed, intake temperature, and throttle position.
+- Standard Mode 03 stored diagnostic trouble-code reads.
+- Standard Mode 04 clear/reset request behind an explicit confirmation.
+
+The generic ELM channel is not a universal ECU programming interface. Tuning/flashing requires a vehicle-specific ECU/TCU profile, supported adapter/interface, protocol and security implementation, verified calibration definitions, original readback/backup, stable external power, interruption recovery, and explicit user confirmation. The platform must not provide emissions-control defeat or safety-system defeat workflows. A future calibration workbench can safely start with file import, metadata, checksum/definition inspection, map visualization, diffs, and export without writing to a vehicle.
+
+## Validation and hardware requirements
+
+- Parser unit tests use fixed standard OBD-II response vectors.
+- No vehicle or adapter is assumed present in CI.
+- Physical adapter compatibility, live data, DTC reads, and clear-request behavior require a stationary vehicle and user-supervised testing.
+- Never test ECU programming on a running vehicle or without the correct service information and recovery plan.
