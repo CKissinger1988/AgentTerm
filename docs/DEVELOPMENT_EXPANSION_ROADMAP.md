@@ -106,7 +106,12 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Periodic live-data recording with CSV export and voice actions for common diagnostics.
 - Parser regression tests for PID values, VIN, readiness, and P/C/B/U trouble-code families.
 
-**Remaining:** vehicle/VIN identification, supported PID discovery, freeze-frame and readiness monitors, live graph/log export, service/actuator tests, manufacturer-specific profiles, calibration file editor and map visualizer, ECU/TCU programming adapters, backup/restore/recovery and stable-power interlocks. ECU flashing is not a generic ELM327 feature; it requires validated vehicle-specific protocols and compatible hardware. No emissions or safety-system defeat workflows.
+**Implemented next slice**
+- VIN identification, MIL/readiness status, stored/pending/permanent DTC reads.
+- CSV live-data logging with Android share export and voice start/stop controls.
+- Read-only calibration image import, SHA-256/header inspection, byte-level comparison, and report export.
+
+**Remaining:** supported PID discovery, freeze-frame, richer readiness monitor decoding, live graphing, service/actuator tests, manufacturer-specific profiles, trusted map definitions and visualization/editing, ECU/TCU programming adapters, verified checksums, backup/restore/recovery and stable-power interlocks. ECU flashing is not a generic ELM327 feature; it requires validated vehicle-specific protocols and compatible hardware. No emissions or safety-system defeat workflows.
 
 ### Phase 11 — Native Android app development
 **Foundation implemented**
