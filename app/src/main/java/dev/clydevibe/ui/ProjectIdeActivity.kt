@@ -123,9 +123,17 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var deviceLogcatStreaming = false
     private var deviceLogcatFilterInput: EditText? = null
     private lateinit var terminalDock: LinearLayout
+    private lateinit var terminalPaneContainer: LinearLayout
+    private lateinit var primaryTerminalPane: LinearLayout
     private lateinit var terminalSessionsRow: LinearLayout
     private lateinit var terminalView: TerminalView
     private lateinit var terminalExtraKeys: ExtraKeysView
+    private var splitTerminalPane: LinearLayout? = null
+    private var splitTerminalDivider: View? = null
+    private var splitTerminalSessionsRow: LinearLayout? = null
+    private var splitTerminalView: TerminalView? = null
+    private var splitTerminalExtraKeys: ExtraKeysView? = null
+    private var splitTerminalSession: TerminalSession? = null
     private var terminalService: TerminalService? = null
     private var terminalSession: TerminalSession? = null
     private var terminalBound = false
@@ -763,18 +771,27 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             }
             addView(sessionsScroll, LinearLayout.LayoutParams(0, dp(42), 1f))
             addView(actionItem("New shell") { createDockShell() })
+            addView(actionItem("Split") { openSplitTerminalPane() })
             addView(actionItem("Hide") { terminalDock.visibility = View.GONE })
         }
         terminalDock.addView(terminalHeader, LinearLayout.LayoutParams(-1, dp(42)))
+        terminalPaneContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        primaryTerminalPane = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
         terminalView = TerminalView(this).apply {
             callbacks = this@ProjectIdeActivity
             fontSizeSp = env.fontSizeSp
         }
-        terminalDock.addView(terminalView, LinearLayout.LayoutParams(-1, 0, 1f))
+        primaryTerminalPane.addView(terminalView, LinearLayout.LayoutParams(-1, 0, 1f))
         terminalExtraKeys = ExtraKeysView(this, terminalView).apply {
             visibility = if (wide) View.GONE else View.VISIBLE
         }
-        terminalDock.addView(terminalExtraKeys, LinearLayout.LayoutParams(-1, -2))
+        primaryTerminalPane.addView(terminalExtraKeys, LinearLayout.LayoutParams(-1, -2))
+        terminalPaneContainer.addView(primaryTerminalPane, LinearLayout.LayoutParams(-1, 0, 1f))
+        terminalDock.addView(terminalPaneContainer, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(terminalDock, LinearLayout.LayoutParams(-1, dp(if (wide) 280 else 220)))
 
         if (!wide) {
@@ -2899,14 +2916,21 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         toggleTerminalDock()
     }
 
+    private fun runningTerminalSessions(): List<TerminalSession> =
+        terminalService?.sessions?.filter { it.isRunning && !it.userClosed }.orEmpty()
+
     private fun toggleTerminalDock() {
         if (!::terminalDock.isInitialized) return
         val opening = terminalDock.visibility != View.VISIBLE
         terminalDock.visibility = if (opening) View.VISIBLE else View.GONE
         if (opening) {
-            val current = terminalService?.sessions?.lastOrNull { it.isRunning && !it.userClosed }
-            if (terminalSession == null || terminalSession?.isRunning != true) attachTerminalSession(current)
-            if (current == null && terminalSession == null) createDockShell()
+            val sessions = runningTerminalSessions()
+            val savedSplit = terminalService?.savedSplitSession()?.takeIf { it in sessions }
+            val primary = terminalService?.savedActiveSession()?.takeIf { it in sessions && it !== savedSplit }
+                ?: sessions.lastOrNull { it !== savedSplit }
+            if (terminalSession == null || terminalSession?.isRunning != true) attachTerminalSession(primary)
+            if (terminalSession == null) createDockShell()
+            if (savedSplit != null) createSplitTerminalPane(savedSplit)
             terminalView.requestFocus()
         }
     }
@@ -2917,41 +2941,191 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             Toast.makeText(this, "Terminal service is still starting.", Toast.LENGTH_SHORT).show()
             return
         }
-        val session = service.createSession(SessionKind.SHELL, terminalView.gridCols, terminalView.gridRows)
+        val linuxPath = "/" + projectRoot.relativeTo(env.rootfs).path
+        val session = service.createSession(
+            SessionKind.SHELL, terminalView.gridCols, terminalView.gridRows, workingDirectory = linuxPath,
+        )
         if (session == null) {
             Toast.makeText(this, "Could not start a shell session.", Toast.LENGTH_LONG).show()
             return
         }
         attachTerminalSession(session)
+        session.write("clear\r")
+    }
+
+    private fun createSplitShell() {
+        val service = terminalService
+        val view = splitTerminalView
+        if (service == null || view == null) {
+            Toast.makeText(this, "Open the split terminal pane first.", Toast.LENGTH_SHORT).show()
+            return
+        }
         val linuxPath = "/" + projectRoot.relativeTo(env.rootfs).path
-        session.write("cd ${shellQuote(linuxPath)} && clear\r")
+        val session = service.createSession(
+            SessionKind.SHELL, view.gridCols, view.gridRows, workingDirectory = linuxPath,
+        )
+        if (session == null) {
+            Toast.makeText(this, "Could not start a second shell session.", Toast.LENGTH_LONG).show()
+            return
+        }
+        attachSplitTerminalSession(session)
+        session.write("clear\r")
     }
 
     private fun attachTerminalSession(session: TerminalSession?) {
         terminalSession = session
+        terminalService?.setActiveSession(session)
         if (::terminalView.isInitialized) terminalView.session = session
         refreshTerminalSessions()
     }
 
+    private fun attachSplitTerminalSession(session: TerminalSession?) {
+        if (session === terminalSession) return
+        splitTerminalSession = session
+        terminalService?.setSplitSession(session)
+        splitTerminalView?.session = session
+        refreshTerminalSessions()
+    }
+
+    private fun openSplitTerminalPane() {
+        if (splitTerminalPane != null) {
+            splitTerminalView?.requestFocus()
+            return
+        }
+        val service = terminalService
+        if (service == null) {
+            Toast.makeText(this, "Terminal service is still starting.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val running = runningTerminalSessions()
+        val saved = service.savedSplitSession()?.takeIf { it in running && it !== terminalSession }
+        val session = saved ?: running.lastOrNull { it !== terminalSession }
+        createSplitTerminalPane(session)
+        if (session == null) createSplitShell() else splitTerminalView?.requestFocus()
+    }
+
+    private fun createSplitTerminalPane(session: TerminalSession?) {
+        if (splitTerminalPane != null) {
+            if (session != null) attachSplitTerminalSession(session)
+            return
+        }
+        val pane = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xff0d151f.toInt())
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(8), 0, dp(6), 0)
+            setBackgroundColor(0xff142131.toInt())
+            addView(label("SPLIT", 10f, 0xff83cfff.toInt()).apply {
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(4), 0, dp(8), 0)
+            })
+            val sessionsScroll = HorizontalScrollView(this@ProjectIdeActivity).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(LinearLayout(this@ProjectIdeActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    splitTerminalSessionsRow = this
+                })
+            }
+            addView(sessionsScroll, LinearLayout.LayoutParams(0, dp(36), 1f))
+            addView(actionItem("New shell") { createSplitShell() })
+            addView(actionItem("Close pane") { closeSplitTerminalPane() })
+        }
+        pane.addView(header, LinearLayout.LayoutParams(-1, dp(36)))
+        val view = TerminalView(this).apply {
+            callbacks = this@ProjectIdeActivity
+            fontSizeSp = env.fontSizeSp
+        }
+        splitTerminalView = view
+        pane.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
+        val extraKeys = ExtraKeysView(this, view).apply {
+            visibility = if (wide) View.GONE else View.VISIBLE
+        }
+        splitTerminalExtraKeys = extraKeys
+        pane.addView(extraKeys, LinearLayout.LayoutParams(-1, -2))
+        splitTerminalPane = pane
+        splitTerminalDivider = View(this).apply { setBackgroundColor(0xff34485d.toInt()) }
+        terminalPaneContainer.orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        if (wide) {
+            terminalPaneContainer.addView(splitTerminalDivider, LinearLayout.LayoutParams(dp(1), -1))
+            terminalPaneContainer.addView(pane, LinearLayout.LayoutParams(0, -1, 1f))
+            primaryTerminalPane.layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
+        } else {
+            terminalPaneContainer.addView(splitTerminalDivider, LinearLayout.LayoutParams(-1, dp(1)))
+            terminalPaneContainer.addView(pane, LinearLayout.LayoutParams(-1, 0, 1f))
+            primaryTerminalPane.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        }
+        attachSplitTerminalSession(session)
+        pane.requestFocus()
+    }
+
+    private fun closeSplitTerminalPane() {
+        val session = splitTerminalSession
+        terminalService?.setSplitSession(null)
+        splitTerminalSession = null
+        splitTerminalPane?.let { terminalPaneContainer.removeView(it) }
+        splitTerminalDivider?.let { terminalPaneContainer.removeView(it) }
+        splitTerminalPane = null
+        splitTerminalDivider = null
+        splitTerminalSessionsRow = null
+        splitTerminalView?.session = null
+        splitTerminalView = null
+        splitTerminalExtraKeys = null
+        terminalPaneContainer.orientation = LinearLayout.VERTICAL
+        primaryTerminalPane.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        if (session != null) {
+            Toast.makeText(this, "Split pane closed; its terminal session remains running.", Toast.LENGTH_SHORT).show()
+        }
+        refreshTerminalSessions()
+        terminalView.requestFocus()
+    }
+
     private fun refreshTerminalSessions() {
         if (!::terminalSessionsRow.isInitialized) return
+        val sessions = runningTerminalSessions()
+        if (terminalSession !in sessions || terminalSession === splitTerminalSession) {
+            val saved = terminalService?.savedActiveSession()?.takeIf { it in sessions && it !== splitTerminalSession }
+            terminalSession = saved ?: sessions.lastOrNull { it !== splitTerminalSession }
+            if (::terminalView.isInitialized) terminalView.session = terminalSession
+            terminalService?.setActiveSession(terminalSession)
+        }
         terminalSessionsRow.removeAllViews()
-        val sessions = terminalService?.sessions?.filter { it.isRunning && !it.userClosed }.orEmpty()
-        if (sessions.isEmpty()) {
+        val primarySessions = sessions.filter { it !== splitTerminalSession }
+        if (primarySessions.isEmpty()) {
             terminalSessionsRow.addView(label("No active sessions", 11f, 0xff91a4b8.toInt()).apply {
                 gravity = android.view.Gravity.CENTER_VERTICAL
                 setPadding(dp(8), 0, dp(8), 0)
             })
-            return
+        } else {
+            primarySessions.forEach { session ->
+                terminalSessionsRow.addView(actionItem(
+                    (if (session === terminalSession) "● " else "") + session.displayTitle,
+                ) { attachTerminalSession(session) })
+            }
         }
-        if (terminalSession !in sessions) {
-            terminalSession = sessions.lastOrNull()
-            if (::terminalView.isInitialized) terminalView.session = terminalSession
-        }
-        sessions.forEach { session ->
-            terminalSessionsRow.addView(actionItem(
-                (if (session === terminalSession) "● " else "") + session.title,
-            ) { attachTerminalSession(session) })
+
+        if (splitTerminalPane != null) {
+            val splitSessions = sessions.filter { it !== terminalSession }
+            if (splitTerminalSession !in splitSessions) {
+                val saved = terminalService?.savedSplitSession()?.takeIf { it in splitSessions }
+                splitTerminalSession = saved ?: splitSessions.lastOrNull()
+                splitTerminalView?.session = splitTerminalSession
+                terminalService?.setSplitSession(splitTerminalSession)
+            }
+            splitTerminalSessionsRow?.removeAllViews()
+            if (splitSessions.isEmpty()) {
+                splitTerminalSessionsRow?.addView(label("No second session", 10f, 0xff91a4b8.toInt()).apply {
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                })
+            } else {
+                splitSessions.forEach { session ->
+                    splitTerminalSessionsRow?.addView(actionItem(
+                        (if (session === splitTerminalSession) "● " else "") + session.displayTitle,
+                    ) { attachSplitTerminalSession(session) })
+                }
+            }
         }
     }
 
