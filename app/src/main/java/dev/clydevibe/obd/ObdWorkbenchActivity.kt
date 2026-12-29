@@ -1,6 +1,9 @@
 package dev.clydevibe.obd
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.speech.RecognizerIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -15,6 +18,9 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import dev.clydevibe.MainActivity
+import dev.clydevibe.voice.HeyClydeWakeService
+import dev.clydevibe.voice.VoiceCommandRouter
 import dev.clydevibe.external.ExternalDeviceManager
 import dev.clydevibe.service.TerminalService
 import java.util.concurrent.Executors
@@ -24,6 +30,14 @@ class ObdWorkbenchActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
     @Volatile private var deviceManager: ExternalDeviceManager? = null
     private var bound = false
+    private val heyClydeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val phrase = intent?.getStringExtra(HeyClydeWakeService.EXTRA_UTTERANCE).orEmpty()
+            val tail = phrase.replace(Regex("(?i).*?\\bhey\\s+clyde\\b"), "").trim()
+            if (tail.isBlank()) startVoiceCommandInput() else handleVoiceCommand(tail)
+        }
+    }
+
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             deviceManager = (binder as? TerminalService.LocalBinder)?.service?.externalDevices
@@ -39,6 +53,7 @@ class ObdWorkbenchActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        registerHeyClydeReceiver()
         window.statusBarColor = 0xFF10151D.toInt()
         window.navigationBarColor = 0xFF10151D.toInt()
         val root = LinearLayout(this).apply {
@@ -95,6 +110,57 @@ class ObdWorkbenchActivity : Activity() {
         })
         setContentView(root)
         bound = bindService(Intent(this, TerminalService::class.java), serviceConnection, Context.BIND_AUTO_CREATE)
+    }
+
+    private fun registerHeyClydeReceiver() {
+        val filter = IntentFilter(HeyClydeWakeService.ACTION_WAKE)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(heyClydeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(heyClydeReceiver, filter)
+    }
+
+    private fun startVoiceCommandInput() {
+        if (HeyClydeWakeService.isEnabled(this)) {
+            startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_PAUSE))
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault().toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak a vehicle workbench command")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        try { startActivityForResult(intent, 91) } catch (_: Exception) {
+            status.text = "Speech recognition is unavailable on this device."
+            resumeHeyClyde()
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 91) return
+        if (resultCode == RESULT_OK) {
+            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
+            if (spoken.isNotBlank()) handleVoiceCommand(spoken)
+        }
+        resumeHeyClyde()
+    }
+
+    private fun handleVoiceCommand(spoken: String) {
+        when (VoiceCommandRouter.parse(spoken)) {
+            VoiceCommandRouter.Action.OPEN_IDE -> startActivity(Intent(this, MainActivity::class.java).putExtra("dev.clydevibe.OPEN_IDE", true))
+            VoiceCommandRouter.Action.OPEN_OBD -> status.text = "Vehicle workbench is already open."
+            VoiceCommandRouter.Action.STOP_LISTENING -> startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_STOP))
+            VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> status.text = "Return to ClydeVibe menu → External devices to select an adapter."
+            VoiceCommandRouter.Action.BUILD_HELP, VoiceCommandRouter.Action.TEST_HELP ->
+                status.text = "Build and test commands are available in the project IDE."
+            else -> readings.text = "Voice request: $spoken\nUse the project IDE for coding and agent commands."
+        }
+        if (VoiceCommandRouter.parse(spoken) != VoiceCommandRouter.Action.STOP_LISTENING) resumeHeyClyde()
+    }
+
+    private fun resumeHeyClyde() {
+        if (HeyClydeWakeService.isEnabled(this)) {
+            startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_RESUME))
+        }
     }
 
     private fun connectAdapter() {
@@ -209,6 +275,7 @@ class ObdWorkbenchActivity : Activity() {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
+        try { unregisterReceiver(heyClydeReceiver) } catch (_: IllegalArgumentException) {}
         deviceManager?.endObdSession()
         if (bound) try { unbindService(serviceConnection) } catch (_: IllegalArgumentException) {}
         worker.shutdownNow()
