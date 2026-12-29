@@ -1166,7 +1166,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             orientation = LinearLayout.VERTICAL
             addView(toolbar, LinearLayout.LayoutParams(-1, dp(40)))
             addView(ScrollView(this@ProjectIdeActivity).apply {
-                addView(image, ViewGroup.LayoutParams(-1, -2))
+                addView(image, android.view.ViewGroup.LayoutParams(-1, -2))
             }, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         val dialog = AlertDialog.Builder(this)
@@ -1219,7 +1219,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             return
         }
         val saved = runCatching {
-            target.outputStream().use { annotated.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            target.outputStream().use { annotated.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
         }.getOrDefault(false)
         annotated.recycle()
         if (!saved) {
@@ -2390,7 +2390,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 val elapsed = (entry.durationMs / 1000).coerceAtLeast(0)
                 taskStatus?.text = "${entry.task.replaceFirstChar { it.uppercase() }} · ${entry.status} · ${elapsed}s" +
                     (entry.exitCode?.let { " · exit $it" } ?: "")
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }, LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             if (entry.status == "failed") {
                 row.addView(actionItem("Diagnose") { copyTaskDiagnosis(entry) })
                 row.addView(actionItem("Re-run") { confirmTaskReproduction(entry) })
@@ -2552,7 +2552,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         })
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(search, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(search, LinearLayout.LayoutParams(-1, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
             val listHeight = minOf(dp(420), (resources.displayMetrics.heightPixels * 0.55f).toInt())
                 .coerceAtLeast(dp(220))
             addView(list, LinearLayout.LayoutParams(-1, listHeight))
