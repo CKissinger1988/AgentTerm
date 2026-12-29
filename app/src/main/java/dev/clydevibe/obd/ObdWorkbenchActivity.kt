@@ -337,7 +337,7 @@ class ObdWorkbenchActivity : Activity() {
                 } else {
                     "Supported standard Mode 01 PIDs (${supported.size}):\n\n" +
                         supported.sorted().joinToString("  ") { "%02X".format(it) } +
-                        "\n\nLive-data decoding is currently available for PIDs 04, 05, 0B, 0C, 0D, 0F, and 11."
+                        "\n\nLive-data decoding is available for all listed sensor definitions."
                 }
                 status.text = "PID discovery complete · ${supported.size} supported"
             }
@@ -348,7 +348,7 @@ class ObdWorkbenchActivity : Activity() {
         if (!connected) return
         status.text = "Reading Mode 02 freeze-frame snapshot…"
         worker.execute {
-            val pids = listOf("02", "04", "05", "0B", "0C", "0D", "0F", "11")
+            val pids = ObdProtocol.liveSensorDefinitions.map { it.pid }
             val values = pids.mapNotNull { pid ->
                 val response = runCatching { command("02${pid}00") }.getOrNull() ?: return@mapNotNull null
                 ObdProtocol.decodeFreezeFrameSensor(pid, response)
