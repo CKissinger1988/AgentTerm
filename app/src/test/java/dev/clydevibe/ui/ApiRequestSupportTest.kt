@@ -36,13 +36,13 @@ class ApiRequestSupportTest {
     @Test fun parsesSessionEnvironmentValuesAndComments() {
         assertEquals(
             mapOf("BASE_URL" to "https://example.com", "TOKEN" to "abc=123"),
-            ApiRequestSupport.parseEnvironment("# session only\\nBASE_URL=https://example.com\\nTOKEN=abc=123"),
+            ApiRequestSupport.parseEnvironment("# session only\nBASE_URL=https://example.com\nTOKEN=abc=123"),
         )
     }
 
     @Test fun rejectsInvalidOrDuplicateEnvironmentKeys() {
         assertThrows(IllegalArgumentException::class.java) { ApiRequestSupport.parseEnvironment("BAD-KEY=value") }
-        assertThrows(IllegalArgumentException::class.java) { ApiRequestSupport.parseEnvironment("TOKEN=a\\nTOKEN=b") }
+        assertThrows(IllegalArgumentException::class.java) { ApiRequestSupport.parseEnvironment("TOKEN=a\nTOKEN=b") }
         assertThrows(IllegalArgumentException::class.java) { ApiRequestSupport.parseEnvironment("missing-separator") }
     }
 
