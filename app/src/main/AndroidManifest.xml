@@ -32,6 +32,11 @@
         android:theme="@style/AppTheme">
 
         <activity
+            android:name=".obd.ObdWorkbenchActivity"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
             android:name=".ui.ProjectIdeActivity"
             android:exported="false"
             android:resizeableActivity="true"
