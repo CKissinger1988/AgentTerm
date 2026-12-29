@@ -32,6 +32,7 @@ class LinuxDesktopActivity : Activity() {
     private lateinit var log: TextView
     private lateinit var web: WebView
     private lateinit var installButton: Button
+    private lateinit var checkButton: Button
     private lateinit var startButton: Button
     private lateinit var stopButton: Button
     private val main = Handler(Looper.getMainLooper())
@@ -89,6 +90,11 @@ class LinuxDesktopActivity : Activity() {
             tooltipText = "Install LXQt, VNC, SSH, and RDP tools into Ubuntu."
             setOnClickListener { installDesktop() }
         }
+        checkButton = Button(this).apply {
+            text = "Check"
+            tooltipText = "Verify LXQt, X11, VNC, noVNC, SSH, and RDP components."
+            setOnClickListener { checkDesktop() }
+        }
         startButton = Button(this).apply {
             text = "Start"
             tooltipText = "Start the separate LXQt desktop window."
@@ -101,6 +107,7 @@ class LinuxDesktopActivity : Activity() {
             isEnabled = false
         }
         bar.addView(installButton)
+        bar.addView(checkButton)
         bar.addView(startButton)
         bar.addView(stopButton)
         root.addView(bar)
@@ -152,6 +159,7 @@ class LinuxDesktopActivity : Activity() {
     private fun updateInstalledState() {
         val installed = isDesktopInstalled()
         installButton.isEnabled = !runtime.isRunning
+        checkButton.isEnabled = !runtime.isRunning
         startButton.isEnabled = installed && !runtime.isRunning
         stopButton.isEnabled = runtime.isRunning
         status.text = when {
@@ -159,6 +167,25 @@ class LinuxDesktopActivity : Activity() {
             installed -> "LXQt is installed and ready to start in this window."
             else -> "Install LXQt with ready-to-use SSH and RDP launchers in the Ubuntu environment."
         }
+    }
+
+    private fun checkDesktop() {
+        if (!env.isInstalled()) {
+            status.text = "Complete Ubuntu setup before checking LXQt."
+            return
+        }
+        checkButton.isEnabled = false
+        status.text = "Checking LXQt and desktop dependencies…"
+        log.text = ""
+        runtime.run("clydevibe-desktop doctor", object : DesktopRuntime.Listener {
+            override fun onOutput(text: String) = appendLog(text)
+            override fun onFinished(code: Int?, error: String?) {
+                updateInstalledState()
+                status.text = if (error != null) "Desktop check failed: $error"
+                    else if (code == 0) "LXQt desktop checks passed."
+                    else "Desktop check failed (exit $code). Install or repair the desktop packages."
+            }
+        })
     }
 
     private fun installDesktop() {
