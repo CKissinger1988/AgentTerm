@@ -11,7 +11,15 @@ object TerminalBookmarkRules {
     fun belongsToSession(bookmark: TerminalBookmark, sessionStartedAtMs: Long): Boolean =
         bookmark.sessionStartedAtMs > 0L && bookmark.sessionStartedAtMs == sessionStartedAtMs
 
-    fun clampLine(bookmark: TerminalBookmark, totalLines: Int): Int? =
-        if (totalLines <= 0 || bookmark.absoluteLine < 0) null
-        else bookmark.absoluteLine.coerceAtMost(totalLines - 1)
+    /** Resolve a bookmark against the current ring buffer; expired lines never jump elsewhere. */
+    fun currentLineIndex(
+        bookmark: TerminalBookmark,
+        totalPushed: Long,
+        historySize: Int,
+        totalLines: Int,
+    ): Int? {
+        if (totalLines <= 0 || historySize < 0 || bookmark.lineSerial < 0L) return null
+        val index = bookmark.lineSerial - (totalPushed - historySize)
+        return index.toInt().takeIf { index >= 0L && index < totalLines.toLong() }
+    }
 }
