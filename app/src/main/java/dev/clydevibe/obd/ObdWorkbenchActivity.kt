@@ -210,7 +210,7 @@ class ObdWorkbenchActivity : Activity() {
             }
             else -> {
                 VoiceFeedback.speak(this, "I heard your request. Use the project IDE for coding and agent commands.")
-                readings.text = "Voice request: $spoken\\nUse the project IDE for coding and agent commands."
+                readings.text = "Voice request: $spoken\nUse the project IDE for coding and agent commands."
             }
         }
     }
@@ -399,7 +399,14 @@ class ObdWorkbenchActivity : Activity() {
             val readiness = ObdProtocol.decodeReadiness(response)
             runOnUiThread {
                 readings.text = readiness?.let {
-                    "Malfunction indicator lamp: ${if (it.malfunctionIndicatorOn) "ON" else "OFF"}\nStored DTC count: ${it.storedTroubleCodeCount}\nMonitor bytes (raw): ${it.monitorBytes.joinToString(" ") { b -> "%02X".format(b) }}"
+                    val monitorSummary = if (it.monitors.isEmpty()) "No supported readiness monitors were reported." else
+                        it.monitors.joinToString("\n") { monitor ->
+                            "${if (monitor.complete) "✓" else "○"}  ${monitor.name}: ${if (monitor.complete) "Complete" else "Not complete"}"
+                        }
+                    "Readiness · ${if (it.compressionIgnition) "compression ignition" else "spark ignition"}\n" +
+                        "Malfunction indicator lamp: ${if (it.malfunctionIndicatorOn) "ON" else "OFF"}\n" +
+                        "Stored DTC count: ${it.storedTroubleCodeCount}\n\n" + monitorSummary +
+                        "\n\nRaw monitor bytes: ${it.monitorBytes.joinToString(" ") { b -> "%02X".format(b) }}"
                 } ?: "Readiness status unavailable. Raw response: ${ObdProtocol.cleanResponse(response)}"
                 status.text = if (readiness == null) "Readiness unavailable" else "Readiness status read"
             }
@@ -493,7 +500,7 @@ class ObdWorkbenchActivity : Activity() {
                     synchronized(logRows) {
                         logRows.add((listOf("timestamp_ms") + headers).joinToString(",") { csv(it) })
                     }
-                    status.text = "Recording \${selected.size} supported sensors…"
+                    status.text = "Recording ${selected.size} supported sensors…"
                     logHandler.post(logTick)
                 }
             }
