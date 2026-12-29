@@ -26,6 +26,15 @@ class ApiEnvironmentCryptoTest {
         assertEquals("TOKEN=same-value", ApiEnvironmentCrypto.decrypt(second, secret))
     }
 
+    @Test fun bindsCiphertextToTheEnvironmentName() {
+        val secret = key()
+        val encrypted = ApiEnvironmentCrypto.encrypt("TOKEN=secret", secret, "staging".toByteArray())
+        assertEquals("TOKEN=secret", ApiEnvironmentCrypto.decrypt(encrypted, secret, "staging".toByteArray()))
+        assertThrows(Exception::class.java) {
+            ApiEnvironmentCrypto.decrypt(encrypted, secret, "production".toByteArray())
+        }
+    }
+
     @Test fun rejectsTamperedAndTruncatedCiphertext() {
         val secret = key()
         val encrypted = ApiEnvironmentCrypto.encrypt("TOKEN=secret", secret)
