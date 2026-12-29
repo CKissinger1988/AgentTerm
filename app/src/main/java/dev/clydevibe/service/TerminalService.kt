@@ -265,7 +265,7 @@ class TerminalService : Service(), TerminalSession.Listener {
 
     fun exitAll() {
         sessions.toList().forEach { it.kill() }
-        workspacePrefs.edit().remove("session_profiles").apply()
+        workspacePrefs.edit().remove("session_profiles").remove("split_session_profile_id").apply()
         sessionProfileIds.clear()
         onExitRequested?.invoke()
         releaseWakeLock()
