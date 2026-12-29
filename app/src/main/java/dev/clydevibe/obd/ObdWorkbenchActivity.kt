@@ -500,7 +500,7 @@ class ObdWorkbenchActivity : Activity() {
                     synchronized(logRows) {
                         logRows.add((listOf("timestamp_ms") + headers).joinToString(",") { csv(it) })
                     }
-                    status.text = "Recording \${selected.size} supported sensors…"
+                    status.text = "Recording ${selected.size} supported sensors…"
                     logHandler.post(logTick)
                 }
             }
