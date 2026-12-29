@@ -3050,8 +3050,10 @@ jobs:
                     } else ""
                     "TASK  ·  $title  ·  ${target.taskState.displayLabel}$updated"
                 } ?: "NO TASK ASSIGNED"
+                val taskNoteLine = target.taskNotes?.takeIf { it.isNotBlank() }?.let { "NOTE  ·  $it" }.orEmpty()
                 val detail = TextView(this).apply {
-                    text = "${target.kind.label.uppercase()}  ·  ${target.displayTitle}\n${target.workspaceName}  ·  $state  ·  session #${target.id}\n${SessionActivityFormatter.summary(target.startedAtMs, target.lastOutputAtMs, System.currentTimeMillis())}\n$taskLine"
+                    text = "${target.kind.label.uppercase()}  ·  ${target.displayTitle}\n${target.workspaceName}  ·  $state  ·  session #${target.id}\n${SessionActivityFormatter.summary(target.startedAtMs, target.lastOutputAtMs, System.currentTimeMillis())}\n$taskLine" +
+                        if (taskNoteLine.isNotEmpty()) "\n$taskNoteLine" else ""
                     textSize = 12f
                     setTextColor(if (target.isRunning) 0xffdce6f2.toInt() else 0xff8293a6.toInt())
                     setPadding((6 * dp).toInt(), (5 * dp).toInt(), (6 * dp).toInt(), (5 * dp).toInt())
