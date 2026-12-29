@@ -1224,7 +1224,6 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             Toast.makeText(this, "Saved annotation copy: " + target.name, Toast.LENGTH_LONG).show()
         }
     }
-    }
 
     private fun gitPanelView(): View {
         val root = panelSurface()
