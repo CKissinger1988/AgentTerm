@@ -123,6 +123,11 @@ class TerminalService : Service(), TerminalSession.Listener {
         return true
     }
 
+    fun clearTerminalBookmarks(session: TerminalSession) {
+        synchronized(session.bookmarks) { session.bookmarks.clear() }
+        saveSessionProfile(session)
+    }
+
     fun removeTerminalBookmark(session: TerminalSession, bookmarkId: String) {
         synchronized(session.bookmarks) { session.bookmarks.removeAll { it.id == bookmarkId } }
         saveSessionProfile(session)
