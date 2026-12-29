@@ -28,6 +28,7 @@ import dev.clydevibe.env.AppEnv
 import dev.clydevibe.env.SessionKind
 import dev.clydevibe.service.TerminalService
 import dev.clydevibe.term.TerminalSession
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.nio.charset.StandardCharsets
@@ -66,6 +67,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var activePanel = WorkspacePanel.EDITOR
     private var taskOutput: TextView? = null
     private var taskStatus: TextView? = null
+    private var taskHistoryContainer: LinearLayout? = null
+    private val taskHistory = mutableListOf<TaskHistoryEntry>()
+    private var activeTaskName: String? = null
+    private var activeTaskStartedAt = 0L
+    private var activeTaskOutput = StringBuilder()
     private var gitStatusRows: LinearLayout? = null
     private var gitDiffText: TextView? = null
     private var previewUrlField: EditText? = null
@@ -77,6 +83,15 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun dp(value: Int) = (value * density).toInt()
 
     private enum class WorkspacePanel { EDITOR, CHANGES, TASKS, PREVIEW }
+
+    private data class TaskHistoryEntry(
+        val task: String,
+        val startedAt: Long,
+        val durationMs: Long,
+        val exitCode: Int?,
+        val status: String,
+        val output: String,
+    )
 
     private val terminalConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -138,6 +153,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         taskRunner = ProjectCommandRunner(env, projectRoot)
         gitRunner = ProjectCommandRunner(env, projectRoot)
         previewRunner = ProjectCommandRunner(env, projectRoot)
+        loadTaskHistory()
         wide = resources.configuration.screenWidthDp >= 720 ||
             (resources.configuration.screenWidthDp >= 600 && resources.configuration.orientation == 2)
         buildWorkspace()
@@ -808,10 +824,27 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             addView(label("Build and test", 16f, 0xff83cfff.toInt()), LinearLayout.LayoutParams(0, -2, 1f))
             addView(button("Build") { launchTask("build") })
             addView(button("Test") { launchTask("test") })
-            addView(button("Stop") { taskRunner.stop(); taskStatus?.text = "Stopped" })
+            addView(button("Stop") {
+                taskRunner.stop()
+                finishActiveTask(null, "Stopped")
+                taskStatus?.text = "Stopped"
+            })
             addView(button("Clear") { taskOutput?.text = "" })
         }
         root.addView(header, LinearLayout.LayoutParams(-1, dp(48)))
+        root.addView(label("Recent runs", 11f, 0xff91a4b8.toInt()).apply {
+            setPadding(dp(10), dp(4), dp(10), dp(2))
+        })
+        val historyScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            taskHistoryContainer = LinearLayout(this@ProjectIdeActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+            }
+            addView(taskHistoryContainer)
+        }
+        root.addView(historyScroll, LinearLayout.LayoutParams(-1, dp(42)))
+        renderTaskHistory()
         taskStatus = label("Choose Build or Test to run a project task.", 12f, 0xffa9b8c9.toInt()).apply {
             setPadding(dp(10), dp(5), dp(10), dp(5))
         }
@@ -976,17 +1009,112 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun launchProjectCommand(task: String) {
+        if (activeTaskName != null) finishActiveTask(null, "Cancelled")
         val command = taskCommand(task)
         switchPanel(WorkspacePanel.TASKS)
+        activeTaskName = task
+        activeTaskStartedAt = System.currentTimeMillis()
+        activeTaskOutput = StringBuilder()
         taskStatus?.text = "Running ${task.replaceFirstChar { it.uppercase() }}…"
         taskOutput?.text = ""
+        renderTaskHistory()
         taskRunner.run(command, object : ProjectCommandRunner.Listener {
-            override fun onOutput(text: String) { appendTo(taskOutput, text) }
+            override fun onOutput(text: String) {
+                activeTaskOutput.append(text)
+                if (activeTaskOutput.length > 60_000) activeTaskOutput.delete(0, activeTaskOutput.length - 60_000)
+                appendTo(taskOutput, text)
+            }
             override fun onFinished(exitCode: Int?, error: String?) {
+                finishActiveTask(exitCode, error)
                 taskStatus?.text = error ?: "${task.replaceFirstChar { it.uppercase() }} finished with exit code $exitCode."
                 if (error != null) appendTo(taskOutput, "\n$error\n")
             }
         })
+    }
+
+    private fun finishActiveTask(exitCode: Int?, error: String?) {
+        val task = activeTaskName ?: return
+        val started = activeTaskStartedAt
+        val status = when {
+            error == "Stopped" -> "stopped"
+            error != null -> "failed"
+            exitCode == 0 -> "success"
+            else -> "failed"
+        }
+        taskHistory.add(0, TaskHistoryEntry(
+            task = task,
+            startedAt = started,
+            durationMs = (System.currentTimeMillis() - started).coerceAtLeast(0),
+            exitCode = exitCode,
+            status = status,
+            output = activeTaskOutput.toString(),
+        ))
+        while (taskHistory.size > 8) taskHistory.removeAt(taskHistory.lastIndex)
+        activeTaskName = null
+        activeTaskStartedAt = 0L
+        activeTaskOutput = StringBuilder()
+        saveTaskHistory()
+        renderTaskHistory()
+    }
+
+    private fun loadTaskHistory() {
+        taskHistory.clear()
+        val raw = getSharedPreferences("project_task_history", MODE_PRIVATE)
+            .getString(projectRoot.absolutePath, "[]") ?: "[]"
+        runCatching {
+            val items = JSONArray(raw)
+            for (index in 0 until minOf(items.length(), 8)) {
+                val item = items.getJSONObject(index)
+                taskHistory += TaskHistoryEntry(
+                    task = item.optString("task", "task"),
+                    startedAt = item.optLong("startedAt"),
+                    durationMs = item.optLong("durationMs"),
+                    exitCode = if (item.isNull("exitCode")) null else item.optInt("exitCode"),
+                    status = item.optString("status", "failed"),
+                    output = item.optString("output"),
+                )
+            }
+        }
+    }
+
+    private fun saveTaskHistory() {
+        val items = JSONArray()
+        taskHistory.take(8).forEach { entry ->
+            items.put(JSONObject().apply {
+                put("task", entry.task)
+                put("startedAt", entry.startedAt)
+                put("durationMs", entry.durationMs)
+                if (entry.exitCode == null) put("exitCode", JSONObject.NULL) else put("exitCode", entry.exitCode)
+                put("status", entry.status)
+                put("output", entry.output.takeLast(60_000))
+            })
+        }
+        getSharedPreferences("project_task_history", MODE_PRIVATE).edit()
+            .putString(projectRoot.absolutePath, items.toString()).apply()
+    }
+
+    private fun renderTaskHistory() {
+        val container = taskHistoryContainer ?: return
+        container.removeAllViews()
+        if (taskHistory.isEmpty()) {
+            container.addView(label("No previous runs", 11f, 0xff718096.toInt()).apply {
+                setPadding(dp(10), 0, dp(10), 0)
+            })
+            return
+        }
+        taskHistory.forEach { entry ->
+            val marker = when (entry.status) {
+                "success" -> "✓"
+                "stopped" -> "■"
+                else -> "!"
+            }
+            container.addView(actionItem("$marker ${entry.task.uppercase()} · ${android.text.format.DateFormat.format("HH:mm", entry.startedAt)}") {
+                taskOutput?.text = entry.output
+                val elapsed = (entry.durationMs / 1000).coerceAtLeast(0)
+                taskStatus?.text = "${entry.task.replaceFirstChar { it.uppercase() }} · ${entry.status} · ${elapsed}s" +
+                    (entry.exitCode?.let { " · exit $it" } ?: "")
+            })
+        }
     }
 
     private fun taskCommand(task: String): String = when (task) {
