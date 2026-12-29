@@ -1575,17 +1575,45 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
      * persistent preferences and environment/device management live here.
      */
     private fun showSettingsDialog() {
-        val scroll = android.widget.ScrollView(this).apply {
-            isFillViewport = true
+        val settingsHost = FrameLayout(this).apply {
             setBackgroundColor(0xFF0D141D.toInt())
         }
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding((18 * dp).toInt(), (8 * dp).toInt(), (18 * dp).toInt(), (22 * dp).toInt())
+        val categories = listOf(
+            "Getting started", "Appearance", "Terminal & input", "Linux environment",
+            "Developer workspace", "AI context", "AI agents", "Devices", "App & support"
+        )
+        val categoryPages = linkedMapOf<String, Pair<android.widget.ScrollView, LinearLayout>>()
+        categories.forEach { category ->
+            val pageContent = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding((18 * dp).toInt(), (8 * dp).toInt(), (18 * dp).toInt(), (22 * dp).toInt())
+            }
+            val pageScroll = android.widget.ScrollView(this).apply {
+                isFillViewport = true
+                visibility = if (category == "Getting started") View.VISIBLE else View.GONE
+                setBackgroundColor(0xFF0D141D.toInt())
+                addView(pageContent)
+            }
+            categoryPages[category] = pageScroll to pageContent
+            settingsHost.addView(pageScroll, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
         }
-
-        val sectionAnchors = linkedMapOf<String, View>()
+        var content = categoryPages.getValue("Getting started").second
+        fun categoryFor(title: String) = when (title) {
+            "Getting started" -> "Getting started"
+            "Appearance" -> "Appearance"
+            "Terminal & input" -> "Terminal & input"
+            "Linux environment" -> "Linux environment"
+            "Developer workspace" -> "Developer workspace"
+            "AI context" -> "AI context"
+            "AI agents" -> "AI agents"
+            "Devices" -> "Devices"
+            "App & support" -> "App & support"
+            else -> "App & support"
+        }
         fun section(title: String, subtitle: String? = null) {
+            content = categoryPages.getValue(categoryFor(title)).second
             val heading = TextView(this).apply {
                 text = title.uppercase()
                 textSize = 11f
@@ -1594,7 +1622,6 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 setTextColor(0xFF83CFFF.toInt())
                 setPadding((2 * dp).toInt(), (15 * dp).toInt(), 0, (5 * dp).toInt())
             }
-            sectionAnchors[title] = heading
             content.addView(heading)
             if (subtitle != null) content.addView(TextView(this).apply {
                 text = subtitle
@@ -1843,58 +1870,56 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         row("Session information", "Inspect the active session and terminal dimensions.") { showSessionInfo() }
         row("Copy diagnostics", "Copy device and runtime details without terminal output or project files.") { copyDiagnostics() }
         row("About ClydeVibe", "Version and open-source runtime information.") { showAbout() }
-        scroll.addView(content)
-
-        // Keep category navigation pinned while the settings content scrolls.
-        // These are lightweight text tabs rather than large tile buttons.
         val settingsShell = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+            orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0xFF0D141D.toInt())
         }
-        val categoryScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            clipToPadding = false
+        val categoryRail = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((7 * dp).toInt(), (10 * dp).toInt(), (7 * dp).toInt(), (8 * dp).toInt())
             setBackgroundColor(0xFF101923.toInt())
         }
-        val categoryRail = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding((8 * dp).toInt(), 0, (8 * dp).toInt(), 0)
+        val categoryTabs = linkedMapOf<String, TextView>()
+        var selectedCategory = "Getting started"
+        fun selectCategory(category: String) {
+            selectedCategory = category
+            categories.forEach { name ->
+                categoryPages.getValue(name).first.visibility = if (name == category) View.VISIBLE else View.GONE
+                categoryTabs[name]?.apply {
+                    setTextColor(if (name == category) 0xFF83CFFF.toInt() else 0xFF91A1B3.toInt())
+                    setBackgroundColor(if (name == category) 0xFF1B2A38.toInt() else android.graphics.Color.TRANSPARENT)
+                }
+            }
         }
-        val categories = listOf(
-            "Getting started", "Appearance", "Terminal & input", "Linux environment",
-            "Developer workspace", "AI context", "AI agents", "Devices", "App & support"
-        )
         categories.forEach { category ->
             val tab = TextView(this).apply {
                 text = category
-                textSize = 12f
+                textSize = 11.5f
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                setTextColor(0xFFB8C6D6.toInt())
-                gravity = Gravity.CENTER
-                setPadding((11 * dp).toInt(), 0, (11 * dp).toInt(), 0)
-                minHeight = (42 * dp).toInt()
+                setTextColor(0xFF91A1B3.toInt())
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding((10 * dp).toInt(), 0, (5 * dp).toInt(), 0)
+                minHeight = (39 * dp).toInt()
                 isClickable = true
                 isFocusable = true
-                tooltipText = "Jump to $category"
-                setOnClickListener {
-                    sectionAnchors[category]?.let { anchor ->
-                        scroll.post { scroll.smoothScrollTo(0, anchor.top) }
-                    }
-                }
+                tooltipText = category
+                setOnClickListener { selectCategory(category) }
             }
-            categoryRail.addView(tab)
+            categoryTabs[category] = tab
+            categoryRail.addView(tab, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (2 * dp).toInt() })
         }
-        categoryScroll.addView(categoryRail)
-        settingsShell.addView(categoryScroll, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, (42 * dp).toInt()
+        settingsShell.addView(categoryRail, LinearLayout.LayoutParams(
+            (154 * dp).toInt(), ViewGroup.LayoutParams.MATCH_PARENT
         ))
         settingsShell.addView(View(this).apply {
             setBackgroundColor(0xFF263442.toInt())
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (1 * dp).toInt()))
-        settingsShell.addView(scroll, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        }, LinearLayout.LayoutParams((1 * dp).toInt(), ViewGroup.LayoutParams.MATCH_PARENT))
+        settingsShell.addView(settingsHost, LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.MATCH_PARENT, 1f
         ))
+        selectCategory(selectedCategory)
 
         val dialog = AlertDialog.Builder(this)
             .setTitle("Settings")
