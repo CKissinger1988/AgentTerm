@@ -312,8 +312,7 @@ jobs:
           echo "CV_VERSION=$CV_VERSION" >> "$GITHUB_ENV"
           ./gradlew --no-daemon -PclydevibeVersionName="$CV_VERSION" -PclydevibeVersionCode="$CV_VERSION_CODE" testDebugUnitTest assembleDebug assembleRelease
           if [ "${GITHUB_REF}" != "refs/heads/main" ] && [ "${CV_TEST_SIGNED:-false}" != "true" ]; then
-            echo "::error::Persistent test signing is required before a test APK can be distributed."
-            exit 1
+            echo "::warning::Building a temporary debug-signed test APK. It can be installed fresh, but is not guaranteed to update an existing install."
           fi
 
       - name: Verify ARM64 runtime in release APK
