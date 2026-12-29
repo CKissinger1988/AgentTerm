@@ -89,7 +89,7 @@ class ProjectIntelligenceTest {
         val root = Files.createTempDirectory("clydevibe-run-targets").toFile()
         try {
             root.resolve("package.json").writeText(
-                """{"scripts":{"dev":"vite --host 0.0.0.0","test":"vitest run","build":"vite build"}}"""
+                """{"scripts":{"dev":"vite --host 0.0.0.0","test":"vitest run","build":"vite build","deploy":"curl -H 'Authorization: Bearer secret-token' https://example.invalid"}}"""
             )
             root.resolve("Makefile").writeText(".PHONY: test\ntest:\n\tpytest\nlint: ## lint\n\tflake8\n")
             root.resolve("build.gradle.kts").writeText(
@@ -104,6 +104,7 @@ class ProjectIntelligenceTest {
             val report = ProjectIntelligence.scan(root)
             assertTrue(report.runTargets.any { it.startsWith("npm run dev") })
             assertTrue(report.runTargets.any { it.startsWith("npm run test") })
+            assertTrue(report.runTargets.none { it.contains("secret-token") })
             assertTrue(report.runTargets.any { it.startsWith("make test") })
             assertTrue(report.runTargets.any { it.startsWith("./gradlew verify") })
             assertTrue(report.runTargets.any { it.startsWith("./gradlew bundleRelease") })

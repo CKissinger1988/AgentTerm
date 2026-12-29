@@ -126,7 +126,7 @@ internal object ProjectIntelligence {
             return runCatching { file.readText().take(256 * 1024) }.getOrNull()
         }
         fun add(command: String, source: String) {
-            if (command.isNotBlank() && found.size < 30) found += command + " — " + source
+            if (command.isNotBlank() && found.size < 30) found += command + " — " + DebugAssist.redact(source)
         }
 
         read("package.json")?.let { content ->
