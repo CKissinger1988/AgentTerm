@@ -1637,7 +1637,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             val labels = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             labels.addView(TextView(this).apply {
                 text = title
-                textSize = 14f
+                textSize = 13.5f
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 setTextColor(if (enabled) 0xFFE7EEF6.toInt() else 0xFF7A8A9B.toInt())
             })
