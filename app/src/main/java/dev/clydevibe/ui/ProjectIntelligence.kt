@@ -69,6 +69,9 @@ internal object ProjectIntelligence {
         val entryPoints = linkedSetOf<String>()
         var inspected = 0
         val limit = maxFiles.coerceAtLeast(1)
+        val projectPath = project.path
+        val projectPrefix = if (projectPath.endsWith(File.separator)) projectPath else projectPath + File.separator
+        val visitedDirectories = mutableSetOf(projectPath)
         val pending = ArrayDeque<File>()
         pending.add(project)
         while (pending.isNotEmpty() && inspected < limit) {
@@ -77,8 +80,15 @@ internal object ProjectIntelligence {
             for (child in children) {
                 if (inspected >= limit) break
                 if (child.isDirectory) {
-                    if (child.name !in ignoredDirectories && !child.name.startsWith(".")) pending.add(child)
+                    val canonicalPath = runCatching { child.canonicalPath }.getOrNull() ?: continue
+                    val staysInsideProject = canonicalPath == projectPath || canonicalPath.startsWith(projectPrefix)
+                    if (staysInsideProject && canonicalPath != projectPath &&
+                        child.name !in ignoredDirectories && !child.name.startsWith(".") &&
+                        visitedDirectories.add(canonicalPath)
+                    ) pending.add(File(canonicalPath))
                 } else if (child.isFile) {
+                    val canonicalPath = runCatching { child.canonicalPath }.getOrNull() ?: continue
+                    if (canonicalPath != projectPath && !canonicalPath.startsWith(projectPrefix)) continue
                     inspected++
                     languageByExtension[child.extension.lowercase()]?.let { counts[it] = (counts[it] ?: 0) + 1 }
                     if (child.name in entryFileNames && entryPoints.size < 12) {

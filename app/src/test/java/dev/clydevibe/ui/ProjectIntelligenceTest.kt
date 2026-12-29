@@ -50,6 +50,26 @@ class ProjectIntelligenceTest {
         }
     }
 
+    @Test fun doesNotFollowSymlinksOutsideTheProjectOrLoopBackToRoot() {
+        val root = Files.createTempDirectory("clydevibe-symlink-root").toFile()
+        val outside = Files.createTempDirectory("clydevibe-symlink-outside").toFile()
+        try {
+            outside.resolve("private.py").writeText("print('outside')")
+            root.resolve("inside.kt").writeText("fun main() {}")
+            Files.createSymbolicLink(root.toPath().resolve("outside-link"), outside.toPath())
+            Files.createSymbolicLink(root.toPath().resolve("loop-back"), root.toPath())
+
+            val report = ProjectIntelligence.scan(root)
+
+            assertEquals(1, report.filesInspected)
+            assertEquals(listOf("Kotlin (1)"), report.languages)
+            assertTrue(report.entryPoints.isEmpty())
+        } finally {
+            root.deleteRecursively()
+            outside.deleteRecursively()
+        }
+    }
+
     @Test fun handlesUnknownAndEmptyProjects() {
         val root = Files.createTempDirectory("clydevibe-empty").toFile()
         try {
