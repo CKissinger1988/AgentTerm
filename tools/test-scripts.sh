@@ -35,6 +35,9 @@ check sh -n "$scripts/clydevibe-test.sh"
 check sh -n "$scripts/clydevibe-android.sh"
 grep -F 'Android app (Kotlin)' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
 grep -F 'applicationId = "$androidApplicationId"' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
+grep -F 'org.jetbrains.kotlin.plugin.compose' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
+grep -F 'androidx.compose.material3:material3' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
+grep -F 'ComponentActivity' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
 grep -F 'clydevibe-android remote-build' "$scripts/clydevibe-android.sh" >/dev/null
 
 clydevibe-profile list | grep -F 'No saved profiles' >/dev/null
