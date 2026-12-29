@@ -3131,6 +3131,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     override fun onSessionChanged(s: TerminalSession) {
         if (s === terminalSession && ::terminalView.isInitialized) terminalView.onSessionChanged()
+        if (s === splitTerminalSession) splitTerminalView?.onSessionChanged()
     }
 
     override fun onSessionTitle(s: TerminalSession) {
@@ -3139,6 +3140,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     override fun onSessionBell(s: TerminalSession) {
         if (s === terminalSession) terminalView.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+        if (s === splitTerminalSession) splitTerminalView?.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
     }
 
     override fun onSessionClipboard(s: TerminalSession, text: String) {
@@ -3152,10 +3154,17 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     override fun onSessionFinished(s: TerminalSession, exitCode: Int) {
+        val sessions = runningTerminalSessions()
         if (s === terminalSession) {
-            val next = terminalService?.sessions?.lastOrNull { it.isRunning && !it.userClosed }
+            val next = sessions.lastOrNull { it !== splitTerminalSession }
             attachTerminalSession(next)
-        } else refreshTerminalSessions()
+        }
+        if (s === splitTerminalSession) {
+            val next = sessions.lastOrNull { it !== terminalSession }
+            attachSplitTerminalSession(next)
+        } else {
+            refreshTerminalSessions()
+        }
     }
 
     override fun onUrlTapped(url: String) {
@@ -3164,10 +3173,12 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     override fun onModifiersChanged() {
         if (::terminalExtraKeys.isInitialized) terminalExtraKeys.refresh()
+        splitTerminalExtraKeys?.refresh()
     }
 
     override fun onFontSizeChanged(sp: Float) {
         env.fontSizeSp = sp
+        if (splitTerminalView?.fontSizeSp != sp) splitTerminalView?.fontSizeSp = sp
     }
 
     private fun confirmTerminalUrl(url: String) {
