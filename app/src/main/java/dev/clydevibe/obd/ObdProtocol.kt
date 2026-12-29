@@ -19,8 +19,11 @@ object ObdProtocol {
     fun decodeSensor(pid: String, response: String): SensorValue? =
         decodeSensorBytes(pid, parsePid(response, pid))
 
-    fun decodeFreezeFrameSensor(pid: String, response: String): SensorValue? =
-        decodeSensorBytes(pid, parsePidResponse(response, "42", pid))
+    fun decodeFreezeFrameSensor(pid: String, response: String): SensorValue? {
+        val payload = parsePidResponse(response, "42", pid) ?: return null
+        // Mode 02 includes the freeze-frame number before the PID data bytes.
+        return decodeSensorBytes(pid, payload.drop(1).toByteArray())
+    }
 
     private fun decodeSensorBytes(pid: String, bytes: ByteArray?): SensorValue? {
         bytes ?: return null
