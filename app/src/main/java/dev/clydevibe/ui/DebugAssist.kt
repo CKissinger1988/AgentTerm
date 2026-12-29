@@ -42,7 +42,7 @@ internal object DebugAssist {
         var safe = value
         safe = Regex("(?i)github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}|Bearer\\s+[A-Za-z0-9._~+/=-]+")
             .replace(safe, "[REDACTED_CREDENTIAL]")
-        safe = Regex("(?i)(api[_-]?key|token|password|secret)(\\s*[:=]\\s*)([^\\s,;]+)")
+        safe = Regex("(?i)(api[_-]?key|token|password|secret)(\\s*[:=]\\s*)((?!\\[REDACTED_CREDENTIAL\\])[^\\s,;]+)")
             .replace(safe) { "${it.groupValues[1]}${it.groupValues[2]}[REDACTED]" }
         return safe
     }
