@@ -2,9 +2,15 @@ package dev.clydevibe.ui
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.ServiceConnection
 import android.graphics.Typeface
 import android.os.Bundle
+import android.os.IBinder
 import android.net.Uri
 import android.view.KeyEvent
 import android.view.View
@@ -20,6 +26,9 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import dev.clydevibe.WorkspaceSidebar
 import dev.clydevibe.env.AppEnv
+import dev.clydevibe.env.SessionKind
+import dev.clydevibe.service.TerminalService
+import dev.clydevibe.term.TerminalSession
 import org.json.JSONObject
 import java.io.File
 import java.nio.charset.StandardCharsets
@@ -28,7 +37,7 @@ import java.nio.charset.StandardCharsets
  * Native, offline-first project workspace. Files are edited directly in the selected
  * PRoot project directory; build/test actions are delegated to the existing Linux session.
  */
-class ProjectIdeActivity : Activity() {
+class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Callbacks {
     private lateinit var env: AppEnv
     private lateinit var projectRoot: File
     private lateinit var explorer: LinearLayout
@@ -41,6 +50,13 @@ class ProjectIdeActivity : Activity() {
     private lateinit var taskRunner: ProjectCommandRunner
     private lateinit var gitRunner: ProjectCommandRunner
     private lateinit var previewRunner: ProjectCommandRunner
+    private lateinit var terminalDock: LinearLayout
+    private lateinit var terminalSessionsRow: LinearLayout
+    private lateinit var terminalView: TerminalView
+    private var terminalService: TerminalService? = null
+    private var terminalSession: TerminalSession? = null
+    private var terminalBound = false
+    private var terminalSessionsObserver: (() -> Unit)? = null
     private val openFiles = linkedMapOf<String, String>()
     private var activeFile: File? = null
     private var savedText = ""
@@ -61,6 +77,47 @@ class ProjectIdeActivity : Activity() {
     private fun dp(value: Int) = (value * density).toInt()
 
     private enum class WorkspacePanel { EDITOR, CHANGES, TASKS, PREVIEW }
+
+    private val terminalConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            val service = (binder as TerminalService.LocalBinder).service
+            terminalService = service
+            service.addUiListener(this@ProjectIdeActivity)
+            val observer: () -> Unit = { runOnUiThread { refreshTerminalSessions() } }
+            terminalSessionsObserver = observer
+            service.addSessionsObserver(observer)
+            refreshTerminalSessions()
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {
+            terminalService?.removeUiListener(this@ProjectIdeActivity)
+            terminalSessionsObserver?.let { terminalService?.removeSessionsObserver(it) }
+            terminalSessionsObserver = null
+            terminalService = null
+            terminalSession = null
+            if (::terminalView.isInitialized) terminalView.session = null
+            refreshTerminalSessions()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!terminalBound) {
+            terminalBound = bindService(Intent(this, TerminalService::class.java), terminalConnection, Context.BIND_AUTO_CREATE)
+        }
+    }
+
+    override fun onStop() {
+        if (terminalBound) {
+            terminalService?.removeUiListener(this)
+            terminalSessionsObserver?.let { terminalService?.removeSessionsObserver(it) }
+            terminalSessionsObserver = null
+            try { unbindService(terminalConnection) } catch (_: IllegalArgumentException) {}
+            terminalBound = false
+            terminalService = null
+        }
+        super.onStop()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -226,7 +283,7 @@ class ProjectIdeActivity : Activity() {
         actions.addView(actionItem("Tasks") { showPanel(WorkspacePanel.TASKS) })
         actions.addView(actionItem("Preview") { showPanel(WorkspacePanel.PREVIEW) })
         actions.addView(actionItem("Split") { toggleSplitWorkspace() })
-        actions.addView(actionItem("Terminal") { launchTask("shell") })
+        actions.addView(actionItem("Terminal") { toggleTerminalDock() })
         toolbar.addView(actions)
         root.addView(toolbar, LinearLayout.LayoutParams(-1, dp(42)))
 
@@ -336,7 +393,7 @@ class ProjectIdeActivity : Activity() {
             "Interactive terminal",
             "Return to the live Linux terminal. Existing CLI sessions remain available.",
             "Open terminal",
-        ) { launchTask("shell") })
+        ) { toggleTerminalDock() })
         if (wide) workspaceSidebar.showSection("Explorer") else workspaceSidebar.collapsePanel()
         body.addView(
             workspaceSidebar,
@@ -344,6 +401,40 @@ class ProjectIdeActivity : Activity() {
         )
         body.addView(contentArea, LinearLayout.LayoutParams(0, -1, 1f))
         root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        terminalDock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xff0d151f.toInt())
+            visibility = View.GONE
+        }
+        val terminalHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(8), 0, dp(6), 0)
+            setBackgroundColor(0xff142131.toInt())
+            addView(label("TERMINAL", 10f, 0xff83cfff.toInt()).apply {
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(4), 0, dp(8), 0)
+            })
+            val sessionsScroll = HorizontalScrollView(this@ProjectIdeActivity).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(LinearLayout(this@ProjectIdeActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    terminalSessionsRow = this
+                })
+            }
+            addView(sessionsScroll, LinearLayout.LayoutParams(0, dp(42), 1f))
+            addView(actionItem("New shell") { createDockShell() })
+            addView(actionItem("Hide") { terminalDock.visibility = View.GONE })
+        }
+        terminalDock.addView(terminalHeader, LinearLayout.LayoutParams(-1, dp(42)))
+        terminalView = TerminalView(this).apply {
+            callbacks = this@ProjectIdeActivity
+            fontSizeSp = env.fontSizeSp
+        }
+        terminalDock.addView(terminalView, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(terminalDock, LinearLayout.LayoutParams(-1, dp(if (wide) 280 else 220)))
+
         if (!wide) {
             val bottom = HorizontalScrollView(this)
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1164,6 +1255,8 @@ class ProjectIdeActivity : Activity() {
             launchProjectCommand(task)
             return
         }
+        toggleTerminalDock()
+        return
         val linuxPath = "/" + projectRoot.relativeTo(env.rootfs).path
         // Bring the existing terminal host back to the foreground instead of creating
         // a second MainActivity. Its other OpenCode/Codex/Claude/shell tabs stay alive.
@@ -1172,6 +1265,111 @@ class ProjectIdeActivity : Activity() {
             .putExtra(EXTRA_PROJECT, "/${projectRoot.relativeTo(env.rootfs).path}")
             .putExtra(EXTRA_COMMAND, "cd ${shellQuote(linuxPath)} && pwd")
         startActivity(intent)
+    }
+
+    private fun toggleTerminalDock() {
+        if (!::terminalDock.isInitialized) return
+        val opening = terminalDock.visibility != View.VISIBLE
+        terminalDock.visibility = if (opening) View.VISIBLE else View.GONE
+        if (opening) {
+            val current = terminalService?.sessions?.lastOrNull { it.isRunning && !it.userClosed }
+            if (terminalSession == null || terminalSession?.isRunning != true) attachTerminalSession(current)
+            if (current == null && terminalSession == null) createDockShell()
+        }
+    }
+
+    private fun createDockShell() {
+        val service = terminalService
+        if (service == null) {
+            Toast.makeText(this, "Terminal service is still starting.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val session = service.createSession(SessionKind.SHELL, terminalView.gridCols, terminalView.gridRows)
+        if (session == null) {
+            Toast.makeText(this, "Could not start a shell session.", Toast.LENGTH_LONG).show()
+            return
+        }
+        attachTerminalSession(session)
+        val linuxPath = "/" + projectRoot.relativeTo(env.rootfs).path
+        session.write("cd ${shellQuote(linuxPath)} && clear\r")
+    }
+
+    private fun attachTerminalSession(session: TerminalSession?) {
+        terminalSession = session
+        if (::terminalView.isInitialized) terminalView.session = session
+        refreshTerminalSessions()
+    }
+
+    private fun refreshTerminalSessions() {
+        if (!::terminalSessionsRow.isInitialized) return
+        terminalSessionsRow.removeAllViews()
+        val sessions = terminalService?.sessions?.filter { it.isRunning && !it.userClosed }.orEmpty()
+        if (sessions.isEmpty()) {
+            terminalSessionsRow.addView(label("No active sessions", 11f, 0xff91a4b8.toInt()).apply {
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(dp(8), 0, dp(8), 0)
+            })
+            return
+        }
+        if (terminalSession !in sessions) {
+            terminalSession = sessions.lastOrNull()
+            if (::terminalView.isInitialized) terminalView.session = terminalSession
+        }
+        sessions.forEach { session ->
+            terminalSessionsRow.addView(actionItem(
+                (if (session === terminalSession) "● " else "") + session.title,
+            ) { attachTerminalSession(session) })
+        }
+    }
+
+    override fun onSessionChanged(s: TerminalSession) {
+        if (s === terminalSession && ::terminalView.isInitialized) terminalView.onSessionChanged()
+    }
+
+    override fun onSessionTitle(s: TerminalSession) {
+        refreshTerminalSessions()
+    }
+
+    override fun onSessionBell(s: TerminalSession) {
+        if (s === terminalSession) terminalView.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+    }
+
+    override fun onSessionClipboard(s: TerminalSession, text: String) {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("terminal", text))
+        Toast.makeText(this, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onSessionOpenUrl(s: TerminalSession, url: String) {
+        confirmTerminalUrl(url)
+    }
+
+    override fun onSessionFinished(s: TerminalSession, exitCode: Int) {
+        if (s === terminalSession) {
+            val next = terminalService?.sessions?.lastOrNull { it.isRunning && !it.userClosed }
+            attachTerminalSession(next)
+        } else refreshTerminalSessions()
+    }
+
+    override fun onUrlTapped(url: String) {
+        confirmTerminalUrl(url)
+    }
+
+    override fun onModifiersChanged() = Unit
+
+    override fun onFontSizeChanged(sp: Float) {
+        env.fontSizeSp = sp
+    }
+
+    private fun confirmTerminalUrl(url: String) {
+        if (!(url.startsWith("https://") || url.startsWith("http://"))) return
+        AlertDialog.Builder(this).setTitle("Open link?")
+            .setMessage(url)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Open") { _, _ ->
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                    .onFailure { Toast.makeText(this, "No browser is available.", Toast.LENGTH_SHORT).show() }
+            }.show()
     }
 
     private fun collectFiles(root: File, depth: Int): List<File> {
