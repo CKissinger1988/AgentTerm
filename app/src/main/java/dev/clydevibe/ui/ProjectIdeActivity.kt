@@ -128,6 +128,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     override fun onStop() {
+        saveWorkspaceLayout()
         if (terminalBound) {
             terminalService?.removeUiListener(this)
             terminalSessionsObserver?.let { terminalService?.removeSessionsObserver(it) }
@@ -150,9 +151,14 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             projectRoot = File(linuxRoot, "root")
         }
         if (!projectRoot.exists()) projectRoot.mkdirs()
-        splitWorkspace = savedInstanceState?.getBoolean(STATE_SPLIT, false) ?: false
-        splitRatio = savedInstanceState?.getFloat(STATE_SPLIT_RATIO, 0.5f)?.coerceIn(0.25f, 0.75f) ?: 0.5f
+        val layoutPrefs = workspaceLayoutPreferences()
+        splitWorkspace = savedInstanceState?.getBoolean(STATE_SPLIT)
+            ?: layoutPrefs.getBoolean("split", false)
+        splitRatio = (savedInstanceState?.getFloat(STATE_SPLIT_RATIO)
+            ?: layoutPrefs.getFloat("split_ratio", 0.5f)).coerceIn(0.25f, 0.75f)
         activePanel = savedInstanceState?.getString(STATE_PANEL)?.let {
+            runCatching { WorkspacePanel.valueOf(it) }.getOrNull()
+        } ?: layoutPrefs.getString("panel", WorkspacePanel.EDITOR.name)?.let {
             runCatching { WorkspacePanel.valueOf(it) }.getOrNull()
         } ?: WorkspacePanel.EDITOR
         taskRunner = ProjectCommandRunner(env, projectRoot)
@@ -555,8 +561,26 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         switchPanel(panel)
     }
 
+    private fun workspaceLayoutPreferences() =
+        getSharedPreferences("workspace_layouts", MODE_PRIVATE)
+            .let { prefs -> prefs.edit().putString("active_project_key", projectRoot.absolutePath.hashCode().toString()).apply(); prefs }
+            .let { prefs ->
+                val key = projectRoot.absolutePath.hashCode().toString()
+                getSharedPreferences("workspace_layouts_$key", MODE_PRIVATE)
+            }
+
+    private fun saveWorkspaceLayout() {
+        if (!::projectRoot.isInitialized) return
+        workspaceLayoutPreferences().edit()
+            .putBoolean("split", splitWorkspace)
+            .putFloat("split_ratio", splitRatio.coerceIn(0.25f, 0.75f))
+            .putString("panel", activePanel.name)
+            .apply()
+    }
+
     private fun switchPanel(panel: WorkspacePanel) {
         activePanel = panel
+        saveWorkspaceLayout()
         renderWorkspace()
         when (panel) {
             WorkspacePanel.CHANGES -> refreshGitChanges()
@@ -572,6 +596,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         splitWorkspace = !splitWorkspace
         if (activePanel == WorkspacePanel.EDITOR && splitWorkspace) activePanel = WorkspacePanel.PREVIEW
+        saveWorkspaceLayout()
         renderWorkspace()
         if (activePanel == WorkspacePanel.CHANGES) refreshGitChanges()
     }
