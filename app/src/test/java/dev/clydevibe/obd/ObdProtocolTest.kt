@@ -40,6 +40,16 @@ class ObdProtocolTest {
         assertEquals(true, status?.malfunctionIndicatorOn)
         assertEquals(1, status?.storedTroubleCodeCount)
         assertEquals(listOf(0x07, 0x00, 0x00), status?.monitorBytes)
+        assertEquals(false, status?.compressionIgnition)
+        assertEquals(listOf("Catalyst", "Heated catalyst", "Evaporative system"), status?.monitors?.map { it.name })
+        assertEquals(false, status?.monitors?.firstOrNull()?.complete)
+        assertEquals(true, status?.monitors?.getOrNull(1)?.complete)
+    }
+    @Test fun decodesCompressionIgnitionReadinessMonitors() {
+        val status = ObdProtocol.decodeReadiness("41 01 08 A8 80 00")
+        assertEquals(true, status?.compressionIgnition)
+        assertEquals(listOf("NMHC catalyst", "NOx/SCR catalyst", "Particulate filter"), status?.monitors?.map { it.name })
+        assertEquals(false, status?.monitors?.lastOrNull()?.complete)
     }
     @Test fun decodesVehicleIdentificationNumber() {
         assertEquals("1HGCM82633A004352", ObdProtocol.decodeVin("49 02 01 31 48 47 43 4D 38 32 36 33 33 41 30 30 34 33 35 32"))
