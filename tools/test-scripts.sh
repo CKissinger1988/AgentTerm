@@ -94,6 +94,7 @@ check test "$(clydevibe-test detect)" = 'Detected project: unknown'
 check test "$(clydevibe-test detect)" = 'Detected project: npm'
 clydevibe-android help | grep -F 'Android development' >/dev/null
 clydevibe-android help | grep -F 'remote-build' >/dev/null
+clydevibe-android help | grep -F 'device capture' >/dev/null
 grep -F 'android-actions/setup-android@v3' "$scripts/android-build.yml" >/dev/null
 grep -F 'actions/upload-artifact@v4' "$scripts/android-build.yml" >/dev/null
 clydevibe-android doctor | grep -F 'Android SDK root:' >/dev/null
@@ -104,5 +105,67 @@ clydevibe-test doctor | grep -F 'Detected: npm' >/dev/null
 reply="$(printf 'NO\n' | clydevibe-test run 'printf SHOULD_NOT_RUN' || true)"
 case "$reply" in *'Cancelled.'*) ;; *) echo "custom command confirmation was not cancelled" >&2; exit 1;; esac
 printf 'RUN\n' | clydevibe-test run 'printf ALLOWED' | grep -F 'ALLOWED' >/dev/null
+
+# ---- Android ADB device bridge ----------------------------------------------
+cat > "$tmp/bin/fake-adb" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_ADB_LOG"
+if [ "$1" = "devices" ]; then
+  printf 'List of devices attached\nTESTSERIAL device product:test model:ClydeTest\n'
+  exit 0
+fi
+if [ "$1" = "pair" ] || [ "$1" = "connect" ] || [ "$1" = "disconnect" ]; then
+  printf '%s successful\n' "$1"
+  exit 0
+fi
+if [ "$1" = "-s" ]; then
+  shift 2
+  case "$1" in
+    install) printf 'Success\n'; exit 0 ;;
+    shell) printf 'Launching: Intent { act=android.intent.action.MAIN }\n'; exit 0 ;;
+    logcat) printf '--------- beginning of main\nI Test: fake log line\n'; exit 0 ;;
+    exec-out) printf '\211PNG\r\n\032\nFAKEPNG'; exit 0 ;;
+  esac
+fi
+echo "unexpected fake adb invocation: $*" >&2
+exit 9
+EOF
+chmod +x "$tmp/bin/fake-adb"
+export CLYDEVIBE_ADB="$tmp/bin/fake-adb"
+export FAKE_ADB_LOG="$tmp/adb.log"
+clydevibe-android device devices | grep -F 'TESTSERIAL device' >/dev/null
+clydevibe-android device pair 192.0.2.10:37123 123456 | grep -F 'pair successful' >/dev/null
+clydevibe-android device connect 192.0.2.10:5555 | grep -F 'connect successful' >/dev/null
+if clydevibe-android device connect :5555 2>/dev/null || clydevibe-android device connect 192.0.2.10:99999 2>/dev/null; then
+  echo "accepted malformed ADB network endpoint" >&2; exit 1
+fi
+if clydevibe-android device pair 192.0.2.10:37123 12 2>/dev/null; then
+  echo "accepted malformed pairing code" >&2; exit 1
+fi
+if clydevibe-android device select MISSING 2>/dev/null; then
+  echo "selected a device that was not connected" >&2; exit 1
+fi
+: > "$tmp/app.apk"
+if clydevibe-android device install "$tmp/app.apk" 2>/dev/null; then
+  echo "installed without an explicitly selected device" >&2; exit 1
+fi
+clydevibe-android device select TESTSERIAL | grep -F 'Selected Android device' >/dev/null
+check test "$(clydevibe-android device current)" = 'Selected Android device: TESTSERIAL'
+clydevibe-android device install "$tmp/app.apk" | grep -F 'Success' >/dev/null
+clydevibe-android device launch com.example.clydetest | grep -F 'Launching' >/dev/null
+clydevibe-android device logcat
+clydevibe-android device screenshot
+clydevibe-android device capture smoke
+check test -s "$tmp/project/.clydevibe/device-tests/history.tsv"
+check test -f "$tmp/project/.clydevibe/device-tests/.gitignore"
+grep -Fx '*' "$tmp/project/.clydevibe/device-tests/.gitignore" >/dev/null
+clydevibe-android device history | grep -F 'TESTSERIAL' >/dev/null
+check grep -F -- '-s TESTSERIAL install -r' "$FAKE_ADB_LOG" >/dev/null
+check grep -F -- '-s TESTSERIAL shell monkey' "$FAKE_ADB_LOG" >/dev/null
+check grep -F -- '-s TESTSERIAL exec-out screencap -p' "$FAKE_ADB_LOG" >/dev/null
+clydevibe-android device disconnect | grep -F 'disconnect successful' >/dev/null
+if clydevibe-android device current 2>/dev/null; then
+  echo "device selection survived disconnect" >&2; exit 1
+fi
 
 echo "Shell helper tests passed."

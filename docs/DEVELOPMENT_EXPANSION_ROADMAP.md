@@ -50,10 +50,13 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 **Remaining:** searchable project map and execution paths, refreshable dated agent context, bug triage from logs and test failures, reproduction/regression workflows, approval-before-apply repair loops, and independent review.
 
 ### Phase 5 — Android device bridge and visual debugging
-**Not implemented**
-- ADB device discovery and explicit device selection.
-- Install/launch test APKs, collect logcat, capture screenshots, and retain per-device test history.
-- Clear capability/permission checks; no silent device-side changes.
+**Partially implemented — CLI ADB bridge**
+- ADB device listing, explicit wireless pairing/connection, and persisted explicit target selection through `clydevibe-android device`.
+- Guarded APK install and launcher-intent app launch against one authorized, online selected device.
+- Bounded logcat snapshots, screenshots, and per-project capture history; captured logs/screenshots are ignored by Git by default.
+- Fake-ADB shell tests cover target selection, authorization failures, install/launch, capture, history, malformed endpoints, and disconnect.
+
+**Remaining:** native in-IDE device panel and progress/result presentation, direct Android USB permission forwarding into the Linux environment, richer device metadata/selection UX, filtered live logcat, screenshot viewing/annotation, and device test history UI. Wireless debugging still requires the device owner's pairing approval; no Android authorization is bypassed.
 
 ### Phase 6 — Development workbenches
 **Partially implemented**
@@ -69,14 +72,14 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Worktree removal refuses active sessions and relies on Git's dirty-worktree protection; it does not force-delete user changes.
 - Agent launch validates canonical working directories remain inside the Ubuntu rootfs.
 
-**Remaining:** diff review and guided branch integration/merge, conflict workflow, richer snapshot metadata, and restore previews.
+**Remaining:** richer snapshot metadata and restore previews. Existing worktree diff review, clean-checkout checks, explicit merge confirmation, branch integration, and conflict surfacing are implemented; no automatic conflict resolution is performed.
 
 ### Phase 8 — Workflow automation and release laboratory
 **Partially implemented**
 - Existing build/test task history and APK artifact handling.
 - CI creates test-signed debug/release-variant APK artifacts and verifies ARM64 runtime packaging.
 
-**Remaining:** visual workflow recipes and triggers, manual approval gates, APK metadata/signature/version comparison, artifact history improvements, install/test result capture, and release-channel controls. Stable signing and publication remain disabled until configured and explicitly approved.
+**Remaining:** visual workflow recipes and triggers, richer manual approval gates, APK metadata/signature/version comparison, artifact history improvements, install/test result capture, and release-channel controls. CI now builds one release-variant APK artifact and verifies ARM64 runtime packaging. Stable signing/publication remain disabled until configured and explicitly approved.
 
 ### Phase 9 — Remote development
 **Not implemented**
@@ -111,7 +114,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - CSV live-data logging with Android share export and voice start/stop controls.
 - Read-only calibration image import, SHA-256/header inspection, byte-level comparison, and report export.
 
-**Remaining:** supported PID discovery, freeze-frame, richer readiness monitor decoding, live graphing, service/actuator tests, manufacturer-specific profiles, trusted map definitions and visualization/editing, ECU/TCU programming adapters, verified checksums, backup/restore/recovery and stable-power interlocks. ECU flashing is not a generic ELM327 feature; it requires validated vehicle-specific protocols and compatible hardware. No emissions or safety-system defeat workflows.
+**Remaining:** service/actuator tests, manufacturer-specific extended PID and ECU/TCU profiles, trusted calibration map definitions and visualization/editing, validated vendor-specific programming adapters, verified checksums, original readback/backup, recovery and stable-power interlocks. Generic ELM327 remains read/diagnostic oriented; ECU flashing requires validated vehicle-specific protocols and compatible hardware. No emissions or safety-system defeat workflows.
 
 ### Phase 11 — Native Android app development
 **Foundation implemented**
@@ -125,13 +128,13 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 ## Next implementation priorities
 
-1. Worktree review and integration: inspect branch diff/stat, verify the current checkout is clean, confirm target branch, require explicit merge confirmation, and surface conflicts without automatic resolution.
+1. Native in-IDE Android device panel built on the new explicit ADB CLI bridge: device status, selected target, install/launch, logcat, screenshots, and per-device test history.
 2. Autonomous debugging: connect build/test failures and logs to an agent-assisted diagnose → propose fix → review → apply → rerun loop. No silent destructive edits.
 3. Persistent terminal layout: independent split PTYs, durable session metadata, and safe reconnect/stop behavior.
-4. Environment and dependency workbench, then API/database tools.
-5. Voice command expansion and wake listener validation across every screen.
-6. OBD-II workbench expansion: vehicle discovery, data logging, freeze-frame, calibration files, and safe vendor-specific programming adapters.
-7. Device bridge, automation, Release Lab, and remote development.
+4. Environment/dependency workbench, then API collections and read-only database browsing.
+5. Voice command expansion, partial-command UX, spoken agent responses, and wake-listener validation across every screen.
+6. OBD-II expansion: manufacturer-specific read-only profiles, trusted calibration definitions, and validated safe programming adapters only where protocol/hardware support is documented.
+7. Workflow automation, richer Release Lab, remote development, and full Galaxy DeX acceptance.
 
 ## Validation gates
 

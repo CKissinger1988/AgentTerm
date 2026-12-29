@@ -1,20 +1,37 @@
 #!/bin/sh
-# Android application toolchain helper for ClydeVibe's Ubuntu/PRoot workspace.
+# Android application toolchain and explicitly selected ADB device bridge.
 set -eu
 
 SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/lib/android-sdk}}"
 GRADLE_VERSION="8.9"
 GRADLE_HOME="${HOME}/.local/share/clydevibe/gradle-${GRADLE_VERSION}"
+ADB_CONFIG="${HOME}/.config/clydevibe/android-device"
 
 usage() {
   cat <<'HELP'
 ClydeVibe Android development
-  clydevibe-android doctor          Inspect Java, Gradle, Android SDK and build tools
-  clydevibe-android install         Install Java/Gradle and available Ubuntu Android SDK packages
-  clydevibe-android build [DIR]     Build locally and copy APKs into DIR/dist
-  clydevibe-android remote-build    Push a clean branch, run GitHub Actions, download its APK
+  clydevibe-android doctor                 Inspect Java, Gradle, Android SDK and build tools
+  clydevibe-android install                Install Java/Gradle and available Ubuntu Android SDK packages
+  clydevibe-android build [DIR]            Build locally and copy APKs into DIR/dist
+  clydevibe-android remote-build [BRANCH]  Push a clean branch, run GitHub Actions, download its APK
 
-New projects: Dashboard -> Create project from template -> Android app (Kotlin).
+Android device bridge (ADB over USB or Android Wireless Debugging):
+  clydevibe-android device devices
+  clydevibe-android device pair HOST:PORT PAIRING_CODE
+  clydevibe-android device connect HOST:PORT
+  clydevibe-android device select SERIAL
+  clydevibe-android device current
+  clydevibe-android device disconnect [SERIAL]
+  clydevibe-android device install APK
+  clydevibe-android device launch APPLICATION_ID
+  clydevibe-android device logcat
+  clydevibe-android device screenshot
+  clydevibe-android device capture [LABEL]
+  clydevibe-android device history
+
+Pair/connect devices in Android Developer options first. Device selection is explicit;
+install and launch never choose an arbitrary connected device. Captures are stored in
+the current project under .clydevibe/device-tests/. Logs may contain private app data.
 The Android SDK is host-architecture-sensitive. On ARM64, some Google SDK build
 tools (especially aapt2) may be x86_64-only; doctor reports this rather than
 claiming that an SDK install guarantees a working local build.
@@ -29,6 +46,28 @@ find_sdkmanager() {
   return 1
 }
 
+find_adb() {
+  if [ -n "${CLYDEVIBE_ADB:-}" ]; then
+    [ -x "$CLYDEVIBE_ADB" ] || { echo "Configured CLYDEVIBE_ADB is not executable." >&2; return 1; }
+    printf '%s\n' "$CLYDEVIBE_ADB"
+    return 0
+  fi
+  command -v adb 2>/dev/null && return 0
+  if [ -x "$SDK_ROOT/platform-tools/adb" ]; then
+    printf '%s\n' "$SDK_ROOT/platform-tools/adb"
+    return 0
+  fi
+  return 1
+}
+
+adb_call() {
+  adb_path="$(find_adb)" || {
+    echo "ADB is missing. Run clydevibe-android install and check clydevibe-android doctor." >&2
+    return 127
+  }
+  "$adb_path" "$@"
+}
+
 doctor() {
   echo "Android project: ${PWD}"
   echo "Host architecture: $(dpkg --print-architecture 2>/dev/null || uname -m)"
@@ -38,7 +77,20 @@ doctor() {
   [ -d "$SDK_ROOT" ] && echo "[ok] SDK directory" || echo "[missing] SDK directory"
   [ -f "$SDK_ROOT/platforms/android-35/android.jar" ] && echo "[ok] Android platform 35" || echo "[missing] Android platform 35"
   [ -x "$SDK_ROOT/build-tools/35.0.0/aapt2" ] && echo "[ok] Build tools 35.0.0" || echo "[missing] Build tools 35.0.0"
-  [ -x "$SDK_ROOT/platform-tools/adb" ] && echo "[ok] Android platform tools" || echo "[missing] adb"
+  adb_path="$(find_adb 2>/dev/null || true)"
+  if [ -n "$adb_path" ]; then
+    echo "[ok] ADB platform tools: $adb_path"
+    if command -v file >/dev/null 2>&1; then
+      file "$adb_path"
+      case "$(dpkg --print-architecture 2>/dev/null || uname -m)" in
+        arm64|aarch64)
+          if file "$adb_path" | grep -qi 'x86-64'; then
+            echo "[blocked] ADB is x86_64; install ARM64 platform-tools or use a compatible host."
+          fi
+          ;;
+      esac
+    fi
+  else echo "[missing] adb"; fi
   if [ -x "$SDK_ROOT/build-tools/35.0.0/aapt2" ] && command -v file >/dev/null 2>&1; then
     file "$SDK_ROOT/build-tools/35.0.0/aapt2"
     case "$(dpkg --print-architecture 2>/dev/null || uname -m)" in
@@ -62,7 +114,7 @@ install_toolchain() {
   apt-get update
   apt-get install -y --no-install-recommends ca-certificates curl unzip file openjdk-17-jdk
   packages=""
-  for package in android-sdk android-sdk-platform-tools android-sdk-build-tools; do
+  for package in adb android-sdk android-sdk-platform-tools android-sdk-build-tools; do
     if apt-cache show "$package" >/dev/null 2>&1; then packages="$packages $package"; fi
   done
   if [ -n "$packages" ]; then
@@ -172,7 +224,7 @@ remote_build() {
   gh run watch "$run_id" --exit-status
   mkdir -p "$project/dist/remote"
   gh run download "$run_id" --dir "$project/dist/remote"
-  find "$project/dist/remote" -type f -name '*.apk' -exec cp -f {} "$project/dist/" \\;
+  find "$project/dist/remote" -type f -name '*.apk' -exec cp -f {} "$project/dist/" \;
   if ! find "$project/dist" -maxdepth 1 -type f -name '*.apk' | grep -q .; then
     echo "Workflow succeeded but no APK artifact was downloaded." >&2
     exit 4
@@ -180,11 +232,150 @@ remote_build() {
   find "$project/dist" -maxdepth 1 -type f -name '*.apk' -print
 }
 
+valid_endpoint() {
+  endpoint="$1"
+  printf '%s\n' "$endpoint" | grep -Eq '^[A-Za-z0-9._:-]+:[0-9]{1,5}$' || return 1
+  host="${endpoint%:*}"
+  [ -n "$host" ] || return 1
+  port="${endpoint##*:}"
+  [ "$port" -ge 1 ] 2>/dev/null && [ "$port" -le 65535 ] 2>/dev/null
+}
+valid_serial() {
+  case "$1" in ""|-*|*[!A-Za-z0-9._:-]*) return 1 ;; esac
+  return 0
+}
+
+device_list_has() {
+  serial="$1"
+  adb_output="$(mktemp)"
+  if ! adb_call devices > "$adb_output"; then rm -f "$adb_output"; return 1; fi
+  awk -v wanted="$serial" '$1 == wanted && $2 == "device" { found=1 } END { exit !found }' "$adb_output"
+  result=$?
+  rm -f "$adb_output"
+  return "$result"
+}
+
+selected_device() {
+  requested="${1:-}"
+  if [ -n "$requested" ]; then serial="$requested"
+  elif [ -f "$ADB_CONFIG" ]; then IFS= read -r serial < "$ADB_CONFIG" || true
+  else serial=""; fi
+  valid_serial "$serial" || { echo "Select a device first: clydevibe-android device devices, then device select SERIAL." >&2; return 2; }
+  device_list_has "$serial" || { echo "Selected device '$serial' is not currently authorized and online. Check adb devices." >&2; return 3; }
+  printf '%s\n' "$serial"
+}
+
+device_bridge() {
+  action="${1:-help}"
+  shift || true
+  case "$action" in
+    devices)
+      adb_call devices -l
+      ;;
+    pair)
+      endpoint="${1:-}"; code="${2:-}"
+      valid_endpoint "$endpoint" || { echo "Usage: device pair HOST:PORT PAIRING_CODE" >&2; return 2; }
+      printf '%s\n' "$code" | grep -Eq '^[0-9]{6}$' || { echo "Pairing code must be six digits." >&2; return 2; }
+      adb_call pair "$endpoint" "$code"
+      ;;
+    connect)
+      endpoint="${1:-}"
+      valid_endpoint "$endpoint" || { echo "Usage: device connect HOST:PORT" >&2; return 2; }
+      adb_call connect "$endpoint"
+      ;;
+    select)
+      serial="${1:-}"
+      valid_serial "$serial" || { echo "Usage: device select SERIAL" >&2; return 2; }
+      device_list_has "$serial" || { echo "Device '$serial' is not authorized and online. Check adb devices." >&2; return 3; }
+      mkdir -p "$(dirname "$ADB_CONFIG")"
+      temporary="$ADB_CONFIG.tmp.$$"
+      printf '%s\n' "$serial" > "$temporary"
+      chmod 600 "$temporary"
+      mv -f "$temporary" "$ADB_CONFIG"
+      echo "Selected Android device: $serial"
+      ;;
+    current)
+      serial="$(selected_device)" || return $?
+      echo "Selected Android device: $serial"
+      ;;
+    disconnect)
+      serial="${1:-}"
+      if [ -z "$serial" ]; then
+        [ ! -f "$ADB_CONFIG" ] || IFS= read -r serial < "$ADB_CONFIG" || true
+      fi
+      valid_serial "$serial" || { echo "Usage: device disconnect [SERIAL]" >&2; return 2; }
+      adb_call disconnect "$serial"
+      if [ -f "$ADB_CONFIG" ] && [ "$(cat "$ADB_CONFIG")" = "$serial" ]; then rm -f "$ADB_CONFIG"; fi
+      ;;
+    install)
+      apk="${1:-}"
+      [ -n "$apk" ] && [ -f "$apk" ] || { echo "Usage: device install /path/to/app.apk" >&2; return 2; }
+      serial="$(selected_device)" || return $?
+      adb_call -s "$serial" install -r "$apk"
+      ;;
+    launch)
+      package="${1:-}"
+      printf '%s\n' "$package" | grep -Eq '^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$' || { echo "Usage: device launch com.example.application" >&2; return 2; }
+      serial="$(selected_device)" || return $?
+      adb_call -s "$serial" shell monkey -p "$package" -c android.intent.category.LAUNCHER 1
+      ;;
+    logcat|screenshot|capture)
+      serial="$(selected_device)" || return $?
+      directory="$PWD/.clydevibe/device-tests"
+      mkdir -p "$directory"
+      if [ ! -f "$directory/.gitignore" ]; then printf '*\n!.gitignore\n' > "$directory/.gitignore"; fi
+      stamp="$(date +%Y%m%d-%H%M%S)-$$"
+      safe_serial="$(printf '%s' "$serial" | tr -c 'A-Za-z0-9._-' '_')"
+      label="${1:-}"
+      safe_label="$(printf '%s' "$label" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-32)"
+      suffix=""
+      [ -z "$safe_label" ] || suffix="_$safe_label"
+      case "$action" in
+        logcat)
+          output="$directory/${stamp}_${safe_serial}${suffix}.log"
+          adb_call -s "$serial" logcat -d -t 5000 -v threadtime > "$output"
+          echo "Logcat saved: $output"
+          ;;
+        screenshot)
+          output="$directory/${stamp}_${safe_serial}${suffix}.png"
+          if ! adb_call -s "$serial" exec-out screencap -p > "$output" || [ ! -s "$output" ]; then
+            rm -f "$output"
+            echo "Screenshot capture failed; check device authorization and screen state." >&2
+            return 4
+          fi
+          echo "Screenshot saved: $output"
+          ;;
+        capture)
+          log="$directory/${stamp}_${safe_serial}${suffix}.log"
+          shot="$directory/${stamp}_${safe_serial}${suffix}.png"
+          adb_call -s "$serial" logcat -d -t 5000 -v threadtime > "$log"
+          if ! adb_call -s "$serial" exec-out screencap -p > "$shot" || [ ! -s "$shot" ]; then
+            rm -f "$shot"
+            echo "Logcat saved, but screenshot capture failed: $log" >&2
+            return 4
+          fi
+          printf '%s\t%s\t%s\t%s\n' "$stamp" "$serial" "$log" "$shot" >> "$directory/history.tsv"
+          echo "Device test capture saved:"
+          echo "  Logcat: $log"
+          echo "  Screenshot: $shot"
+          ;;
+      esac
+      ;;
+    history)
+      history="$PWD/.clydevibe/device-tests/history.tsv"
+      if [ -f "$history" ]; then tail -n 20 "$history"; else echo "No device test captures for this project."; fi
+      ;;
+    help|-h|--help) usage ;;
+    *) echo "Unknown device action: $action" >&2; usage >&2; return 2 ;;
+  esac
+}
+
 case "${1:-help}" in
   doctor) doctor ;;
   install) install_toolchain ;;
   build) shift; build_project "${1:-.}" ;;
   remote-build) shift; remote_build "${1:-}" ;;
+  device) shift; device_bridge "$@" ;;
   help|-h|--help) usage ;;
   *) usage >&2; exit 2 ;;
 esac

@@ -147,7 +147,7 @@ Persistent test and stable signing secrets remain intentionally unconfigured. CI
 
 
 
-## Editor tab navigation and safe close (PR in progress)
+## Editor tab navigation and safe close (PR #81; merged, CI #602 passed)
 
 - Ctrl+Tab and Ctrl+Shift+Tab cycle through open editor tabs without closing or replacing terminal/agent sessions.
 - Ctrl+W closes the active editor tab; Ctrl+Shift+W returns from the IDE to the terminal workspace.
@@ -156,3 +156,11 @@ Persistent test and stable signing secrets remain intentionally unconfigured. CI
 - The command palette exposes close-tab and next/previous-tab actions for touch and keyboard users.
 
 - Create new text/source files from the IDE toolbar, command palette, or menu using project-relative paths. Creation rejects absolute paths, traversal, unsupported file types, missing parent folders, and existing files.
+
+
+## Android device test bridge (PR #82; implementation in review)
+
+- The `clydevibe-android device` CLI exposes explicit ADB pairing/connection, device listing and target selection.
+- APK install and app launch require one selected, authorized, online device; the bridge does not silently choose a target.
+- Device capture stores a bounded logcat snapshot and screenshot in `.clydevibe/device-tests/`, with per-project history. Capture files are ignored by Git by default because logs may contain sensitive app data.
+- This is a CLI foundation. A native in-IDE device panel, live logcat and screenshot/history viewer remain follow-on work.
