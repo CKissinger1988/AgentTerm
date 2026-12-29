@@ -20,6 +20,7 @@ import dev.clydevibe.env.SessionKind
 import dev.clydevibe.external.ExternalDeviceManager
 import dev.clydevibe.term.AgentTaskState
 import dev.clydevibe.term.TerminalBookmark
+import dev.clydevibe.term.TerminalBookmarkRules
 import dev.clydevibe.term.TerminalSession
 import org.json.JSONArray
 import org.json.JSONObject
@@ -107,10 +108,9 @@ class TerminalService : Service(), TerminalSession.Listener {
     /** Add a metadata-only bookmark at the currently visible terminal position. */
     fun addTerminalBookmark(session: TerminalSession, label: String, absoluteLine: Int): Boolean {
         if (session !in sessions || session.emulator.altScreen) return false
-        val normalized = label.trim().take(80)
-        if (normalized.isEmpty()) return false
+        val normalized = TerminalBookmarkRules.normalizeLabel(label) ?: return false
         synchronized(session.bookmarks) {
-            if (session.bookmarks.size >= 50) session.bookmarks.removeAt(0)
+            if (session.bookmarks.size >= TerminalBookmarkRules.MAX_BOOKMARKS) session.bookmarks.removeAt(0)
             session.bookmarks.add(
                 TerminalBookmark(UUID.randomUUID().toString(), normalized, absoluteLine.coerceAtLeast(0),
                     System.currentTimeMillis(), session.startedAtMs)
@@ -216,10 +216,10 @@ class TerminalService : Service(), TerminalSession.Listener {
                     session.taskUpdatedAtMs = profile.optLong("taskUpdatedAtMs", 0L)
                     session.bookmarks.clear()
                     profile.optJSONArray("bookmarks")?.let { savedBookmarks ->
-                        for (index in 0 until minOf(savedBookmarks.length(), 50)) {
+                        for (index in 0 until minOf(savedBookmarks.length(), TerminalBookmarkRules.MAX_BOOKMARKS)) {
                             val saved = savedBookmarks.optJSONObject(index) ?: continue
                             val id = saved.optString("id").take(64)
-                            val label = saved.optString("label").trim().take(80)
+                            val label = TerminalBookmarkRules.normalizeLabel(saved.optString("label")).orEmpty()
                             val line = saved.optInt("absoluteLine", -1)
                             val created = saved.optLong("createdAtMs", 0L)
                             val originalSession = saved.optLong("sessionStartedAtMs", 0L)
