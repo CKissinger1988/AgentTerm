@@ -52,6 +52,9 @@ class VoiceCommandRouterTest {
         assertEquals(VoiceCommandRouter.Action.OPEN_DATABASE_WORKBENCH, VoiceCommandRouter.parse("open database browser"))
         assertEquals(VoiceCommandRouter.Action.OPEN_DATABASE_WORKBENCH, VoiceCommandRouter.parse("hey clyde open sqlite workbench"))
         assertEquals(VoiceCommandRouter.Action.OPEN_ENVIRONMENT_WORKBENCH, VoiceCommandRouter.parse("hey clyde open toolchains"))
+        assertEquals(VoiceCommandRouter.Action.OPEN_LINUX_DESKTOP, VoiceCommandRouter.parse("hey clyde start lxqt"))
+        assertEquals(VoiceCommandRouter.Action.OPEN_LINUX_DESKTOP, VoiceCommandRouter.parse("open Linux desktop"))
+        assertEquals(VoiceCommandRouter.Action.OPEN_SPLIT_TERMINAL, VoiceCommandRouter.parse("hey clyde open second terminal"))
         assertEquals(VoiceCommandRouter.Action.OPEN_ENVIRONMENT_WORKBENCH, VoiceCommandRouter.parse("check linux environment"))
     }
     @Test fun arbitrarySpeechIsNotAnExecutableCommand() {
