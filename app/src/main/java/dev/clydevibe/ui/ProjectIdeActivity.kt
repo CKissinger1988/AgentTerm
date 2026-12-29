@@ -37,6 +37,7 @@ import dev.clydevibe.MainActivity
 import dev.clydevibe.obd.ObdWorkbenchActivity
 import dev.clydevibe.voice.HeyClydeWakeService
 import dev.clydevibe.voice.VoiceCommandRouter
+import dev.clydevibe.voice.VoiceFeedback
 import dev.clydevibe.env.AppEnv
 import dev.clydevibe.env.SessionKind
 import dev.clydevibe.service.TerminalService
@@ -56,12 +57,13 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             val phrase = intent?.getStringExtra(HeyClydeWakeService.EXTRA_UTTERANCE).orEmpty()
             val tail = phrase.replace(Regex("(?i).*?\\bhey\\s+clyde\\b"), "").trim()
             if (tail.isBlank()) {
+                VoiceFeedback.speak(this@ProjectIdeActivity, "I'm listening.")
                 startVoiceDictation()
                 return
             }
             when (VoiceCommandRouter.parse(tail)) {
-                VoiceCommandRouter.Action.OPEN_OBD -> startActivity(Intent(this@ProjectIdeActivity, ObdWorkbenchActivity::class.java))
-                VoiceCommandRouter.Action.OPEN_IDE -> Toast.makeText(this@ProjectIdeActivity, "Project IDE is already open.", Toast.LENGTH_SHORT).show()
+                VoiceCommandRouter.Action.OPEN_OBD -> { VoiceFeedback.speak(this@ProjectIdeActivity, "Opening vehicle diagnostics."); startActivity(Intent(this@ProjectIdeActivity, ObdWorkbenchActivity::class.java)) }
+                VoiceCommandRouter.Action.OPEN_IDE -> { VoiceFeedback.speak(this@ProjectIdeActivity, "The project IDE is already open."); Toast.makeText(this@ProjectIdeActivity, "Project IDE is already open.", Toast.LENGTH_SHORT).show() }
                 VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> dispatchMainVoiceAction("external_devices")
                 VoiceCommandRouter.Action.OPEN_SETTINGS -> dispatchMainVoiceAction("settings")
                 VoiceCommandRouter.Action.SHOW_SHORTCUTS -> dispatchMainVoiceAction("shortcuts")
@@ -70,9 +72,12 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 VoiceCommandRouter.Action.NEW_CLAUDE -> dispatchMainVoiceAction("new_claude")
                 VoiceCommandRouter.Action.NEW_SHELL -> dispatchMainVoiceAction("new_shell")
                 VoiceCommandRouter.Action.STOP_LISTENING -> startService(Intent(this@ProjectIdeActivity, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_STOP))
-                VoiceCommandRouter.Action.BUILD_HELP, VoiceCommandRouter.Action.TEST_HELP ->
+                VoiceCommandRouter.Action.BUILD_HELP, VoiceCommandRouter.Action.TEST_HELP -> {
+                    VoiceFeedback.speak(this@ProjectIdeActivity, "Use the Build or Test task controls. Review before running.")
                     Toast.makeText(this@ProjectIdeActivity, "Use the Build/Test task controls; voice-triggered execution requires review.", Toast.LENGTH_LONG).show()
+                }
                 else -> {
+                    VoiceFeedback.speak(this@ProjectIdeActivity, "Dictation inserted into the editor. Review and save when ready.")
                     editor.requestFocus()
                     editor.text.insert(editor.selectionStart.coerceAtLeast(0), tail)
                     Toast.makeText(this@ProjectIdeActivity, "Voice text inserted into the editor. Review and save when ready.", Toast.LENGTH_LONG).show()
