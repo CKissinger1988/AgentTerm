@@ -1037,6 +1037,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val started = activeTaskStartedAt
         val status = when {
             error == "Stopped" -> "stopped"
+            error == "Cancelled" -> "cancelled"
             error != null -> "failed"
             exitCode == 0 -> "success"
             else -> "failed"
@@ -1106,6 +1107,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             val marker = when (entry.status) {
                 "success" -> "✓"
                 "stopped" -> "■"
+                "cancelled" -> "↻"
                 else -> "!"
             }
             container.addView(actionItem("$marker ${entry.task.uppercase()} · ${android.text.format.DateFormat.format("HH:mm", entry.startedAt)}") {
