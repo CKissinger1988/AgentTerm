@@ -11,9 +11,116 @@ usage() {
   cat <<'HELP'
 ClydeVibe LXQt desktop
   clydevibe-desktop install   Install LXQt, loopback VNC/noVNC and SSH/RDP launchers
+  clydevibe-desktop doctor    Check desktop packages, binaries and launchers
+  clydevibe-desktop start     Run the supervised LXQt/VNC/noVNC desktop session
 
-Profiles and credentials are never stored; the desktop runs inside Ubuntu/PRoot.
+The viewer and VNC server bind to loopback only. No VNC password is stored.
 HELP
+}
+
+root_path() { printf '%s%s' "$ROOT" "$1"; }
+
+desktop_doctor() {
+  missing=0
+  for path in /usr/bin/Xtigervnc /usr/bin/startlxqt /usr/bin/xdpyinfo /usr/bin/dbus-run-session /usr/bin/websockify /usr/bin/curl /usr/share/novnc/vnc.html /usr/bin/ssh; do
+    if [ -x "$(root_path "$path")" ] || [ -r "$(root_path "$path")" ]; then
+      printf '[ok] %s\n' "$path"
+    else
+      printf '[missing] %s\n' "$path"
+      missing=1
+    fi
+  done
+  if [ -x "$(root_path /usr/bin/xfreerdp)" ] || [ -x "$(root_path /usr/bin/xfreerdp3)" ]; then
+    echo '[ok] FreeRDP client'
+  else
+    echo '[missing] FreeRDP client (xfreerdp or xfreerdp3)'
+    missing=1
+  fi
+  for path in /usr/local/bin/clydevibe-ssh-connect /usr/local/bin/clydevibe-rdp-connect; do
+    if [ -x "$(root_path "$path")" ]; then printf '[ok] %s\n' "$path"
+    else printf '[missing] %s\n' "$path"; missing=1; fi
+  done
+  [ "$missing" -eq 0 ] || return 1
+  echo 'LXQt desktop dependencies are ready.'
+}
+
+start_session() {
+  for tool in Xtigervnc xdpyinfo dbus-run-session startlxqt websockify curl; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "Missing desktop command: $tool. Run clydevibe-desktop install."; return 127; }
+  done
+  export XDG_RUNTIME_DIR=/tmp/clydevibe-xdg-runtime
+  mkdir -p "$XDG_RUNTIME_DIR"
+  chmod 700 "$XDG_RUNTIME_DIR"
+  export DISPLAY=:1
+  vnc_pid=''
+  desktop_pid=''
+  proxy_pid=''
+  cleanup() {
+    trap - EXIT HUP INT TERM
+    for pid in "$proxy_pid" "$desktop_pid" "$vnc_pid"; do
+      [ -n "$pid" ] || continue
+      kill -TERM "$pid" 2>/dev/null || true
+    done
+    for pid in "$proxy_pid" "$desktop_pid" "$vnc_pid"; do
+      [ -n "$pid" ] || continue
+      wait "$pid" 2>/dev/null || true
+    done
+    rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
+  }
+  trap cleanup EXIT
+  trap 'exit 0' HUP INT TERM
+
+  Xtigervnc :1 -localhost -SecurityTypes None -ac -geometry 1440x900 -depth 24 -rfbport 5901 -desktop 'ClydeVibe LXQt' &
+  vnc_pid=$!
+  ready=0
+  n=0
+  while [ "$n" -lt 30 ]; do
+    if ! kill -0 "$vnc_pid" 2>/dev/null; then
+      wait "$vnc_pid" || true
+      echo 'TigerVNC exited before the X display became ready.'
+      return 1
+    fi
+    if xdpyinfo -display :1 >/dev/null 2>&1; then ready=1; break; fi
+    n=$((n + 1))
+    sleep 1
+  done
+  if [ "$ready" -ne 1 ]; then
+    echo 'Timed out waiting for the LXQt X display (:1).'
+    return 1
+  fi
+
+  dbus-run-session -- startlxqt &
+  desktop_pid=$!
+  sleep 2
+  if ! kill -0 "$desktop_pid" 2>/dev/null; then
+    wait "$desktop_pid" || true
+    echo 'LXQt session exited during startup.'
+    return 1
+  fi
+
+  websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 &
+  proxy_pid=$!
+  ready=0
+  n=0
+  while [ "$n" -lt 20 ]; do
+    if ! kill -0 "$proxy_pid" 2>/dev/null; then
+      wait "$proxy_pid" || true
+      echo 'noVNC websockify exited during startup.'
+      return 1
+    fi
+    if curl -fsS --max-time 2 http://127.0.0.1:6080/vnc.html >/dev/null 2>&1; then
+      ready=1
+      break
+    fi
+    n=$((n + 1))
+    sleep 1
+  done
+  if [ "$ready" -ne 1 ]; then
+    echo 'Timed out waiting for the noVNC viewer on 127.0.0.1:6080.'
+    return 1
+  fi
+  echo 'LXQt desktop ready at http://127.0.0.1:6080/vnc.html'
+  wait "$proxy_pid"
 }
 
 retry() {
@@ -67,12 +174,15 @@ Categories=Network;
 EOF
   chmod 0755 "$BIN/clydevibe-ssh-connect" "$BIN/clydevibe-rdp-connect" \
     "$DESKTOP/SSH-Connect.desktop" "$DESKTOP/RDP-Connect.desktop"
-  echo "ClydeVibe: LXQt desktop installed."
+  echo "ClydeVibe: LXQt packages and launchers installed."
+  desktop_doctor
 }
 
 cmd="${1:-help}"
 case "$cmd" in
   install) [ "$#" -eq 1 ] || { usage >&2; exit 2; }; install_desktop ;;
+  doctor) [ "$#" -eq 1 ] || { usage >&2; exit 2; }; desktop_doctor ;;
+  start) [ "$#" -eq 1 ] || { usage >&2; exit 2; }; start_session ;;
   help|-h|--help) usage ;;
   *) usage >&2; exit 2 ;;
 esac
