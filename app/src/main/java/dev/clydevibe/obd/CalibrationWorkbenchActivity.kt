@@ -168,7 +168,19 @@ class CalibrationWorkbenchActivity : Activity() {
         appendLine("Size: ${selected.info.sizeBytes} bytes")
         appendLine("SHA-256: ${selected.info.sha256}")
         appendLine("First bytes: ${selected.info.headerHex.ifBlank { "(empty)" }}")
-        append("ASCII preview: ${selected.info.printableHeader}")
+        appendLine("ASCII preview: ${selected.info.printableHeader}")
+        selected.info.firmwareRecord?.let { record ->
+            appendLine("Container format: ${record.format}")
+            appendLine("Record validation: ${if (record.valid) "VALID" else "INVALID"}")
+            appendLine("Records: ${record.recordCount} · data bytes: ${record.dataBytes} · segments: ${record.segmentCount}")
+            val range = if (record.startAddress != null && record.endAddress != null) {
+                "0x${record.startAddress.toString(16).uppercase()}–0x${record.endAddress.toString(16).uppercase()}"
+            } else "(no data records)"
+            appendLine("Address range: $range")
+            record.entryPoint?.let { appendLine("Entry point: 0x${it.toString(16).uppercase()}") }
+            if (record.overlapBytes > 0) appendLine("Overlapping data: ${record.overlapBytes} bytes")
+            record.error?.let { appendLine("Parser warning: $it") }
+        }
     }
 
     private fun compareImages() {
