@@ -1622,7 +1622,6 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 setTextColor(0xFF83CFFF.toInt())
                 setPadding((2 * dp).toInt(), (15 * dp).toInt(), 0, (5 * dp).toInt())
             }
-            sectionAnchors[title] = heading
             content.addView(heading)
             if (subtitle != null) content.addView(TextView(this).apply {
                 text = subtitle
