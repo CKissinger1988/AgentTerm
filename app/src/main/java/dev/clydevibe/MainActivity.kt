@@ -49,6 +49,7 @@ import dev.clydevibe.env.FileUtil
 import dev.clydevibe.env.Installer
 import dev.clydevibe.env.SessionKind
 import dev.clydevibe.service.TerminalService
+import dev.clydevibe.term.AgentTaskState
 import dev.clydevibe.term.TerminalSession
 import dev.clydevibe.term.SessionActivityFormatter
 import dev.clydevibe.ui.ExtraKeysView
@@ -3040,8 +3041,18 @@ jobs:
                     setPadding((4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt())
                 }
                 val state = if (target.isRunning && !target.userClosed) "RUNNING" else "STOPPED"
+                val taskLine = target.taskTitle?.let { title ->
+                    val updated = if (target.taskUpdatedAtMs > 0L) {
+                        " · updated " + android.text.format.DateUtils.getRelativeTimeSpanString(
+                            target.taskUpdatedAtMs, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS
+                        )
+                    } else ""
+                    "TASK  ·  $title  ·  ${target.taskState.displayLabel}$updated"
+                } ?: "NO TASK ASSIGNED"
+                val taskNoteLine = target.taskNotes?.takeIf { it.isNotBlank() }?.let { "NOTE  ·  $it" }.orEmpty()
                 val detail = TextView(this).apply {
-                    text = "${target.kind.label.uppercase()}  ·  ${target.displayTitle}\n${target.workspaceName}  ·  $state  ·  session #${target.id}\n${SessionActivityFormatter.summary(target.startedAtMs, target.lastOutputAtMs, System.currentTimeMillis())}"
+                    text = "${target.kind.label.uppercase()}  ·  ${target.displayTitle}\n${target.workspaceName}  ·  $state  ·  session #${target.id}\n${SessionActivityFormatter.summary(target.startedAtMs, target.lastOutputAtMs, System.currentTimeMillis())}\n$taskLine" +
+                        if (taskNoteLine.isNotEmpty()) "\n$taskNoteLine" else ""
                     textSize = 12f
                     setTextColor(if (target.isRunning) 0xffdce6f2.toInt() else 0xff8293a6.toInt())
                     setPadding((6 * dp).toInt(), (5 * dp).toInt(), (6 * dp).toInt(), (5 * dp).toInt())
@@ -3071,6 +3082,9 @@ jobs:
                         val menu = PopupMenu(this@MainActivity, anchor)
                         menu.menu.add("Switch to session").isEnabled = target.isRunning
                         menu.menu.add("Rename session")
+                        menu.menu.add("Set / edit task")
+                        menu.menu.add("Update task state").isEnabled = target.taskTitle != null
+                        menu.menu.add("Clear task").isEnabled = target.taskTitle != null
                         menu.menu.add("Move to workspace")
                         menu.menu.add("Close session")
                         menu.setOnMenuItemClickListener { item ->
@@ -3097,6 +3111,67 @@ jobs:
                                             val value = name.text.toString().trim()
                                             target.customName = value.takeIf { it.isNotEmpty() }
                                             service?.saveSessionProfile(target)
+                                            dialog?.dismiss()
+                                            showAgentOperationsCenter()
+                                        }
+                                        .show()
+                                    true
+                                }
+                                "Set / edit task" -> {
+                                    val taskTitle = EditText(this@MainActivity).apply {
+                                        setSingleLine(true)
+                                        setText(target.taskTitle.orEmpty())
+                                        hint = "What is this agent working on?"
+                                    }
+                                    val taskNotes = EditText(this@MainActivity).apply {
+                                        setText(target.taskNotes.orEmpty())
+                                        hint = "Optional progress note or blocker detail"
+                                        minLines = 2
+                                        maxLines = 4
+                                    }
+                                    val form = LinearLayout(this@MainActivity).apply {
+                                        orientation = LinearLayout.VERTICAL
+                                        setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), 0)
+                                        addView(taskTitle)
+                                        addView(taskNotes)
+                                    }
+                                    AlertDialog.Builder(this@MainActivity)
+                                        .setTitle("Track agent task")
+                                        .setView(form)
+                                        .setNegativeButton("Cancel", null)
+                                        .setPositiveButton("Save") { _, _ ->
+                                            val title = taskTitle.text.toString().trim()
+                                            if (title.isBlank()) {
+                                                Toast.makeText(this@MainActivity, "Enter a task title.", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                service?.updateAgentTask(target, title, AgentTaskState.IN_PROGRESS, taskNotes.text.toString())
+                                            }
+                                            dialog?.dismiss()
+                                            showAgentOperationsCenter()
+                                        }
+                                        .show()
+                                    true
+                                }
+                                "Update task state" -> {
+                                    val states = AgentTaskState.values().filter { it != AgentTaskState.IDLE }
+                                    AlertDialog.Builder(this@MainActivity)
+                                        .setTitle("Task state · ${target.taskTitle.orEmpty()}")
+                                        .setItems(states.map { it.displayLabel }.toTypedArray()) { _, index ->
+                                            service?.updateAgentTask(target, target.taskTitle, states[index], target.taskNotes)
+                                            dialog?.dismiss()
+                                            showAgentOperationsCenter()
+                                        }
+                                        .setNegativeButton("Cancel", null)
+                                        .show()
+                                    true
+                                }
+                                "Clear task" -> {
+                                    AlertDialog.Builder(this@MainActivity)
+                                        .setTitle("Clear agent task?")
+                                        .setMessage("This removes the task title, state, and notes from this session. The CLI process keeps running.")
+                                        .setNegativeButton("Cancel", null)
+                                        .setPositiveButton("Clear") { _, _ ->
+                                            service?.updateAgentTask(target, null, AgentTaskState.IDLE)
                                             dialog?.dismiss()
                                             showAgentOperationsCenter()
                                         }
@@ -3277,6 +3352,7 @@ jobs:
                 val previous = current
                 selected.forEach { target ->
                     if (target.isRunning) {
+                        service?.updateAgentTask(target, task, AgentTaskState.IN_PROGRESS)
                         current = target
                         attachCurrent()
                         termView.pasteFromClipboard()
