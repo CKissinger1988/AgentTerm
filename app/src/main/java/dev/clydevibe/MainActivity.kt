@@ -2381,6 +2381,7 @@ jobs:
                 42 -> startActivity(Intent(this@MainActivity, ObdWorkbenchActivity::class.java))
                 43 -> toggleHeyClydeListener()
                 44 -> startActivity(Intent(this@MainActivity, CalibrationWorkbenchActivity::class.java))
+                48 -> showSplitTerminalDialog()
                 47 -> {
                     val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"
                     startActivity(Intent(this@MainActivity, EnvironmentWorkbenchActivity::class.java)
@@ -2455,7 +2456,8 @@ jobs:
         action("API workbench", "Send HTTP requests, inspect responses, and save project collections.", 45)
         action("Database browser", "Browse project SQLite files with read-only SQL queries.", 46)
         action("Environment & toolchains", "Diagnose Ubuntu and install optional developer toolchains.", 47)
-        section("Terminal", "Input, selection and screen controls")
+        section("Terminal", "Independent PTY panes, input, selection and screen controls")
+        action("Split terminal…", "Show a second independent terminal or agent session beside the current one.", 48)
         action("Paste", "Paste clipboard text into the terminal.", 1)
         action("Find in terminal", "Search the current terminal buffer.", 13)
         action("Send text…", "Send a block of text to the active session.", 32)
@@ -3909,12 +3911,15 @@ jobs:
             termView.onSessionChanged()
             updateStatusBar()
         }
+        if (s === splitSession) splitTerminalView?.onSessionChanged()
     }
 
     override fun onSessionTitle(s: TerminalSession) = refreshTabs()
 
     override fun onSessionBell(s: TerminalSession) {
-        if (s === current && env.vibrateOnBell) termView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        if ((s === current || s === splitSession) && env.vibrateOnBell) {
+            (if (s === splitSession) splitTerminalView else termView)?.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        }
     }
 
     override fun onSessionClipboard(s: TerminalSession, text: String) {
@@ -3926,6 +3931,7 @@ jobs:
     override fun onSessionOpenUrl(s: TerminalSession, url: String) = confirmOpenUrl(url)
 
     override fun onSessionFinished(s: TerminalSession, exitCode: Int) {
+        if (s === splitSession) setSplitTerminalSession(null)
         finishGitOperation(s, exitCode)
         if (env.speakAgentCompletions && isAgentSession(s)) {
             val outcome = if (exitCode == 0) "finished successfully" else "finished with exit code $exitCode"
@@ -3952,7 +3958,10 @@ jobs:
 
     override fun onModifiersChanged() = extraKeys.refresh()
 
-    override fun onFontSizeChanged(sp: Float) { env.fontSizeSp = sp }
+    override fun onFontSizeChanged(sp: Float) {
+        env.fontSizeSp = sp
+        splitTerminalView?.fontSizeSp = sp
+    }
 
     private fun confirmOpenUrl(url: String) {
         if (!(url.startsWith("https://") || url.startsWith("http://"))) return
