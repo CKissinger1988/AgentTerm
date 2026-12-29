@@ -2442,6 +2442,7 @@ if __name__ == "__main__":
         val divider = View(this).apply { setBackgroundColor(0xff263443.toInt()) }
         panel.addView(divider, LinearLayout.LayoutParams(-1, (1 * dp).toInt()))
         val sessions = service?.sessions?.filter { it.kind in sessionKinds.map { entry -> entry.second } }.orEmpty()
+            .sortedWith(compareBy<TerminalSession> { it.workspaceName.lowercase() }.thenBy { it.id })
         panel.addView(TextView(this).apply {
             text = "RUNNING AGENTS  ·  ${sessions.count { it.isRunning && !it.userClosed }} ACTIVE"
             textSize = 10f
@@ -2458,7 +2459,19 @@ if __name__ == "__main__":
                 setPadding(0, (8 * dp).toInt(), 0, (12 * dp).toInt())
             })
         } else {
+            var lastWorkspace: String? = null
             sessions.forEach { target ->
+                if (lastWorkspace != target.workspaceName) {
+                    lastWorkspace = target.workspaceName
+                    panel.addView(TextView(this).apply {
+                        text = target.workspaceName.uppercase()
+                        textSize = 10f
+                        typeface = Typeface.DEFAULT_BOLD
+                        letterSpacing = .08f
+                        setTextColor(0xff8bd5ff.toInt())
+                        setPadding(0, (12 * dp).toInt(), 0, (3 * dp).toInt())
+                    })
+                }
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -2528,14 +2541,33 @@ if __name__ == "__main__":
                                     true
                                 }
                                 "Move to workspace" -> {
-                                    val workspaces = (service?.sessions.orEmpty().map { it.workspaceName } +
-                                        listOf("Default", "Feature work", "Debugging", "Review")).distinct()
+                                    val workspaces = ((service?.sessions.orEmpty().map { it.workspaceName } +
+                                        listOf("Default", "Feature work", "Debugging", "Review")).distinct() +
+                                        "Create workspace…")
                                     AlertDialog.Builder(this@MainActivity)
                                         .setTitle("Move session to workspace")
                                         .setItems(workspaces.toTypedArray()) { _, which ->
-                                            target.workspaceName = workspaces[which]
-                                            dialog?.dismiss()
-                                            showAgentOperationsCenter()
+                                            if (which == workspaces.lastIndex) {
+                                                val name = EditText(this@MainActivity).apply {
+                                                    setSingleLine(true)
+                                                    hint = "Workspace name"
+                                                }
+                                                AlertDialog.Builder(this@MainActivity)
+                                                    .setTitle("Create workspace")
+                                                    .setView(name)
+                                                    .setNegativeButton("Cancel", null)
+                                                    .setPositiveButton("Create") { _, _ ->
+                                                        val value = name.text.toString().trim()
+                                                        if (value.isNotEmpty()) target.workspaceName = value
+                                                        dialog?.dismiss()
+                                                        showAgentOperationsCenter()
+                                                    }
+                                                    .show()
+                                            } else {
+                                                target.workspaceName = workspaces[which]
+                                                dialog?.dismiss()
+                                                showAgentOperationsCenter()
+                                            }
                                         }
                                         .setNegativeButton("Cancel", null)
                                         .show()
