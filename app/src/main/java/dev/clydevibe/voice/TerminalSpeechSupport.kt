@@ -16,6 +16,7 @@ internal object TerminalSpeechSupport {
         return redacted.lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() }
+            .toList()
             .takeLast(10)
             .joinToString(". ")
             .take(1000)
