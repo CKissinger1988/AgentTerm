@@ -83,14 +83,28 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Optional remote Linux environments over SSH with secure credential handling.
 - Explicit local/remote session distinction and continued local PRoot operation when offline.
 
-### Phase 10 — Voice coding
-**Implemented baseline**
-- Microphone action in the terminal and native source-editor toolbars.
-- Android's configured speech-recognition service, including Google Speech Services when selected by the device.
-- Dictation inserts at the terminal/editor cursor; terminal text is never auto-executed and editor text is not auto-saved.
-- Compact DeX-friendly access and keyboard shortcut.
+### Phase 10 — Voice coding and “Hey Clyde”
+**Implemented foundation**
+- Push-to-talk dictation in terminal and source editor using Android's selected recognition provider.
+- Opt-in foreground wake listener for “Hey Clyde”, with visible ongoing microphone notification and stop action.
+- Uses Android on-device speech recognition when available, otherwise the configured speech-recognition provider with offline preference; this is an app-local listener, not a replacement for Google Assistant's system hotword.
+- Allow-listed voice routing for IDE navigation, OBD workbench, external devices, settings, shortcuts, and new OpenCode/Codex/Claude/Shell sessions.
+- Build/test speech routes open the reviewable project workbench; they do not execute a build without user interaction.
+- Unrecognized speech remains editable dictation; it is never silently executed as a shell command.
+- Wake listener can pause while the user dictates a full command and resume afterward.
 
-**Remaining:** streaming dictation, voice command routing (navigate/build/test/explain), optional spoken agent responses, and user-configurable recognition/language preferences.
+**Remaining:** richer command coverage across every IDE panel and Git operation, streaming partial command UX, spoken agent responses, language/provider settings, robust wake-word model with offline guarantee, wake receiver coverage in every screen, and Galaxy battery/DeX acceptance testing.
+
+### Phase 12 — OBD / OBD-II vehicle workbench
+**Implemented foundation**
+- Reuses the existing USB serial, Bluetooth SPP, and supported BLE UART adapter transports.
+- Exclusive OBD command channel prevents a terminal bridge client from consuming diagnostic responses at the same time.
+- ELM327 initialization and protocol auto-detection.
+- Standard Mode 01 live-data reads for load, coolant temperature, intake pressure, RPM, speed, intake temperature, and throttle position.
+- Standard Mode 03 stored trouble-code reads and Mode 04 clear request behind an explicit confirmation.
+- Parser regression tests for PID values and P/C/B/U trouble-code families.
+
+**Remaining:** vehicle/VIN identification, supported PID discovery, freeze-frame and readiness monitors, live graph/log export, service/actuator tests, manufacturer-specific profiles, calibration file editor and map visualizer, ECU/TCU programming adapters, backup/restore/recovery and stable-power interlocks. ECU flashing is not a generic ELM327 feature; it requires validated vehicle-specific protocols and compatible hardware. No emissions or safety-system defeat workflows.
 
 ### Phase 11 — Native Android app development
 **Foundation implemented**
@@ -108,7 +122,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 2. Autonomous debugging: connect build/test failures and logs to an agent-assisted diagnose → propose fix → review → apply → rerun loop. No silent destructive edits.
 3. Persistent terminal layout: independent split PTYs, durable session metadata, and safe reconnect/stop behavior.
 4. Environment and dependency workbench, then API/database tools.
-5. Device bridge, automation, Release Lab, and remote development.
+5. Voice command expansion and wake listener validation across every screen.
+6. OBD-II workbench expansion: vehicle discovery, data logging, freeze-frame, calibration files, and safe vendor-specific programming adapters.
+7. Device bridge, automation, Release Lab, and remote development.
 
 ## Validation gates
 
