@@ -71,7 +71,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 VoiceCommandRouter.Action.OPEN_AGENT_CENTER -> dispatchMainVoiceAction("agent_center")
                 VoiceCommandRouter.Action.OPEN_DATABASE_WORKBENCH -> dispatchMainVoiceAction("database_workbench")
                 VoiceCommandRouter.Action.OPEN_LINUX_DESKTOP -> dispatchMainVoiceAction("linux_desktop")
-                VoiceCommandRouter.Action.OPEN_SPLIT_TERMINAL -> { VoiceFeedback.speak(this@ProjectIdeActivity, "Opening an independent split terminal."); openSplitTerminalPane() }
+                VoiceCommandRouter.Action.OPEN_SPLIT_TERMINAL -> { VoiceFeedback.speak(this@ProjectIdeActivity, "Opening an independent split terminal."); terminalDock.visibility = View.VISIBLE; openSplitTerminalPane() }
                 VoiceCommandRouter.Action.OPEN_IDE -> { VoiceFeedback.speak(this@ProjectIdeActivity, "The project IDE is already open."); Toast.makeText(this@ProjectIdeActivity, "Project IDE is already open.", Toast.LENGTH_SHORT).show() }
                 VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> dispatchMainVoiceAction("external_devices")
                 VoiceCommandRouter.Action.OPEN_SETTINGS -> dispatchMainVoiceAction("settings")
@@ -2454,7 +2454,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Toggle split workspace" to { toggleSplitWorkspace() },
             "Show terminal" to { toggleTerminalDock() },
             "Open independent split terminal pane" to { terminalDock.visibility = View.VISIBLE; openSplitTerminalPane() },
-            "Create split terminal shell" to { terminalDock.visibility = View.VISIBLE; if (splitTerminalPane == null) openSplitTerminalPane(); createSplitShell() },
+            "Create split terminal shell" to { terminalDock.visibility = View.VISIBLE; if (splitTerminalPane == null) openSplitTerminalPane() else createSplitShell() },
             "Close split terminal pane" to { closeSplitTerminalPane() },
             "Open AI agent operations" to {
                 startActivity(Intent().setClassName(this, "dev.clydevibe.MainActivity")
@@ -3187,6 +3187,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     override fun onFontSizeChanged(sp: Float) {
         env.fontSizeSp = sp
+        if (::terminalView.isInitialized && terminalView.fontSizeSp != sp) terminalView.fontSizeSp = sp
         if (splitTerminalView?.fontSizeSp != sp) splitTerminalView?.fontSizeSp = sp
     }
 
