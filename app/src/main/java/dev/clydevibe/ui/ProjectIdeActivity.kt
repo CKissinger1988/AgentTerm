@@ -1348,7 +1348,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     addView(actionItem("Install") { installProjectArtifact(file) })
                 }
                 addView(actionItem("Copy path") {
-                    val linuxPath = "/" + file.relativeTo(env.rootfs).path
+                    val linuxPath = "/" + file.canonicalFile.relativeTo(env.rootfs.canonicalFile).path
                     val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe build artifact", linuxPath))
                     Toast.makeText(this@ProjectIdeActivity, "Artifact path copied.", Toast.LENGTH_SHORT).show()
