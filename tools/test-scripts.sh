@@ -43,6 +43,11 @@ grep -F 'androidx.compose.material3:material3' "$root/app/src/main/java/dev/clyd
 grep -F 'ComponentActivity' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
 grep -F 'clydevibe-android remote-build' "$scripts/clydevibe-android.sh" >/dev/null
 grep -F 'HeyClydeWakeService' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
+grep -F 'savedSplitSession()' "$root/app/src/main/java/dev/clydevibe/service/TerminalService.kt" >/dev/null
+grep -F 'setSplitSession(session: TerminalSession?)' "$root/app/src/main/java/dev/clydevibe/service/TerminalService.kt" >/dev/null
+grep -F 'New independent shell session' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
+grep -F 'Split terminal…' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
+grep -F 'setTerminalView(view: TerminalView)' "$root/app/src/main/java/dev/clydevibe/ui/ExtraKeysView.kt" >/dev/null
 grep -F 'android:foregroundServiceType="microphone"' "$root/app/src/main/AndroidManifest.xml" >/dev/null
 grep -F 'android.permission.RECORD_AUDIO' "$root/app/src/main/AndroidManifest.xml" >/dev/null
 grep -F 'beginObdSession' "$root/app/src/main/java/dev/clydevibe/external/ExternalDeviceManager.kt" >/dev/null
