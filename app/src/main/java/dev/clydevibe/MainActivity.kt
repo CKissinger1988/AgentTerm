@@ -152,7 +152,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 svc.uiListener = this@MainActivity
                 svc.onSessionsChanged = { refreshTabs(); refreshSplitTerminal() }
                 svc.onExitRequested = { finish() }
-                if (current == null || current !in svc.sessions || current?.isRunning != true) {
+                if (current?.let { candidate -> candidate in svc.sessions && candidate.isRunning } != true) {
                     current = svc.savedActiveSession() ?: svc.sessions.lastOrNull { !it.userClosed }
                 }
                 val restoredSplit = svc.savedSplitSession()
@@ -2416,8 +2416,8 @@ jobs:
                 2 -> changeFont(+1f)
                 3 -> changeFont(-1f)
                 22 -> { termView.fontSizeSp = 14f; splitTerminalView?.fontSizeSp = 14f; env.fontSizeSp = 14f }
-                19 -> termView.sendRaw("\u0003")
-                20 -> termView.sendRaw("\u000c")
+                19 -> activeTerminalView().sendRaw("\u0003")
+                20 -> activeTerminalView().sendRaw("\u000c")
                 23 -> activeTerminalView().selectAll()
                 24 -> shareTerminalText()
                 31 -> activeTerminalView().showKeyboard()
@@ -2433,7 +2433,7 @@ jobs:
                 13 -> showFindDialog()
                 32 -> showSendTextDialog()
                 14 -> { activeTerminalView().copyAll(); Toast.makeText(this@MainActivity, "Terminal text copied", Toast.LENGTH_SHORT).show() }
-                34 -> { copyVisibleScreen(); Toast.makeText(this@MainActivity, "Visible screen copied", Toast.LENGTH_SHORT).show() }
+                34 -> { copyVisibleScreen(activeTerminalView()); Toast.makeText(this@MainActivity, "Visible screen copied", Toast.LENGTH_SHORT).show() }
                 15 -> activeTerminalView().scrollToTop()
                 16 -> activeTerminalView().scrollToBottom()
                     }
