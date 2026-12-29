@@ -1967,9 +1967,15 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         if (session == null) {
             AlertDialog.Builder(this)
                 .setTitle("Vibe coding")
-                .setMessage("Start an AI session to send it a project prompt.")
-                .setPositiveButton("Open OpenCode") { _, _ -> openSession(SessionKind.OPENCODE) }
-                .setNeutralButton("Open Codex") { _, _ -> openSession(SessionKind.CODEX) }
+                .setMessage("Start an AI session, or open multi-agent dispatch to create and coordinate several persistent CLI sessions.")
+                .setItems(arrayOf("Open OpenCode", "Open Codex", "Open Claude", "Multi-agent dispatch")) { _, which ->
+                    when (which) {
+                        0 -> openSession(SessionKind.OPENCODE)
+                        1 -> openSession(SessionKind.CODEX)
+                        2 -> openSession(SessionKind.CLAUDE)
+                        3 -> showMultiAgentDispatchDialog()
+                    }
+                }
                 .setNegativeButton("Cancel", null)
                 .show()
             return
