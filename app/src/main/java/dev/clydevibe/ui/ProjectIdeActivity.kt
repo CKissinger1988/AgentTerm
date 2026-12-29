@@ -553,6 +553,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         actions.addView(actionItem("Files") {
             runEditorAction { if (wide) refreshExplorer() else showFilePicker() }
         })
+        actions.addView(actionItem("New file") { runEditorAction { showNewFileDialog() } })
         actions.addView(actionItem("Open") { runEditorAction { showQuickOpen() } })
         actions.addView(actionItem("Find") { runEditorAction { showFind() } })
         actions.addView(actionItem("Search") { runEditorAction { showProjectSearch() } })
@@ -2101,6 +2102,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val commands = listOf<Pair<String, () -> Unit>>(
             "Back to terminal" to { leaveIde() },
             "Open project files" to { runEditorAction { showFilePicker() } },
+            "Create new file" to { runEditorAction { showNewFileDialog() } },
             "Quick open file" to { runEditorAction { showQuickOpen() } },
             "Search project contents" to { runEditorAction { showProjectSearch() } },
             "Find in current file" to { runEditorAction { showFind() } },
@@ -2175,6 +2177,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         menu.menu.add("Command palette")
         menu.menu.add("Back to terminal")
         menu.menu.add("Project files")
+        menu.menu.add("New file")
         menu.menu.add("Quick open")
         menu.menu.add("Search project")
         menu.menu.add("Find in file")
@@ -2191,6 +2194,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 "Command palette" -> showCommandPalette()
                 "Back to terminal" -> leaveIde()
                 "Project files" -> runEditorAction { showFilePicker() }
+                "New file" -> runEditorAction { showNewFileDialog() }
                 "Quick open" -> runEditorAction { showQuickOpen() }
                 "Search project" -> runEditorAction { showProjectSearch() }
                 "Find in file" -> runEditorAction { showFind() }
@@ -2257,6 +2261,51 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun showFilePicker() = showDirectory(projectRoot)
+
+    private fun showNewFileDialog() {
+        val input = EditText(this).apply {
+            hint = "src/NewFile.kt"
+            setSingleLine()
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        AlertDialog.Builder(this).setTitle("New project file")
+            .setMessage("Enter a project-relative path. Parent folders must already exist.")
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Create") { _, _ ->
+                val relativePath = input.text.toString().trim().replace('\\', '/')
+                if (relativePath.isBlank() || relativePath.startsWith("/") ||
+                    relativePath.split('/').any { it.isBlank() || it == "." || it == ".." }) {
+                    Toast.makeText(this, "Enter a valid project-relative file path.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val target = runCatching { File(projectRoot, relativePath).canonicalFile }.getOrNull()
+                if (target == null || !target.path.startsWith(projectRoot.path + File.separator)) {
+                    Toast.makeText(this, "File path is outside the project.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                if (!isTextFile(target)) {
+                    Toast.makeText(this, "Choose a supported text/source file extension.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                if (target.exists()) {
+                    Toast.makeText(this, "That file already exists.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                if (target.parentFile?.isDirectory != true) {
+                    Toast.makeText(this, "The parent folder does not exist.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                runCatching {
+                    if (!target.createNewFile()) error("Could not create file")
+                }.onSuccess {
+                    refreshExplorer()
+                    openFile(target)
+                }.onFailure {
+                    Toast.makeText(this, "Could not create file: ${it.message}", Toast.LENGTH_LONG).show()
+                }
+            }.show()
+    }
 
     private fun showQuickOpen() {
         val files = collectFiles(projectRoot, 5).take(500)
