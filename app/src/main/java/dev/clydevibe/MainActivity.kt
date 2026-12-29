@@ -711,6 +711,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         gitSidebar.onRefresh = { runGitOperation("status") }
         gitSidebar.onCommit = { message -> runGitOperation("commit", message) }
         gitSidebar.onPush = { runGitOperation("push") }
+        gitSidebar.onListRepositories = { runGitOperation("repos") }
+        gitSidebar.onCloneRepository = { repository -> runGitOperation("clone", repository) }
+        gitSidebar.onConnectGitHub = {
+            openSession(SessionKind.SHELL, initCommand = "gh auth login\\r")
+        }
 
         workspaceSidebar.addSection("Explorer", "▤", "Explorer", explorerContent)
         workspaceSidebar.addSection("Search", "⌕", "Search", searchContent)
@@ -931,7 +936,18 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 "git -C ${shellQuote(projectPath)} add -A && git -C ${shellQuote(projectPath)} commit -m ${shellQuote(message)}"
             }
             "push" -> "git -C ${shellQuote(projectPath)} push"
-            else -> "git -C ${shellQuote(projectPath)} status --short --branch"
+            "repos" -> "gh auth status >/dev/null 2>&1 && gh repo list --limit 100 --json nameWithOwner --jq '.[].nameWithOwner'"
+            "clone" -> {
+                val repository = commitMessage?.trim().orEmpty()
+                if (!repository.matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"))) {
+                    gitSidebar.showStatusMessage("Select a valid owner/repository")
+                    return
+                }
+                val projectsRoot = if (projectPath.endsWith("/projects")) projectPath else "/root/projects"
+                val destination = "$projectsRoot/${repository.substringAfter('/')}"
+                "mkdir -p ${shellQuote(projectsRoot)} && test ! -e ${shellQuote(destination)} && gh repo clone ${shellQuote(repository)} ${shellQuote(destination)}"
+            }
+            else -> "mkdir -p ${shellQuote(projectPath)} && git -C ${shellQuote(projectPath)} status --short --branch"
         }
         val guestOutput = "/root/.clydevibe/git-operation.out"
         val guestExit = "/root/.clydevibe/git-operation.exit"
@@ -947,6 +963,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         gitSidebar.showStatusMessage(when (action) {
             "commit" -> "Creating commit…"
             "push" -> "Pushing to remote…"
+            "repos" -> "Loading GitHub repositories…"
+            "clone" -> "Cloning repository…"
             else -> "Refreshing Git status…"
         })
         refreshTabs()
@@ -961,6 +979,15 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         val output = runCatching { operation.outputFile.takeIf { it.isFile }?.readText()?.trim().orEmpty() }
             .getOrDefault("")
         val commandExit = runCatching { operation.exitFile.readText().trim().toInt() }.getOrDefault(exitCode)
+
+        if (operation.action == "repos") {
+            if (commandExit == 0) {
+                gitSidebar.showRepositories(output.lines().map { it.trim() }.filter { it.matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")) })
+            } else {
+                gitSidebar.showStatusMessage("GitHub is not connected. Choose Connect GitHub, finish gh auth login, then refresh.")
+            }
+            return
+        }
 
         if (operation.action == "status") {
             if (commandExit == 0) {
@@ -978,8 +1005,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
 
         if (commandExit == 0) {
-            Toast.makeText(this, if (operation.action == "commit") "Git commit created" else "Git push completed", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, when (operation.action) {
+                "commit" -> "Git commit created"
+                "clone" -> "Repository cloned into /root/projects"
+                else -> "Git push completed"
+            }, Toast.LENGTH_SHORT).show()
             if (operation.action == "commit") gitSidebar.setCommitText("")
+            if (operation.action == "clone") runGitOperation("status")
         } else {
             Toast.makeText(this, "Git ${operation.action} failed: ${output.take(160)}", Toast.LENGTH_LONG).show()
         }
