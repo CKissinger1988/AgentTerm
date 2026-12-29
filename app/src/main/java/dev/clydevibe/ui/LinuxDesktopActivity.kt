@@ -196,6 +196,7 @@ class LinuxDesktopActivity : Activity() {
             return
         }
         installButton.isEnabled = false
+        checkButton.isEnabled = false
         startButton.isEnabled = false
         status.text = "Installing LXQt and the local desktop viewer…"
         appendLog("Installing LXQt, SSH, FreeRDP, TigerVNC and noVNC…\n")
