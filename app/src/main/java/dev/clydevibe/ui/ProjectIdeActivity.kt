@@ -233,7 +233,6 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> dispatchMainVoiceAction("external_devices")
                     VoiceCommandRouter.Action.OPEN_SETTINGS -> dispatchMainVoiceAction("settings")
                     VoiceCommandRouter.Action.OPEN_CALIBRATION -> dispatchMainVoiceAction("calibration")
-                VoiceCommandRouter.Action.OPEN_CALIBRATION -> dispatchMainVoiceAction("calibration")
                     VoiceCommandRouter.Action.SHOW_SHORTCUTS -> dispatchMainVoiceAction("shortcuts")
                     VoiceCommandRouter.Action.NEW_OPENCODE -> dispatchMainVoiceAction("new_opencode")
                     VoiceCommandRouter.Action.NEW_CODEX -> dispatchMainVoiceAction("new_codex")
