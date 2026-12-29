@@ -151,14 +151,28 @@ class ObdWorkbenchActivity : Activity() {
 
     private fun handleVoiceCommand(spoken: String) {
         when (VoiceCommandRouter.parse(spoken)) {
-            VoiceCommandRouter.Action.OPEN_IDE -> startActivity(Intent(this, MainActivity::class.java).putExtra("dev.clydevibe.OPEN_IDE", true))
+            VoiceCommandRouter.Action.OPEN_IDE -> dispatchMainVoiceAction("open_ide")
             VoiceCommandRouter.Action.OPEN_OBD -> status.text = "Vehicle workbench is already open."
+            VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> dispatchMainVoiceAction("external_devices")
+            VoiceCommandRouter.Action.OPEN_SETTINGS -> dispatchMainVoiceAction("settings")
+            VoiceCommandRouter.Action.SHOW_SHORTCUTS -> dispatchMainVoiceAction("shortcuts")
+            VoiceCommandRouter.Action.NEW_OPENCODE -> dispatchMainVoiceAction("new_opencode")
+            VoiceCommandRouter.Action.NEW_CODEX -> dispatchMainVoiceAction("new_codex")
+            VoiceCommandRouter.Action.NEW_CLAUDE -> dispatchMainVoiceAction("new_claude")
+            VoiceCommandRouter.Action.NEW_SHELL -> dispatchMainVoiceAction("new_shell")
             VoiceCommandRouter.Action.STOP_LISTENING -> startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_STOP))
-            VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> status.text = "Return to ClydeVibe menu → External devices to select an adapter."
             VoiceCommandRouter.Action.BUILD_HELP, VoiceCommandRouter.Action.TEST_HELP ->
-                status.text = "Build and test commands are available in the project IDE."
-            else -> readings.text = "Voice request: $spoken\nUse the project IDE for coding and agent commands."
+                dispatchMainVoiceAction("open_ide")
+            else -> readings.text = "Voice request: $spoken\\nUse the project IDE for coding and agent commands."
         }
+    }
+
+    private fun dispatchMainVoiceAction(action: String) {
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra("dev.clydevibe.VOICE_ACTION", action),
+        )
     }
 
     private fun resumeHeyClyde() {
