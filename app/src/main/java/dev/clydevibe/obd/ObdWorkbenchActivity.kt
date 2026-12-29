@@ -142,9 +142,11 @@ class ObdWorkbenchActivity : Activity() {
         if (requestCode != 91) return
         if (resultCode == RESULT_OK) {
             val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
-            if (spoken.isNotBlank()) handleVoiceCommand(spoken)
-        }
-        resumeHeyClyde()
+            if (spoken.isNotBlank()) {
+                handleVoiceCommand(spoken)
+                if (VoiceCommandRouter.parse(spoken) != VoiceCommandRouter.Action.STOP_LISTENING) resumeHeyClyde()
+            } else resumeHeyClyde()
+        } else resumeHeyClyde()
     }
 
     private fun handleVoiceCommand(spoken: String) {
