@@ -358,7 +358,7 @@ class ObdWorkbenchActivity : Activity() {
         }
     }
 
-    private val logTick = object : Runnable {
+    private val logTick: Runnable = object : Runnable {
         override fun run() {
             if (!logging || !connected) return
             worker.execute {
@@ -372,7 +372,7 @@ class ObdWorkbenchActivity : Activity() {
                 }
                 runOnUiThread {
                     if (logging) {
-                        status.text = "Recording vehicle data · ${logRows.size - 1} samples"
+                        status.text = "Recording vehicle data · ${synchronized(logRows) { logRows.size - 1 }} samples"
                         logHandler.postDelayed(logTick, 500)
                     }
                 }
