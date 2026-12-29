@@ -21,6 +21,7 @@ Android device bridge (ADB over USB or Android Wireless Debugging):
   clydevibe-android device connect HOST:PORT
   clydevibe-android device select SERIAL
   clydevibe-android device current
+  clydevibe-android device info       Show selected device model, Android version, ABI, display and build metadata
   clydevibe-android device disconnect [SERIAL]
   clydevibe-android device install APK
   clydevibe-android device launch APPLICATION_ID
@@ -307,6 +308,24 @@ device_bridge() {
     current)
       serial="$(selected_device)" || return $?
       echo "Selected Android device: $serial"
+      ;;
+    info)
+      serial="$(selected_device)" || return $?
+      echo "ANDROID DEVICE"
+      echo "Serial: $serial"
+      for property in \
+        ro.product.manufacturer ro.product.model ro.product.device ro.product.name \
+        ro.build.version.release ro.build.version.sdk ro.build.version.security_patch \
+        ro.product.cpu.abi ro.product.cpu.abilist ro.hardware ro.board.platform; do
+        value="$(adb_call -s "$serial" shell getprop "$property" 2>/dev/null | tr -d '\r' | sed -n '1p')"
+        [ -n "$value" ] || value="unknown"
+        printf '%s: %s\n' "$property" "$value"
+      done
+      for display_command in size density; do
+        value="$(adb_call -s "$serial" shell wm "$display_command" 2>/dev/null | tr -d '\r' | sed -n '1p')"
+        [ -n "$value" ] || value="unavailable"
+        printf 'display %s: %s\n' "$display_command" "$value"
+      done
       ;;
     disconnect)
       serial="${1:-}"
