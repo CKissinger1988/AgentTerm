@@ -302,6 +302,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             "obd_permanent" -> openObdVoiceAction("permanent")
             "obd_clear" -> openObdVoiceAction("clear")
             "obd_log" -> openObdVoiceAction("log")
+            "obd_stoplog" -> openObdVoiceAction("stoplog")
         }
     }
 
@@ -420,6 +421,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             VoiceCommandRouter.Action.READ_PERMANENT_CODES -> { openObdVoiceAction("permanent"); false }
             VoiceCommandRouter.Action.CLEAR_CODES -> { openObdVoiceAction("clear"); false }
             VoiceCommandRouter.Action.START_DATA_LOG -> { openObdVoiceAction("log"); false }
+            VoiceCommandRouter.Action.STOP_DATA_LOG -> { openObdVoiceAction("stoplog"); false }
             VoiceCommandRouter.Action.BUILD_HELP, VoiceCommandRouter.Action.TEST_HELP -> {
                 VoiceFeedback.speak(this, "Opening the project workbench. Review the build or test task before running it.")
                 openProjectIde()
