@@ -2038,6 +2038,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             setPadding(0, (10 * dp).toInt(), 0, (4 * dp).toInt())
         })
         val starters = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        var dialogRef: AlertDialog? = null
         fun starter(label: String, kind: SessionKind) {
             starters.addView(TextView(this@MainActivity).apply {
                 text = label
@@ -2056,7 +2057,6 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 }
             })
         }
-        var dialogRef: AlertDialog? = null
         starter("＋ OpenCode", SessionKind.OPENCODE)
         starter("＋ Codex", SessionKind.CODEX)
         starter("＋ Claude", SessionKind.CLAUDE)
