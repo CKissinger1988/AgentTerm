@@ -354,7 +354,16 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_WAKE_MICROPHONE)
             return
         }
-        startHeyClydeListener()
+        confirmEnableHeyClyde()
+    }
+
+    private fun confirmEnableHeyClyde() {
+        AlertDialog.Builder(this)
+            .setTitle("Enable “Hey Clyde”?")
+            .setMessage("ClydeVibe will keep the microphone active in a foreground service while the wake listener is enabled. A persistent notification and Stop action remain visible. Speech recognition is handled by the Android provider selected on this device; offline availability and provider data handling vary. You can stop listening at any time.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Enable") { _, _ -> startHeyClydeListener() }
+            .show()
     }
 
     private fun startHeyClydeListener() {
@@ -712,7 +721,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) scanBleAdapters()
             else Toast.makeText(this, "Location permission is needed to scan for BLE devices on this Android version.", Toast.LENGTH_LONG).show()
         } else if (requestCode == REQUEST_WAKE_MICROPHONE) {
-            if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) startHeyClydeListener()
+            if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) confirmEnableHeyClyde()
             else Toast.makeText(this, "Microphone permission is required for Hey Clyde voice activation.", Toast.LENGTH_LONG).show()
         }
     }
