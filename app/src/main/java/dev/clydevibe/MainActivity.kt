@@ -2541,6 +2541,7 @@ if __name__ == "__main__":
                                         .setPositiveButton("Save") { _, _ ->
                                             val value = name.text.toString().trim()
                                             target.customName = value.takeIf { it.isNotEmpty() }
+                                            service?.saveSessionProfile(target)
                                             dialog?.dismiss()
                                             showAgentOperationsCenter()
                                         }
@@ -2569,6 +2570,7 @@ if __name__ == "__main__":
                                                         if (value.isNotEmpty()) {
                                                             target.workspaceName = value
                                                             service?.rememberWorkspace(value)
+                                                            service?.saveSessionProfile(target)
                                                         }
                                                         dialog?.dismiss()
                                                         showAgentOperationsCenter()
@@ -2577,6 +2579,7 @@ if __name__ == "__main__":
                                             } else {
                                                 target.workspaceName = workspaces[which]
                                                 service?.rememberWorkspace(workspaces[which])
+                                                service?.saveSessionProfile(target)
                                                 dialog?.dismiss()
                                                 showAgentOperationsCenter()
                                             }
