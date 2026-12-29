@@ -58,7 +58,7 @@ object ObdProtocol {
         if (bytes.size < 4) return null
         val first = bytes[0].toInt() and 0xFF
         return Readiness(
-            malfunctionIndicatorOn = first and 0x80 != 0,
+            malfunctionIndicatorOn = (first and 0x80) != 0,
             storedTroubleCodeCount = first and 0x7F,
             monitorBytes = bytes.drop(1).take(3).map { it.toInt() and 0xFF },
         )
@@ -80,7 +80,7 @@ object ObdProtocol {
                 }
             }
         }
-        return chars.toString().filter { it.isLetterOrDigit() }.takeIf { it.length == 17 }
+        return chars.toString().filter { it.isLetterOrDigit() }.take(17).takeIf { it.length == 17 }
     }
 
     fun cleanResponse(response: String): String = response
