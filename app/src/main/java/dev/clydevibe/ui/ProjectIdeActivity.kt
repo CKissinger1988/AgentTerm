@@ -136,6 +136,37 @@ class ProjectIdeActivity : Activity() {
         setOnClickListener { action() }
     }
 
+    /** Compact, flat workspace action for DeX; avoids oversized raised Android buttons. */
+    private fun actionItem(text: String, action: () -> Unit) = TextView(this).apply {
+        this.text = text
+        textSize = 12f
+        setTextColor(0xffb9c9d9.toInt())
+        gravity = android.view.Gravity.CENTER
+        setPadding(dp(11), dp(4), dp(11), dp(4))
+        minHeight = dp(36)
+        minWidth = dp(42)
+        isClickable = true
+        isFocusable = true
+        tooltipText = when (text) {
+            "Agent" -> "Open the AI coding command center."
+            "Editor" -> "Show the source editor."
+            "Files" -> "Browse files in this project."
+            "Open" -> "Quick-open a project file."
+            "Find" -> "Find text in the current file."
+            "Search" -> "Search across project files."
+            "Save" -> "Save the current file."
+            "Build" -> "Build this project and show output."
+            "Test" -> "Run this project's tests and show output."
+            "Changes" -> "Review Git changes and file diffs."
+            "Tasks" -> "View task output or stop a running task."
+            "Preview" -> "Open the project's browser preview."
+            "Split" -> "Toggle the editor and side panel split."
+            "Terminal" -> "Open the interactive CLI terminal."
+            else -> text
+        }
+        setOnClickListener { action() }
+    }
+
     private fun buildWorkspace() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -174,21 +205,25 @@ class ProjectIdeActivity : Activity() {
             gravity = android.view.Gravity.CENTER_VERTICAL
             setPadding(dp(6), dp(2), dp(6), dp(2))
         }
-        actions.addView(button("Editor") { runEditorAction {} })
-        actions.addView(button("Files") {
+        actions.addView(actionItem("Agent") {
+            startActivity(Intent().setClassName(this, "dev.clydevibe.MainActivity")
+                .putExtra(EXTRA_OPEN_COMMAND_CENTER, true))
+        })
+        actions.addView(actionItem("Editor") { runEditorAction {} })
+        actions.addView(actionItem("Files") {
             runEditorAction { if (wide) refreshExplorer() else showFilePicker() }
         })
-        actions.addView(button("Open") { runEditorAction { showQuickOpen() } })
-        actions.addView(button("Find") { runEditorAction { showFind() } })
-        actions.addView(button("Search") { runEditorAction { showProjectSearch() } })
-        actions.addView(button("Save") { runEditorAction { saveCurrent() } })
-        actions.addView(button("Build") { launchTask("build") })
-        actions.addView(button("Test") { launchTask("test") })
-        actions.addView(button("Changes") { showPanel(WorkspacePanel.CHANGES) })
-        actions.addView(button("Tasks") { showPanel(WorkspacePanel.TASKS) })
-        actions.addView(button("Preview") { showPanel(WorkspacePanel.PREVIEW) })
-        actions.addView(button("Split") { toggleSplitWorkspace() })
-        actions.addView(button("Terminal") { launchTask("shell") })
+        actions.addView(actionItem("Open") { runEditorAction { showQuickOpen() } })
+        actions.addView(actionItem("Find") { runEditorAction { showFind() } })
+        actions.addView(actionItem("Search") { runEditorAction { showProjectSearch() } })
+        actions.addView(actionItem("Save") { runEditorAction { saveCurrent() } })
+        actions.addView(actionItem("Build") { launchTask("build") })
+        actions.addView(actionItem("Test") { launchTask("test") })
+        actions.addView(actionItem("Changes") { showPanel(WorkspacePanel.CHANGES) })
+        actions.addView(actionItem("Tasks") { showPanel(WorkspacePanel.TASKS) })
+        actions.addView(actionItem("Preview") { showPanel(WorkspacePanel.PREVIEW) })
+        actions.addView(actionItem("Split") { toggleSplitWorkspace() })
+        actions.addView(actionItem("Terminal") { launchTask("shell") })
         toolbar.addView(actions)
         root.addView(toolbar, LinearLayout.LayoutParams(-1, dp(42)))
 
