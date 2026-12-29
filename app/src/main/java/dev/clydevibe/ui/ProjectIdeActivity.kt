@@ -775,8 +775,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                                     Toast.makeText(this@ProjectIdeActivity, diffError ?: "Could not inspect branch changes.", Toast.LENGTH_LONG).show()
                                     return
                                 }
-                                val message = "Target: " + targetBranch + "\\nSource: " + worktree.branch +
-                                    "\\n\\n" + boundedText(summary.toString().ifBlank { "No diff summary available." }) +
+                                val message = "Target: " + targetBranch + "\nSource: " + worktree.branch +
+                                    "\n\n" + boundedText(summary.toString().ifBlank { "No diff summary available." }) +
                                     "\\n\\nThis creates a merge commit. Conflicts are left for manual resolution. The source branch and worktree are kept."
                                 AlertDialog.Builder(this@ProjectIdeActivity).setTitle("Merge agent work?")
                                     .setMessage(message).setNegativeButton("Cancel", null)
