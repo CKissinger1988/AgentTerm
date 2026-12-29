@@ -15,6 +15,7 @@ import dev.clydevibe.MainActivity
 import dev.clydevibe.R
 import dev.clydevibe.env.AppEnv
 import dev.clydevibe.env.LaunchBuilder
+import dev.clydevibe.env.LinuxWorkingDirectory
 import dev.clydevibe.env.SessionKind
 import dev.clydevibe.external.ExternalDeviceManager
 import dev.clydevibe.term.TerminalSession
