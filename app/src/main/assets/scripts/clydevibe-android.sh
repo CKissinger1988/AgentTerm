@@ -77,7 +77,20 @@ doctor() {
   [ -d "$SDK_ROOT" ] && echo "[ok] SDK directory" || echo "[missing] SDK directory"
   [ -f "$SDK_ROOT/platforms/android-35/android.jar" ] && echo "[ok] Android platform 35" || echo "[missing] Android platform 35"
   [ -x "$SDK_ROOT/build-tools/35.0.0/aapt2" ] && echo "[ok] Build tools 35.0.0" || echo "[missing] Build tools 35.0.0"
-  if find_adb >/dev/null 2>&1; then echo "[ok] ADB platform tools"; else echo "[missing] adb"; fi
+  adb_path="$(find_adb 2>/dev/null || true)"
+  if [ -n "$adb_path" ]; then
+    echo "[ok] ADB platform tools: $adb_path"
+    if command -v file >/dev/null 2>&1; then
+      file "$adb_path"
+      case "$(dpkg --print-architecture 2>/dev/null || uname -m)" in
+        arm64|aarch64)
+          if file "$adb_path" | grep -qi 'x86-64'; then
+            echo "[blocked] ADB is x86_64; install ARM64 platform-tools or use a compatible host."
+          fi
+          ;;
+      esac
+    fi
+  else echo "[missing] adb"; fi
   if [ -x "$SDK_ROOT/build-tools/35.0.0/aapt2" ] && command -v file >/dev/null 2>&1; then
     file "$SDK_ROOT/build-tools/35.0.0/aapt2"
     case "$(dpkg --print-architecture 2>/dev/null || uname -m)" in
@@ -220,7 +233,151 @@ remote_build() {
 }
 
 valid_endpoint() {
-  printf '%s\n' "$1" | grep -Eq '^[A-Za-z0-9._:-]+:[0-9]{1,5}$'
+  endpoint="$1"
+  printf '%s\n' "$endpoint" | grep -Eq '^[A-Za-z0-9._:-]+:[0-9]{1,5}
+
+valid_serial() {
+  case "$1" in ""|-*|*[!A-Za-z0-9._:-]*) return 1 ;; esac
+  return 0
+}
+
+device_list_has() {
+  serial="$1"
+  adb_output="$(mktemp)"
+  if ! adb_call devices > "$adb_output"; then rm -f "$adb_output"; return 1; fi
+  awk -v wanted="$serial" '$1 == wanted && $2 == "device" { found=1 } END { exit !found }' "$adb_output"
+  result=$?
+  rm -f "$adb_output"
+  return "$result"
+}
+
+selected_device() {
+  requested="${1:-}"
+  if [ -n "$requested" ]; then serial="$requested"
+  elif [ -f "$ADB_CONFIG" ]; then IFS= read -r serial < "$ADB_CONFIG" || true
+  else serial=""; fi
+  valid_serial "$serial" || { echo "Select a device first: clydevibe-android device devices, then device select SERIAL." >&2; return 2; }
+  device_list_has "$serial" || { echo "Selected device '$serial' is not currently authorized and online. Check adb devices." >&2; return 3; }
+  printf '%s\n' "$serial"
+}
+
+device_bridge() {
+  action="${1:-help}"
+  shift || true
+  case "$action" in
+    devices)
+      adb_call devices -l
+      ;;
+    pair)
+      endpoint="${1:-}"; code="${2:-}"
+      valid_endpoint "$endpoint" || { echo "Usage: device pair HOST:PORT PAIRING_CODE" >&2; return 2; }
+      printf '%s\n' "$code" | grep -Eq '^[0-9]{6}$' || { echo "Pairing code must be six digits." >&2; return 2; }
+      adb_call pair "$endpoint" "$code"
+      ;;
+    connect)
+      endpoint="${1:-}"
+      valid_endpoint "$endpoint" || { echo "Usage: device connect HOST:PORT" >&2; return 2; }
+      adb_call connect "$endpoint"
+      ;;
+    select)
+      serial="${1:-}"
+      valid_serial "$serial" || { echo "Usage: device select SERIAL" >&2; return 2; }
+      device_list_has "$serial" || { echo "Device '$serial' is not authorized and online. Check adb devices." >&2; return 3; }
+      mkdir -p "$(dirname "$ADB_CONFIG")"
+      temporary="$ADB_CONFIG.tmp.$$"
+      printf '%s\n' "$serial" > "$temporary"
+      chmod 600 "$temporary"
+      mv -f "$temporary" "$ADB_CONFIG"
+      echo "Selected Android device: $serial"
+      ;;
+    current)
+      serial="$(selected_device)" || return $?
+      echo "Selected Android device: $serial"
+      ;;
+    disconnect)
+      serial="${1:-}"
+      if [ -z "$serial" ]; then
+        [ ! -f "$ADB_CONFIG" ] || IFS= read -r serial < "$ADB_CONFIG" || true
+      fi
+      valid_serial "$serial" || { echo "Usage: device disconnect [SERIAL]" >&2; return 2; }
+      adb_call disconnect "$serial"
+      if [ -f "$ADB_CONFIG" ] && [ "$(cat "$ADB_CONFIG")" = "$serial" ]; then rm -f "$ADB_CONFIG"; fi
+      ;;
+    install)
+      apk="${1:-}"
+      [ -n "$apk" ] && [ -f "$apk" ] || { echo "Usage: device install /path/to/app.apk" >&2; return 2; }
+      serial="$(selected_device)" || return $?
+      adb_call -s "$serial" install -r "$apk"
+      ;;
+    launch)
+      package="${1:-}"
+      printf '%s\n' "$package" | grep -Eq '^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$' || { echo "Usage: device launch com.example.application" >&2; return 2; }
+      serial="$(selected_device)" || return $?
+      adb_call -s "$serial" shell monkey -p "$package" -c android.intent.category.LAUNCHER 1
+      ;;
+    logcat|screenshot|capture)
+      serial="$(selected_device)" || return $?
+      directory="$PWD/.clydevibe/device-tests"
+      mkdir -p "$directory"
+      if [ ! -f "$directory/.gitignore" ]; then printf '*\\n!.gitignore\\n' > "$directory/.gitignore"; fi
+      stamp="$(date +%Y%m%d-%H%M%S)-$"
+      safe_serial="$(printf '%s' "$serial" | tr -c 'A-Za-z0-9._-' '_')"
+      label="${1:-}"
+      safe_label="$(printf '%s' "$label" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-32)"
+      suffix=""
+      [ -z "$safe_label" ] || suffix="_$safe_label"
+      case "$action" in
+        logcat)
+          output="$directory/${stamp}_${safe_serial}${suffix}.log"
+          adb_call -s "$serial" logcat -d -t 5000 -v threadtime > "$output"
+          echo "Logcat saved: $output"
+          ;;
+        screenshot)
+          output="$directory/${stamp}_${safe_serial}${suffix}.png"
+          if ! adb_call -s "$serial" exec-out screencap -p > "$output" || [ ! -s "$output" ]; then
+            rm -f "$output"
+            echo "Screenshot capture failed; check device authorization and screen state." >&2
+            return 4
+          fi
+          echo "Screenshot saved: $output"
+          ;;
+        capture)
+          log="$directory/${stamp}_${safe_serial}${suffix}.log"
+          shot="$directory/${stamp}_${safe_serial}${suffix}.png"
+          adb_call -s "$serial" logcat -d -t 5000 -v threadtime > "$log"
+          if ! adb_call -s "$serial" exec-out screencap -p > "$shot" || [ ! -s "$shot" ]; then
+            rm -f "$shot"
+            echo "Logcat saved, but screenshot capture failed: $log" >&2
+            return 4
+          fi
+          printf '%s\t%s\t%s\t%s\n' "$stamp" "$serial" "$log" "$shot" >> "$directory/history.tsv"
+          echo "Device test capture saved:"
+          echo "  Logcat: $log"
+          echo "  Screenshot: $shot"
+          ;;
+      esac
+      ;;
+    history)
+      history="$PWD/.clydevibe/device-tests/history.tsv"
+      if [ -f "$history" ]; then tail -n 20 "$history"; else echo "No device test captures for this project."; fi
+      ;;
+    help|-h|--help) usage ;;
+    *) echo "Unknown device action: $action" >&2; usage >&2; return 2 ;;
+  esac
+}
+
+case "${1:-help}" in
+  doctor) doctor ;;
+  install) install_toolchain ;;
+  build) shift; build_project "${1:-.}" ;;
+  remote-build) shift; remote_build "${1:-}" ;;
+  device) shift; device_bridge "$@" ;;
+  help|-h|--help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac
+ || return 1
+  port="${endpoint##*:}"
+  [ "$port" -ge 1 ] 2>/dev/null && [ "$port" -le 65535 ] 2>/dev/null
 }
 
 valid_serial() {
