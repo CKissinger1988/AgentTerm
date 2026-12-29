@@ -43,6 +43,11 @@ check sh -n "$scripts/clydevibe-desktop.sh"
 grep -F 'clydevibe-desktop doctor' "$root/app/src/main/java/dev/clydevibe/ui/LinuxDesktopActivity.kt" >/dev/null
 grep -F 'clydevibe-desktop start' "$root/app/src/main/java/dev/clydevibe/ui/LinuxDesktopActivity.kt" >/dev/null
 grep -F 'linuxRdpClientInstalled' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
+grep -F 'Save terminal transcript…' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
+grep -F 'Bookmark this position…' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
+grep -F 'TerminalBookmarkRules.currentLineIndex' "$root/app/src/main/java/dev/clydevibe/ui/TerminalView.kt" >/dev/null
+grep -F 'addTerminalBookmark' "$root/app/src/main/java/dev/clydevibe/service/TerminalService.kt" >/dev/null
+grep -F 'bookmarks' "$root/app/src/main/java/dev/clydevibe/service/TerminalService.kt" >/dev/null
 
 # ---- LXQt desktop diagnostics and session lifecycle -------------------------
 desktop_root="$tmp/desktop-root"
