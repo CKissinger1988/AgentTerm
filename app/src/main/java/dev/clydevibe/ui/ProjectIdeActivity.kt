@@ -1,6 +1,8 @@
 package dev.clydevibe.ui
 
 import android.app.Activity
+import android.text.Editable
+import android.text.TextWatcher
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -16,6 +18,7 @@ import android.net.Uri
 import android.provider.Settings
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -128,6 +131,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     override fun onStop() {
+        saveWorkspaceLayout()
         if (terminalBound) {
             terminalService?.removeUiListener(this)
             terminalSessionsObserver?.let { terminalService?.removeSessionsObserver(it) }
@@ -150,9 +154,14 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             projectRoot = File(linuxRoot, "root")
         }
         if (!projectRoot.exists()) projectRoot.mkdirs()
-        splitWorkspace = savedInstanceState?.getBoolean(STATE_SPLIT, false) ?: false
-        splitRatio = savedInstanceState?.getFloat(STATE_SPLIT_RATIO, 0.5f)?.coerceIn(0.25f, 0.75f) ?: 0.5f
+        val layoutPrefs = workspaceLayoutPreferences()
+        splitWorkspace = savedInstanceState?.getBoolean(STATE_SPLIT)
+            ?: layoutPrefs.getBoolean("split", false)
+        splitRatio = (savedInstanceState?.getFloat(STATE_SPLIT_RATIO)
+            ?: layoutPrefs.getFloat("split_ratio", 0.5f)).coerceIn(0.25f, 0.75f)
         activePanel = savedInstanceState?.getString(STATE_PANEL)?.let {
+            runCatching { WorkspacePanel.valueOf(it) }.getOrNull()
+        } ?: layoutPrefs.getString("panel", WorkspacePanel.EDITOR.name)?.let {
             runCatching { WorkspacePanel.valueOf(it) }.getOrNull()
         } ?: WorkspacePanel.EDITOR
         taskRunner = ProjectCommandRunner(env, projectRoot)
@@ -555,8 +564,21 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         switchPanel(panel)
     }
 
+    private fun workspaceLayoutPreferences() =
+        getSharedPreferences("workspace_layouts_${projectRoot.absolutePath.hashCode()}", MODE_PRIVATE)
+
+    private fun saveWorkspaceLayout() {
+        if (!::projectRoot.isInitialized) return
+        workspaceLayoutPreferences().edit()
+            .putBoolean("split", splitWorkspace)
+            .putFloat("split_ratio", splitRatio.coerceIn(0.25f, 0.75f))
+            .putString("panel", activePanel.name)
+            .apply()
+    }
+
     private fun switchPanel(panel: WorkspacePanel) {
         activePanel = panel
+        saveWorkspaceLayout()
         renderWorkspace()
         when (panel) {
             WorkspacePanel.CHANGES -> refreshGitChanges()
@@ -572,6 +594,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         splitWorkspace = !splitWorkspace
         if (activePanel == WorkspacePanel.EDITOR && splitWorkspace) activePanel = WorkspacePanel.PREVIEW
+        saveWorkspaceLayout()
         renderWorkspace()
         if (activePanel == WorkspacePanel.CHANGES) refreshGitChanges()
     }
@@ -1503,8 +1526,81 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
+    /** Keyboard-first command search for DeX; the phone toolbar exposes the same core actions. */
+    /** Searchable keyboard-first command palette for DeX and touch navigation. */
+    private fun showCommandPalette() {
+        val commands = listOf<Pair<String, () -> Unit>>(
+            "Back to terminal" to { leaveIde() },
+            "Open project files" to { runEditorAction { showFilePicker() } },
+            "Quick open file" to { runEditorAction { showQuickOpen() } },
+            "Search project contents" to { runEditorAction { showProjectSearch() } },
+            "Find in current file" to { runEditorAction { showFind() } },
+            "Save current file" to { runEditorAction { saveCurrent() } },
+            "Build project" to { launchTask("build") },
+            "Run project tests" to { launchTask("test") },
+            "Review Git changes" to { showPanel(WorkspacePanel.CHANGES) },
+            "Open project preview" to { showPanel(WorkspacePanel.PREVIEW); loadPreview() },
+            "Toggle split workspace" to { toggleSplitWorkspace() },
+            "Show terminal" to { toggleTerminalDock() },
+            "Open AI agent operations" to {
+                startActivity(Intent().setClassName(this, "dev.clydevibe.MainActivity")
+                    .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    .putExtra(EXTRA_OPEN_COMMAND_CENTER, true))
+            },
+        )
+        val search = EditText(this).apply {
+            hint = "Search commands…"
+            setSingleLine(true)
+            textSize = 14f
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        val list = android.widget.ListView(this).apply {
+            isTextFilterEnabled = true
+            dividerHeight = dp(1)
+        }
+        val adapter = android.widget.ArrayAdapter(
+            this,
+            android.R.layout.simple_list_item_1,
+            commands.map { it.first },
+        )
+        list.adapter = adapter
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) {
+                adapter.filter.filter(text)
+            }
+            override fun afterTextChanged(editable: Editable?) = Unit
+        })
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(search, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+            val listHeight = minOf(dp(420), (resources.displayMetrics.heightPixels * 0.55f).toInt())
+                .coerceAtLeast(dp(220))
+            addView(list, LinearLayout.LayoutParams(-1, listHeight))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Command palette")
+            .setView(content)
+            .setNegativeButton("Close", null)
+            .create()
+        list.setOnItemClickListener { _, _, position, _ ->
+            val label = adapter.getItem(position) ?: return@setOnItemClickListener
+            dialog.dismiss()
+            commands.firstOrNull { it.first == label }?.second?.invoke()
+        }
+        dialog.setOnShowListener {
+            search.requestFocus()
+            search.post {
+                val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+                imm.showSoftInput(search, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+            }
+        }
+        dialog.show()
+    }
+
     private fun showIdeMenu(anchor: View) {
         val menu = PopupMenu(this, anchor)
+        menu.menu.add("Command palette")
         menu.menu.add("Back to terminal")
         menu.menu.add("Project files")
         menu.menu.add("Quick open")
@@ -1520,6 +1616,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         menu.menu.add("Close IDE")
         menu.setOnMenuItemClickListener { item ->
             when (item.title.toString()) {
+                "Command palette" -> showCommandPalette()
                 "Back to terminal" -> leaveIde()
                 "Project files" -> runEditorAction { showFilePicker() }
                 "Quick open" -> runEditorAction { showQuickOpen() }
@@ -1916,9 +2013,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (event.isCtrlPressed && event.isShiftPressed && keyCode == KeyEvent.KEYCODE_P) {
-            startActivity(Intent().setClassName(this, "dev.clydevibe.MainActivity")
-                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                .putExtra(EXTRA_OPEN_COMMAND_CENTER, true))
+            showCommandPalette()
             return true
         }
         if (event.isCtrlPressed && !event.isShiftPressed) {

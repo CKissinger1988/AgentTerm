@@ -2339,13 +2339,13 @@ if __name__ == "__main__":
         if (session == null) {
             AlertDialog.Builder(this)
                 .setTitle("Vibe coding")
-                .setMessage("Start an AI session, or open multi-agent dispatch to create and coordinate several persistent CLI sessions.")
-                .setItems(arrayOf("Open OpenCode", "Open Codex", "Open Claude", "Multi-agent dispatch")) { _, which ->
+                .setItems(arrayOf("Agent operations center", "Open OpenCode", "Open Codex", "Open Claude", "Multi-agent dispatch")) { _, which ->
                     when (which) {
-                        0 -> openSession(SessionKind.OPENCODE)
-                        1 -> openSession(SessionKind.CODEX)
-                        2 -> openSession(SessionKind.CLAUDE)
-                        3 -> showMultiAgentDispatchDialog()
+                        0 -> showAgentOperationsCenter()
+                        1 -> openSession(SessionKind.OPENCODE)
+                        2 -> openSession(SessionKind.CODEX)
+                        3 -> openSession(SessionKind.CLAUDE)
+                        4 -> showMultiAgentDispatchDialog()
                     }
                 }
                 .setNegativeButton("Cancel", null)
@@ -2357,6 +2357,7 @@ if __name__ == "__main__":
             attachCurrent()
         }
         val templates = listOf(
+            "Agent operations center" to "",
             "Dispatch to multiple agents" to "",
             "Plan a feature" to "Act as my senior software engineer. Inspect the current project and understand its architecture before proposing anything. Do not edit files yet. Give me a concise implementation plan, files likely to change, risks, and tests to run. Ask only essential clarifying questions.\n\nFeature request: ",
             "Implement a feature" to "Implement the following request in the current project. First inspect the existing code and conventions, then make the smallest coherent change. Add or update regression tests, run relevant checks, fix failures, and summarize changed files and results. Preserve existing behavior unless the request requires changing it. Do not delete user data or perform destructive Git operations.\n\nRequest: ",
@@ -2368,11 +2369,242 @@ if __name__ == "__main__":
         AlertDialog.Builder(this)
             .setTitle("Vibe coding")
             .setItems(templates.map { it.first }.toTypedArray()) { _, which ->
-                if (which == 0) showMultiAgentDispatchDialog()
-                else showVibePromptEditor(templates[which].first, templates[which].second)
+                when (which) {
+                    0 -> showAgentOperationsCenter()
+                    1 -> showMultiAgentDispatchDialog()
+                    else -> showVibePromptEditor(templates[which].first, templates[which].second)
+                }
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    /**
+     * Live control surface for persistent CLI agents. The terminal sessions remain owned by
+     * TerminalService; this screen only observes, switches, starts, and explicitly closes them.
+     */
+    private fun showAgentOperationsCenter() {
+        val sessionKinds = listOf(
+            "OpenCode" to SessionKind.OPENCODE,
+            "Codex" to SessionKind.CODEX,
+            "Claude" to SessionKind.CLAUDE,
+        )
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+        }
+        val intro = TextView(this).apply {
+            text = "Manage persistent coding agents without replacing their native CLI sessions. Select a session to return to its terminal; use the menu for session actions."
+            textSize = 12f
+            setTextColor(0xff91a1b3.toInt())
+            setPadding(0, 0, 0, (10 * dp).toInt())
+        }
+        panel.addView(intro)
+        val starts = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        var dialog: AlertDialog? = null
+        sessionKinds.forEach { (label, kind) ->
+            starts.addView(TextView(this).apply {
+                text = "+ $label"
+                textSize = 12f
+                setTextColor(0xff8bd5ff.toInt())
+                gravity = Gravity.CENTER
+                minHeight = (38 * dp).toInt()
+                setPadding((8 * dp).toInt(), 0, (8 * dp).toInt(), 0)
+                isClickable = true
+                isFocusable = true
+                tooltipText = "Start a persistent $label CLI session."
+                setOnClickListener {
+                    dialog?.dismiss()
+                    openSession(kind, makeCurrent = false)
+                    termView.postDelayed({ showAgentOperationsCenter() }, 700)
+                }
+            })
+        }
+        panel.addView(starts)
+        val dispatch = TextView(this).apply {
+            text = "Dispatch one task to selected agents  →"
+            textSize = 12f
+            setTextColor(0xff9be7c4.toInt())
+            minHeight = (40 * dp).toInt()
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            tooltipText = "Send the same task to multiple running agent sessions."
+            setOnClickListener {
+                dialog?.dismiss()
+                showMultiAgentDispatchDialog()
+            }
+        }
+        panel.addView(dispatch)
+        val divider = View(this).apply { setBackgroundColor(0xff263443.toInt()) }
+        panel.addView(divider, LinearLayout.LayoutParams(-1, (1 * dp).toInt()))
+        val sessions = service?.sessions?.filter { it.kind in sessionKinds.map { entry -> entry.second } }.orEmpty()
+            .sortedWith(compareBy<TerminalSession> { it.workspaceName.lowercase() }.thenBy { it.id })
+        panel.addView(TextView(this).apply {
+            text = "RUNNING AGENTS  ·  ${sessions.count { it.isRunning && !it.userClosed }} ACTIVE"
+            textSize = 10f
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = .08f
+            setTextColor(0xff83cfff.toInt())
+            setPadding(0, (12 * dp).toInt(), 0, (6 * dp).toInt())
+        })
+        if (sessions.isEmpty()) {
+            panel.addView(TextView(this).apply {
+                text = "No agent sessions yet. Start OpenCode, Codex, or Claude above. Sessions continue running in the background when you leave this screen."
+                textSize = 12f
+                setTextColor(0xffa9b8c9.toInt())
+                setPadding(0, (8 * dp).toInt(), 0, (12 * dp).toInt())
+            })
+        } else {
+            var lastWorkspace: String? = null
+            sessions.forEach { target ->
+                if (lastWorkspace != target.workspaceName) {
+                    lastWorkspace = target.workspaceName
+                    panel.addView(TextView(this).apply {
+                        text = target.workspaceName.uppercase()
+                        textSize = 10f
+                        typeface = Typeface.DEFAULT_BOLD
+                        letterSpacing = .08f
+                        setTextColor(0xff8bd5ff.toInt())
+                        setPadding(0, (12 * dp).toInt(), 0, (3 * dp).toInt())
+                    })
+                }
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding((4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt())
+                }
+                val state = if (target.isRunning && !target.userClosed) "RUNNING" else "STOPPED"
+                val detail = TextView(this).apply {
+                    text = "${target.kind.label.uppercase()}  ·  ${target.displayTitle}\n${target.workspaceName}  ·  $state  ·  session #${target.id}"
+                    textSize = 12f
+                    setTextColor(if (target.isRunning) 0xffdce6f2.toInt() else 0xff8293a6.toInt())
+                    setPadding((6 * dp).toInt(), (5 * dp).toInt(), (6 * dp).toInt(), (5 * dp).toInt())
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        if (target.isRunning) {
+                            current = target
+                            attachCurrent()
+                            dialog?.dismiss()
+                        } else {
+                            Toast.makeText(this@MainActivity, "That agent session has ended.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                row.addView(detail, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                val more = TextView(this).apply {
+                    text = "⋮"
+                    textSize = 20f
+                    gravity = Gravity.CENTER
+                    minWidth = (40 * dp).toInt()
+                    minHeight = (40 * dp).toInt()
+                    contentDescription = "Actions for ${target.kind.label} session"
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { anchor ->
+                        val menu = PopupMenu(this@MainActivity, anchor)
+                        menu.menu.add("Switch to session").isEnabled = target.isRunning
+                        menu.menu.add("Rename session")
+                        menu.menu.add("Move to workspace")
+                        menu.menu.add("Close session")
+                        menu.setOnMenuItemClickListener { item ->
+                            when (item.title.toString()) {
+                                "Switch to session" -> {
+                                    if (target.isRunning) {
+                                        current = target
+                                        attachCurrent()
+                                        dialog?.dismiss()
+                                    }
+                                    true
+                                }
+                                "Rename session" -> {
+                                    val name = EditText(this@MainActivity).apply {
+                                        setSingleLine(true)
+                                        setText(target.displayTitle)
+                                        hint = "Session name"
+                                    }
+                                    AlertDialog.Builder(this@MainActivity)
+                                        .setTitle("Rename session")
+                                        .setView(name)
+                                        .setNegativeButton("Cancel", null)
+                                        .setPositiveButton("Save") { _, _ ->
+                                            val value = name.text.toString().trim()
+                                            target.customName = value.takeIf { it.isNotEmpty() }
+                                            dialog?.dismiss()
+                                            showAgentOperationsCenter()
+                                        }
+                                        .show()
+                                    true
+                                }
+                                "Move to workspace" -> {
+                                    val workspaces = ((service?.sessions.orEmpty().map { it.workspaceName } +
+                                        listOf("Default", "Feature work", "Debugging", "Review")).distinct() +
+                                        "Create workspace…")
+                                    AlertDialog.Builder(this@MainActivity)
+                                        .setTitle("Move session to workspace")
+                                        .setItems(workspaces.toTypedArray()) { _, which ->
+                                            if (which == workspaces.lastIndex) {
+                                                val name = EditText(this@MainActivity).apply {
+                                                    setSingleLine(true)
+                                                    hint = "Workspace name"
+                                                }
+                                                AlertDialog.Builder(this@MainActivity)
+                                                    .setTitle("Create workspace")
+                                                    .setView(name)
+                                                    .setNegativeButton("Cancel", null)
+                                                    .setPositiveButton("Create") { _, _ ->
+                                                        val value = name.text.toString().trim()
+                                                        if (value.isNotEmpty()) target.workspaceName = value
+                                                        dialog?.dismiss()
+                                                        showAgentOperationsCenter()
+                                                    }
+                                                    .show()
+                                            } else {
+                                                target.workspaceName = workspaces[which]
+                                                dialog?.dismiss()
+                                                showAgentOperationsCenter()
+                                            }
+                                        }
+                                        .setNegativeButton("Cancel", null)
+                                        .show()
+                                    true
+                                }
+                                "Close session" -> {
+                                    AlertDialog.Builder(this@MainActivity)
+                                        .setTitle("Close ${target.kind.label} session?")
+                                        .setMessage("This stops the CLI process in this session. Other agent sessions remain untouched.")
+                                        .setNegativeButton("Cancel", null)
+                                        .setPositiveButton("Close") { _, _ ->
+                                            service?.closeSession(target)
+                                            dialog?.dismiss()
+                                            termView.postDelayed({ showAgentOperationsCenter() }, 350)
+                                        }
+                                        .show()
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
+                        menu.show()
+                    }
+                }
+                row.addView(more)
+                panel.addView(row)
+                panel.addView(View(this).apply { setBackgroundColor(0xff1d2a38.toInt()) },
+                    LinearLayout.LayoutParams(-1, (1 * dp).toInt()))
+            }
+        }
+        val scroll = android.widget.ScrollView(this).apply { addView(panel) }
+        dialog = AlertDialog.Builder(this)
+            .setTitle("Agent operations")
+            .setView(scroll)
+            .setNegativeButton("Done", null)
+            .create()
+        dialog?.show()
     }
 
     private fun showMultiAgentDispatchDialog() {
@@ -2398,7 +2630,7 @@ if __name__ == "__main__":
         } else {
             sessions.forEach { session ->
                 val check = CheckBox(this).apply {
-                    text = "${session.kind.label}  ·  ${session.title}"
+                    text = "${session.kind.label}  ·  ${session.displayTitle}  ·  ${session.workspaceName}"
                     textSize = 13f
                     setTextColor(0xffe3eaf2.toInt())
                     isChecked = session === current
