@@ -562,12 +562,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun workspaceLayoutPreferences() =
-        getSharedPreferences("workspace_layouts", MODE_PRIVATE)
-            .let { prefs -> prefs.edit().putString("active_project_key", projectRoot.absolutePath.hashCode().toString()).apply(); prefs }
-            .let { prefs ->
-                val key = projectRoot.absolutePath.hashCode().toString()
-                getSharedPreferences("workspace_layouts_$key", MODE_PRIVATE)
-            }
+        getSharedPreferences("workspace_layouts_${projectRoot.absolutePath.hashCode()}", MODE_PRIVATE)
 
     private fun saveWorkspaceLayout() {
         if (!::projectRoot.isInitialized) return
