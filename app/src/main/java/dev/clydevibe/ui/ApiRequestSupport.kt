@@ -30,7 +30,7 @@ object ApiRequestSupport {
             val name = line.substring(0, separator).trim()
             val value = line.substring(separator + 1).trim()
             require(name.matches(Regex("[A-Za-z0-9-]+"))) { "Header name on line ${index + 1} is invalid." }
-            require(value.none { it == '\\r' || it == '\\n' || it == '\\u0000' }) { "Header value on line ${index + 1} contains a control character." }
+            require(value.none { it == '\r' || it == '\n' || it == '\u0000' }) { "Header value on line ${index + 1} contains a control character." }
             result += name to value
         }
         return result
