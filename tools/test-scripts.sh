@@ -40,6 +40,10 @@ grep -F 'val command = "exec " + arguments.joinToString' "$root/app/src/main/jav
 grep -F 'stopAndroidLogcatStream' "$root/app/src/main/java/dev/clydevibe/ui/ProjectIdeActivity.kt" >/dev/null
 check sh -n "$scripts/clydevibe-tools.sh"
 grep -F "doctor)" "$scripts/clydevibe-tools.sh" >/dev/null
+grep -F 'remote) pkg openssh-client' "$scripts/clydevibe-tools.sh" >/dev/null
+grep -F '"Remote SSH" to "remote"' "$root/app/src/main/java/dev/clydevibe/ui/EnvironmentWorkbenchActivity.kt" >/dev/null
+grep -F 'StrictHostKeyChecking=ask' "$root/app/src/main/java/dev/clydevibe/ui/RemoteSshProfile.kt" >/dev/null
+grep -F 'Passwords and private keys are never saved' "$root/app/src/main/java/dev/clydevibe/ui/EnvironmentWorkbenchActivity.kt" >/dev/null
 grep -F "EnvironmentWorkbenchActivity" "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
 grep -F 'Android app (Kotlin)' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
 grep -F 'applicationId = "$androidApplicationId"' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
