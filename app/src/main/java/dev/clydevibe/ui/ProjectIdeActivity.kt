@@ -2,13 +2,18 @@ package dev.clydevibe.ui
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.ServiceConnection
 import android.graphics.Typeface
 import android.os.Bundle
+import android.os.IBinder
 import android.net.Uri
 import android.view.KeyEvent
 import android.view.View
-import android.widget.Button
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -18,7 +23,11 @@ import android.widget.TextView
 import android.widget.Toast
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import dev.clydevibe.WorkspaceSidebar
 import dev.clydevibe.env.AppEnv
+import dev.clydevibe.env.SessionKind
+import dev.clydevibe.service.TerminalService
+import dev.clydevibe.term.TerminalSession
 import org.json.JSONObject
 import java.io.File
 import java.nio.charset.StandardCharsets
@@ -27,7 +36,7 @@ import java.nio.charset.StandardCharsets
  * Native, offline-first project workspace. Files are edited directly in the selected
  * PRoot project directory; build/test actions are delegated to the existing Linux session.
  */
-class ProjectIdeActivity : Activity() {
+class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Callbacks {
     private lateinit var env: AppEnv
     private lateinit var projectRoot: File
     private lateinit var explorer: LinearLayout
@@ -40,6 +49,14 @@ class ProjectIdeActivity : Activity() {
     private lateinit var taskRunner: ProjectCommandRunner
     private lateinit var gitRunner: ProjectCommandRunner
     private lateinit var previewRunner: ProjectCommandRunner
+    private lateinit var terminalDock: LinearLayout
+    private lateinit var terminalSessionsRow: LinearLayout
+    private lateinit var terminalView: TerminalView
+    private lateinit var terminalExtraKeys: ExtraKeysView
+    private var terminalService: TerminalService? = null
+    private var terminalSession: TerminalSession? = null
+    private var terminalBound = false
+    private var terminalSessionsObserver: (() -> Unit)? = null
     private val openFiles = linkedMapOf<String, String>()
     private var activeFile: File? = null
     private var savedText = ""
@@ -60,6 +77,47 @@ class ProjectIdeActivity : Activity() {
     private fun dp(value: Int) = (value * density).toInt()
 
     private enum class WorkspacePanel { EDITOR, CHANGES, TASKS, PREVIEW }
+
+    private val terminalConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            val service = (binder as TerminalService.LocalBinder).service
+            terminalService = service
+            service.addUiListener(this@ProjectIdeActivity)
+            val observer: () -> Unit = { runOnUiThread { refreshTerminalSessions() } }
+            terminalSessionsObserver = observer
+            service.addSessionsObserver(observer)
+            refreshTerminalSessions()
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {
+            terminalService?.removeUiListener(this@ProjectIdeActivity)
+            terminalSessionsObserver?.let { terminalService?.removeSessionsObserver(it) }
+            terminalSessionsObserver = null
+            terminalService = null
+            terminalSession = null
+            if (::terminalView.isInitialized) terminalView.session = null
+            refreshTerminalSessions()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!terminalBound) {
+            terminalBound = bindService(Intent(this, TerminalService::class.java), terminalConnection, Context.BIND_AUTO_CREATE)
+        }
+    }
+
+    override fun onStop() {
+        if (terminalBound) {
+            terminalService?.removeUiListener(this)
+            terminalSessionsObserver?.let { terminalService?.removeSessionsObserver(it) }
+            terminalSessionsObserver = null
+            try { unbindService(terminalConnection) } catch (_: IllegalArgumentException) {}
+            terminalBound = false
+            terminalService = null
+        }
+        super.onStop()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -97,17 +155,23 @@ class ProjectIdeActivity : Activity() {
             intent.getStringExtra(EXTRA_FILE)?.let { path -> openFile(File(path)) }
         }
         renderWorkspace()
+        intent.getStringExtra(EXTRA_SEARCH_QUERY)?.takeIf { it.isNotBlank() }?.let { showProjectSearch(it) }
         if (activePanel == WorkspacePanel.CHANGES) refreshGitChanges()
     }
 
     private fun label(text: String, size: Float = 13f, color: Int = 0xffdce6f2.toInt()) =
         TextView(this).apply { this.text = text; textSize = size; setTextColor(color) }
 
-    private fun button(text: String, action: () -> Unit) = Button(this).apply {
+    private fun button(text: String, action: () -> Unit) = TextView(this).apply {
         this.text = text
-        isAllCaps = false
         textSize = 12f
-        setPadding(dp(8), 0, dp(8), 0)
+        setTextColor(0xffb9c9d9.toInt())
+        gravity = android.view.Gravity.CENTER
+        setPadding(dp(10), dp(4), dp(10), dp(4))
+        minHeight = dp(36)
+        minWidth = dp(42)
+        isClickable = true
+        isFocusable = true
         tooltipText = when (text) {
             "← Back", "Back" -> "Return to the ClydeVibe terminal."
             "⋮" -> "Open IDE navigation and workspace actions."
@@ -123,7 +187,7 @@ class ProjectIdeActivity : Activity() {
             "Tasks" -> "View task output or stop a running task."
             "Preview" -> "Open the project's browser preview."
             "Split" -> "Toggle the editor and side panel split."
-            "Terminal" -> "Open a shell in this project."
+            "Terminal" -> "Open the interactive terminal dock."
             "Refresh" -> "Refresh Git status and changed files."
             "Checkpoint" -> "Save a safe Git checkpoint."
             "Restore" -> "Restore a saved Git checkpoint."
@@ -131,6 +195,37 @@ class ProjectIdeActivity : Activity() {
             "Stop" -> "Stop the running project command."
             "Reload" -> "Reload the preview page."
             "Clear" -> "Clear the task output."
+            else -> text
+        }
+        setOnClickListener { action() }
+    }
+
+    /** Compact, flat workspace action for DeX; avoids oversized raised Android buttons. */
+    private fun actionItem(text: String, action: () -> Unit) = TextView(this).apply {
+        this.text = text
+        textSize = 12f
+        setTextColor(0xffb9c9d9.toInt())
+        gravity = android.view.Gravity.CENTER
+        setPadding(dp(11), dp(4), dp(11), dp(4))
+        minHeight = dp(36)
+        minWidth = dp(42)
+        isClickable = true
+        isFocusable = true
+        tooltipText = when (text) {
+            "Agent" -> "Open the AI coding command center."
+            "Editor" -> "Show the source editor."
+            "Files" -> "Browse files in this project."
+            "Open" -> "Quick-open a project file."
+            "Find" -> "Find text in the current file."
+            "Search" -> "Search across project files."
+            "Save" -> "Save the current file."
+            "Build" -> "Build this project and show output."
+            "Test" -> "Run this project's tests and show output."
+            "Changes" -> "Review Git changes and file diffs."
+            "Tasks" -> "View task output or stop a running task."
+            "Preview" -> "Open the project's browser preview."
+            "Split" -> "Toggle the editor and side panel split."
+            "Terminal" -> "Open the interactive CLI terminal."
             else -> text
         }
         setOnClickListener { action() }
@@ -157,7 +252,7 @@ class ProjectIdeActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(8), 0, dp(8), 0)
         }, LinearLayout.LayoutParams(0, dp(44), 1f))
-        lateinit var ideMenuButton: Button
+        lateinit var ideMenuButton: TextView
         ideMenuButton = button("⋮") { showIdeMenu(ideMenuButton) }.apply {
             contentDescription = "IDE navigation and menu"
             textSize = 20f
@@ -174,21 +269,26 @@ class ProjectIdeActivity : Activity() {
             gravity = android.view.Gravity.CENTER_VERTICAL
             setPadding(dp(6), dp(2), dp(6), dp(2))
         }
-        actions.addView(button("Editor") { runEditorAction {} })
-        actions.addView(button("Files") {
+        actions.addView(actionItem("Agent") {
+            startActivity(Intent().setClassName(this, "dev.clydevibe.MainActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                .putExtra(EXTRA_OPEN_COMMAND_CENTER, true))
+        })
+        actions.addView(actionItem("Editor") { runEditorAction {} })
+        actions.addView(actionItem("Files") {
             runEditorAction { if (wide) refreshExplorer() else showFilePicker() }
         })
-        actions.addView(button("Open") { runEditorAction { showQuickOpen() } })
-        actions.addView(button("Find") { runEditorAction { showFind() } })
-        actions.addView(button("Search") { runEditorAction { showProjectSearch() } })
-        actions.addView(button("Save") { runEditorAction { saveCurrent() } })
-        actions.addView(button("Build") { launchTask("build") })
-        actions.addView(button("Test") { launchTask("test") })
-        actions.addView(button("Changes") { showPanel(WorkspacePanel.CHANGES) })
-        actions.addView(button("Tasks") { showPanel(WorkspacePanel.TASKS) })
-        actions.addView(button("Preview") { showPanel(WorkspacePanel.PREVIEW) })
-        actions.addView(button("Split") { toggleSplitWorkspace() })
-        actions.addView(button("Terminal") { launchTask("shell") })
+        actions.addView(actionItem("Open") { runEditorAction { showQuickOpen() } })
+        actions.addView(actionItem("Find") { runEditorAction { showFind() } })
+        actions.addView(actionItem("Search") { runEditorAction { showProjectSearch() } })
+        actions.addView(actionItem("Save") { runEditorAction { saveCurrent() } })
+        actions.addView(actionItem("Build") { launchTask("build") })
+        actions.addView(actionItem("Test") { launchTask("test") })
+        actions.addView(actionItem("Changes") { showPanel(WorkspacePanel.CHANGES) })
+        actions.addView(actionItem("Tasks") { showPanel(WorkspacePanel.TASKS) })
+        actions.addView(actionItem("Preview") { showPanel(WorkspacePanel.PREVIEW) })
+        actions.addView(actionItem("Split") { toggleSplitWorkspace() })
+        actions.addView(actionItem("Terminal") { toggleTerminalDock() })
         toolbar.addView(actions)
         root.addView(toolbar, LinearLayout.LayoutParams(-1, dp(42)))
 
@@ -263,11 +363,113 @@ class ProjectIdeActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0xff0b1119.toInt())
         }
-        if (wide) {
-            body.addView(explorerPane, LinearLayout.LayoutParams(dp(248), -1))
-        }
+        val workspaceSidebar = WorkspaceSidebar(this)
+        workspaceSidebar.addSection("Explorer", "▤", "Project explorer", explorerPane)
+        workspaceSidebar.addSection("Search", "⌕", "Search project", sidebarActionPanel(
+            "Search workspace",
+            "Find text across project files and open matching files in the editor.",
+            "Search project",
+        ) { showProjectSearch() })
+        workspaceSidebar.addSection("Git", "⑂", "Source control", sidebarActionPanel(
+            "Source control",
+            "Review changed files, stage or unstage, commit, switch branches, and sync with a remote.",
+            "Open Git changes",
+        ) { showPanel(WorkspacePanel.CHANGES) })
+        workspaceSidebar.addSection("Builds", "⚒", "Build and test", sidebarActionPanel(
+            "Build and test",
+            "Run project builds and tests, inspect live output, and stop long-running tasks.",
+            "Open task manager",
+        ) { showPanel(WorkspacePanel.TASKS) })
+        workspaceSidebar.addSection("Preview", "◫", "Project preview", sidebarActionPanel(
+            "Project preview",
+            "Start a development server and inspect the project in the built-in browser.",
+            "Open preview",
+        ) { showPanel(WorkspacePanel.PREVIEW) })
+        workspaceSidebar.addSection("Agents", "✧", "AI coding agents", sidebarActionPanel(
+            "AI coding agents",
+            "Return to the persistent OpenCode, Codex, Claude Code, and shell sessions.",
+            "Open agent workspace",
+        ) {
+            startActivity(Intent().setClassName(this, "dev.clydevibe.MainActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                .putExtra(EXTRA_OPEN_COMMAND_CENTER, true))
+        })
+        workspaceSidebar.addSection("Terminal", "›_", "Interactive terminal", sidebarActionPanel(
+            "Interactive terminal",
+            "Return to the live Linux terminal. Existing CLI sessions remain available.",
+            "Open terminal",
+        ) { toggleTerminalDock() })
+        if (wide) workspaceSidebar.showSection("Explorer") else workspaceSidebar.collapsePanel()
+        body.addView(
+            workspaceSidebar,
+            LinearLayout.LayoutParams(dp(if (wide) 260 else 40), -1),
+        )
         body.addView(contentArea, LinearLayout.LayoutParams(0, -1, 1f))
         root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        terminalDock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xff0d151f.toInt())
+            visibility = View.GONE
+        }
+        val terminalGrip = View(this).apply {
+            setBackgroundColor(0xff34485d.toInt())
+            contentDescription = "Drag to resize terminal panel"
+            var dragStartY = 0f
+            var dragStartHeight = dp(if (wide) 280 else 220)
+            setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        dragStartY = event.rawY
+                        dragStartHeight = terminalDock.layoutParams.height
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        val maxHeight = (resources.displayMetrics.heightPixels * 0.65f).toInt()
+                        val height = (dragStartHeight + dragStartY - event.rawY).toInt()
+                            .coerceIn(dp(120), maxHeight)
+                        terminalDock.layoutParams = terminalDock.layoutParams.apply { this.height = height }
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_UP,
+                    android.view.MotionEvent.ACTION_CANCEL -> true
+                    else -> false
+                }
+            }
+        }
+        terminalDock.addView(terminalGrip, LinearLayout.LayoutParams(-1, dp(6)))
+        val terminalHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(8), 0, dp(6), 0)
+            setBackgroundColor(0xff142131.toInt())
+            addView(label("TERMINAL", 10f, 0xff83cfff.toInt()).apply {
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(4), 0, dp(8), 0)
+            })
+            val sessionsScroll = HorizontalScrollView(this@ProjectIdeActivity).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(LinearLayout(this@ProjectIdeActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    terminalSessionsRow = this
+                })
+            }
+            addView(sessionsScroll, LinearLayout.LayoutParams(0, dp(42), 1f))
+            addView(actionItem("New shell") { createDockShell() })
+            addView(actionItem("Hide") { terminalDock.visibility = View.GONE })
+        }
+        terminalDock.addView(terminalHeader, LinearLayout.LayoutParams(-1, dp(42)))
+        terminalView = TerminalView(this).apply {
+            callbacks = this@ProjectIdeActivity
+            fontSizeSp = env.fontSizeSp
+        }
+        terminalDock.addView(terminalView, LinearLayout.LayoutParams(-1, 0, 1f))
+        terminalExtraKeys = ExtraKeysView(this, terminalView).apply {
+            visibility = if (wide) View.GONE else View.VISIBLE
+        }
+        terminalDock.addView(terminalExtraKeys, LinearLayout.LayoutParams(-1, -2))
+        root.addView(terminalDock, LinearLayout.LayoutParams(-1, dp(if (wide) 280 else 220)))
+
         if (!wide) {
             val bottom = HorizontalScrollView(this)
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -358,11 +560,24 @@ class ProjectIdeActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
             addView(label("Git changes", 16f, 0xff83cfff.toInt()), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(button("Refresh") { refreshGitChanges() })
-            addView(button("Checkpoint") { showCheckpointDialog() })
-            addView(button("Restore") { showRestoreCheckpointDialog() })
+            addView(actionItem("Branch") { showBranchDialog() })
+            addView(actionItem("Refresh") { refreshGitChanges() })
+            addView(actionItem("Checkpoint") { showCheckpointDialog() })
+            addView(actionItem("Restore") { showRestoreCheckpointDialog() })
         }
-        root.addView(header, LinearLayout.LayoutParams(-1, dp(48)))
+        root.addView(header, LinearLayout.LayoutParams(-1, dp(44)))
+        val gitActions = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(LinearLayout(this@ProjectIdeActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(actionItem("Stage all") { runGitAction("git add -A") })
+                addView(actionItem("Unstage all") { runGitAction("git reset") })
+                addView(actionItem("Commit") { showCommitDialog() })
+                addView(actionItem("Pull") { runGitAction("git pull --ff-only") })
+                addView(actionItem("Push") { runGitAction("git push") })
+            })
+        }
+        root.addView(gitActions, LinearLayout.LayoutParams(-1, dp(38)))
         val branch = label("Checking working tree…", 12f, 0xffa9b8c9.toInt()).apply {
             setPadding(dp(10), dp(5), dp(10), dp(5))
         }
@@ -380,6 +595,26 @@ class ProjectIdeActivity : Activity() {
         root.addView(diffScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.tag = branch
         return root
+    }
+
+    private fun sidebarActionPanel(
+        title: String,
+        detail: String,
+        actionLabel: String,
+        action: () -> Unit,
+    ): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(14), dp(14), dp(12), dp(8))
+        addView(label(title, 15f, 0xffe5edf7.toInt()).apply {
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        addView(label(detail, 12f, 0xff91a4b8.toInt()).apply {
+            setPadding(0, dp(8), 0, dp(14))
+        })
+        addView(actionItem(actionLabel, action).apply {
+            gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(8), dp(12), dp(8))
+        })
     }
 
     private fun panelSurface() = LinearLayout(this).apply {
@@ -421,9 +656,27 @@ class ProjectIdeActivity : Activity() {
                     changes.forEach { line ->
                         val state = line.substring(0, 2)
                         val path = line.substring(3).trim()
-                        rows.addView(button("$state  $path") { showGitDiff(path, state == "??") }.apply {
-                            gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
-                        }, LinearLayout.LayoutParams(-1, dp(42)))
+                        val row = LinearLayout(this@ProjectIdeActivity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = android.view.Gravity.CENTER_VERTICAL
+                            setPadding(dp(8), 0, dp(4), 0)
+                            addView(label(state, 11f, if (state.contains('?') || state.contains('A')) 0xff8bd5a8.toInt() else 0xffffc477.toInt()).apply {
+                                typeface = Typeface.MONOSPACE
+                            }, LinearLayout.LayoutParams(dp(34), -1))
+                            addView(label(path, 12f).apply {
+                                maxLines = 1
+                                ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                                isClickable = true
+                                setOnClickListener { showGitDiff(path, state == "??") }
+                                tooltipText = "Inspect diff: $path"
+                            }, LinearLayout.LayoutParams(0, -1, 1f))
+                            val shouldStage = state == "??" || state[1] != ' '
+                            addView(actionItem(if (shouldStage) "Stage" else "Unstage") {
+                                val operation = if (shouldStage) "git add --" else "git reset --"
+                                runGitAction("$operation ${shellQuote(path)}")
+                            })
+                        }
+                        rows.addView(row, LinearLayout.LayoutParams(-1, dp(40)))
                     }
                 }
                 if (exitCode != 0 && error == null && changes.isEmpty()) gitDiffText?.text = result.toString()
@@ -449,6 +702,59 @@ class ProjectIdeActivity : Activity() {
                 if (output.isEmpty()) gitDiffText?.text = error ?: "No diff output for $path."
             }
         })
+    }
+
+    private fun showBranchDialog() {
+        val output = StringBuilder()
+        gitRunner.run("git branch --format='%(refname:short)'", object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) { output.append(text) }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (error != null || exitCode != 0) {
+                    Toast.makeText(this@ProjectIdeActivity, error ?: "Unable to list Git branches.", Toast.LENGTH_LONG).show()
+                    return
+                }
+                val branches = output.toString().lineSequence().map { it.trim() }.filter { it.isNotBlank() }.toList()
+                AlertDialog.Builder(this@ProjectIdeActivity)
+                    .setTitle("Switch Git branch")
+                    .setItems(branches.toTypedArray()) { _, which ->
+                        runGitAction("git switch -- ${shellQuote(branches[which])}")
+                    }
+                    .setPositiveButton("New branch…") { _, _ ->
+                        val input = EditText(this@ProjectIdeActivity).apply {
+                            hint = "Branch name"
+                            setSingleLine(true)
+                        }
+                        AlertDialog.Builder(this@ProjectIdeActivity).setTitle("Create branch")
+                            .setView(input)
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Create") { _, _ ->
+                                val name = input.text.toString().trim()
+                                if (name.isNotBlank()) runGitAction("git switch -c ${shellQuote(name)}")
+                            }.show()
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
+            }
+        })
+    }
+
+    private fun showCommitDialog() {
+        val input = EditText(this).apply {
+            hint = "Commit message"
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this).setTitle("Commit staged changes")
+            .setMessage("Only staged changes will be committed.")
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Commit") { _, _ ->
+                val message = input.text.toString().trim()
+                if (message.isBlank()) {
+                    Toast.makeText(this, "Enter a commit message.", Toast.LENGTH_SHORT).show()
+                } else {
+                    runGitAction("git commit -m ${shellQuote(message)}")
+                }
+            }.show()
     }
 
     private fun showCheckpointDialog() {
@@ -808,8 +1114,12 @@ class ProjectIdeActivity : Activity() {
         dialog.show()
     }
 
-    private fun showProjectSearch() {
-        val input = EditText(this).apply { hint = "Search source contents"; setSingleLine() }
+    private fun showProjectSearch(initialQuery: String? = null) {
+        val input = EditText(this).apply {
+            hint = "Search source contents"
+            setSingleLine()
+            initialQuery?.let { setText(it) }
+        }
         AlertDialog.Builder(this).setTitle("Search in project").setView(input)
             .setNegativeButton("Cancel", null).setPositiveButton("Search") { _, _ ->
                 val query = input.text.toString()
@@ -980,11 +1290,115 @@ class ProjectIdeActivity : Activity() {
             launchProjectCommand(task)
             return
         }
+        toggleTerminalDock()
+    }
+
+    private fun toggleTerminalDock() {
+        if (!::terminalDock.isInitialized) return
+        val opening = terminalDock.visibility != View.VISIBLE
+        terminalDock.visibility = if (opening) View.VISIBLE else View.GONE
+        if (opening) {
+            val current = terminalService?.sessions?.lastOrNull { it.isRunning && !it.userClosed }
+            if (terminalSession == null || terminalSession?.isRunning != true) attachTerminalSession(current)
+            if (current == null && terminalSession == null) createDockShell()
+            terminalView.requestFocus()
+        }
+    }
+
+    private fun createDockShell() {
+        val service = terminalService
+        if (service == null) {
+            Toast.makeText(this, "Terminal service is still starting.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val session = service.createSession(SessionKind.SHELL, terminalView.gridCols, terminalView.gridRows)
+        if (session == null) {
+            Toast.makeText(this, "Could not start a shell session.", Toast.LENGTH_LONG).show()
+            return
+        }
+        attachTerminalSession(session)
         val linuxPath = "/" + projectRoot.relativeTo(env.rootfs).path
-        val intent = Intent().setClassName(this, "dev.clydevibe.MainActivity")
-            .putExtra(EXTRA_PROJECT, "/${projectRoot.relativeTo(env.rootfs).path}")
-            .putExtra(EXTRA_COMMAND, "cd ${shellQuote(linuxPath)} && pwd")
-        startActivity(intent)
+        session.write("cd ${shellQuote(linuxPath)} && clear\r")
+    }
+
+    private fun attachTerminalSession(session: TerminalSession?) {
+        terminalSession = session
+        if (::terminalView.isInitialized) terminalView.session = session
+        refreshTerminalSessions()
+    }
+
+    private fun refreshTerminalSessions() {
+        if (!::terminalSessionsRow.isInitialized) return
+        terminalSessionsRow.removeAllViews()
+        val sessions = terminalService?.sessions?.filter { it.isRunning && !it.userClosed }.orEmpty()
+        if (sessions.isEmpty()) {
+            terminalSessionsRow.addView(label("No active sessions", 11f, 0xff91a4b8.toInt()).apply {
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(dp(8), 0, dp(8), 0)
+            })
+            return
+        }
+        if (terminalSession !in sessions) {
+            terminalSession = sessions.lastOrNull()
+            if (::terminalView.isInitialized) terminalView.session = terminalSession
+        }
+        sessions.forEach { session ->
+            terminalSessionsRow.addView(actionItem(
+                (if (session === terminalSession) "● " else "") + session.title,
+            ) { attachTerminalSession(session) })
+        }
+    }
+
+    override fun onSessionChanged(s: TerminalSession) {
+        if (s === terminalSession && ::terminalView.isInitialized) terminalView.onSessionChanged()
+    }
+
+    override fun onSessionTitle(s: TerminalSession) {
+        refreshTerminalSessions()
+    }
+
+    override fun onSessionBell(s: TerminalSession) {
+        if (s === terminalSession) terminalView.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+    }
+
+    override fun onSessionClipboard(s: TerminalSession, text: String) {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("terminal", text))
+        Toast.makeText(this, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onSessionOpenUrl(s: TerminalSession, url: String) {
+        confirmTerminalUrl(url)
+    }
+
+    override fun onSessionFinished(s: TerminalSession, exitCode: Int) {
+        if (s === terminalSession) {
+            val next = terminalService?.sessions?.lastOrNull { it.isRunning && !it.userClosed }
+            attachTerminalSession(next)
+        } else refreshTerminalSessions()
+    }
+
+    override fun onUrlTapped(url: String) {
+        confirmTerminalUrl(url)
+    }
+
+    override fun onModifiersChanged() {
+        if (::terminalExtraKeys.isInitialized) terminalExtraKeys.refresh()
+    }
+
+    override fun onFontSizeChanged(sp: Float) {
+        env.fontSizeSp = sp
+    }
+
+    private fun confirmTerminalUrl(url: String) {
+        if (!(url.startsWith("https://") || url.startsWith("http://"))) return
+        AlertDialog.Builder(this).setTitle("Open link?")
+            .setMessage(url)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Open") { _, _ ->
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                    .onFailure { Toast.makeText(this, "No browser is available.", Toast.LENGTH_SHORT).show() }
+            }.show()
     }
 
     private fun collectFiles(root: File, depth: Int): List<File> {
@@ -1003,6 +1417,7 @@ class ProjectIdeActivity : Activity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (event.isCtrlPressed && event.isShiftPressed && keyCode == KeyEvent.KEYCODE_P) {
             startActivity(Intent().setClassName(this, "dev.clydevibe.MainActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
                 .putExtra(EXTRA_OPEN_COMMAND_CENTER, true))
             return true
         }
@@ -1012,7 +1427,14 @@ class ProjectIdeActivity : Activity() {
                 KeyEvent.KEYCODE_P -> { runEditorAction { showQuickOpen() }; return true }
                 KeyEvent.KEYCODE_F -> { runEditorAction { showFind() }; return true }
                 KeyEvent.KEYCODE_W -> { leaveIde(); return true }
+                KeyEvent.KEYCODE_GRAVE -> { launchTask("shell"); return true }
+                KeyEvent.KEYCODE_B -> { launchTask("build"); return true }
             }
+        }
+        if (keyCode == KeyEvent.KEYCODE_F5) {
+            showPanel(WorkspacePanel.PREVIEW)
+            loadPreview()
+            return true
         }
         return super.onKeyDown(keyCode, event)
     }
@@ -1065,6 +1487,7 @@ class ProjectIdeActivity : Activity() {
         const val EXTRA_FILE = "dev.clydevibe.ide.FILE"
         const val EXTRA_COMMAND = "dev.clydevibe.ide.COMMAND"
         const val EXTRA_OPEN_COMMAND_CENTER = "dev.clydevibe.ide.OPEN_COMMAND_CENTER"
+        const val EXTRA_SEARCH_QUERY = "dev.clydevibe.ide.SEARCH_QUERY"
         private const val MAX_EDIT_BYTES = 2L * 1024 * 1024
         private const val STATE_ACTIVE_FILE = "ide.active_file"
         private const val STATE_BUFFER = "ide.buffer"

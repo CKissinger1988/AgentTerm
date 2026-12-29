@@ -251,10 +251,12 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
     }
 
-    private fun openProjectIde() {
+    private fun openProjectIde(searchQuery: String? = null) {
         val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"
-        startActivity(Intent(this, ProjectIdeActivity::class.java)
-            .putExtra(ProjectIdeActivity.EXTRA_PROJECT, project))
+        val intent = Intent(this, ProjectIdeActivity::class.java)
+            .putExtra(ProjectIdeActivity.EXTRA_PROJECT, project)
+        if (!searchQuery.isNullOrBlank()) intent.putExtra(ProjectIdeActivity.EXTRA_SEARCH_QUERY, searchQuery)
+        startActivity(intent)
     }
 
     private fun openLinuxDesktop() {
@@ -681,20 +683,33 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(0xFFE3EAF2.toInt())
             })
-            addView(EditText(this@MainActivity).apply {
-                hint = "Search files and symbols"
+            val searchInput = EditText(this@MainActivity).apply {
+                hint = "Search files and source contents"
                 setSingleLine(true)
                 textSize = 13f
                 setTextColor(0xFFE3EAF2.toInt())
                 setHintTextColor(0xFF718096.toInt())
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+                setOnEditorActionListener { _, actionId, _ ->
+                    if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
+                        openProjectIde(text.toString())
+                        true
+                    } else false
+                }
+            }
+            addView(searchInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = (12 * dp).toInt()
             })
             addView(TextView(this@MainActivity).apply {
-                text = "Search is ready for the workspace search integration."
-                textSize = 11f
-                setTextColor(0xFF8293A6.toInt())
-                setPadding(0, (8 * dp).toInt(), 0, 0)
+                text = "Search project"
+                textSize = 13f
+                setTextColor(0xFF8BD5FF.toInt())
+                minHeight = (42 * dp).toInt()
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
+                tooltipText = "Search project files and source contents"
+                setOnClickListener { openProjectIde(searchInput.text.toString()) }
             })
         }
         val extensionsContent = sectionContent(
