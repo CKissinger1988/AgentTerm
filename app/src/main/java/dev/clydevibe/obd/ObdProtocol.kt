@@ -132,16 +132,42 @@ object ObdProtocol {
         }.distinct()
     }
 
-    data class Readiness(val malfunctionIndicatorOn: Boolean, val storedTroubleCodeCount: Int, val monitorBytes: List<Int>)
+    data class ReadinessMonitor(val name: String, val supported: Boolean, val complete: Boolean)
+    data class Readiness(
+        val malfunctionIndicatorOn: Boolean,
+        val storedTroubleCodeCount: Int,
+        val monitorBytes: List<Int>,
+        val compressionIgnition: Boolean,
+        val monitors: List<ReadinessMonitor>,
+    )
 
     fun decodeReadiness(response: String): Readiness? {
         val bytes = parsePid(response, "01") ?: return null
         if (bytes.size < 4) return null
         val first = bytes[0].toInt() and 0xFF
+        val supported = bytes[1].toInt() and 0xFF
+        val incomplete = bytes[2].toInt() and 0xFF
+        val compression = (first and 0x08) != 0
+        val names = if (compression) listOf(
+            "NMHC catalyst", "NOx/SCR catalyst", null, "Boost pressure",
+            "Exhaust gas sensor", "Particulate filter", "EGR / VVT system", null,
+        ) else listOf(
+            "Catalyst", "Heated catalyst", "Evaporative system", "Secondary air",
+            "A/C refrigerant", "Oxygen sensor", "Oxygen sensor heater", "EGR system",
+        )
+        val monitors = names.mapIndexedNotNull { index, name ->
+            if (name == null) null else {
+                val mask = 1 shl (7 - index)
+                val isSupported = (supported and mask) != 0
+                if (!isSupported) null else ReadinessMonitor(name, true, (incomplete and mask) == 0)
+            }
+        }
         return Readiness(
             malfunctionIndicatorOn = (first and 0x80) != 0,
             storedTroubleCodeCount = first and 0x7F,
             monitorBytes = bytes.drop(1).take(3).map { it.toInt() and 0xFF },
+            compressionIgnition = compression,
+            monitors = monitors,
         )
     }
 
