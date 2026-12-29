@@ -304,7 +304,9 @@ class LinuxDesktopActivity : Activity() {
 
     private fun isDesktopInstalled() = fileExists(env.rootfs, "/usr/bin/Xtigervnc") &&
         fileExists(env.rootfs, "/usr/bin/startlxqt") && fileExists(env.rootfs, "/usr/bin/websockify") &&
-        fileExists(env.rootfs, "/usr/share/novnc/vnc.html") && fileExists(env.rootfs, "/usr/bin/ssh") &&
+        fileExists(env.rootfs, "/usr/share/novnc/vnc.html") && fileExists(env.rootfs, "/usr/bin/xdpyinfo") &&
+        fileExists(env.rootfs, "/usr/bin/dbus-run-session") && fileExists(env.rootfs, "/usr/bin/curl") &&
+        fileExists(env.rootfs, "/usr/bin/ssh") &&
         (fileExists(env.rootfs, "/usr/bin/xfreerdp") || fileExists(env.rootfs, "/usr/bin/xfreerdp3")) &&
         fileExists(env.rootfs, "/usr/local/bin/clydevibe-ssh-connect") &&
         fileExists(env.rootfs, "/usr/local/bin/clydevibe-rdp-connect")
