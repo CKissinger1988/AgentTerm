@@ -45,7 +45,7 @@ install_profile() {
       install -Dm755 /opt/clydevibe/src/llama.cpp/build/bin/llama-cli /usr/local/bin/llama-cli
       ;;
     cloud) pkg rclone ;;
-    remote) pkg openssh-client; command -v ssh >/dev/null; command -v ssh-keygen >/dev/null ;;
+    remote) pkg openssh-client rsync; command -v ssh >/dev/null; command -v ssh-keygen >/dev/null; command -v rsync >/dev/null ;;
     all) for p in core web python native go rust java database mcp cloud remote; do install_profile "$p"; done ;;
     *) echo "Unknown profile: $1" >&2; usage; exit 2 ;;
   esac
@@ -68,7 +68,7 @@ case "$cmd" in
       if command -v "$tool" >/dev/null 2>&1; then printf "[ok] %s\n" "$tool"
       else printf "[missing] %s\n" "$tool"; missing=1; fi
     done
-    for tool in gh node npm python3 clang cmake go rustc cargo java sqlite3 opencode codex claude adb ssh ssh-keygen; do
+    for tool in gh node npm python3 clang cmake go rustc cargo java sqlite3 opencode codex claude adb ssh ssh-keygen rsync; do
       if command -v "$tool" >/dev/null 2>&1; then printf "[installed] %s\n" "$tool"
       else printf "[not installed] %s\n" "$tool"; fi
     done
@@ -76,7 +76,7 @@ case "$cmd" in
     ;;
   list)
     echo "Installed developer commands:"
-    for tool in git gh lazygit node npm python3 gcc clang cmake go rustc cargo java gradle sqlite3 uv rclone llama-server opencode codex claude adb ssh ssh-keygen ssh-agent ssh-add; do
+    for tool in git gh lazygit node npm python3 gcc clang cmake go rustc cargo java gradle sqlite3 uv rclone llama-server opencode codex claude adb ssh ssh-keygen ssh-agent ssh-add rsync; do
       if command -v "$tool" >/dev/null 2>&1; then printf "  [x] %s\n" "$tool"; else printf "  [ ] %s\n" "$tool"; fi
     done
     echo "Toolchain profiles: core web python native go rust java database mcp llama cloud remote"
