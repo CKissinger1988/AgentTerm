@@ -1,7 +1,7 @@
 #!/bin/sh
 # Optional Ubuntu developer tool packs. Expensive stacks are opt-in.
 set -e
-usage() { echo "clydevibe-tools doctor | list | install core|lazygit|web|python|native|go|rust|java|database|mcp|llama|cloud|all | update"; }
+usage() { echo "clydevibe-tools doctor | list | install core|lazygit|web|python|native|go|rust|java|database|mcp|llama|cloud|remote|all | update"; }
 pkg() { clydevibe-pkg install "$@"; }
 install_lazygit() {
   command -v lazygit >/dev/null 2>&1 && return 0
@@ -45,7 +45,8 @@ install_profile() {
       install -Dm755 /opt/clydevibe/src/llama.cpp/build/bin/llama-cli /usr/local/bin/llama-cli
       ;;
     cloud) pkg rclone ;;
-    all) for p in core web python native go rust java database mcp cloud; do install_profile "$p"; done ;;
+    remote) pkg openssh-client; command -v ssh >/dev/null; command -v ssh-keygen >/dev/null ;;
+    all) for p in core web python native go rust java database mcp cloud remote; do install_profile "$p"; done ;;
     *) echo "Unknown profile: $1" >&2; usage; exit 2 ;;
   esac
 }
@@ -67,7 +68,7 @@ case "$cmd" in
       if command -v "$tool" >/dev/null 2>&1; then printf "[ok] %s\n" "$tool"
       else printf "[missing] %s\n" "$tool"; missing=1; fi
     done
-    for tool in gh node npm python3 clang cmake go rustc cargo java sqlite3 opencode codex claude adb; do
+    for tool in gh node npm python3 clang cmake go rustc cargo java sqlite3 opencode codex claude adb ssh ssh-keygen; do
       if command -v "$tool" >/dev/null 2>&1; then printf "[installed] %s\n" "$tool"
       else printf "[optional] %s is not installed\n" "$tool"; fi
     done
@@ -75,10 +76,10 @@ case "$cmd" in
     ;;
   list)
     echo "Installed developer commands:"
-    for tool in git gh lazygit node npm python3 gcc clang cmake go rustc cargo java gradle sqlite3 uv rclone llama-server opencode codex claude adb; do
+    for tool in git gh lazygit node npm python3 gcc clang cmake go rustc cargo java gradle sqlite3 uv rclone llama-server opencode codex claude adb ssh ssh-keygen ssh-agent ssh-add; do
       if command -v "$tool" >/dev/null 2>&1; then printf "  [x] %s\n" "$tool"; else printf "  [ ] %s\n" "$tool"; fi
     done
-    echo "Optional profiles: core web python native go rust java database mcp llama cloud"
+    echo "Toolchain profiles: core web python native go rust java database mcp llama cloud remote"
     ;;
   install) [ "$#" -eq 2 ] || { usage; exit 2; }; if [ "$2" = lazygit ]; then install_lazygit; else install_profile "$2"; fi ;;
   update) clydevibe-update ;;
