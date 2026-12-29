@@ -48,8 +48,6 @@ object VoiceCommandRouter {
             text in setOf("new codex", "new codex session", "open codex") -> Action.NEW_CODEX
             text in setOf("new claude", "new claude session", "open claude code") -> Action.NEW_CLAUDE
             text in setOf("new shell", "new shell session", "open terminal") -> Action.NEW_SHELL
-            text in setOf("build project", "build this project", "compile project") -> Action.BUILD_HELP
-            text in setOf("test project", "run tests", "run project tests") -> Action.TEST_HELP
             text in setOf("discover supported pids", "show supported pids", "list supported obd pids") -> Action.DISCOVER_SUPPORTED_PIDS
             text in setOf("read freeze frame", "read freeze frame data", "show freeze frame") -> Action.READ_FREEZE_FRAME
             text in setOf("read live data", "refresh vehicle data", "read engine data") -> Action.READ_LIVE_DATA
