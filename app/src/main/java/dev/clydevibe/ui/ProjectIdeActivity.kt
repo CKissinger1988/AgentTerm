@@ -394,6 +394,7 @@ class ProjectIdeActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
             addView(label("Git changes", 16f, 0xff83cfff.toInt()), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(actionItem("Branch") { showBranchDialog() })
             addView(actionItem("Refresh") { refreshGitChanges() })
             addView(actionItem("Checkpoint") { showCheckpointDialog() })
             addView(actionItem("Restore") { showRestoreCheckpointDialog() })
@@ -483,8 +484,9 @@ class ProjectIdeActivity : Activity() {
                                 setOnClickListener { showGitDiff(path, state == "??") }
                                 tooltipText = "Inspect diff: $path"
                             }, LinearLayout.LayoutParams(0, -1, 1f))
-                            addView(actionItem(if (state[0] == ' ' && state[1] != ' ') "Stage" else "Unstage") {
-                                val operation = if (state[0] == ' ' && state[1] != ' ') "git add --" else "git reset --"
+                            val shouldStage = state == "??" || state[1] != ' '
+                            addView(actionItem(if (shouldStage) "Stage" else "Unstage") {
+                                val operation = if (shouldStage) "git add --" else "git reset --"
                                 runGitAction("$operation ${shellQuote(path)}")
                             })
                         }
@@ -512,6 +514,40 @@ class ProjectIdeActivity : Activity() {
             }
             override fun onFinished(exitCode: Int?, error: String?) {
                 if (output.isEmpty()) gitDiffText?.text = error ?: "No diff output for $path."
+            }
+        })
+    }
+
+    private fun showBranchDialog() {
+        val output = StringBuilder()
+        gitRunner.run("git branch --format='%(refname:short)'", object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) { output.append(text) }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (error != null || exitCode != 0) {
+                    Toast.makeText(this@ProjectIdeActivity, error ?: "Unable to list Git branches.", Toast.LENGTH_LONG).show()
+                    return
+                }
+                val branches = output.toString().lineSequence().map { it.trim() }.filter { it.isNotBlank() }.toList()
+                AlertDialog.Builder(this@ProjectIdeActivity)
+                    .setTitle("Switch Git branch")
+                    .setItems(branches.toTypedArray()) { _, which ->
+                        runGitAction("git switch -- ${shellQuote(branches[which])}")
+                    }
+                    .setPositiveButton("New branch…") { _, _ ->
+                        val input = EditText(this@ProjectIdeActivity).apply {
+                            hint = "Branch name"
+                            setSingleLine(true)
+                        }
+                        AlertDialog.Builder(this@ProjectIdeActivity).setTitle("Create branch")
+                            .setView(input)
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Create") { _, _ ->
+                                val name = input.text.toString().trim()
+                                if (name.isNotBlank()) runGitAction("git switch -c ${shellQuote(name)}")
+                            }.show()
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
             }
         })
     }
