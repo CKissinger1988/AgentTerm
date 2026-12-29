@@ -97,6 +97,7 @@ class ProjectIdeActivity : Activity() {
             intent.getStringExtra(EXTRA_FILE)?.let { path -> openFile(File(path)) }
         }
         renderWorkspace()
+        intent.getStringExtra(EXTRA_SEARCH_QUERY)?.takeIf { it.isNotBlank() }?.let { showProjectSearch(it) }
         if (activePanel == WorkspacePanel.CHANGES) refreshGitChanges()
     }
 
@@ -928,8 +929,12 @@ class ProjectIdeActivity : Activity() {
         dialog.show()
     }
 
-    private fun showProjectSearch() {
-        val input = EditText(this).apply { hint = "Search source contents"; setSingleLine() }
+    private fun showProjectSearch(initialQuery: String? = null) {
+        val input = EditText(this).apply {
+            hint = "Search source contents"
+            setSingleLine()
+            initialQuery?.let { setText(it) }
+        }
         AlertDialog.Builder(this).setTitle("Search in project").setView(input)
             .setNegativeButton("Cancel", null).setPositiveButton("Search") { _, _ ->
                 val query = input.text.toString()
@@ -1188,6 +1193,7 @@ class ProjectIdeActivity : Activity() {
         const val EXTRA_FILE = "dev.clydevibe.ide.FILE"
         const val EXTRA_COMMAND = "dev.clydevibe.ide.COMMAND"
         const val EXTRA_OPEN_COMMAND_CENTER = "dev.clydevibe.ide.OPEN_COMMAND_CENTER"
+        const val EXTRA_SEARCH_QUERY = "dev.clydevibe.ide.SEARCH_QUERY"
         private const val MAX_EDIT_BYTES = 2L * 1024 * 1024
         private const val STATE_ACTIVE_FILE = "ide.active_file"
         private const val STATE_BUFFER = "ide.buffer"
