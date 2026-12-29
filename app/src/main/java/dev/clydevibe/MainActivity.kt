@@ -56,6 +56,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         const val REQUEST_APP_INSTALL_PERMISSION = 5
     }
 
+    private data class GitOperation(
+        val session: TerminalSession,
+        val action: String,
+        val outputFile: java.io.File,
+        val exitFile: java.io.File,
+    )
+
     private lateinit var env: AppEnv
     private lateinit var agentProfiles: AgentProfileStore
     private lateinit var termView: TerminalView
@@ -81,6 +88,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var pendingAppUpdateUrl: String? = null
     private var suppressAutoOpen = false
     private var isDesktopLayout = false
+    private var pendingGitOperation: GitOperation? = null
 
     private val dp get() = resources.displayMetrics.density
 
@@ -96,7 +104,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 svc.uiListener = this@MainActivity
                 svc.onSessionsChanged = { refreshTabs() }
                 svc.onExitRequested = { finish() }
-                if (current == null || current?.isRunning != true) current = svc.sessions.lastOrNull()
+                if (current == null || current?.isRunning != true) current = svc.sessions.lastOrNull { !it.userClosed }
                 attachCurrent()
                 maybeStartFirstSession()
                 pendingInitCommand?.let { command ->
@@ -368,6 +376,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         if (::termView.isInitialized && useDesktop != isDesktopLayout) {
             buildUi()
             attachCurrent()
+            gitSidebar.refreshStatus()
         } else {
             refreshExtraKeys()
         }
@@ -390,6 +399,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 shift && event.keyCode == KeyEvent.KEYCODE_N -> {
                     val kind = when (env.defaultSessionKind) {
                         SessionKind.CODEX.name -> SessionKind.CODEX
+                        SessionKind.CLAUDE.name -> SessionKind.CLAUDE
                         SessionKind.SHELL.name -> SessionKind.SHELL
                         else -> SessionKind.OPENCODE
                     }
@@ -419,7 +429,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 }
                 event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {
                     val index = event.keyCode - KeyEvent.KEYCODE_1
-                    val target = service?.sessions?.getOrNull(index)
+                    val target = service?.sessions?.filterNot { it.userClosed }?.getOrNull(index)
                     if (target != null) {
                         current = target
                         attachCurrent()
@@ -621,6 +631,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0xFF0B0F14.toInt())
         }
+        gitSidebar = GitSidebar(this)
         if (isDesktopLayout) {
             rail = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -656,7 +667,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 minHeight = (42 * dp).toInt()
                 isClickable = true
                 isFocusable = true
-                tooltipText = "Start a new shell, OpenCode, or Codex session."
+                tooltipText = "Start a new shell, OpenCode, Codex, or Claude Code session."
                 setOnClickListener { showNewMenu(this) }
             }
             rail.addView(newSession)
@@ -676,8 +687,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 orientation = LinearLayout.VERTICAL
             }
             railScroll.addView(sessionRail)
+            // Keep sessions in the upper portion and place the Git tree in the
+            // remaining lower portion of this same left workspace column.
             rail.addView(railScroll, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f,
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.42f,
+            ))
+            rail.addView(gitSidebar, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.58f,
             ))
             rail.addView(TextView(this).apply {
                 text = "Ctrl+Tab  ·  switch session\nCtrl+Shift+P  ·  AI tasks"
@@ -690,17 +706,19 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             sessionRail = LinearLayout(this)
         }
 
-        // Git sidebar - collapsible panel on left side of UI
-        gitSidebar = GitSidebar(this)
-        // Initially expanded (showing Git info) for desktop, collapsed for phone
-        val isDex = isDesktopLayout
-        gitSidebar.isCollapsed = !isDex  // Phone: start collapsed; DeX: start expanded
-        gitSidebar.updateLayout()
-        if (isDex) {
-            rail.addView(gitSidebar, LinearLayout.LayoutParams(80, ViewGroup.LayoutParams.MATCH_PARENT))  // DeX collapsed width
-        } else {
-            root.addView(gitSidebar, LinearLayout.LayoutParams(52, ViewGroup.LayoutParams.MATCH_PARENT))  // Phone collapsed width
+        // On phones the Git panel remains a collapsible workspace pane.
+        // In DeX it is embedded below Sessions in the far-left workspace column.
+        if (!isDesktopLayout) {
+            workspace.addView(gitSidebar, LinearLayout.LayoutParams(
+                (GitSidebar.COLLAPSED_PHONE * dp).toInt(), ViewGroup.LayoutParams.MATCH_PARENT,
+            ))
         }
+        gitSidebar.configure(isDesktopLayout, embeddedInRail = isDesktopLayout)
+        gitSidebar.onRefresh = { runGitOperation("status") }
+        gitSidebar.onCommit = { message -> runGitOperation("commit", message) }
+        gitSidebar.onPush = { runGitOperation("push") }
+
+        workspace.addView(frame, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
 
         root.addView(workspace, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
@@ -790,7 +808,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             "‹" -> "Switch to the previous session tab."
             "›" -> "Switch to the next session tab."
             "✦" -> "Open the AI coding command center."
-            "+" -> "Create a shell, OpenCode, or Codex session."
+            "+" -> "Create a shell, OpenCode, Codex, or Claude Code session."
             "⋮" -> "Open ClydeVibe menu and settings."
             else -> label
         }
@@ -848,9 +866,12 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             try {
                 Installer(env).install { stage, fraction ->
                     runOnUiThread {
-                        overlayStage.text = stage
+                        overlayStage.text = if (fraction < 0f) stage else "$stage — ${(fraction * 100).toInt().coerceIn(0, 100)}%"
                         if (fraction < 0f) overlayBar.isIndeterminate = true
-                        else { overlayBar.isIndeterminate = false; overlayBar.progress = (fraction * 1000).toInt() }
+                        else {
+                            overlayBar.isIndeterminate = false
+                            overlayBar.progress = (fraction * 1000f).toInt().coerceIn(0, 1000)
+                        }
                     }
                 }
                 runOnUiThread {
@@ -870,9 +891,104 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }, "installer").start()
     }
 
+    private fun runGitOperation(action: String, commitMessage: String? = null) {
+        if (!env.isInstalled()) {
+            gitSidebar.showStatusMessage("Linux environment is not installed")
+            return
+        }
+        val svc = service ?: run {
+            gitSidebar.showStatusMessage("Terminal service is unavailable")
+            return
+        }
+        if (pendingGitOperation?.session?.isRunning == true) {
+            Toast.makeText(this, "A Git operation is already running", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val projectPath = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"
+        val outputFile = java.io.File(env.rootfs, "root/.clydevibe/git-operation.out")
+        val exitFile = java.io.File(env.rootfs, "root/.clydevibe/git-operation.exit")
+        outputFile.parentFile?.mkdirs()
+        outputFile.delete()
+        exitFile.delete()
+
+        val target = when (action) {
+            "commit" -> {
+                val message = commitMessage?.trim().orEmpty()
+                if (message.isBlank()) {
+                    gitSidebar.showStatusMessage("Enter a commit message first")
+                    return
+                }
+                "git -C ${shellQuote(projectPath)} add -A && git -C ${shellQuote(projectPath)} commit -m ${shellQuote(message)}"
+            }
+            "push" -> "git -C ${shellQuote(projectPath)} push"
+            else -> "git -C ${shellQuote(projectPath)} status --short --branch"
+        }
+        val guestOutput = "/root/.clydevibe/git-operation.out"
+        val guestExit = "/root/.clydevibe/git-operation.exit"
+        val script = "mkdir -p /root/.clydevibe; ( $target ) > ${shellQuote(guestOutput)} 2>&1; result=\$?; printf '%s' \"\$result\" > ${shellQuote(guestExit)}; exit"
+
+        val session = svc.createSession(SessionKind.SHELL, termView.gridCols, termView.gridRows)
+        if (session == null) {
+            gitSidebar.showStatusMessage("Could not start Git operation")
+            return
+        }
+        session.userClosed = true
+        pendingGitOperation = GitOperation(session, action, outputFile, exitFile)
+        gitSidebar.showStatusMessage(when (action) {
+            "commit" -> "Creating commit…"
+            "push" -> "Pushing to remote…"
+            else -> "Refreshing Git status…"
+        })
+        refreshTabs()
+        termView.postDelayed({
+            if (session.isRunning) session.write(script + "\r")
+        }, 750)
+    }
+
+    private fun finishGitOperation(session: TerminalSession, exitCode: Int) {
+        val operation = pendingGitOperation?.takeIf { it.session === session } ?: return
+        pendingGitOperation = null
+        val output = runCatching { operation.outputFile.takeIf { it.isFile }?.readText()?.trim().orEmpty() }
+            .getOrDefault("")
+        val commandExit = runCatching { operation.exitFile.readText().trim().toInt() }.getOrDefault(exitCode)
+
+        if (operation.action == "status") {
+            if (commandExit == 0) {
+                val lines = output.lines()
+                val branch = lines.firstOrNull()?.removePrefix("## ")?.substringBefore("...")?.ifBlank { "detached HEAD" }
+                    ?: "no branch"
+                val changes = lines.drop(1).filter { it.length >= 2 }
+                val staged = changes.count { it[0] != ' ' && it[0] != '?' }
+                val modified = changes.count { it[1] != ' ' || it.startsWith("??") }
+                gitSidebar.updateStatus(branch, modified, staged)
+            } else {
+                gitSidebar.showStatusMessage(output.ifBlank { "Not a Git repository" }.take(180))
+            }
+            return
+        }
+
+        if (commandExit == 0) {
+            Toast.makeText(this, if (operation.action == "commit") "Git commit created" else "Git push completed", Toast.LENGTH_SHORT).show()
+            if (operation.action == "commit") gitSidebar.setCommitText("")
+        } else {
+            Toast.makeText(this, "Git ${operation.action} failed: ${output.take(160)}", Toast.LENGTH_LONG).show()
+        }
+        runGitOperation("status")
+    }
+
+    private var firstRunWizardShowing = false
+
     private fun maybeStartFirstSession() {
         val svc = service ?: return
         if (!env.isInstalled() || installing) return
+        // Show onboarding after Ubuntu provisioning on the first app launch.
+        // setupDone() is already true by this point for a fresh install, so it must
+        // not be used to suppress the first-run workspace wizard.
+        if (!env.firstRunComplete) {
+            showFirstRunSetup()
+            return
+        }
         val defaultKind = runCatching { SessionKind.valueOf(env.defaultSessionKind) }.getOrDefault(SessionKind.OPENCODE)
         if (svc.sessions.isEmpty()) {
             val savedProfile = if (pendingKind == null) agentProfiles.active() else null
@@ -887,6 +1003,129 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             pendingKind?.let { openSession(it); pendingKind = null }
         }
         maybeStartAutomaticEnvironmentUpdate()
+        gitSidebar.refreshStatus()
+    }
+
+    /** First-launch configuration is completed before the first agent session is launched. */
+    private fun showFirstRunSetup() {
+        if (firstRunWizardShowing || isFinishing) return
+        firstRunWizardShowing = true
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), (4 * dp).toInt())
+            setBackgroundColor(0xFF0D141D.toInt())
+        }
+        fun field(label: String, value: String, hint: String, multiline: Boolean = false): EditText {
+            panel.addView(TextView(this).apply {
+                text = label
+                textSize = 12f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(0xFF9BCFF0.toInt())
+                setPadding(0, (10 * dp).toInt(), 0, (4 * dp).toInt())
+            })
+            return EditText(this).apply {
+                setText(value)
+                this.hint = hint
+                textSize = 14f
+                setSingleLine(!multiline)
+                if (multiline) {
+                    minLines = 3
+                    maxLines = 5
+                    gravity = Gravity.TOP
+                    inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                }
+                setPadding((10 * dp).toInt(), (9 * dp).toInt(), (10 * dp).toInt(), (9 * dp).toInt())
+                background = roundedSurface(0xFF151F2A.toInt(), 9f)
+                setTextColor(0xFFE7EEF6.toInt())
+            }.also { panel.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
+        }
+
+        panel.addView(TextView(this).apply {
+            text = "Configure your development workspace before opening the terminal. You can change these choices later in Settings."
+            textSize = 13f
+            setTextColor(0xFFB8C6D6.toInt())
+        })
+        val profileName = field("PROFILE NAME", "My workspace", "e.g. Android projects")
+        val projectPath = field("PROJECT DIRECTORY", "/root/projects", "Absolute Linux path")
+        panel.addView(TextView(this).apply {
+            text = "DEFAULT CODING AGENT"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFF9BCFF0.toInt())
+            setPadding(0, (12 * dp).toInt(), 0, (4 * dp).toInt())
+        })
+        val agent = android.widget.Spinner(this).apply {
+            adapter = android.widget.ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                arrayOf("OpenCode 2 (recommended)", "Codex CLI", "Claude Code CLI", "Shell only"))
+            setSelection(0)
+        }
+        panel.addView(agent, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val model = field("MODEL (OPTIONAL)", "", "Leave blank to use the agent default")
+        val instructions = field("PROJECT INSTRUCTIONS (OPTIONAL)", "", "Shared instructions for this profile", multiline = true)
+        val autoUpdates = android.widget.CheckBox(this).apply {
+            text = "Automatically check for app and Linux tool updates"
+            isChecked = env.autoUpdate
+            setTextColor(0xFFD8E3EF.toInt())
+            buttonTintList = android.content.res.ColorStateList.valueOf(0xFF69BFF0.toInt())
+            setPadding(0, (10 * dp).toInt(), 0, 0)
+        }
+        panel.addView(autoUpdates)
+        panel.addView(TextView(this).apply {
+            text = "Cloud storage and provider sign-in are optional and can be connected later from Settings → Cloud connections & storage. Your projects and agent profiles remain on this device."
+            textSize = 11f
+            setTextColor(0xFF8293A6.toInt())
+            setPadding(0, (8 * dp).toInt(), 0, (6 * dp).toInt())
+        })
+        val scroll = android.widget.ScrollView(this).apply {
+            isFillViewport = true
+            addView(panel)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Welcome to ClydeVibe")
+            .setView(scroll)
+            .setCancelable(false)
+            .setNegativeButton("Configure later") { _, _ ->
+                Toast.makeText(this, "Workspace setup will appear again next time you open ClydeVibe.", Toast.LENGTH_LONG).show()
+            }
+            .setPositiveButton("Save and launch", null)
+            .create()
+        dialog.setOnDismissListener { firstRunWizardShowing = false }
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val name = profileName.text.toString().trim().ifBlank { "My workspace" }
+                val pathValue = projectPath.text.toString().trim()
+                if (!pathValue.startsWith("/") || pathValue.contains("\n") || pathValue.contains("\r")) {
+                    projectPath.error = "Enter an absolute Linux path, such as /root/projects"
+                    return@setOnClickListener
+                }
+                val kind = when (agent.selectedItemPosition) {
+                    1 -> SessionKind.CODEX
+                    2 -> SessionKind.CLAUDE
+                    3 -> SessionKind.SHELL
+                    else -> SessionKind.OPENCODE
+                }
+                env.defaultSessionKind = kind.name
+                env.autoUpdate = autoUpdates.isChecked
+                val profile = AgentProfile(
+                    name = name,
+                    agent = kind.name,
+                    projectPath = pathValue,
+                    model = model.text.toString().trim(),
+                    instructions = instructions.text.toString().trim(),
+                )
+                agentProfiles.save(profile)
+                agentProfiles.activeId = profile.id
+                env.firstRunComplete = true
+                dialog.dismiss()
+                Toast.makeText(this, "Workspace configuration saved", Toast.LENGTH_SHORT).show()
+                maybeStartFirstSession()
+            }
+        }
+        dialog.show()
+        dialog.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.92f).toInt(),
+            (resources.displayMetrics.heightPixels * 0.88f).toInt(),
+        )
     }
 
     private fun maybeStartAutomaticEnvironmentUpdate() {
@@ -895,7 +1134,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         if (System.currentTimeMillis() - env.lastEnvironmentUpdateMs < day) return
         // Only run when an agent session is active (not during setup-only shell use).
         val svc = service ?: return
-        if (svc.sessions.none { it.kind != SessionKind.SHELL }) return
+        if (svc.sessions.none { it.kind != SessionKind.SHELL && !it.userClosed }) return
         env.lastEnvironmentUpdateMs = System.currentTimeMillis()
         // Run quietly in a background shell tab without stealing focus.
         openSession(SessionKind.SHELL, makeCurrent = false, initCommand = "clydevibe-update; exit\r")
@@ -940,7 +1179,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     private fun switchAdjacentTab(delta: Int) {
-        val list = service?.sessions ?: return
+        val list = service?.sessions?.filterNot { it.userClosed } ?: return
         if (list.isEmpty()) return
         val idx = list.indexOf(current).let { if (it < 0) 0 else it }
         val size = list.size
@@ -953,12 +1192,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         updateStatusBar()
         val svc = service
         tabsRow.removeAllViews()
-        val list = svc?.sessions ?: return
+        val list = svc?.sessions?.filterNot { it.userClosed } ?: return
         for ((i, s) in list.withIndex()) {
             val tab = TextView(this).apply {
                 val prefix = when (s.kind) {
                     SessionKind.OPENCODE -> "OC"
                     SessionKind.CODEX -> "CX"
+                    SessionKind.CLAUDE -> "CL"
                     SessionKind.SHELL -> "SH"
                 }
                 val active = s === current
@@ -1001,12 +1241,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private fun refreshSessionRail() {
         if (!isDesktopLayout || !::sessionRail.isInitialized) return
         sessionRail.removeAllViews()
-        val sessions = service?.sessions ?: return
+        val sessions = service?.sessions?.filterNot { it.userClosed } ?: return
         sessions.forEachIndexed { index, session ->
             val active = session === current
             val kind = when (session.kind) {
                 SessionKind.OPENCODE -> "OPENCODE"
                 SessionKind.CODEX -> "CODEX"
+                SessionKind.CLAUDE -> "CLAUDE"
                 SessionKind.SHELL -> "SHELL"
             }
             val item = TextView(this).apply {
@@ -1097,17 +1338,21 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         val m = PopupMenu(this, anchor)
         m.menu.add(0, 3, 0, "New OpenCode tab")
         m.menu.add(0, 2, 1, "New Codex tab")
-        m.menu.add(0, 1, 2, "New shell")
-        m.menu.add(0, 4, 3, "Set OpenCode as default")
-        m.menu.add(0, 5, 4, "Set Codex as default")
-        m.menu.add(0, 6, 5, "Set Shell as default")
+        m.menu.add(0, 7, 2, "New Claude Code tab")
+        m.menu.add(0, 1, 3, "New shell")
+        m.menu.add(0, 4, 4, "Set OpenCode as default")
+        m.menu.add(0, 5, 5, "Set Codex as default")
+        m.menu.add(0, 8, 6, "Set Claude Code as default")
+        m.menu.add(0, 6, 7, "Set Shell as default")
         m.setOnMenuItemClickListener {
             when (it.itemId) {
                 1 -> openSession(SessionKind.SHELL)
                 2 -> openSession(SessionKind.CODEX)
                 3 -> openSession(SessionKind.OPENCODE)
+                7 -> openSession(SessionKind.CLAUDE)
                 4 -> { env.defaultSessionKind = SessionKind.OPENCODE.name; Toast.makeText(this, "Default: OpenCode", Toast.LENGTH_SHORT).show() }
                 5 -> { env.defaultSessionKind = SessionKind.CODEX.name; Toast.makeText(this, "Default: Codex", Toast.LENGTH_SHORT).show() }
+                8 -> { env.defaultSessionKind = SessionKind.CLAUDE.name; Toast.makeText(this, "Default: Claude Code", Toast.LENGTH_SHORT).show() }
                 6 -> { env.defaultSessionKind = SessionKind.SHELL.name; Toast.makeText(this, "Default: Shell", Toast.LENGTH_SHORT).show() }
             }
             true
@@ -1332,6 +1577,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             content.addView(item, lp)
         }
 
+        section("Getting started", "Reopen the guided workspace configuration at any time.")
+        row("Workspace setup", "Configure your default agent, project directory, model, reusable instructions and update preferences.") {
+            showFirstRunSetup()
+        }
+
         section("Appearance", "Tune the terminal display.")
         val fontRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1451,25 +1701,25 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
 
         section("AI context", "Reduce prompt usage by summarizing older conversation history.")
-        row("Compact active agent chat", "Send /compact to the current OpenCode or Codex session. This asks the agent to summarize older context and continue with a smaller history.") {
+        row("Compact active agent chat", "Send /compact to the current OpenCode, Codex or Claude Code session. This asks the agent to summarize older context and continue with a smaller history.") {
             when (current?.kind) {
-                SessionKind.OPENCODE, SessionKind.CODEX -> {
+                SessionKind.OPENCODE, SessionKind.CODEX, SessionKind.CLAUDE -> {
                     termView.sendRaw("/compact\r")
                     Toast.makeText(this, "Context compaction requested", Toast.LENGTH_SHORT).show()
                 }
-                else -> Toast.makeText(this, "Open an OpenCode or Codex chat first.", Toast.LENGTH_LONG).show()
+                else -> Toast.makeText(this, "Open an OpenCode, Codex or Claude Code chat first.", Toast.LENGTH_LONG).show()
             }
         }
 
         section("AI agents", "Profiles and instructions are saved on this device and survive app and Linux environment updates.")
-        row("Agent profiles & instructions", "Create named OpenCode, Codex or shell profiles with a project folder, model and reusable AGENTS.md instructions.") {
+        row("Agent profiles & instructions", "Create named OpenCode, Codex, Claude Code or shell profiles with a project folder, model and reusable AGENTS.md instructions.") {
             showAgentProfilesDialog()
         }
 
         section("AI agents", "Choose which terminal session opens by default.")
-        row("Default agent: ${runCatching { SessionKind.valueOf(env.defaultSessionKind).label }.getOrDefault("OpenCode")}", "OpenCode is recommended; Codex and Shell remain available.") {
-            val choices = arrayOf("OpenCode", "Codex", "Shell")
-            val kinds = arrayOf(SessionKind.OPENCODE, SessionKind.CODEX, SessionKind.SHELL)
+        row("Default agent: ${runCatching { SessionKind.valueOf(env.defaultSessionKind).label }.getOrDefault("OpenCode")}", "OpenCode is recommended; Codex, Claude Code and Shell remain available.") {
+            val choices = arrayOf("OpenCode", "Codex", "Claude Code", "Shell")
+            val kinds = arrayOf(SessionKind.OPENCODE, SessionKind.CODEX, SessionKind.CLAUDE, SessionKind.SHELL)
             val selected = kinds.indexOfFirst { it.name == env.defaultSessionKind }.coerceAtLeast(0)
             AlertDialog.Builder(this)
                 .setTitle("Default session")
@@ -1484,7 +1734,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         toggle("Automatic updates", "Check for ClydeVibe and Linux agent updates automatically.", env.autoUpdate) {
             env.autoUpdate = it
         }
-        row("Update everything now", "Update Ubuntu packages, OpenCode and Codex when newer versions are available, and check for a ClydeVibe update.") { updateEverything() }
+        row("Update everything now", "Update Ubuntu packages, OpenCode, Codex and Claude Code when newer versions are available, and check for a ClydeVibe update.") { updateEverything() }
 
         section("Devices", "Connect external serial hardware and manage Android device settings.")
         row("USB / Bluetooth external devices", "Connect USB serial, Bluetooth SPP or BLE UART adapters.") { showExternalDevices() }
@@ -1604,7 +1854,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     private fun isAgentSession(session: TerminalSession): Boolean =
-        session.isRunning && (session.kind == SessionKind.OPENCODE || session.kind == SessionKind.CODEX)
+        session.isRunning && (session.kind == SessionKind.OPENCODE || session.kind == SessionKind.CODEX || session.kind == SessionKind.CLAUDE)
 
     private fun showSendTextDialog() {
         val input = EditText(this).apply {
@@ -1729,13 +1979,15 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             .setCancelable(false)
             .create()
         dialog.show()
-        AppUpdateManager.downloadAndInstall(this, apkUrl, { fraction ->
+        AppUpdateManager.downloadAndInstall(this, apkUrl, { stage, fraction ->
             runOnUiThread {
-                if (fraction < 0f) progress.isIndeterminate = true
-                else {
+                if (fraction < 0f) {
+                    progress.isIndeterminate = true
+                    message.text = stage
+                } else {
                     progress.isIndeterminate = false
-                    progress.progress = (fraction * 1000).toInt().coerceIn(0, 1000)
-                    message.text = "Downloading ClydeVibe… ${(fraction * 100).toInt()}%"
+                    progress.progress = (fraction * 1000f).toInt().coerceIn(0, 1000)
+                    message.text = if (fraction >= 1f) stage else "$stage — ${(fraction * 100).toInt().coerceIn(0, 100)}%"
                 }
             }
         }) { error ->
@@ -1791,6 +2043,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 agentProfiles.activeId = profile.id
                 val kind = runCatching { SessionKind.valueOf(profile.agent) }.getOrDefault(SessionKind.OPENCODE)
                 openSession(kind, initCommand = profileLaunchCommand(profile))
+                gitSidebar.refreshStatus()
                 Toast.makeText(this, "Launching ${profile.name}", Toast.LENGTH_SHORT).show()
             }
             action("Edit") { showAgentProfileEditor(profile) }
@@ -1844,7 +2097,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             return edit
         }
         val name = field("Profile name", existing?.name.orEmpty())
-        val agent = field("Agent: OPENCODE, CODEX or SHELL", existing?.agent ?: "OPENCODE")
+        val agent = field("Agent: OPENCODE, CODEX, CLAUDE or SHELL", existing?.agent ?: "OPENCODE")
         val project = field("Absolute project folder (e.g. /root/projects/app)", existing?.projectPath ?: "/root")
         val model = field("Model (optional)", existing?.model.orEmpty())
         val instructions = field("Persistent project instructions", existing?.instructions.orEmpty(), true)
@@ -1856,7 +2109,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 val profileName = name.text.toString().trim()
                 val agentName = agent.text.toString().trim().uppercase()
                 val projectPath = project.text.toString().trim()
-                if (profileName.isBlank() || agentName !in setOf("OPENCODE", "CODEX", "SHELL") ||
+                if (profileName.isBlank() || agentName !in setOf("OPENCODE", "CODEX", "CLAUDE", "SHELL") ||
                     !projectPath.startsWith("/") || projectPath.contains("\n") || projectPath.contains("\r")) {
                     Toast.makeText(this, "Enter a name, a supported agent and an absolute project path.", Toast.LENGTH_LONG).show()
                     return@setPositiveButton
@@ -1893,8 +2146,18 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             commands += "cat .clydevibe/AGENT_INSTRUCTIONS.md >> AGENTS.md"
             commands += "printf '\\n$end\\n' >> AGENTS.md"
         }
+        // Claude Code reads CLAUDE.md; keep its generated block separate from user-authored text.
+        val claudeBegin = "<!-- CLYDEVIBE_CLAUDE_INSTRUCTIONS_BEGIN -->"
+        val claudeEnd = "<!-- CLYDEVIBE_CLAUDE_INSTRUCTIONS_END -->"
+        commands += "if [ -f CLAUDE.md ]; then sed '/^$claudeBegin$/,/^$claudeEnd$/d' CLAUDE.md > .clydevibe/CLAUDE.md.tmp && mv .clydevibe/CLAUDE.md.tmp CLAUDE.md; else : > CLAUDE.md; fi"
+        if (profile.agent == "CLAUDE" && profile.instructions.isNotBlank()) {
+            commands += "printf '\\n$claudeBegin\\n' >> CLAUDE.md"
+            commands += "cat .clydevibe/AGENT_INSTRUCTIONS.md >> CLAUDE.md"
+            commands += "printf '\\n$claudeEnd\\n' >> CLAUDE.md"
+        }
         val agentCommand = when (profile.agent) {
             "CODEX" -> "codex"
+            "CLAUDE" -> "claude"
             "SHELL" -> "bash -l"
             else -> "opencode"
         }
@@ -2067,7 +2330,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             .setMessage(
                 "A terminal for coding agents.\n\n" +
                     "Runs Ubuntu Linux in an unprivileged proot container inside this app, with Node.js, " +
-                    "Codex CLI and OpenCode installed on first launch.\n\n" +
+                    "Codex CLI, Claude Code and OpenCode installed on first launch.\n\n" +
                     "proot is GPL-2.0-or-later; see NOTICE in the source.",
             )
             .setPositiveButton("OK", null)
@@ -2202,10 +2465,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     override fun onSessionOpenUrl(s: TerminalSession, url: String) = confirmOpenUrl(url)
 
     override fun onSessionFinished(s: TerminalSession, exitCode: Int) {
+        finishGitOperation(s, exitCode)
         val svc = service
         if (s === current) Toast.makeText(this, "${s.title} exited ($exitCode)", Toast.LENGTH_SHORT).show()
         if (s === current) {
-            current = svc?.sessions?.lastOrNull()
+            current = svc?.sessions?.lastOrNull { !it.userClosed }
             if (current != null) attachCurrent()
             // Do not automatically respawn a session that exited. In particular, a PRoot
             // startup error can exit immediately; retrying here creates a rapid restart loop

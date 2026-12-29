@@ -63,6 +63,11 @@ class AppEnv(val context: Context) {
         get() = prefs.getString("default_session_kind", "OPENCODE") ?: "OPENCODE"
         set(v) { prefs.edit().putString("default_session_kind", v).apply() }
 
+    /** Set only after the first-run choices have been saved successfully. */
+    var firstRunComplete: Boolean
+        get() = prefs.getBoolean("first_run_complete", false)
+        set(v) { prefs.edit().putBoolean("first_run_complete", v).apply() }
+
     class UnsupportedAbiException(abis: String) : Exception("Unsupported CPU ABI ($abis). arm64-v8a and x86_64 are supported.")
 
     /** Ubuntu/PRoot architecture name for this device. */

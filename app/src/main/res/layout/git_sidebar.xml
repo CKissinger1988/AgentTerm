@@ -5,21 +5,24 @@
 
     <ToggleButton
         android:id="@+id/git_toggle"
-        android:layout_width="wrap_content"
-        android:layout_height="match_parent"
-        android:layout_gravity="start"
+        android:layout_width="match_parent"
+        android:layout_height="38dp"
+        android:layout_gravity="top"
         android:background="@android:color/darker_gray"
-        android:minWidth="56dp"
+        android:minWidth="52dp"
         android:minHeight="56dp"
-        android:padding="8dp"
+        android:padding="6dp"
         android:contentDescription="Toggle Git sidebar"
-        android:text="Git"/>
+        android:textOn="Hide"
+        android:textOff="Git"
+        android:text="Git" />
 
     <LinearLayout
         android:id="@+id/git_content"
-        android:layout_width="280dp"
+        android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_gravity="start"
+        android:layout_gravity="top"
+        android:layout_marginTop="42dp"
         android:orientation="vertical"
         android:background="#1E1E24"
         android:padding="8dp">
@@ -28,25 +31,33 @@
             android:id="@+id/git_branch"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="master"
+            android:text="main"
             android:textSize="13sp"
             android:textColor="#C0C0C0"
             android:textStyle="bold"
-            android:paddingBottom="4dp"/>
+            android:paddingBottom="4dp" />
 
         <TextView
             android:id="@+id/git_status"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Modified: 0 | Staged: 0"
+            android:text="Checking repository…"
             android:textSize="11sp"
-            android:textColor="#666666"/>
+            android:textColor="#A0A0A0" />
+
+        <EditText
+            android:id="@+id/git_commit_input"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Commit message"
+            android:minHeight="40dp"
+            android:padding="6dp"
+            android:singleLine="true" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:paddingTop="4dp">
+            android:orientation="horizontal">
 
             <Button
                 android:id="@+id/git_commit"
@@ -54,7 +65,7 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:text="Commit"
-                android:minWidth="56dp"/>
+                android:minWidth="56dp" />
 
             <Button
                 android:id="@+id/git_push"
@@ -62,22 +73,14 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:text="Push"
-                android:minWidth="56dp"/>
+                android:minWidth="56dp" />
         </LinearLayout>
-
-        <EditText
-            android:id="@+id/git_commit_input"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="Enter commit message"
-            android:minHeight="36dp"
-            android:padding="4dp"/>
 
         <Button
             android:id="@+id/git_send"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Send"
-            android:minHeight="32dp"/>
+            android:text="Refresh"
+            android:minHeight="36dp" />
     </LinearLayout>
 </FrameLayout>

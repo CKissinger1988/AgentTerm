@@ -128,7 +128,7 @@ if [ ! -f /root/.clydevibe/setup.done ] && [ -z "${'$'}CLYDEVIBE_SETUP_RUNNING" 
     fi
 fi
 # Upgrade existing developer homes as needed, preserving projects, credentials, and user configuration.
-if [ -f /root/.clydevibe/setup.done ] && [ ! -f /root/.clydevibe/workspace-v3.done ] && [ -z "${'$'}CLYDEVIBE_MIGRATION_RUNNING" ]; then
+if [ -f /root/.clydevibe/setup.done ] && [ ! -f /root/.clydevibe/workspace-v4.done ] && [ -z "${'$'}CLYDEVIBE_MIGRATION_RUNNING" ]; then
     export CLYDEVIBE_MIGRATION_RUNNING=1
     clydevibe-migrate || echo "clydevibe: workspace migration failed; retry with clydevibe-migrate."
     unset CLYDEVIBE_MIGRATION_RUNNING
@@ -229,15 +229,17 @@ retry apt-get install -y nodejs
 clydevibe-tools install lazygit
 ln -sf /usr/bin/fdfind /usr/local/bin/fd 2>/dev/null || true
 ln -sf /usr/bin/batcat /usr/local/bin/bat 2>/dev/null || true
-say "Installing Codex CLI and OpenCode 2"
+say "Installing Codex CLI, Claude Code and OpenCode 2"
 npm config set update-notifier false
 npm uninstall -g opencode-ai @opencode/cli 2>/dev/null || true
 retry npm install -g --no-audit --no-fund @openai/codex@latest
+retry npm install -g --no-audit --no-fund @anthropic-ai/claude-code@latest
+command -v claude >/dev/null 2>&1 || { echo "Claude Code verification failed" >&2; exit 1; }
 curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
 opencode --version | grep -Eq '(^|[[:space:]])v?2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
 mkdir -p /root/.clydevibe /root/.agents/skills /root/.config/opencode
 date > /root/.clydevibe/setup.done
-date > /root/.clydevibe/workspace-v3.done
+date > /root/.clydevibe/workspace-v4.done
 say "Ubuntu workstation ready. Optional profiles: clydevibe-tools list"
 say "LLM: clydevibe-llm help | MCP: clydevibe-mcp init | Skills: clydevibe-skill create NAME"
 """.trimStart()
@@ -261,6 +263,12 @@ if command -v codex >/dev/null 2>&1 && npm list -g --depth=0 --json @openai/code
     fi
 else
     echo "Codex is not installed with npm; skipping its update."
+fi
+if command -v claude >/dev/null 2>&1; then
+    echo "Checking Claude Code for a newer release…"
+    npm install -g --no-audit --no-fund @anthropic-ai/claude-code@latest
+else
+    echo "Claude Code is not installed; skipping its update."
 fi
 if command -v opencode >/dev/null 2>&1; then
     echo "Checking OpenCode for a newer release…"
