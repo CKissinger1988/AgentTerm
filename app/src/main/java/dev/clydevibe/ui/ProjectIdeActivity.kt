@@ -1292,6 +1292,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             val current = terminalService?.sessions?.lastOrNull { it.isRunning && !it.userClosed }
             if (terminalSession == null || terminalSession?.isRunning != true) attachTerminalSession(current)
             if (current == null && terminalSession == null) createDockShell()
+            terminalView.requestFocus()
         }
     }
 
