@@ -1202,7 +1202,7 @@ Native Android application starter created by ClydeVibe.
 - Minimum Android: API 26
 - Compile/target SDK: 35
 
-Open this folder in ClydeVibe, use the Build action, and install the generated APK from Build Artifacts when the Android SDK toolchain is available. Run `clydevibe-android doctor` in the terminal to inspect the local toolchain.
+Open this folder in ClydeVibe and use the Build action. Run `clydevibe-android doctor` to inspect local tools. On ARM64 devices, connect GitHub, commit the project/workflow on a feature branch, then run `clydevibe-android remote-build` to build and download the APK into `dist/`.
 """,
                         ".github/workflows/android-build.yml" to """name: Android Build
 on:
