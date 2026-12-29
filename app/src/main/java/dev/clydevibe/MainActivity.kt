@@ -287,6 +287,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private fun dispatchMainVoiceAction(action: String) {
         when (action) {
             "open_ide" -> openProjectIde()
+            "agent_center" -> showVibeCodingCommandCenter()
             "open_obd" -> startActivity(Intent(this, ObdWorkbenchActivity::class.java))
             "external_devices" -> showExternalDevices()
             "settings" -> showSettingsDialog()
@@ -424,6 +425,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             VoiceCommandRouter.Action.SEARCH_PROJECT_FOR -> { openProjectIde(voiceAction = "search_query", voiceText = spoken); false }
             VoiceCommandRouter.Action.FIND_TEXT_IN_FILE -> { openProjectIde(voiceAction = "find_query", voiceText = spoken); false }
             VoiceCommandRouter.Action.OPEN_ANDROID_DEVICE -> { VoiceFeedback.speak(this, "Opening Android device testing."); openProjectIde(voiceAction = "android_device", voiceText = spoken); false }
+            VoiceCommandRouter.Action.OPEN_AGENT_CENTER -> { VoiceFeedback.speak(this, "Opening the agent operations center."); showVibeCodingCommandCenter(); false }
             VoiceCommandRouter.Action.OPEN_IDE -> { VoiceFeedback.speak(this, "Opening the project IDE."); openProjectIde(); false }
             VoiceCommandRouter.Action.OPEN_OBD -> { VoiceFeedback.speak(this, "Opening vehicle diagnostics."); startActivity(Intent(this, ObdWorkbenchActivity::class.java)); false }
             VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> { VoiceFeedback.speak(this, "Opening external device connections."); showExternalDevices(); false }
