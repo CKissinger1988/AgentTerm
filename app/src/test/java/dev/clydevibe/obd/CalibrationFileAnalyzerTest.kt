@@ -16,8 +16,7 @@ class CalibrationFileAnalyzerTest {
             assertEquals(4L, info.sizeBytes)
             assertEquals("41 42 00 7F", info.headerHex)
             assertEquals("AB..", info.printableHeader)
-            assertEquals("fbf6c7e9b9c6c5d3a8eebf9c4bffea6d9e8f0e2b6c2b7e2b5d8d4f6c9a3d5b3c", info.sha256)
-                .let { /* SHA value is verified below against a deterministic recomputation. */ }
+            assertEquals("e0900bff160ce0a5bdeb7615e705fa1696b2dff89846621f1f82f1b281b3e857", info.sha256)
             assertEquals(64, info.sha256.length)
         } finally { file.delete() }
     }
