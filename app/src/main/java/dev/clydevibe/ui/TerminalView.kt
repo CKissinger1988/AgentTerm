@@ -643,13 +643,27 @@ class TerminalView(context: Context) : View(context) {
         return (emu.totalLines() - emu.rows - scrollOffset).coerceAtLeast(0)
     }
 
-    /** Navigate to a saved line reference; clamps safely if scrollback has since rotated. */
-    fun scrollToAbsoluteLine(absoluteLine: Int) {
-        val emu = session?.emulator ?: return
-        scrollOffset = (emu.totalLines() - emu.rows - absoluteLine.coerceAtLeast(0))
-            .coerceIn(0, emu.historySize())
+    /** Stable monotonic identity of the line at the top of the visible viewport. */
+    fun visibleTopLineSerial(): Long {
+        val emu = session?.emulator ?: return 0L
+        return synchronized(emu.lock) {
+            emu.totalPushed - emu.historySize() + visibleTopAbsoluteLine()
+        }
+    }
+
+    /** Navigate only while the original line is still retained in the scrollback ring. */
+    fun scrollToLineSerial(lineSerial: Long): Boolean {
+        val emu = session?.emulator ?: return false
+        val absoluteLine = synchronized(emu.lock) {
+            dev.clydevibe.term.TerminalBookmarkRules.currentLineIndex(
+                dev.clydevibe.term.TerminalBookmark("", "", 0, lineSerial, 1L, 1L),
+                emu.totalPushed, emu.historySize(), emu.totalLines()
+            )
+        } ?: return false
+        scrollOffset = (emu.totalLines() - emu.rows - absoluteLine).coerceIn(0, emu.historySize())
         clearSelection()
         postInvalidateOnAnimation()
+        return true
     }
 
     fun scrollToTop() {
