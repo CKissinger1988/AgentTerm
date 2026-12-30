@@ -335,13 +335,17 @@ class EnvironmentWorkbenchActivity : Activity() {
             (if (rootLabel == "/") "" else rootLabel) + "/" + relativePath
         val builder = AlertDialog.Builder(this)
             .setTitle("Remote files · $pathLabel")
-            .setItems(labels) { _, index ->
+        if (listing.entries.isEmpty()) {
+            builder.setMessage("This remote directory contains no regular files or subdirectories.")
+        } else {
+            builder.setItems(labels) { _, index ->
                 val entry = listing.entries[index]
                 val child = RemoteFileBrowserSupport.childPath(relativePath, entry.name)
                 if (entry.isDirectory) loadRemoteDirectory(profile, child)
                 else showRemoteFileActions(profile, child, entry)
             }
-            .setNegativeButton("Close", null)
+        }
+        builder.setNegativeButton("Close", null)
         if (relativePath.isNotBlank()) {
             builder.setNeutralButton("Up one level") { _, _ ->
                 loadRemoteDirectory(profile, RemoteFileBrowserSupport.parentPath(relativePath))
