@@ -11,9 +11,10 @@ Latest slice: reviewed project-specific Gradle release signing configuration mer
 - Open pull requests at handoff start: `#191` (`fix/external-launch-review`, head `c65809d`) and `#192` (`fix/foreground-wake-routing`, head `13ab70e`).
 - Open issues: `#167` (agent handoff directive) and `#171` (post-handoff regression review).
 - Current local branch: `main`, tracking `origin/main` at `ddb1328`; `feat/gradle-signing-config` is pushed at `bb18bdb`; `integration/roadmap-continue` is pushed at `931b7cb`.
-- GitHub state: PR `#193` (https://github.com/CKissinger1988/ClydeVibe/pull/193) **merged** into `main` as `48ce0d5` after PR CI passed on `931b7cb` (run `52818965055`, success). PRs `#191` and `#192` were closed as superseded with comments. PR `#194` (https://github.com/CKissinger1988/ClydeVibe/pull/194) **merged** into `main` as `ddb1328` after PR CI passed on `1540597` (run `52840235300`, success) and `bb18bdb` (run `52841013124`, success). `origin/main` is `ddb1328` plus the next handoff commit after push.
+- GitHub state: PR `#193` (https://github.com/CKissinger1988/ClydeVibe/pull/193) **merged** into `main` as `48ce0d5` after PR CI passed on `931b7cb` (run `52818965055`, success). PRs `#191` and `#192` were closed as superseded with comments. PR `#194` (https://github.com/CKissinger1988/ClydeVibe/pull/194) **merged** into `main` as `ddb1328` after PR CI passed on `1540597` (run `52840235300`, success) and `bb18bdb` (run `52841013124`, success). `origin/main` is `b9acd24` plus the next handoff commit after push.
 - Main CI run `52820141276` for `48ce0d5` **passed** (`conclusion: success`), including shell tests, Ubuntu chroot smoke, LXQt smoke, APK build and ARM64/signature verification. It uploaded artifact `clydevibe-apk` (2,960,396 bytes, digest `sha256:c2003cbb6491bf69585783840a83a6d108dc7b4eb0c772690487bde1c88ce969`, expires 2027-01-13). **No Alpha release was published:** the persistent test-signing configuration step warned and **Publish signed ClydeVibe Alpha update** was skipped because CI test-signing secrets are not configured.
 - Main CI run `52821345814` for docs-only commit `933fc66` **completed with success** (`2026-12-30T19:15:23Z`). PR CI run `52818965055` for `931b7cb` passed. No new GitHub release exists; public releases remain `v1.0.2`, `v1.0.1`, `v1.0.0`, `v0.2.310` and historical `v0.1.0-debug`.
+- Main CI run `52841890899` for merge commit `ddb1328` was **cancelled** when it was superseded by the next push. Main CI run `52841988375` for `b9acd24` (contains merged PR `#194`) **passed** (`conclusion: success`), including unit tests, APK build, ARM64 runtime verification and APK signature verification. It uploaded artifact `clydevibe-apk` (2,968,376 bytes, expires `2027-01-13T21:23:55Z`). Step **Publish signed ClydeVibe Alpha update** was skipped, and the release list is unchanged: no new Alpha release was published.
 - No legacy branding strings were found in repository text. An old `AgentTerm-debug*.apk` asset still exists on the historical `v0.1.0-debug` GitHub release and needs cleanup when GitHub access is available.
 - Audit confirmed that the static findings in `#171` are addressed in current source: OpenCode curl timeouts, ELF64 magic/class/endian checks, PATH-shadow rejection, private LXQt runtime directories, immutable extended-attribute fail-closed replacement, independent desktop extra-key visibility, scrollable popup bounded to window bounds, and capability-filtered terminal context actions. No new code was needed for those findings; `#171` still needs final PR/issue closure with GitHub access.
 - The user request remains to continue the roadmap, test and document every slice, push everything, and keep this handoff current. Do not claim the roadmap is complete while the remaining items and hardware/account blockers below exist.
@@ -273,7 +274,7 @@ Not performed in this environment:
 - No emulator/UI interaction or visual regression run.
 - Local environment lacks root/sudo, so chroot provisioning and LXQt smoke were not run locally; both ran in GitHub main CI run `52820141276` and passed.
 - Android CI run `52818965055` for PR head `931b7cb` **passed**, and main CI run `52820141276` for merged `48ce0d5` **passed**. Both uploaded `clydevibe-apk`; neither published a GitHub release. Main CI reported missing persistent test-signing secrets, so the publication step was skipped.
-- PR CI runs `52840235300` for `1540597` and `52841013124` for `bb18bdb` **passed** (`conclusion: success`). Main CI for merged `ddb1328` is triggered by this handoff push; record its result when it completes. No Alpha release is published by the reviewed Gradle signing slice.
+- PR CI runs `52840235300` for `1540597` and `52841013124` for `bb18bdb` **passed** (`conclusion: success`). Main CI run `52841988375` for `b9acd24` **passed**; step 24 **Publish signed ClydeVibe Alpha update** was skipped, so no Alpha release is published by the reviewed Gradle signing slice. A final docs-only handoff commit follows and needs its own CI confirmation.
 - No on-device or emulator UI check of the new screenshot-content verification dialog was run.
 - No automated test can prove that Android AlarmManager delivers at a desired wall-clock time under a specific OEM battery policy.
 - No full APK content-signature verification is performed by `ApkSigningLineage`; the existing `apksigner` action handles that separately.
@@ -302,7 +303,8 @@ Current slice branch: `feat/gradle-signing-config`, based on `main` at `933fc66`
 - `1540597` — Record reviewed Gradle signing slice and main CI status.
 - `bb18bdb` — Keep roadmap items listed and record signing slice for review.
 - `ddb1328` — Merge PR `#194` into `main`.
-- The next handoff-update commit follows `ddb1328` on `main`; see `git log -3`.
+- `b9acd24` — Record merged Gradle signing slice and roadmap preservation rule (main CI run `52841988375` passed).
+- The next handoff-update commit follows `b9acd24` on `main`; see `git log -3`.
 
 `main`, `feat/gradle-signing-config` and `integration/roadmap-continue` are pushed to `https://github.com/CKissinger1988/ClydeVibe.git`. PRs `#193` and `#194` are merged; PRs `#191` and `#192` are closed as superseded. Push authentication uses the project secret `GITHUB_TOKEN` through a repository-local credential helper; the secret value is never written to repository files.
 
@@ -325,7 +327,7 @@ Current slice branch: `feat/gradle-signing-config`, based on `main` at `933fc66`
 
 The canonical list remains in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`. Roadmap items are never removed; completed items stay listed and are marked with the implemented slice for Codex review. The completion claim is limited to implemented and tested slices above. Unfinished work includes:
 
-- Reviewed project-specific Gradle signing configuration: implemented slice above (`GradleSigningConfig.kt`, commits `3b6680a`/`1540597`/`bb18bdb`, merged as `ddb1328` through PR `#194`); awaits main CI confirmation and Codex review. Roadmap wording keeps this item listed.
+- Reviewed project-specific Gradle signing configuration: implemented slice above (`GradleSigningConfig.kt`, commits `3b6680a`/`1540597`/`bb18bdb`, merged as `ddb1328` through PR `#194`; main CI run `52841988375` passed on `b9acd24`); awaits Codex review. Roadmap wording keeps this item listed.
 
 - Authorized automated trigger policy for workflows.
 - Automatic capture for richer smoke/test workflows.
@@ -340,7 +342,7 @@ The canonical list remains in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`. Roadmap i
 
 ## 8. Known issues and genuine blockers
 
-- **GitHub publishing status:** project secret `GITHUB_TOKEN` authenticates terminal pushes. PR `#193` is merged as `48ce0d5`, PR `#194` is merged as `ddb1328`; PR CI passed on `1540597` and `bb18bdb`. PRs `#191` and `#192` are closed. Do not paste tokens into chat or files.
+- **GitHub publishing status:** project secret `GITHUB_TOKEN` authenticates terminal pushes. PR `#193` is merged as `48ce0d5`, PR `#194` is merged as `ddb1328`; PR CI passed on `1540597` and `bb18bdb`, and main CI run `52841988375` passed on `b9acd24`. PRs `#191` and `#192` are closed. Do not paste tokens into chat or files.
 - **CI test-signing secrets / Alpha publication:** local builds use the debug signer. Main CI run `52820141276` passed but skipped Alpha publication because repository secrets `CLYDEVIBE_TEST_KEYSTORE_BASE64`, `CLYDEVIBE_TEST_KEYSTORE_PASSWORD`, `CLYDEVIBE_TEST_KEY_ALIAS` and `CLYDEVIBE_TEST_KEY_PASSWORD` are not configured (the configure step emitted a warning). No Alpha release exists for this continuation.
 - **Physical hardware testing** remains owner-only. No hardware acceptance is claimed.
 - **Screenshot verification limits:** supports only non-interlaced 8-bit grayscale, grayscale-alpha, RGB and RGBA PNG within 8192 px per side, 16M pixels, 32 MiB files and 64 MiB raw pixels. Palette, 16-bit, interlaced, trailing-data and corrupt files are rejected or reported unsupported. Sampling uses at most a 128×128 grid, so tiny differences may be missed; uniform captures may be legitimate flat-color screens. No OCR, expected-screen matching, UI test or device/emulator run exists.
