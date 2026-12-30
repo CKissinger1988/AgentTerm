@@ -55,6 +55,7 @@ import dev.clydevibe.term.TerminalSession
 import dev.clydevibe.term.SessionActivityFormatter
 import dev.clydevibe.ui.ExtraKeysView
 import dev.clydevibe.ui.LayoutPolicy
+import dev.clydevibe.ui.KeyboardShortcutBindings
 import dev.clydevibe.ui.TerminalView
 import dev.clydevibe.ui.ProjectIdeActivity
 import dev.clydevibe.ui.ProjectCommandRunner
@@ -689,21 +690,30 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
     }
 
+    private fun keyboardBindings(): Map<KeyboardShortcutBindings.Action, KeyboardShortcutBindings.Binding> {
+        val preferences = getSharedPreferences("keyboard_shortcuts", MODE_PRIVATE)
+        return KeyboardShortcutBindings.load { action -> preferences.getString(action.name, null) }
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
             event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed
         ) {
-            val shift = event.isShiftPressed
+            val bindings = keyboardBindings()
             when {
-                event.keyCode == KeyEvent.KEYCODE_TAB -> {
-                    switchAdjacentTab(if (shift) -1 else 1)
+                bindings.getValue(KeyboardShortcutBindings.Action.NEXT_SESSION).matches(event) -> {
+                    switchAdjacentTab(1)
                     return true
                 }
-                shift && event.keyCode == KeyEvent.KEYCODE_E -> {
+                bindings.getValue(KeyboardShortcutBindings.Action.PREVIOUS_SESSION).matches(event) -> {
+                    switchAdjacentTab(-1)
+                    return true
+                }
+                bindings.getValue(KeyboardShortcutBindings.Action.OPEN_IDE).matches(event) -> {
                     openProjectIde()
                     return true
                 }
-                shift && event.keyCode == KeyEvent.KEYCODE_N -> {
+                bindings.getValue(KeyboardShortcutBindings.Action.NEW_SESSION).matches(event) -> {
                     val kind = when (env.defaultSessionKind) {
                         SessionKind.CODEX.name -> SessionKind.CODEX
                         SessionKind.CLAUDE.name -> SessionKind.CLAUDE
@@ -713,32 +723,31 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     openSession(kind)
                     return true
                 }
-                shift && event.keyCode == KeyEvent.KEYCODE_P -> {
+                bindings.getValue(KeyboardShortcutBindings.Action.OPEN_AGENT_CENTER).matches(event) -> {
                     showVibeCodingCommandCenter()
                     return true
                 }
-                shift && event.keyCode == KeyEvent.KEYCODE_V -> {
+                bindings.getValue(KeyboardShortcutBindings.Action.VOICE_DICTATION).matches(event) -> {
                     startVoiceCodingInput()
                     return true
                 }
-                shift && event.keyCode == KeyEvent.KEYCODE_S -> {
+                bindings.getValue(KeyboardShortcutBindings.Action.SETTINGS).matches(event) -> {
                     showSettingsDialog()
                     return true
                 }
-                shift && event.keyCode == KeyEvent.KEYCODE_W -> {
+                bindings.getValue(KeyboardShortcutBindings.Action.CLOSE_SESSION).matches(event) -> {
                     closeCurrentSessionWithConfirmation()
                     return true
                 }
-                event.keyCode == KeyEvent.KEYCODE_PLUS ||
-                    event.keyCode == KeyEvent.KEYCODE_EQUALS -> {
+                bindings.getValue(KeyboardShortcutBindings.Action.FONT_INCREASE).matches(event) -> {
                     changeFont(+1f)
                     return true
                 }
-                event.keyCode == KeyEvent.KEYCODE_MINUS -> {
+                bindings.getValue(KeyboardShortcutBindings.Action.FONT_DECREASE).matches(event) -> {
                     changeFont(-1f)
                     return true
                 }
-                event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {
+                !event.isShiftPressed && event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {
                     val index = event.keyCode - KeyEvent.KEYCODE_1
                     val target = service?.sessions?.filterNot { it.userClosed }?.getOrNull(index)
                     if (target != null) {
@@ -763,21 +772,63 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     private fun showKeyboardShortcuts() {
+        val bindings = keyboardBindings()
+        val message = buildString {
+            appendLine("Ctrl + 1–9     Switch to session")
+            KeyboardShortcutBindings.Action.values().forEach { action ->
+                appendLine(action.label.padEnd(28) + " " + bindings.getValue(action).display())
+            }
+        }
         AlertDialog.Builder(this)
             .setTitle("Hardware keyboard shortcuts")
-            .setMessage(
-                "Ctrl + Tab     Next session\n" +
-                "Ctrl + Shift + Tab     Previous session\n" +
-                "Ctrl + 1–9     Switch to session\n" +
-                "Ctrl + Shift + N     New default session\n" +
-                "Ctrl + Shift + P     Vibe coding command center\n" +
-                "Ctrl + Shift + V     Voice coding dictation\n" +
-                "Ctrl + Shift + E     Open project IDE\n" +
-                "Ctrl + Shift + S     Settings\n" +
-                "Ctrl + Shift + W     Close current session\n" +
-                "Ctrl + + / -     Increase / decrease terminal text"
-            )
+            .setMessage(message)
+            .setNeutralButton("Customize") { _, _ -> showKeyboardShortcutEditor() }
             .setPositiveButton("Got it", null)
+            .show()
+    }
+
+    private fun showKeyboardShortcutEditor() {
+        val bindings = keyboardBindings()
+        val actions = KeyboardShortcutBindings.Action.values()
+        AlertDialog.Builder(this)
+            .setTitle("Customize keyboard shortcuts")
+            .setItems(actions.map { it.label + " · " + bindings.getValue(it).display() }.toTypedArray()) { _, index ->
+                val action = actions.getOrNull(index) ?: return@setItems
+                val input = EditText(this).apply {
+                    setSingleLine(true)
+                    setText(bindings.getValue(action).display())
+                    hint = "Ctrl+Shift+E"
+                    setSelection(text.length)
+                }
+                AlertDialog.Builder(this)
+                    .setTitle(action.label)
+                    .setMessage("Enter a Ctrl-based shortcut. Example: Ctrl+Shift+E or Ctrl+Tab.")
+                    .setView(input)
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Save") { _, _ ->
+                        val candidate = KeyboardShortcutBindings.parse(input.text.toString())
+                        if (candidate == null) {
+                            Toast.makeText(this, "Unsupported shortcut. Use Ctrl plus a letter, number, Tab, Equals, or Minus.", Toast.LENGTH_LONG).show()
+                            return@setPositiveButton
+                        }
+                        val problem = KeyboardShortcutBindings.validate(action, candidate, bindings)
+                        if (problem != null) {
+                            Toast.makeText(this, problem, Toast.LENGTH_LONG).show()
+                            return@setPositiveButton
+                        }
+                        getSharedPreferences("keyboard_shortcuts", MODE_PRIVATE).edit()
+                            .putString(action.name, candidate.display()).apply()
+                        Toast.makeText(this, "Shortcut saved.", Toast.LENGTH_SHORT).show()
+                        showKeyboardShortcutEditor()
+                    }
+                    .show()
+            }
+            .setNeutralButton("Reset defaults") { _, _ ->
+                getSharedPreferences("keyboard_shortcuts", MODE_PRIVATE).edit().clear().apply()
+                Toast.makeText(this, "Default keyboard shortcuts restored.", Toast.LENGTH_SHORT).show()
+                showKeyboardShortcuts()
+            }
+            .setNegativeButton("Close", null)
             .show()
     }
 
@@ -2740,6 +2791,7 @@ jobs:
             service?.refreshWakeLock()
         }
         row("Show on-screen keyboard", "Open the Android keyboard for text entry.") { termView.showKeyboard() }
+        row("Configure hardware keyboard shortcuts", "Customize Ctrl-based IDE shortcuts for your keyboard and DeX workflow.") { showKeyboardShortcutEditor() }
         row("Clear terminal scrollback", "Remove scrollback history for the current session.") {
             current?.emulator?.clearScrollback()
             Toast.makeText(this, "Scrollback cleared", Toast.LENGTH_SHORT).show()
