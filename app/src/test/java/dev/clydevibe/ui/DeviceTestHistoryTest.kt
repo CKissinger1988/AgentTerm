@@ -9,6 +9,18 @@ import java.io.File
 import java.nio.file.Files
 
 class DeviceTestHistoryTest {
+    @Test fun searchMatchesTimestampAndSerialWithoutInspectingFiles() {
+        val first = DeviceTestHistory.Capture("20261229-120000", "Galaxy-A", File("a.log"), File("a.png"))
+        val second = DeviceTestHistory.Capture("20261228-150000", "Galaxy-B", File("b.log"), File("b.png"))
+        val captures = listOf(first, second)
+        assertEquals(captures, DeviceTestHistory.search(captures, "  "))
+        assertEquals(captures, DeviceTestHistory.search(captures, "GALAXY"))
+        assertEquals(listOf(first), DeviceTestHistory.search(captures, "20261229 galaxy-a"))
+        assertEquals(listOf(second), DeviceTestHistory.search(captures, "150000"))
+        assertTrue(DeviceTestHistory.search(captures, "a.png").isEmpty())
+        assertTrue(DeviceTestHistory.search(captures, "20261229 galaxy-b").isEmpty())
+    }
+
     @Test fun loadsValidCapturesInHistoryOrder() {
         val root = Files.createTempDirectory("clyde-history").toFile()
         try {
