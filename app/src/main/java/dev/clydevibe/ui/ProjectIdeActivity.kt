@@ -111,6 +111,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var taskOutput: TextView? = null
     private var artifactRows: LinearLayout? = null
     private val discoveredArtifacts = mutableListOf<File>()
+    private val releaseLabWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var releaseInspectionGeneration = 0
     private var taskStatus: TextView? = null
     private var taskHistoryContainer: LinearLayout? = null
     private val taskHistory = mutableListOf<TaskHistoryEntry>()
@@ -2166,6 +2168,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
             addView(label("Build artifacts", 11f, 0xff91a4b8.toInt()), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(actionItem("Release Lab") { showReleaseLab() })
             addView(actionItem("Refresh") { refreshArtifacts() })
         }
         root.addView(artifactHeader, LinearLayout.LayoutParams(-1, dp(34)))
@@ -2613,6 +2616,97 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .show()
     }
 
+    private fun showReleaseLab() {
+        val apks = discoveredArtifacts.filter { it.extension.equals("apk", true) }
+        if (apks.isEmpty()) {
+            Toast.makeText(this, "Build or download an APK into this project first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Release Lab · select APK")
+            .setItems(apks.map { it.relativeTo(projectRoot).path }.toTypedArray()) { _, index ->
+                apks.getOrNull(index)?.let { inspectReleaseApks(listOf(it)) }
+            }.setNegativeButton("Close", null).show()
+    }
+
+    private fun inspectReleaseApks(files: List<File>) {
+        val generation = ++releaseInspectionGeneration
+        var work: java.util.concurrent.Future<*>? = null
+        val progress = AlertDialog.Builder(this)
+            .setTitle("Inspecting APK metadata")
+            .setMessage("Reading package details and computing SHA-256. No APK will be installed or changed.")
+            .setCancelable(false)
+            .setNegativeButton("Cancel") { _, _ ->
+                releaseInspectionGeneration++
+                work?.cancel(true)
+            }.show()
+        work = releaseLabWorker.submit {
+            val result = runCatching { files.map { ApkReleaseLab.inspect(projectRoot, it, packageManager) } }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || generation != releaseInspectionGeneration) return@runOnUiThread
+                progress.dismiss()
+                val metadata = result.getOrNull()
+                if (metadata == null) {
+                    AlertDialog.Builder(this).setTitle("APK inspection unavailable")
+                        .setMessage(result.exceptionOrNull()?.message ?: "Could not inspect the APK.")
+                        .setPositiveButton("Close", null).show()
+                } else showReleaseMetadata(files, metadata)
+            }
+        }
+    }
+
+    private fun showReleaseMetadata(files: List<File>, metadata: List<ApkReleaseLab.Metadata>) {
+        val report = buildString {
+            if (metadata.size == 2) {
+                val comparison = ApkReleaseLab.compare(metadata[0], metadata[1])
+                appendLine("A versus B")
+                appendLine("APK SHA-256: ${comparison.bytes.name.lowercase()}")
+                appendLine("Application ID: ${comparison.packageId.name.lowercase()}")
+                appendLine("Version code: ${comparison.version.name.lowercase()}")
+                appendLine("Reported current signer certificates: ${comparison.signer.name.lowercase()}")
+                appendLine()
+            }
+            metadata.forEachIndexed { index, item ->
+                if (metadata.size == 2) appendLine(if (index == 0) "APK A" else "APK B")
+                appendLine(item.relativePath)
+                appendLine("Size: ${item.fingerprint.size} bytes")
+                appendLine("Modified: ${android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", item.fingerprint.modifiedAt)}")
+                appendLine("SHA-256: ${item.fingerprint.sha256}")
+                appendLine("Application ID: ${item.packageName ?: "unavailable"}")
+                appendLine("Version: ${item.versionName ?: "unavailable"} (code ${item.versionCode ?: "unavailable"})")
+                appendLine("SDK: min ${item.minSdk ?: "unavailable"} · target ${item.targetSdk ?: "unavailable"}")
+                appendLine("Reported signer SHA-256:")
+                if (item.signingCertificates.isEmpty()) appendLine("Unavailable (not proof that the APK is unsigned).")
+                else item.signingCertificates.forEach { appendLine(it) }
+                appendLine()
+            }
+            appendLine("Signer metadata reported by Android is not full APK signature verification, a signing-lineage check, or a guarantee that an update can install.")
+        }
+        val preview = TextView(this).apply {
+            text = report
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (files.size == 2) "APK comparison" else "APK metadata")
+            .setView(ScrollView(this).apply { addView(preview, ViewGroup.LayoutParams(-1, -2)) })
+            .setNeutralButton("Copy report") { _, _ ->
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe APK inspection", report))
+                Toast.makeText(this, "Inspection report copied.", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Close", null)
+        val otherApks = discoveredArtifacts.filter { it.extension.equals("apk", true) && it != files.first() }
+        if (files.size == 1 && otherApks.isNotEmpty()) dialog.setPositiveButton("Compare") { _, _ ->
+            AlertDialog.Builder(this).setTitle("Select APK B")
+                .setItems(otherApks.map { it.relativeTo(projectRoot).path }.toTypedArray()) { _, index ->
+                    otherApks.getOrNull(index)?.let { inspectReleaseApks(listOf(files.first(), it)) }
+                }.setNegativeButton("Cancel", null).show()
+        }
+        dialog.show()
+    }
+
     private fun refreshArtifacts() {
         val roots = listOf(
             File(projectRoot, "app/build/outputs"),
@@ -2620,9 +2714,17 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             File(projectRoot, "dist"),
         )
         val found = mutableListOf<File>()
+        var visited = 0
+        fun contained(file: File): Boolean {
+            val canonical = runCatching { file.canonicalFile }.getOrNull() ?: return false
+            return canonical == file.absoluteFile && canonical.path.startsWith(projectRoot.path + File.separator)
+        }
         fun visit(directory: File, depth: Int) {
-            if (depth > 5 || directory.name in setOf(".git", "node_modules", ".gradle")) return
+            if (depth > 5 || visited >= 10_000 || !contained(directory) ||
+                directory.name in setOf(".git", "node_modules", ".gradle")) return
             directory.listFiles()?.forEach { child ->
+                if (++visited > 10_000) return
+                if (!contained(child)) return@forEach
                 if (child.isDirectory) visit(child, depth + 1)
                 else if (child.isFile && child.extension.lowercase() in setOf("apk", "aab")) found += child
             }
@@ -2647,14 +2749,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 file.length() >= 1_048_576 -> "%.1f MB".format(file.length() / 1_048_576f)
                 else -> "%.0f KB".format(file.length() / 1024f)
             }
-            val packageInfo = if (file.extension.equals("apk", true)) {
-                runCatching { packageManager.getPackageArchiveInfo(file.absolutePath, 0) }.getOrNull()
-            } else null
-            val packageLabel = packageInfo?.let { " · ${it.packageName} ${it.versionName.orEmpty()}" }.orEmpty()
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = android.view.Gravity.CENTER_VERTICAL
-                addView(label("${file.name} · $size$packageLabel", 11f, 0xffc5d3e2.toInt()).apply {
+                addView(label("${file.name} · $size", 11f, 0xffc5d3e2.toInt()).apply {
                     maxLines = 1
                     setPadding(dp(8), 0, dp(8), 0)
                     tooltipText = file.absolutePath
@@ -2674,7 +2772,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun installProjectArtifact(artifact: File) {
-        if (!artifact.isFile || !artifact.extension.equals("apk", true)) return
+        if (runCatching { ApkReleaseLab.safeApk(projectRoot, artifact) }.isFailure) {
+            Toast.makeText(this, "APK must be a regular file inside this project.", Toast.LENGTH_LONG).show()
+            return
+        }
         if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
             startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).setData(Uri.parse("package:$packageName")))
             Toast.makeText(this, "Allow installs from ClydeVibe, then tap Install again.", Toast.LENGTH_LONG).show()
@@ -3583,6 +3684,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     override fun onDestroy() {
+        releaseInspectionGeneration++
+        releaseLabWorker.shutdownNow()
         if (::taskRunner.isInitialized && activeTaskName != null) {
             taskRunner.stop()
             finishActiveTask(null, "Stopped")

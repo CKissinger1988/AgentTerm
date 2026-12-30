@@ -102,7 +102,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Existing build/test task history and APK artifact handling.
 - CI creates test-signed debug/release-variant APK artifacts and verifies ARM64 runtime packaging.
 
-**Remaining:** visual workflow recipes and triggers, richer manual approval gates, APK metadata/signature/version comparison, artifact history improvements, install/test result capture, and release-channel controls. CI now builds one release-variant APK artifact and verifies ARM64 runtime packaging. Stable signing/publication remain disabled until configured and explicitly approved.
+**Implemented next slice:** native Release Lab inspection and comparison of discovered APKs, including bounded SHA-256, package ID, version code/name, SDK metadata, and Android-reported current signer certificate fingerprints. Inspection runs off the UI thread and makes no changes; unavailable signer metadata is not treated as unsigned or as verified. Existing single-APK CI remains unchanged.
+
+**Remaining:** visual workflow recipes and triggers, richer manual approval gates, independent APK signature/lineage verification, durable artifact history, install/test result capture, and release-channel controls. Stable signing/publication remain disabled until configured and explicitly approved.
 
 ### Phase 9 — Remote development
 **Implemented foundation**
