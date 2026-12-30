@@ -31,4 +31,20 @@ class ReleaseLabHistoryTest {
         assertEquals(100L, history.first().atMs)
         assertEquals(history, ReleaseLabHistory.decode(ReleaseLabHistory.encode(history)))
     }
+
+    @Test fun preservesSignerFingerprintsForLineageComparison() {
+        val first = "1".repeat(64)
+        val second = "2".repeat(64)
+        val signed = record.copy(signers = listOf(first, "bad-signer", second, second))
+        val encoded = ReleaseLabHistory.encode(listOf(signed))
+        val decoded = ReleaseLabHistory.decode(encoded).single()
+        assertEquals(listOf(first, second), decoded.signers)
+        assertEquals(listOf(first, second),
+            ReleaseLabHistory.previousSigners(listOf(record, decoded), "dev.example"))
+        assertTrue(ReleaseLabHistory.previousSigners(listOf(record, decoded), "dev.other").isEmpty())
+        assertTrue(ReleaseLabHistory.previousSigners(listOf(record, signed), "dev.example", record.digest).isEmpty())
+        assertTrue(runCatching {
+            ReleaseLabHistory.add(emptyList(), signed.copy(signers = listOf("not-a-hex-fingerprint")))
+        }.isFailure)
+    }
 }
