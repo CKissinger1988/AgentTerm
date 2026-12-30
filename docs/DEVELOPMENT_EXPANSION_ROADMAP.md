@@ -30,7 +30,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Session metadata includes workspace assignment and working directory.
 - The terminal remains a first-class interactive surface.
 
-**Implemented next slice:** independent split terminal panes and PTYs, durable session/task metadata, output search, named scrollback bookmarks with stable ring-buffer line identity, and user-directed bounded transcript export. Bookmarks are marked unavailable when their original PTY session or scrollback line no longer exists. Running PTY processes are not claimed to survive app-process death.\n\n**Remaining:** background process inventory, richer reconnect/stop controls, and stronger cross-workspace session management.
+**Implemented next slice:** independent split terminal panes and PTYs, durable session/task metadata, output search, named scrollback bookmarks with stable ring-buffer line identity, user-directed bounded transcript export, and bounded Linux process inventory with explicit graceful SIGTERM for selected user-space processes. Process IDs and command lines are revalidated before signaling; Android/PRoot host processes are protected; command arguments are redacted in the UI. Running PTY processes are not claimed to survive app-process death.
+
+**Remaining:** richer reconnect/stop controls and stronger cross-workspace session management.
 
 ### Phase 3 — DeX workspace system
 **Foundation implemented**
