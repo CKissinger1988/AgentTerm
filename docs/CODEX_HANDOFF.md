@@ -56,10 +56,11 @@ Primary repository: https://github.com/CKissinger1988/ClydeVibe
 
 - Added `app/src/main/java/dev/clydevibe/ui/ApkSigningLineage.kt`:
   - Bounded read-only parser for ZIP EOCD, APK Signing Block ID-value pairs, and APK Signature Scheme v2/v3/v3.1 signer blocks.
-  - Reads all present v2/v3/v3.1 blocks and rejects duplicate entries and malformed or oversized blocks. Bounds: signing block 16 MiB, v3 block 4 MiB, lineage 256 KiB, 16 nodes, 8 signers, 32 attributes, 32 KiB certificate, 16 KiB signature, 64 KiB signed data. ZIP64 and multi-disk ZIPs are rejected with explicit messages.
+  - Reads v3/v3.1 signer blocks and parses v2 signer certificates only when a v3/v3.1 block exists. Rejects duplicate v2/v3/v3.1 entries and malformed or oversized blocks. Bounds: signing block 16 MiB, v3 block 4 MiB, lineage 256 KiB, 16 nodes, 8 signers, 32 attributes, 32 KiB certificate, 16 KiB signature, 64 KiB signed data. ZIP64 and multi-disk ZIPs are rejected with explicit messages.
   - Accepts the current apksig v2 signed-data trailing empty length-prefixed field and rejects any other trailing bytes.
   - Parses the proof-of-rotation attribute (`1000370060`) from v3/v3.1 signed data and the v3 signer rotation-min-sdk-version attribute (`0x559f8b02`), then verifies every child node:
     - Checks lineage version 1, unique certificate DER/fingerprints, exact container lengths and absence of trailing bytes.
+    - Requires the newest node to have no child-signing algorithm.
     - Checks parent signature algorithm IDs against the previous node's child-signing algorithm ID.
     - Verifies each node's parent signature with the parent certificate public key over the signed child data. Supported algorithm IDs: RSA-PSS SHA-256/512, RSA PKCS#1 v1.5 SHA-256/512, ECDSA SHA-256/512, DSA SHA-256.
     - The oldest node must have no parent signature. Capability flags in lineage nodes are outside the parent-signed data and are not trusted or displayed.
@@ -82,7 +83,7 @@ Primary repository: https://github.com/CKissinger1988/ClydeVibe
   - Two-key fixture new/leaf certificate SHA-256: `a153beedf1a96e52e5a56fc25580fc2c514dd02a5eaf65465e344a9474cd3d0b`.
   - Three-key fixture certificate SHA-256 (old, mid, new): `334e5846363808272637160604d2444a6b72781c8705ddfb226c91260593d20e`, `e58867a0ab2f1c036db14a8900b5cf4a62b415dd264760e651f464118764686e`, `40d521c93440ded6d480d9215a210fb069282e53520f9544f5a196add03c35d8`.
   - These are disposable test keys/fixtures only; no production secret is included.
-- Added `ApkSigningLineageTest` covering real fixture verification, direct encoded-lineage parsing, single-key/no-proof behavior, tampered signature, malformed/non-ZIP/truncated files, wrong signer, changed SHA, empty/malformed signer evidence, APK outside the project root, three-signer v2/v3/v3.1 binding, legacy two-key v2/v3 binding, and rejection of a mutated rotation-min-sdk-version attribute.
+- Added `ApkSigningLineageTest` covering real fixture verification, direct encoded-lineage parsing, single-key/no-proof behavior, tampered signature, malformed/non-ZIP/truncated files, wrong signer, changed SHA, empty/malformed signer evidence, APK outside the project root, three-signer v2/v3/v3.1 binding, legacy two-key v2/v3 binding, rejection of a mutated rotation-min-sdk-version attribute, and rejection of a newest lineage node with a child-signing algorithm.
 
 ### Automatic captured install-only command in Release Lab
 
@@ -117,6 +118,26 @@ Primary repository: https://github.com/CKissinger1988/ClydeVibe
   - UI text states that exact alarms can still be delayed by Doze or battery policy and never start tasks automatically.
 - Added policy unit test coverage for all exact/inexact and requested/allowed combinations.
 - Limits: exact timing is optional and may be denied by Android or the device owner; force-stop clears alarms; no physical OEM delivery test was done.
+
+### Combined APK signature and lineage report
+
+- Added `app/src/main/java/dev/clydevibe/ui/ApkUpdateEvidence.kt`:
+  - Pure assessment policy combining the `apksigner` result with `ApkSigningLineage.Result`, bound to the reviewed APK SHA-256.
+  - Statuses: `VERIFIED_ROTATED`, `VERIFIED_NO_LINEAGE`, `VERIFIED_LINEAGE_UNAVAILABLE`, `LINEAGE_ONLY`, `SIGNER_MISMATCH`, `INVALID_LINEAGE`, `NOT_VERIFIED`.
+  - Rejects a lineage result whose embedded SHA-256 differs from the reviewed SHA-256.
+  - Produces bounded, redacted apksigner output in the combined report and always states that the result does not prove signer trust, guarantee update acceptance, or authorize publication.
+- Added Release Lab **APK actions → Combined signature + lineage report**:
+  - Confirms the reviewed path and SHA-256, runs `clydevibe-android verify-apk` (installed SDK `apksigner`) on a digest-matched temporary copy, then runs proof-of-rotation verification on the reviewed APK off the UI thread.
+  - Progress dialog supports Stop; cancellation or a newer inspection discards both results.
+  - Shows the combined assessment, apksigner output, lineage report, and observed reference comparisons for the same package ID. Copy-report action included.
+- Added `ApkUpdateEvidenceTest` covering every combined status, digest mismatch rejection, failed-signature handling, signer mismatch, unavailable lineage and bounded/redacted output. Test count: 6.
+- Limits: `apksigner` still runs only when the Linux environment has an installed SDK; failure or cancellation produces `LINEAGE_ONLY` or `NOT_VERIFIED`, never a pass. No UI or physical-device test was done.
+
+### Review fixes in `bf51d0b`
+
+- `ApkSigningLineage` now rejects a newest lineage node that specifies a child-signing algorithm; added a mutation test for this in the direct encoded-lineage test.
+- `ApkSigningLineage` parses v2 signer blocks only when a v3/v3.1 block exists, so v2-only APKs report no proof-of-rotation lineage without depending on v2 signer parsing.
+- Replaced the custom lineage comparison helper with data-class equality, so subjects, aliases and node details must also match across v3/v3.1 blocks.
 
 ## 3. Modified and added files
 
@@ -173,6 +194,13 @@ Continuation changes in commit `d54de45` (SDK-targeted multi-signer rotation):
 - Updated `ProjectIdeActivity.kt` verification wording, `README.md`, and `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`.
 - Updated this handoff document.
 
+Continuation changes in commit `bf51d0b` (combined signature + lineage report and review fixes):
+
+- Added `app/src/main/java/dev/clydevibe/ui/ApkUpdateEvidence.kt` and `app/src/test/java/dev/clydevibe/ui/ApkUpdateEvidenceTest.kt`.
+- Tightened `ApkSigningLineage.kt` and added a direct lineage mutation test in `ApkSigningLineageTest.kt`.
+- Extended `ProjectIdeActivity.kt` with the combined report action and progress/cancel flow.
+- Updated `README.md`, `docs/DEVELOPMENT_EXPANSION_ROADMAP.md` and this handoff document.
+
 Architectural decisions:
 
 - Keep reminder policy (including exact/inexact selection), release history and proof-of-rotation verification pure/JVM-testable where possible; keep Android alarm/notification and Activity UI code thin.
@@ -189,8 +217,9 @@ Environment provisioned outside the repository under `/workspace/chats/6bbd02223
 - Focused Gradle tests after lineage: `ApkSigningLineageTest` — **passed** (5 tests).
 - Focused Gradle tests after install capture: `ReleaseLabHistoryTest` + `ApkSigningLineageTest` — **passed**.
 - Focused `ApkSigningLineageTest` after multi-signer rotation changes — **passed** (8 tests).
+- Focused `ApkSigningLineageTest` + `ApkUpdateEvidenceTest` after review fixes and combined report — **passed** (14 tests).
 - Final full `./gradlew --no-daemon -Pclydevibe.prebuiltNative=true testDebugUnitTest assembleRelease` after all code/doc changes — **BUILD SUCCESSFUL**:
-  - 63 test classes, **310 tests**, 0 failures, 0 errors, 0 skipped.
+  - 64 test classes, **316 tests**, 0 failures, 0 errors, 0 skipped.
 - `apksigner verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk` — **Verifies** with APK Signature Scheme v2, one debug signer (`CN=Android Debug`). Built APK is not v3 signed, so it has no lineage; this is expected for the local debug signing config.
 - `apksigner verify --min-sdk-version 28 --verbose --print-certs app/src/test/resources/signing/rotation-v3.apk` — **Verifies** with v3 and v3.1; reports new cert for SDK 33+ and old cert for SDK 24–32.
 - `apksigner verify --min-sdk-version 28 --verbose --print-certs app/src/test/resources/signing/single-key-v3.apk` — **Verifies** with v3, one signer, no v3.1.
@@ -220,6 +249,8 @@ Local branch: `integration/roadmap-continue`, based on `main` at `9b461f2`.
 - `c181a83` — Add opt-in exact alarm timing for workflow review reminders.
 - `005bea6` — Record optional exact-time reminder results in handoff.
 - `d54de45` — Verify SDK-targeted multi-signer rotation across v2, v3 and v3.1 blocks.
+- `27e02d2` — Record multi-signer rotation verification results in handoff.
+- `bf51d0b` — Add combined signature and lineage report and tighten lineage review.
 - Final documentation-only commit adds this handoff update; see `git log -1`.
 
 GitHub PRs `#191` and `#192` remain open on GitHub. The connected GitHub app can read/write repository objects through integration tools, but it does not provide a terminal git credential and uploading the full changed tree through inline tool payloads is impractical. To push the exact local commits, save a repository-write GitHub token as the project secret `GITHUB_TOKEN` (Settings → Project settings → Secrets) and retry the terminal push in a later message.
@@ -228,8 +259,8 @@ GitHub PRs `#191` and `#192` remain open on GitHub. The connected GitHub app can
 
 - Local artifact: `app/build/outputs/apk/release/app-release.apk`
 - Local size: 3,040,331 bytes (about 2.90 MiB).
-- Local SHA-256: `05ea5d33011ce2c2b92348aeaa3677b058e7c5d1a4e30a4e3aa5628561f866b8`.
-- Built from commit `d54de45` after all application code changes; only this handoff document changed afterward.
+- Local SHA-256: `8fe198d6df445726b5dc208a3643bd6f939abf962a01e92ad68b17e42ab1f058`.
+- Built from commit `bf51d0b` after all application code changes; only this handoff document changed afterward.
 - APK manifest includes `android.permission.SCHEDULE_EXACT_ALARM` (confirmed with `aapt2 dump permissions`).
 - `versionCode`: `30400`
 - `versionName`: `1.0.3-alpha.30400`
@@ -243,7 +274,7 @@ GitHub PRs `#191` and `#192` remain open on GitHub. The connected GitHub app can
 The canonical list remains in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`. The completion claim is limited to implemented and tested slices above. Unfinished work includes:
 
 - Authorized automated trigger policy for workflows.
-- Combined `apksigner` plus lineage update-compatibility reporting, automatic capture for richer smoke/test workflows, and screenshot-content verification.
+- Automatic capture for richer smoke/test workflows, and screenshot-content verification.
 - Broader dependency management and reviewed dependency mutations across package managers; richer preview-to-editor mapping.
 - Durable reusable remote recipes, artifact retrieval orchestration, broader remote editor capabilities, and live authorized SSH acceptance.
 - Direct authorized Android USB permission forwarding into the Linux environment.
@@ -262,6 +293,7 @@ The canonical list remains in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`. The compl
 - **PR #192 conflict** was resolved locally and tested, but GitHub will continue to show the PR as conflicted/open until the integration branch is pushed or a conflict-resolved branch is pushed and merged.
 - **Notification delivery** depends on Android notification permission, OEM battery settings and Doze. Reminders default to inexact delivery; opt-in exact timing depends on Android exact-alarm access and can still be delayed by OEM policy. Force-stop clears pending alarms until relaunch. No physical exact-alarm permission flow or delivery test was done.
 - **Proof-of-rotation limits** are intentional and documented: up to one signer per v2/v3/v3.1 block is bound, though multiple SDK-targeted blocks from one lineage are supported; no APK content-signature verification inside the lineage parser; multiple signers inside one block report `UNAVAILABLE`; no proof attribute means no lineage conclusion; an Android-reported signer outside the verified block signers still produces `SIGNER_MISMATCH`. Verification does not prove update eligibility.
+- **Combined report limits:** `apksigner` runs only inside the Linux environment with an installed Android SDK; failure leaves signature evidence unverified. The report combines checks and observed reference comparisons only. It does not install the APK, establish signer trust, guarantee Android update acceptance, or authorize release. No combined-report UI flow was run on a device or emulator.
 
 ## 9. Exact recommended next development steps
 
@@ -269,7 +301,7 @@ The canonical list remains in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`. The compl
 2. After GitHub access exists, delete the legacy `AgentTerm-debug*.apk` assets from the old `v0.1.0-debug` release, review/close issue `#171` with a note that its findings were verified, and check issue `#167` for any newer owner instructions.
 3. Produce one Alpha APK from the merged `main` CI run. Copy its direct asset URL into the handoff/issue. Do not promote to stable until stable signing and Galaxy/DeX hardware acceptance are complete.
 4. Continue the remaining roadmap with small, independently tested slices. Feasible next slices that need no hardware/credentials:
-   - Add combined `apksigner` plus lineage update-compatibility reporting.
-   - Implement a reviewed project-specific Gradle signing configuration flow that does not store or expose key passwords and does not auto-overwrite project files.
    - Add automatic capture for richer reviewed smoke/test workflows beyond install-only and smoke.
+   - Implement a reviewed project-specific Gradle signing configuration flow that does not store or expose key passwords and does not auto-overwrite project files.
+   - Add screenshot-content verification for device captures beyond PNG signature and size checks.
 5. Keep physical Galaxy/DeX, notification-delivery, SSH-host, vehicle/OBD and USB-permission acceptance clearly blocked until owner hardware/credentials are available. Never claim hardware acceptance from CI or unit tests.
