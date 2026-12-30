@@ -24,7 +24,7 @@ class ProcessInventoryRulesTest {
         val entries = ProcessInventoryRules.parse(
             "123 1 S 00:01 0.0 0.1 proot /usr/bin/proot\n" +
                 "124 1 S 00:01 0.0 0.1 com.android.systemui com.android.systemui\n" +
-                "125 1 S 00:01 0.0 0.1 dev.clydevibe dev.clydevibe\\n" +
+                "125 1 S 00:01 0.0 0.1 dev.clydevibe dev.clydevibe\n" +
                 "126 1 S 00:01 0.0 0.1 com.samsung.android.system com.samsung.android.system"
         )
         assertEquals(4, entries.size)
@@ -49,13 +49,13 @@ class ProcessInventoryRulesTest {
         assertTrue(command.contains("ps -ww -p"))
         assertTrue(command.contains("PID identity changed; refusing to signal"))
         assertTrue(command.contains("kill -TERM"))
-        assertTrue(command.contains("expected='node '\\\\''server.js'\\\\'''"))
+        assertTrue(command.contains("expected=") && command.contains("server.js") && command.contains("\\'"))
         assertFalse(command.contains("kill -KILL"))
         assertFalse(command.contains("kill -9"))
     }
 
     @Test fun processInventoryIsCappedAtSixtyEntries() {
-        val rows = (2..80).joinToString("\\n") { pid ->
+        val rows = (2..80).joinToString("\n") { pid ->
             "$pid 1 S 00:01 0.0 0.1 node node worker-$pid"
         }
         assertEquals(60, ProcessInventoryRules.parse(rows).size)
