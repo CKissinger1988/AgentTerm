@@ -10,10 +10,11 @@ internal object ReleaseLabHistory {
 
     enum class Check(val label: String) {
         INSTALL("Installation"), PHONE("Phone test"), DEX("Samsung DeX test"), EXTERNAL("Other external-display test"),
-        SMOKE_COMMAND("Smoke command (install, launch, screenshot)")
+        SMOKE_COMMAND("Smoke command (install, launch, screenshot)"),
+        INSTALL_COMMAND("Install command (install -r)")
     }
     enum class Outcome(val label: String) { PASS("Passed"), FAIL("Failed"), BLOCKED("Blocked") }
-    enum class Source { USER, AUTOMATED_SMOKE_COMMAND }
+    enum class Source { USER, AUTOMATED_SMOKE_COMMAND, AUTOMATED_INSTALL_COMMAND }
 
     data class Record(
         val atMs: Long, val path: String, val digest: String, val size: Long,
@@ -43,6 +44,20 @@ internal object ReleaseLabHistory {
             source = Source.AUTOMATED_SMOKE_COMMAND)
     }
 
+    /** Records only the reviewed install process exit status; it is not launch, UI or hardware acceptance. */
+    fun automatedInstallResult(base: Record, exitCode: Int?, error: String?, now: Long): Record {
+        require(base.check == null && base.outcome == null && base.source == Source.USER) {
+            "Automated install results require an uninspected metadata baseline."
+        }
+        val outcome = when {
+            exitCode == 0 && error == null -> Outcome.PASS
+            exitCode != null && exitCode != 0 -> Outcome.FAIL
+            else -> Outcome.BLOCKED
+        }
+        return base.copy(atMs = now, check = Check.INSTALL_COMMAND, outcome = outcome,
+            source = Source.AUTOMATED_INSTALL_COMMAND)
+    }
+
     fun add(history: List<Record>, record: Record): List<Record> {
         require(valid(record))
         val previous = if (record.check == null) history.filterNot {
@@ -61,8 +76,9 @@ internal object ReleaseLabHistory {
             (item.versionCode ?: 0) >= 0 &&
             (item.check == null) == (item.outcome == null) &&
             when (item.source) {
-                Source.USER -> item.check != Check.SMOKE_COMMAND
+                Source.USER -> item.check != Check.SMOKE_COMMAND && item.check != Check.INSTALL_COMMAND
                 Source.AUTOMATED_SMOKE_COMMAND -> item.check == Check.SMOKE_COMMAND && item.outcome != null
+                Source.AUTOMATED_INSTALL_COMMAND -> item.check == Check.INSTALL_COMMAND && item.outcome != null
             } &&
             item.signers.size <= 8 && item.signers.all(sha::matches)
 

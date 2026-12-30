@@ -72,6 +72,34 @@ class ReleaseLabHistoryTest {
         assertTrue(runCatching { ReleaseLabHistory.automatedSmokeResult(passed, 0, null, 60) }.isFailure)
     }
 
+    @Test fun automatedInstallResultsStayDistinctFromUserReportsAndSmokeEvidence() {
+        val passed = ReleaseLabHistory.automatedInstallResult(record, 0, null, 50)
+        assertEquals(ReleaseLabHistory.Check.INSTALL_COMMAND, passed.check)
+        assertEquals(ReleaseLabHistory.Outcome.PASS, passed.outcome)
+        assertEquals(ReleaseLabHistory.Source.AUTOMATED_INSTALL_COMMAND, passed.source)
+        assertEquals(listOf(passed), ReleaseLabHistory.decode(ReleaseLabHistory.encode(listOf(passed))))
+        assertEquals(ReleaseLabHistory.Outcome.FAIL,
+            ReleaseLabHistory.automatedInstallResult(record, 1, null, 51).outcome)
+        assertEquals(ReleaseLabHistory.Outcome.BLOCKED,
+            ReleaseLabHistory.automatedInstallResult(record, null, "runtime unavailable", 52).outcome)
+        // Automated install evidence must keep its install-only check and cannot be created from an already claimed record.
+        assertTrue(runCatching {
+            ReleaseLabHistory.add(emptyList(), passed.copy(check = ReleaseLabHistory.Check.SMOKE_COMMAND))
+        }.isFailure)
+        assertTrue(runCatching {
+            ReleaseLabHistory.add(emptyList(), passed.copy(source = ReleaseLabHistory.Source.USER))
+        }.isFailure)
+        assertTrue(runCatching {
+            ReleaseLabHistory.add(emptyList(), record.copy(check = ReleaseLabHistory.Check.INSTALL_COMMAND,
+                outcome = ReleaseLabHistory.Outcome.PASS))
+        }.isFailure)
+        assertTrue(runCatching { ReleaseLabHistory.automatedInstallResult(passed, 0, null, 60) }.isFailure)
+        val smoke = ReleaseLabHistory.automatedSmokeResult(record, 0, null, 70)
+        assertTrue(runCatching {
+            ReleaseLabHistory.add(emptyList(), smoke.copy(check = ReleaseLabHistory.Check.INSTALL_COMMAND))
+        }.isFailure)
+    }
+
     @Test fun comparesDistinctHistoricalApksWithoutUnioningSignerSets() {
         val a = "1".repeat(64)
         val b = "2".repeat(64)

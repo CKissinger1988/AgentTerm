@@ -202,6 +202,16 @@ Open **IDE → ⋮ → Workflow recipes** to build a named, manually started seq
 
 A recipe can also carry a review-only reminder: a one-shot time (1 minute to 7 days) or a definitive standalone build-success, test-failure or task-failure event. Scheduled reminders post a private Android notification at the due time, including when the project is closed, and restore after reboot, package replacement, clock or timezone changes. Delivery is inexact under Doze and battery optimization, needs notification permission, and is cleared by Android force-stop until ClydeVibe starts again. Event reminders are highlighted while the project is open. **Dismiss reminder** in the notification clears that one-shot schedule. Reminders never start a build, test, workflow step, repair or reproduction automatically.
 
+## Release Lab and signing-key rotation proof
+
+Open **IDE → ⋮ → Release Lab** to inspect or compare discovered APKs, record user-reported test outcomes, run installed-SDK `apksigner` verification on a digest-matched temporary copy, or open **Signing lineage report → Verify rotation proof**.
+
+Proof-of-rotation verification reads the APK Signing Block v3/v3.1 proof-of-rotation attribute and checks each child certificate against the parent certificate's public key. It binds the newest lineage certificate to the block signer and the Android-reported current signer fingerprints, and rejects malformed, duplicate, changed or tampered lineage evidence. The result is bound to the reviewed SHA-256 before and after reading. v2-only, single-key and absent-attribute APKs report no lineage without claiming the signing key was never rotated; multi-signer APKs are not given a lineage conclusion.
+
+This check does not by itself verify the APK content signature, `apksigner` validity, signing-key trust, installation eligibility or release approval. Run **Verify APK signature** separately and treat results as reviewed evidence, not hardware acceptance.
+
+The Android panel's **Install APK** action also inspects the exact in-project APK and asks for confirmation of the path, package, SHA-256 and selected serial before running `clydevibe-android device install-reviewed` on a private digest-matched temporary copy. Its exit status is recorded in Release Lab history as automated install-command evidence, separate from user reports and smoke-command evidence. It does not launch the app, capture a screenshot or logcat, or prove runtime or hardware acceptance.
+
 ## Safe Git checkpoints for AI coding
 
 ClydeVibe includes a small Git safety helper for preserving work before an AI agent makes changes:

@@ -1080,7 +1080,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Disconnect" to { runAndroidDeviceCommand("disconnect") },
         )
         actionRow(
-            "Install APK" to { runAndroidDeviceCommand("install", apk.text.toString().trim()) },
+            "Install APK" to { reviewAndroidInstall(apk.text.toString().trim(), serial.text.toString().trim()) },
             "Install → launch → screenshot" to { reviewAndroidSmoke(apk.text.toString().trim(), appId.text.toString().trim(), serial.text.toString().trim()) },
             "Launch" to { runAndroidDeviceCommand("launch", appId.text.toString().trim()) },
             "Logcat" to { runAndroidDeviceCommand("logcat") },
@@ -1119,6 +1119,40 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         setHintTextColor(0xff71849a.toInt())
         setPadding(dp(8), dp(4), dp(8), dp(4))
         minHeight = dp(38)
+    }
+
+    private fun reviewAndroidInstall(apkPath: String, selectedSerial: String) {
+        if (!selectedSerial.matches(Regex("[A-Za-z0-9._:-]{1,128}")) || apkPath.isBlank()) {
+            Toast.makeText(this, "Enter an APK path and explicitly select its device serial first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val root = projectRoot
+        val source = if (apkPath.startsWith("/")) File(env.rootfs, apkPath.trimStart('/')) else File(root, apkPath)
+        val progress = AlertDialog.Builder(this).setTitle("Review Android install")
+            .setMessage("Inspecting APK identity and SHA-256…").setNegativeButton("Cancel", null).show()
+        Thread {
+            val inspected = runCatching { ApkReleaseLab.inspect(root, source, packageManager) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || !progress.isShowing) return@runOnUiThread
+                progress.dismiss()
+                val item = inspected.getOrNull()
+                if (item == null) {
+                    Toast.makeText(this, "APK identity or SHA-256 is unavailable. No install was started.", Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                AlertDialog.Builder(this).setTitle("Install reviewed APK?")
+                    .setMessage("Device: $selectedSerial\nAPK: ${item.relativePath}\nPackage: ${item.packageName ?: "unavailable"}\n" +
+                        "SHA-256: ${item.fingerprint.sha256}\n\n" +
+                        "Copies the exact reviewed APK to a temporary file, rechecks SHA-256, and runs adb install -r on the selected device. " +
+                        "No launch, screenshot or logcat is performed. The command exit is recorded in Release Lab history as automated install-command evidence; " +
+                        "it does not prove app launch, UI behavior, hardware acceptance, signing trust or release approval.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Install reviewed APK") { _, _ ->
+                        runAndroidDeviceCommand("install-reviewed", item.relativePath, selectedSerial, item.fingerprint.sha256,
+                            captureInstall = ReleaseLabHistory.fromMetadata(item, System.currentTimeMillis()))
+                    }.show()
+            }
+        }.start()
     }
 
     private fun reviewAndroidSmoke(apkPath: String, requestedAppId: String, selectedSerial: String) {
@@ -1200,6 +1234,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         action: String,
         vararg arguments: String,
         captureSmoke: ReleaseLabHistory.Record? = null,
+        captureInstall: ReleaseLabHistory.Record? = null,
     ) {
         if (!::deviceRunner.isInitialized) return
         if (deviceLogcatStreaming) {
@@ -1218,14 +1253,20 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
             override fun onFinished(exitCode: Int?, error: String?) {
                 if (!error.isNullOrBlank()) output.append("\n").append(error)
-                if (captureSmoke != null && action == "smoke") {
-                    val captured = runCatching {
-                        ReleaseLabHistory.automatedSmokeResult(captureSmoke, exitCode, error, System.currentTimeMillis())
-                    }.getOrNull()
-                    if (captured != null && saveReleaseHistory(captured)) {
-                        output.append("\n[Release Lab: recorded automated smoke command result: ")
-                            .append(captured.outcome?.label ?: "unknown").append("]")
+                val captured = when (action) {
+                    "smoke" -> captureSmoke?.let {
+                        runCatching { ReleaseLabHistory.automatedSmokeResult(it, exitCode, error, System.currentTimeMillis()) }.getOrNull()
                     }
+                    "install-reviewed" -> captureInstall?.let {
+                        runCatching { ReleaseLabHistory.automatedInstallResult(it, exitCode, error, System.currentTimeMillis()) }.getOrNull()
+                    }
+                    else -> null
+                }
+                if (captured != null && saveReleaseHistory(captured)) {
+                    output.append("\n[Release Lab: recorded automated ")
+                        .append(if (action == "smoke") "smoke" else "install")
+                        .append(" command result: ")
+                        .append(captured.outcome?.label ?: "unknown").append("]")
                 }
                 output.append("\n[exit code: ").append(exitCode ?: "unknown").append("]")
                 deviceOutput?.text = output.toString().take(50000)
@@ -3682,7 +3723,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         else {
             dialog.setItems(records.map { item ->
                 val date = android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", item.atMs)
-                val origin = if (item.source == ReleaseLabHistory.Source.AUTOMATED_SMOKE_COMMAND) "command exit" else "reported"
+                val origin = if (item.source == ReleaseLabHistory.Source.USER) "reported" else "command exit"
                 val kind = item.check?.let { "${it.label} · ${item.outcome?.label} ($origin)" } ?: "Inspected"
                 "$date · $kind\n${item.path} · ${item.digest.take(12)}"
             }.toTypedArray()) { _, index ->
@@ -3697,6 +3738,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                             appendLine("Automated smoke command (install, launch, screenshot): ${item.outcome?.label}")
                             appendLine("Captured from the clydevibe-android smoke process exit status for the exact reviewed APK. " +
                                 "This records only command completion: a zero exit does not prove screenshot contents, UI behavior, hardware acceptance, signing trust or release approval.")
+                        } else if (item.source == ReleaseLabHistory.Source.AUTOMATED_INSTALL_COMMAND) {
+                            appendLine("Automated reviewed install command: ${item.outcome?.label}")
+                            appendLine("Captured from the clydevibe-android install-reviewed process exit status for the exact reviewed APK. " +
+                                "This records only install-command completion: a zero exit does not prove app launch, runtime behavior, hardware acceptance, signing trust or release approval.")
                         } else if (item.check != null) {
                             appendLine("User-reported ${item.check.label}: ${item.outcome?.label}")
                             appendLine("This does not verify installation, hardware results, signing or release approval.")
@@ -3721,7 +3766,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun recordReleaseResult(item: ApkReleaseLab.Metadata) {
-        val checks = ReleaseLabHistory.Check.values().filterNot { it == ReleaseLabHistory.Check.SMOKE_COMMAND }
+        val checks = ReleaseLabHistory.Check.values().filterNot {
+            it == ReleaseLabHistory.Check.SMOKE_COMMAND || it == ReleaseLabHistory.Check.INSTALL_COMMAND
+        }
         AlertDialog.Builder(this).setTitle("Record user-reported result")
             .setItems(checks.map { it.label }.toTypedArray()) { _, index ->
                 val check = checks.getOrNull(index) ?: return@setItems
@@ -3802,7 +3849,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 val item = metadata.first()
                 appendLine(signingReferenceSummary(item, detailed = false))
             }
-            appendLine("Signer metadata reported by Android is not full APK signature verification, proof of signing-key rotation, or a guarantee that an update can install.")
+            appendLine("Signer metadata reported by Android is not full APK signature verification, proof of signing-key rotation, or a guarantee that an update can install. Open Signing lineage report → Verify rotation proof for cryptographic v3/v3.1 proof-of-rotation verification.")
         }
         val preview = TextView(this).apply {
             text = report
@@ -3828,7 +3875,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 when (index) {
                     0 -> recordReleaseResult(metadata.first())
                     1 -> verifyReleaseApk(files.first(), metadata.first())
-                    2 -> showSigningLineageReport(metadata.first())
+                    2 -> showSigningLineageReport(files.first(), metadata.first())
                     3 -> AlertDialog.Builder(this).setTitle("Select APK B")
                         .setItems(otherApks.map { it.relativeTo(projectRoot).path }.toTypedArray()) { _, which ->
                             otherApks.getOrNull(which)?.let { inspectReleaseApks(listOf(files.first(), it)) }
@@ -3866,7 +3913,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         appendLine("Comparisons are evidence of observed current certificates only; they do not prove key rotation lineage, verify an APK signature, or authorize installation.")
     }
 
-    private fun showSigningLineageReport(item: ApkReleaseLab.Metadata) {
+    private fun showSigningLineageReport(file: File, item: ApkReleaseLab.Metadata) {
         val report = buildString {
             appendLine("Reviewed APK: ${item.relativePath}")
             appendLine("SHA-256: ${item.fingerprint.sha256}")
@@ -3876,6 +3923,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             else item.signingCertificates.forEach { appendLine("  $it") }
             appendLine()
             appendLine(signingReferenceSummary(item, detailed = true))
+            appendLine("Cryptographic proof-of-rotation lineage: not checked in this fingerprint report. " +
+                "Use Verify rotation proof to read the reviewed APK's v3/v3.1 signing block and check each parent signature in the lineage.")
             appendLine("Stable updates require the same signing key and a configured signing lineage. " +
                 "Inspecting certificates does not run apksigner, prove key continuity, or authorize publishing.")
         }
@@ -3893,6 +3942,62 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe signing lineage", report))
                 Toast.makeText(this, "Signing lineage report copied.", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Close", null)
+            .setPositiveButton("Verify rotation proof") { _, _ -> verifyApkRotationLineage(file, item) }
+            .show()
+    }
+
+    private fun verifyApkRotationLineage(file: File, item: ApkReleaseLab.Metadata) {
+        val apk = runCatching { ApkReleaseLab.safeApk(projectRoot, file) }.getOrElse {
+            Toast.makeText(this, "APK is no longer available. Refresh Release Lab.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val path = apk.relativeTo(projectRoot.canonicalFile).path
+        AlertDialog.Builder(this).setTitle("Verify proof of rotation?")
+            .setMessage("$path\nSHA-256: ${item.fingerprint.sha256}\n\nReads the APK Signing Block v3/v3.1 proof-of-rotation certificates and checks each parent signature against the child certificate. " +
+                "The result is bound to the reviewed SHA-256 and Android-reported current signer fingerprints. " +
+                "This does not verify the APK content signature, approve installation, or establish signing trust.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Verify") { _, _ ->
+                val generation = ++releaseInspectionGeneration
+                var work: java.util.concurrent.Future<*>? = null
+                val progress = AlertDialog.Builder(this)
+                    .setTitle("Verifying proof of rotation")
+                    .setMessage("Checking proof-of-rotation lineage signatures on the reviewed APK…")
+                    .setCancelable(false)
+                    .setNegativeButton("Cancel") { _, _ ->
+                        releaseInspectionGeneration++
+                        work?.cancel(true)
+                    }.show()
+                work = releaseLabWorker.submit {
+                    val result = ApkSigningLineage.verify(projectRoot, apk,
+                        item.signingCertificates.toSet(), item.fingerprint.sha256)
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed || generation != releaseInspectionGeneration) return@runOnUiThread
+                        progress.dismiss()
+                        showRotationLineageResult(result)
+                    }
+                }
+            }.show()
+    }
+
+    private fun showRotationLineageResult(result: ApkSigningLineage.Result) {
+        val report = ApkSigningLineage.format(result)
+        val details = TextView(this).apply {
+            text = report
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("APK proof-of-rotation")
+            .setView(ScrollView(this).apply { addView(details, ViewGroup.LayoutParams(-1, -2)) })
+            .setNeutralButton("Copy report") { _, _ ->
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe proof-of-rotation", report))
+                Toast.makeText(this, "Proof-of-rotation report copied.", Toast.LENGTH_SHORT).show()
             }
             .setPositiveButton("Close", null)
             .show()

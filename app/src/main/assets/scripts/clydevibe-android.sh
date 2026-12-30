@@ -27,6 +27,7 @@ Android device bridge (ADB over USB or Android Wireless Debugging):
   clydevibe-android device info       Show selected device model, Android version, ABI, display and build metadata
   clydevibe-android device disconnect [SERIAL]
   clydevibe-android device install APK
+  clydevibe-android device install-reviewed APK SERIAL SHA256  Install exact reviewed APK; no launch or capture
   clydevibe-android device launch APPLICATION_ID
   clydevibe-android device smoke APK APPLICATION_ID SERIAL SHA256  Install, launch, screenshot; no logcat
   clydevibe-android device logcat [TAG:PRIORITY]
@@ -456,6 +457,38 @@ device_smoke() (
   echo "Screenshot saved: $shot"
 )
 
+# Install one explicitly reviewed APK on one pinned device. Transport success is not app/hardware acceptance.
+device_install_reviewed() (
+  [ "$#" -eq 3 ] || { echo "Usage: device install-reviewed APK SERIAL SHA256" >&2; exit 2; }
+  apk="$1"; approved="$2"; expected="$3"
+  valid_serial "$approved" || { echo "Invalid reviewed device serial." >&2; exit 2; }
+  printf '%s\n' "$expected" | grep -Eq '^[a-f0-9]{64}$' || exit 2
+  [ -f "$apk" ] && [ ! -L "$apk" ] && [ -s "$apk" ] || { echo "Reviewed APK is missing." >&2; exit 2; }
+  root="$(pwd -P)"
+  resolved="$(realpath -e -- "$apk")" || exit 2
+  case "$resolved" in "$root"/*) ;; *) echo "APK must be inside this project." >&2; exit 2 ;; esac
+  serial="$(selected_device)" || exit $?
+  [ "$serial" = "$approved" ] || { echo "Selected device changed; review again." >&2; exit 3; }
+  adb_path="$(find_adb)" || exit 127
+  command -v timeout >/dev/null 2>&1 || exit 127
+  tmp="$(mktemp -d)" || exit 3
+  trap 'rm -rf -- "$tmp"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  head -c 536870913 -- "$resolved" > "$tmp/reviewed.apk" || exit 3
+  size="$(wc -c < "$tmp/reviewed.apk")"
+  [ "$size" -ge 1 ] && [ "$size" -le 536870912 ] || { echo "APK exceeds review limit." >&2; exit 3; }
+  actual="$(sha256sum < "$tmp/reviewed.apk")"; actual="${actual%% *}"
+  [ "$actual" = "$expected" ] || { echo "APK changed since review." >&2; exit 3; }
+  [ "$(selected_device)" = "$approved" ] || { echo "Device changed before install." >&2; exit 3; }
+  echo "Installing reviewed APK on $approved…"
+  if ! timeout 180 "$adb_path" -s "$approved" install -r "$tmp/reviewed.apk" > "$tmp/install.txt" 2>&1 ||
+      ! tr -d '\r' < "$tmp/install.txt" | grep -Fxq Success; then
+    cat "$tmp/install.txt"; echo "Install acceptance not observed." >&2; exit 4
+  fi
+  echo "Install accepted on $approved. No launch, screenshot, UI or hardware acceptance is implied."
+)
+
 device_bridge() {
   action="${1:-help}"
   shift || true
@@ -528,6 +561,7 @@ device_bridge() {
       serial="$(selected_device)" || return $?
       adb_call -s "$serial" shell monkey -p "$package" -c android.intent.category.LAUNCHER 1
       ;;
+    install-reviewed) device_install_reviewed "$@" ;;
     smoke) device_smoke "$@" ;;
     logcat|live-logcat|screenshot|capture|stream-logcat)
       serial="$(selected_device)" || return $?
