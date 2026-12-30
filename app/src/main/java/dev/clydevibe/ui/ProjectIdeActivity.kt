@@ -1702,6 +1702,45 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .show()
     }
 
+    private fun showNpmDependencyAudit() {
+        val progress = AlertDialog.Builder(this).setTitle("Comparing npm dependencies")
+            .setMessage("Reading bounded manifest and lockfile declarations…").setNegativeButton("Cancel", null).show()
+        val root = projectRoot
+        Thread {
+            val report = NpmDependencyAudit.inspect(root)
+            runOnUiThread {
+                if (isFinishing || isDestroyed || !progress.isShowing) return@runOnUiThread
+                progress.dismiss()
+                val details = TextView(this).apply {
+                    text = buildString {
+                        appendLine(report.explanation)
+                        report.lockName?.let { appendLine("\npackage.json ↔ $it") }
+                        if (report.lockName != null) {
+                            appendLine("\n${report.rows.count { it.status == NpmDependencyAudit.Status.MATCH }} matching declarations; " +
+                                "${report.rows.count { it.status != NpmDependencyAudit.Status.MATCH }} differences.")
+                            report.rows.sortedBy { it.status == NpmDependencyAudit.Status.MATCH }.take(200).forEach {
+                                appendLine("${it.section} · ${it.name} · ${it.status.name.lowercase().replace('_', ' ')}")
+                            }
+                            if (report.rows.size > 200) appendLine("First 200 declarations shown; counts include all inspected declarations.")
+                        }
+                    }
+                    setTextIsSelectable(true)
+                    setPadding(dp(16), dp(12), dp(16), dp(12))
+                }
+                AlertDialog.Builder(this).setTitle("npm dependency audit")
+                    .setView(ScrollView(this).apply { addView(details) })
+                    .setNegativeButton("Close", null)
+                    .setNeutralButton("Refresh") { _, _ -> showNpmDependencyAudit() }
+                    .setPositiveButton("Open manifest") { _, _ ->
+                        val entry = ProjectIntelligence.MapEntry("package.json", "Manifest", "package.json")
+                        val file = ProjectIntelligence.resolveMapFile(root, entry)
+                        if (file != null) runEditorAction { openFile(file) }
+                        else Toast.makeText(this, "Manifest unavailable.", Toast.LENGTH_SHORT).show()
+                    }.show()
+            }
+        }.start()
+    }
+
     private fun showProjectIntelligence(forContext: Boolean = false) {
         val root = projectRoot
         val progress = AlertDialog.Builder(this).setTitle("Inspecting project")
@@ -3662,6 +3701,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Build Android App Bundle" to { launchTask("bundle") },
             "Run project tests" to { launchTask("test") },
             "Workflow recipes" to { showWorkflowRecipes() },
+            "Compare npm dependency declarations" to { showNpmDependencyAudit() },
             "Review Git changes" to { showPanel(WorkspacePanel.CHANGES) },
             "Open project preview" to { showPanel(WorkspacePanel.PREVIEW); loadPreview() },
             "Open Android device testing" to { showPanel(WorkspacePanel.ANDROID) },
