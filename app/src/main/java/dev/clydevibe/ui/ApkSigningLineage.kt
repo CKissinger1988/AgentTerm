@@ -14,16 +14,19 @@ import java.io.File
 
 /**
  * Read-only verification of APK Signature Scheme v3/v3.1 proof-of-rotation lineages.
- * It verifies the certificate lineage and the parent signatures over each child node, then
- * binds the newest certificate to the v3 block signer and the Android-reported signer.
+ * It verifies the certificate lineage and the parent signatures over each child node, checks
+ * SDK-targeted signer consistency across v2/v3/v3.1 blocks, then binds the newest certificate
+ * and the Android-reported signer to a verified block signer in the lineage.
  * It does not verify the APK content signature itself, apksigner validity, signing trust,
  * update eligibility, or release approval.
  */
 internal object ApkSigningLineage {
     private const val EOCD_SIGNATURE = 0x06054b50
+    private const val V2_BLOCK_ID = 0x7109871aL
     private const val V3_BLOCK_ID = 0xf05368c0L
     private const val V3_1_BLOCK_ID = 0x1b93ad61L
     private const val PROOF_OF_ROTATION_ATTR_ID = 1000370060
+    private const val ROTATION_MIN_SDK_VERSION_ATTR_ID = 0x559f8b02
     private const val SIG_BLOCK_MAGIC = "APK Sig Block 42"
     private const val MAX_SIGNING_BLOCK_BYTES = 16L * 1024L * 1024L
     private const val MAX_V3_BLOCK_BYTES = 4 * 1024 * 1024
@@ -54,20 +57,36 @@ internal object ApkSigningLineage {
 
     data class Chain(val currentSignerSha256: String, val nodes: List<Node>)
 
+    data class SignerBinding(
+        val block: String,
+        val minSdk: Int?,
+        val maxSdk: Int?,
+        val sha256: String,
+        val matchesExpected: Boolean,
+    )
+
     data class Result(
         val status: Status,
         val apkSha256: String?,
         val block: String?,
         val chain: Chain?,
         val detail: String,
+        val bindings: List<SignerBinding> = emptyList(),
     )
 
     private data class Signer(
         val currentCertSha256: String,
+        val minSdk: Int?,
+        val maxSdk: Int?,
+        val rotationMinSdkVersion: Int?,
         val lineageValue: ByteArray?,
     )
 
-    private data class ParsedBlock(val label: String?, val signers: List<Signer>)
+    private data class ParsedBlocks(
+        val v2: List<Signer>?,
+        val v3: List<Signer>?,
+        val v31: List<Signer>?,
+    )
 
     private data class RawNode(
         val certificate: X509Certificate,
@@ -116,7 +135,7 @@ internal object ApkSigningLineage {
                 "Current signer fingerprints from APK inspection are unavailable or invalid. Lineage cannot be bound to the reviewed signer.")
         }
         val parsed = try {
-            readV3Signers(apk, before.size)
+            readSigningBlocks(apk, before.size)
         } catch (error: BadLineage) {
             return Result(Status.INVALID, before.sha256, null, null,
                 "Proof-of-rotation data could not be accepted: ${error.message}")
@@ -135,47 +154,132 @@ internal object ApkSigningLineage {
             return Result(Status.UNAVAILABLE, before.sha256, null, null,
                 "APK changed during lineage verification. Re-inspect and try again.")
         }
-        if (parsed.label == null) {
+        val v3Blocks = listOfNotNull(
+            parsed.v3?.let { "v3" to it },
+            parsed.v31?.let { "v3.1" to it },
+        )
+        if (v3Blocks.isEmpty()) {
             return Result(Status.NO_PROOF_OF_ROTATION, before.sha256, null, null,
                 "The APK Signing Block has no v3 or v3.1 signer. A v2-only or unsigned APK has no proof-of-rotation lineage; this does not prove the signing key was never rotated.")
         }
-        if (parsed.signers.size != 1) {
-            return Result(Status.UNAVAILABLE, before.sha256, parsed.label, null,
-                "The ${parsed.label} block contains ${parsed.signers.size} signers. Proof-of-rotation verification is limited to single-signer APKs; no lineage conclusion is reported.")
+        val oversized = v3Blocks.firstOrNull { it.second.size != 1 }
+        if (oversized != null) {
+            return Result(Status.UNAVAILABLE, before.sha256, oversized.first, null,
+                "The ${oversized.first} block contains ${oversized.second.size} signers. Lineage verification supports one v3/v3.1 signer per block, including SDK-targeted rotation across v3 and v3.1; no lineage conclusion is reported.")
         }
-        val signer = parsed.signers.single()
-        val lineage = signer.lineageValue
-            ?: return Result(Status.NO_PROOF_OF_ROTATION, before.sha256, parsed.label, null,
-                "The ${parsed.label} signer has no proof-of-rotation attribute. A single-key or v2-only APK gives this result; it does not prove the signing key was never rotated.")
-        val chain = try {
-            verifyLineageValue(lineage)
-        } catch (error: BadLineage) {
-            return Result(Status.INVALID, before.sha256, parsed.label, null,
-                "Proof-of-rotation lineage is present but failed cryptographic or structural validation: ${error.message}")
-        } catch (error: Exception) {
-            return Result(Status.INVALID, before.sha256, parsed.label, null,
-                "Proof-of-rotation lineage could not be verified: ${error.message ?: error.javaClass.simpleName}")
+        val blockSigners = v3Blocks.map { (label, signers) -> label to signers.single() }
+        val lineageSigners = blockSigners.filter { it.second.lineageValue != null }
+        if (lineageSigners.isEmpty()) {
+            val labels = blockSigners.joinToString(" and ") { it.first }
+            return Result(Status.NO_PROOF_OF_ROTATION, before.sha256, blockSigners.last().first, null,
+                "The $labels signer has no proof-of-rotation attribute. A single-key or v2-only APK gives this result; it does not prove the signing key was never rotated.")
         }
+        val primaryLabel = lineageSigners.last().first
+        var verifiedLineage: Chain? = null
+        for ((label, signer) in lineageSigners) {
+            val verified = try {
+                verifyLineageValue(signer.lineageValue!!)
+            } catch (error: BadLineage) {
+                return Result(Status.INVALID, before.sha256, primaryLabel, null,
+                    "Proof-of-rotation lineage is present in the $label block but failed cryptographic or structural validation: ${error.message}")
+            } catch (error: Exception) {
+                return Result(Status.INVALID, before.sha256, primaryLabel, null,
+                    "Proof-of-rotation lineage in the $label block could not be verified: ${error.message ?: error.javaClass.simpleName}")
+            }
+            val previous = verifiedLineage
+            if (previous != null && !sameLineage(previous, verified)) {
+                return Result(Status.INVALID, before.sha256, primaryLabel, null,
+                    "The v3 and v3.1 blocks carry different proof-of-rotation lineages. No single certificate history can be accepted.")
+            }
+            verifiedLineage = verified
+        }
+        val chain = verifiedLineage ?: error("lineage signer is present")
         if (chain.nodes.size < 2) {
-            return Result(Status.NO_PROOF_OF_ROTATION, before.sha256, parsed.label, chain,
+            return Result(Status.NO_PROOF_OF_ROTATION, before.sha256, primaryLabel, chain,
                 "The proof-of-rotation attribute contains only the current certificate; no key rotation is recorded.")
         }
-        if (chain.currentSignerSha256 != signer.currentCertSha256) {
-            return Result(Status.SIGNER_MISMATCH, before.sha256, parsed.label, chain,
-                "The cryptographically verified lineage ends at ${chain.currentSignerSha256}, but the ${parsed.label} block signer is ${signer.currentCertSha256}. Do not treat this APK signer as a descendant of this lineage.")
+        for ((label, signer) in lineageSigners) {
+            if (chain.currentSignerSha256 != signer.currentCertSha256) {
+                return Result(Status.SIGNER_MISMATCH, before.sha256, primaryLabel, chain,
+                    "The cryptographically verified lineage ends at ${chain.currentSignerSha256}, but the $label block signer is ${signer.currentCertSha256}. Do not treat this APK signer as a descendant of this lineage.")
+            }
         }
-        if (expected != setOf(chain.currentSignerSha256)) {
-            return Result(Status.SIGNER_MISMATCH, before.sha256, parsed.label, chain,
-                "The lineage cryptographically verifies and ends at this APK's ${parsed.label} signer, but Android-reported current signer fingerprints for this APK differ. A platform may select an older signer from the same lineage on older Android versions; this result alone does not establish update compatibility.")
+        val chainHashes = chain.nodes.map { it.sha256 }.toSet()
+        if (blockSigners.any { it.first == "v3.1" && it.second.lineageValue == null }) {
+            return Result(Status.INVALID, before.sha256, primaryLabel, chain,
+                "The v3.1 block signer has no proof-of-rotation attribute even though another block carries a lineage. The v3.1 signer cannot be bound to the verified history.")
         }
-        return Result(Status.VERIFIED, before.sha256, parsed.label, chain,
-            "Verified ${chain.nodes.size} proof-of-rotation certificates and every parent signature from oldest to newest. The newest certificate matches the ${parsed.label} signer and the Android-reported current signer fingerprints for this APK.")
+        for ((label, signer) in blockSigners.filter { it.second.lineageValue == null }) {
+            if (signer.currentCertSha256 !in chainHashes) {
+                return Result(Status.SIGNER_MISMATCH, before.sha256, primaryLabel, chain,
+                    "The cryptographically verified lineage does not include the $label block signer ${signer.currentCertSha256}. SDK-targeted signers must come from the same certificate history.")
+            }
+        }
+        val v3Signer = blockSigners.firstOrNull { it.first == "v3" }?.second
+        val v31Signer = blockSigners.firstOrNull { it.first == "v3.1" }?.second
+        if (v3Signer != null && v31Signer != null) {
+            val rotationMin = v3Signer.rotationMinSdkVersion
+                ?: return Result(Status.INVALID, before.sha256, primaryLabel, chain,
+                    "The v3 block signer has no rotation-min-sdk-version attribute, so the v3.1 split cannot be accepted.")
+            if (rotationMin != v31Signer.minSdk) {
+                return Result(Status.INVALID, before.sha256, primaryLabel, chain,
+                    "The v3 signer rotation-min-sdk-version $rotationMin does not match the v3.1 signer minSdk ${v31Signer.minSdk}.")
+            }
+            val v3Max = v3Signer.maxSdk ?: error("v3 signer has an SDK range")
+            if (v3Max >= rotationMin) {
+                return Result(Status.INVALID, before.sha256, primaryLabel, chain,
+                    "The v3 signer maxSdk $v3Max overlaps rotation-min-sdk-version $rotationMin.")
+            }
+        }
+        val v2Signer = parsed.v2?.singleOrNull()
+        if (parsed.v2 != null && v2Signer == null) {
+            return Result(Status.UNAVAILABLE, before.sha256, primaryLabel, chain,
+                "The v2 block contains ${parsed.v2.size} signers. Lineage binding supports one legacy v2 signer; no lineage conclusion is reported.")
+        }
+        if (v2Signer != null && v2Signer.currentCertSha256 !in chainHashes) {
+            return Result(Status.SIGNER_MISMATCH, before.sha256, primaryLabel, chain,
+                "The cryptographically verified lineage does not include the legacy v2 block signer ${v2Signer.currentCertSha256}. Legacy signers must come from the same certificate history.")
+        }
+        val bindings = buildList {
+            v2Signer?.let {
+                add(SignerBinding("v2", null, null, it.currentCertSha256, expected == setOf(it.currentCertSha256)))
+            }
+            for ((label, signer) in blockSigners) {
+                add(SignerBinding(label, signer.minSdk, signer.maxSdk, signer.currentCertSha256,
+                    expected == setOf(signer.currentCertSha256)))
+            }
+        }
+        val matching = bindings.filter { it.matchesExpected }
+        if (matching.isEmpty()) {
+            val expectedText = expected.sorted().joinToString(", ")
+            return Result(Status.SIGNER_MISMATCH, before.sha256, primaryLabel, chain,
+                "The lineage cryptographically verifies and ends at this APK's $primaryLabel signer (${chain.currentSignerSha256}), but Android-reported current signer fingerprints ($expectedText) do not match any verified v2/v3/v3.1 block signer. A platform may select an older signer from the same lineage on older Android versions; this result alone does not establish update compatibility.",
+                bindings)
+        }
+        val newestMatch = matching.any { it.sha256 == chain.currentSignerSha256 }
+        val detail = if (newestMatch) {
+            val older = bindings.filter { it.sha256 != chain.currentSignerSha256 }
+            val olderNote = if (older.isEmpty()) "" else
+                " Older SDK-targeted bindings in the same lineage: ${older.joinToString(", ") { "${it.block}=${it.sha256.take(12)}…" }}."
+            "Verified ${chain.nodes.size} proof-of-rotation certificates and every parent signature from oldest to newest. The newest certificate matches the $primaryLabel signer and the Android-reported current signer fingerprints for this APK.$olderNote"
+        } else {
+            val matchedBlocks = matching.joinToString(" and ") { it.block }
+            "Verified ${chain.nodes.size} proof-of-rotation certificates and every parent signature from oldest to newest. The newest certificate matches the $primaryLabel signer. The Android-reported current signer fingerprints match the $matchedBlocks block signer (${matching.first().sha256}), which is a verified certificate in the same lineage. This binds signer identity per SDK/platform range; it does not verify the APK content signature or update eligibility."
+        }
+        return Result(Status.VERIFIED, before.sha256, primaryLabel, chain, detail, bindings)
     }
 
     fun format(result: Result): String = buildString {
         appendLine("Proof-of-rotation verification: ${result.status.label}")
         result.apkSha256?.let { appendLine("APK SHA-256: $it") }
-        result.block?.let { appendLine("APK Signature Scheme block: $it") }
+        result.block?.let { appendLine("APK Signature Scheme block carrying lineage: $it") }
+        result.bindings.forEach { binding ->
+            val sdk = if (binding.minSdk != null && binding.maxSdk != null) {
+                "SDK ${binding.minSdk}–${binding.maxSdk}"
+            } else "legacy v2 signer (pre-v3 platforms)"
+            val match = if (binding.matchesExpected) " · matches Android-reported signer" else ""
+            appendLine("${binding.block} block signer · $sdk · ${binding.sha256}$match")
+        }
         result.chain?.let { chain ->
             appendLine("Newest lineage certificate SHA-256: ${chain.currentSignerSha256}")
             appendLine("Certificates in lineage (oldest → newest):")
@@ -188,7 +292,7 @@ internal object ApkSigningLineage {
             }
         }
         appendLine(result.detail)
-        appendLine("Scope: this verifies the proof-of-rotation certificate chain and its parent signatures inside the v3/v3.1 signing block, and binds the newest certificate to the block signer. It does not by itself verify the APK content signature, apksigner validity, signing-key trust, update eligibility, or release approval.")
+        appendLine("Scope: this verifies the proof-of-rotation certificate chain and its parent signatures inside the v3/v3.1 signing block, checks SDK-targeted signer consistency across v2/v3/v3.1 blocks, and binds the newest certificate and Android-reported signer to verified block signers. It does not by itself verify the APK content signature, apksigner validity, signing-key trust, update eligibility, or release approval.")
     }
 
     /** Testable entry point for an encoded v3 proof-of-rotation attribute value. */
@@ -289,18 +393,19 @@ internal object ApkSigningLineage {
         else -> null
     }
 
-    private fun readV3Signers(apk: File, fileSize: Long): ParsedBlock {
+    private fun sameLineage(left: Chain, right: Chain): Boolean =
+        left.currentSignerSha256 == right.currentSignerSha256 &&
+            left.nodes.map { it.sha256 } == right.nodes.map { it.sha256 }
+
+    private fun readSigningBlocks(apk: File, fileSize: Long): ParsedBlocks {
         RandomAccessFile(apk, "r").use { input ->
             val cdOffset = findCentralDirectoryOffset(input, fileSize)
-            val block = readSigningBlock(input, cdOffset) ?: return ParsedBlock(null, emptyList())
-            val v31 = block.v31
-            val v3 = block.v3
-            val (label, bytes) = when {
-                v31 != null -> "v3.1" to v31
-                v3 != null -> "v3" to v3
-                else -> return ParsedBlock(null, emptyList())
-            }
-            return ParsedBlock(label, parseV3SignerBlock(bytes))
+            val block = readSigningBlock(input, cdOffset) ?: return ParsedBlocks(null, null, null)
+            return ParsedBlocks(
+                block.v2?.let { parseV2SignerBlock(it) },
+                block.v3?.let { parseV3SignerBlock(it) },
+                block.v31?.let { parseV3SignerBlock(it) },
+            )
         }
     }
 
@@ -327,7 +432,7 @@ internal object ApkSigningLineage {
         return cdOffset
     }
 
-    private data class SigningBlock(val v3: ByteArray?, val v31: ByteArray?)
+    private data class SigningBlock(val v2: ByteArray?, val v3: ByteArray?, val v31: ByteArray?)
 
     private fun readSigningBlock(input: RandomAccessFile, cdOffset: Long): SigningBlock? {
         if (cdOffset < 32L) return null
@@ -343,6 +448,7 @@ internal object ApkSigningLineage {
         if (block.leLong(0) != declaredSize) throw BadLineage("APK Signing Block header and footer sizes do not match.")
         val pairsEnd = block.size - 24
         var position = 8
+        var v2: ByteArray? = null
         var v3: ByteArray? = null
         var v31: ByteArray? = null
         while (position < pairsEnd) {
@@ -353,21 +459,55 @@ internal object ApkSigningLineage {
             }
             val id = block.leUInt(position + 8)
             val valueLength = (pairLength - 4L).toInt()
-            if (id == V3_BLOCK_ID || id == V3_1_BLOCK_ID) {
-                if (valueLength > MAX_V3_BLOCK_BYTES) throw BadLineage("v3 signer block exceeds the inspection limit.")
+            if (id == V2_BLOCK_ID || id == V3_BLOCK_ID || id == V3_1_BLOCK_ID) {
+                if (valueLength > MAX_V3_BLOCK_BYTES) throw BadLineage("v2/v3 signer block exceeds the inspection limit.")
                 val value = block.copyOfRange(position + 12, position + 12 + valueLength)
-                if (id == V3_BLOCK_ID) {
-                    if (v3 != null) throw BadLineage("APK Signing Block contains duplicate v3 entries.")
-                    v3 = value
-                } else {
-                    if (v31 != null) throw BadLineage("APK Signing Block contains duplicate v3.1 entries.")
-                    v31 = value
+                when (id) {
+                    V2_BLOCK_ID -> {
+                        if (v2 != null) throw BadLineage("APK Signing Block contains duplicate v2 entries.")
+                        v2 = value
+                    }
+                    V3_BLOCK_ID -> {
+                        if (v3 != null) throw BadLineage("APK Signing Block contains duplicate v3 entries.")
+                        v3 = value
+                    }
+                    else -> {
+                        if (v31 != null) throw BadLineage("APK Signing Block contains duplicate v3.1 entries.")
+                        v31 = value
+                    }
                 }
             }
             position += 8 + pairLength.toInt()
         }
         if (position != pairsEnd) throw BadLineage("APK Signing Block ends in a partial ID-value pair.")
-        return SigningBlock(v3, v31)
+        return SigningBlock(v2, v3, v31)
+    }
+
+    private fun parseV2SignerBlock(bytes: ByteArray): List<Signer> {
+        if (bytes.isEmpty() || bytes.size > MAX_V3_BLOCK_BYTES) throw BadLineage("v2 signer block has an invalid size.")
+        val root = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val signersSlice = root.readSlice("v2 signer sequence")
+        if (root.hasRemaining()) throw BadLineage("v2 signer block contains trailing bytes.")
+        val signers = mutableListOf<Signer>()
+        while (signersSlice.hasRemaining()) {
+            if (signers.size >= MAX_SIGNERS) throw BadLineage("v2 signer block contains more than $MAX_SIGNERS signers.")
+            val signer = signersSlice.readSlice("v2 signer")
+            val signedDataBytes = signer.readBytesField(MAX_SIGNED_DATA_BYTES, "v2 signed data")
+            signer.readSlice("v2 signatures")
+            signer.readBytesField(MAX_CERT_BYTES, "v2 public key")
+            if (signer.hasRemaining()) throw BadLineage("v2 signer contains trailing bytes.")
+            val signedData = ByteBuffer.wrap(signedDataBytes).order(ByteOrder.LITTLE_ENDIAN)
+            signedData.readSlice("v2 digests")
+            val certificates = signedData.readSlice("v2 certificates")
+            signedData.readSlice("v2 additional attributes")
+            // Current apksig v2 signed data ends with an empty length-prefixed field.
+            if (signedData.hasRemaining()) signedData.readBytesField(0, "v2 signed data trailing field")
+            if (signedData.hasRemaining()) throw BadLineage("v2 signed data contains trailing bytes.")
+            val certSha256 = firstCertificateSha256(certificates, "v2 signer")
+            signers += Signer(certSha256, null, null, null, null)
+        }
+        if (signers.isEmpty()) throw BadLineage("v2 signer block contains no signers.")
+        return signers
     }
 
     private fun parseV3SignerBlock(bytes: ByteArray): List<Signer> {
@@ -382,6 +522,7 @@ internal object ApkSigningLineage {
             val signedDataBytes = signer.readBytesField(MAX_SIGNED_DATA_BYTES, "v3 signed data")
             val signerMinSdk = signer.int
             val signerMaxSdk = signer.int
+            if (signerMinSdk > signerMaxSdk) throw BadLineage("v3 signer SDK range is invalid.")
             signer.readSlice("v3 signatures")
             signer.readBytesField(MAX_CERT_BYTES, "v3 public key")
             if (signer.hasRemaining()) throw BadLineage("v3 signer contains trailing bytes.")
@@ -395,35 +536,50 @@ internal object ApkSigningLineage {
             }
             val attributes = signedData.readSlice("v3 additional attributes")
             if (signedData.hasRemaining()) throw BadLineage("v3 signed data contains trailing bytes.")
-            var currentCertificate: ByteArray? = null
-            var certificateCount = 0
-            while (certificates.hasRemaining()) {
-                if (++certificateCount > MAX_SIGNERS) throw BadLineage("v3 signer lists too many certificates.")
-                val der = certificates.readBytesField(MAX_CERT_BYTES, "v3 certificate")
-                if (currentCertificate == null) currentCertificate = der
-            }
-            val current = currentCertificate ?: throw BadLineage("v3 signer has no certificates.")
-            parseCertificate(current)
+            val certSha256 = firstCertificateSha256(certificates, "v3 signer")
             var lineage: ByteArray? = null
+            var rotationMinSdkVersion: Int? = null
             var attributeCount = 0
             while (attributes.hasRemaining()) {
                 if (++attributeCount > MAX_ATTRIBUTES) throw BadLineage("v3 signer lists too many additional attributes.")
                 val attribute = attributes.readSlice("v3 additional attribute")
                 if (attribute.remaining() < 4) throw BadLineage("v3 additional attribute has no ID.")
                 val id = attribute.int
-                if (id == PROOF_OF_ROTATION_ATTR_ID) {
-                    if (lineage != null) throw BadLineage("v3 signer contains duplicate proof-of-rotation attributes.")
-                    val remaining = attribute.remaining()
-                    if (remaining < 4 || remaining > MAX_LINEAGE_BYTES) throw BadLineage("Proof-of-rotation attribute has an invalid size.")
-                    val value = ByteArray(remaining)
-                    attribute.get(value)
-                    lineage = value
+                when (id) {
+                    PROOF_OF_ROTATION_ATTR_ID -> {
+                        if (lineage != null) throw BadLineage("v3 signer contains duplicate proof-of-rotation attributes.")
+                        val remaining = attribute.remaining()
+                        if (remaining < 4 || remaining > MAX_LINEAGE_BYTES) throw BadLineage("Proof-of-rotation attribute has an invalid size.")
+                        val value = ByteArray(remaining)
+                        attribute.get(value)
+                        lineage = value
+                    }
+                    ROTATION_MIN_SDK_VERSION_ATTR_ID -> {
+                        if (rotationMinSdkVersion != null) throw BadLineage("v3 signer contains duplicate rotation-min-sdk-version attributes.")
+                        if (attribute.remaining() != 4) throw BadLineage("rotation-min-sdk-version attribute has an invalid size.")
+                        val value = attribute.int
+                        if (value < 1) throw BadLineage("rotation-min-sdk-version attribute is invalid.")
+                        rotationMinSdkVersion = value
+                    }
                 }
             }
-            signers += Signer(ApkReleaseLab.certificateSha256(current), lineage)
+            signers += Signer(certSha256, signerMinSdk, signerMaxSdk, rotationMinSdkVersion, lineage)
         }
         if (signers.isEmpty()) throw BadLineage("v3 signer block contains no signers.")
         return signers
+    }
+
+    private fun firstCertificateSha256(certificates: ByteBuffer, label: String): String {
+        var current: ByteArray? = null
+        var count = 0
+        while (certificates.hasRemaining()) {
+            if (++count > MAX_SIGNERS) throw BadLineage("$label lists too many certificates.")
+            val der = certificates.readBytesField(MAX_CERT_BYTES, "$label certificate")
+            if (current == null) current = der
+        }
+        val first = current ?: throw BadLineage("$label has no certificates.")
+        parseCertificate(first)
+        return ApkReleaseLab.certificateSha256(first)
     }
 
     private fun parseCertificate(der: ByteArray): X509Certificate {

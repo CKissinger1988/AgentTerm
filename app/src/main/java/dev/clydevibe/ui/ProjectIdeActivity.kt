@@ -3912,7 +3912,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 val item = metadata.first()
                 appendLine(signingReferenceSummary(item, detailed = false))
             }
-            appendLine("Signer metadata reported by Android is not full APK signature verification, proof of signing-key rotation, or a guarantee that an update can install. Open Signing lineage report → Verify rotation proof for cryptographic v3/v3.1 proof-of-rotation verification.")
+            appendLine("Signer metadata reported by Android is not full APK signature verification, proof of signing-key rotation, or a guarantee that an update can install. Open Signing lineage report → Verify rotation proof for cryptographic v3/v3.1 proof-of-rotation verification across v2/v3/v3.1 signers.")
         }
         val preview = TextView(this).apply {
             text = report
@@ -3987,7 +3987,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             appendLine()
             appendLine(signingReferenceSummary(item, detailed = true))
             appendLine("Cryptographic proof-of-rotation lineage: not checked in this fingerprint report. " +
-                "Use Verify rotation proof to read the reviewed APK's v3/v3.1 signing block and check each parent signature in the lineage.")
+                "Use Verify rotation proof to read the reviewed APK's v2/v3/v3.1 signers and check each parent signature and SDK-targeted signer binding in the lineage.")
             appendLine("Stable updates require the same signing key and a configured signing lineage. " +
                 "Inspecting certificates does not run apksigner, prove key continuity, or authorize publishing.")
         }
@@ -4018,7 +4018,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         val path = apk.relativeTo(projectRoot.canonicalFile).path
         AlertDialog.Builder(this).setTitle("Verify proof of rotation?")
-            .setMessage("$path\nSHA-256: ${item.fingerprint.sha256}\n\nReads the APK Signing Block v3/v3.1 proof-of-rotation certificates and checks each parent signature against the child certificate. " +
+            .setMessage("$path\nSHA-256: ${item.fingerprint.sha256}\n\nReads the APK Signing Block v2/v3/v3.1 signers and the v3/v3.1 proof-of-rotation certificates, checks each parent signature against the child certificate, and checks SDK-targeted signer consistency. " +
                 "The result is bound to the reviewed SHA-256 and Android-reported current signer fingerprints. " +
                 "This does not verify the APK content signature, approve installation, or establish signing trust.")
             .setNegativeButton("Cancel", null)
