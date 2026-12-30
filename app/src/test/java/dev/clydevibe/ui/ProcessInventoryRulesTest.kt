@@ -23,9 +23,10 @@ class ProcessInventoryRulesTest {
     @Test fun protectsAndroidAndRuntimeProcesses() {
         val entries = ProcessInventoryRules.parse(
             "123 1 S 00:01 0.0 0.1 proot /usr/bin/proot\n" +
-                "124 1 S 00:01 0.0 0.1 com.android.systemui com.android.systemui"
+                "124 1 S 00:01 0.0 0.1 com.android.systemui com.android.systemui\n" +
+                "125 1 S 00:01 0.0 0.1 dev.clydevibe dev.clydevibe"
         )
-        assertEquals(2, entries.size)
+        assertEquals(3, entries.size)
         assertTrue(entries.all(ProcessInventoryRules::isProtected))
         assertThrows(IllegalArgumentException::class.java) {
             ProcessInventoryRules.stopCommand(entries.first())
