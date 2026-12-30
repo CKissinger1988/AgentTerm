@@ -1,6 +1,6 @@
 package dev.clydevibe.ui
 
-/** A deliberately narrow, text-only Git repair format. No shell supplied by the agent is executed. */
+/** Bounded, review-gated Git text and file operations. No agent-supplied shell is executed. */
 internal object ReviewedRepairPatch {
     const val MAX_CHARS = 24_000
     private val header = Regex("diff --git a/([A-Za-z0-9._/-]+) b/([A-Za-z0-9._/-]+)")
@@ -8,7 +8,19 @@ internal object ReviewedRepairPatch {
     private val hunk = Regex("@@ -([0-9]+)(?:,([0-9]+))? \\+([0-9]+)(?:,([0-9]+))? @@.*")
     private val headPattern = Regex("[0-9a-f]{40}|[0-9a-f]{64}")
 
-    data class Patch internal constructor(val text: String, val paths: List<String>)
+    enum class Operation { MODIFY, CREATE, DELETE, RENAME }
+    data class Change(val operation: Operation, val source: String?, val destination: String?) {
+        val description: String get() = when (operation) {
+            Operation.MODIFY -> "Modify $source"
+            Operation.CREATE -> "Create $destination"
+            Operation.DELETE -> "Delete $source"
+            Operation.RENAME -> "Rename $source → $destination"
+        }
+    }
+    data class Patch internal constructor(val text: String, val changes: List<Change>) {
+        val paths: List<String> get() = changes.flatMap { listOfNotNull(it.source, it.destination).distinct() }
+        val destructive: Boolean get() = changes.any { it.operation in setOf(Operation.DELETE, Operation.RENAME) }
+    }
 
     fun parse(raw: String): Result<Patch> = runCatching {
         require(raw.length <= MAX_CHARS) { "Patch exceeds the 24,000 character limit." }
@@ -16,16 +28,46 @@ internal object ReviewedRepairPatch {
         require(text.none { it.isISOControl() && it != '\n' && it != '\t' }) { "Patch contains unsupported control characters." }
         val lines = text.dropLast(1).split('\n')
         val paths = linkedSetOf<String>()
+        val changes = mutableListOf<Change>()
         var i = 0
         while (i < lines.size) {
             val match = header.matchEntire(lines[i++]) ?: error("Expected a standard diff --git header.")
-            val path = match.groupValues[1]
-            require(path == match.groupValues[2] && safePath(path)) { "Only safe existing-file paths are supported." }
-            require(paths.add(path)) { "Duplicate file in patch." }
-            require(paths.size <= 20) { "Patch touches more than 20 files." }
+            val source = match.groupValues[1]
+            val destination = match.groupValues[2]
+            require(safePath(source) && safePath(destination)) { "Only safe repository-relative paths are supported." }
+            val change = when {
+                source != destination -> {
+                    require(lines.getOrNull(i++) == "similarity index 100%" &&
+                        lines.getOrNull(i++) == "rename from $source" && lines.getOrNull(i++) == "rename to $destination") {
+                        "Only an exact 100% rename without content/mode changes is supported."
+                    }
+                    Change(Operation.RENAME, source, destination)
+                }
+                lines.getOrNull(i) == "new file mode 100644" -> {
+                    i++
+                    Change(Operation.CREATE, null, destination)
+                }
+                lines.getOrNull(i) in setOf("deleted file mode 100644", "deleted file mode 100755") -> {
+                    i++
+                    Change(Operation.DELETE, source, null)
+                }
+                else -> Change(Operation.MODIFY, source, destination)
+            }
+            changes += change
+            require(changes.size <= 20) { "Patch touches more than 20 file operations." }
+            listOfNotNull(change.source, change.destination).distinct().forEach { path ->
+                require(paths.none { it == path || it.startsWith("$path/") || path.startsWith("$it/") }) {
+                    "Duplicate or overlapping file paths in patch."
+                }
+                paths += path
+            }
+            // Pure renames have no text hunks.
+            if (change.operation == Operation.RENAME) continue
             if (i < lines.size && index.matches(lines[i])) i++
-            require(lines.getOrNull(i++) == "--- a/$path" && lines.getOrNull(i++) == "+++ b/$path") {
-                "Additions, deletions, renames, binary and mode changes are not supported."
+            val oldHeader = change.source?.let { "--- a/$it" } ?: "--- /dev/null"
+            val newHeader = change.destination?.let { "+++ b/$it" } ?: "+++ /dev/null"
+            require(lines.getOrNull(i++) == oldHeader && lines.getOrNull(i++) == newHeader) {
+                "Expected matching text headers; binary and mode changes are not supported."
             }
             var hunks = 0
             while (i < lines.size && lines[i].startsWith("@@ ")) {
@@ -33,6 +75,8 @@ internal object ReviewedRepairPatch {
                 var old = count(range.groupValues[2])
                 var new = count(range.groupValues[4])
                 require(old + new > 0) { "Empty hunk." }
+                if (change.operation == Operation.CREATE) require(old == 0 && range.groupValues[1] == "0")
+                if (change.operation == Operation.DELETE) require(new == 0 && range.groupValues[3] == "0")
                 hunks++
                 while (old > 0 || new > 0) {
                     val line = lines.getOrNull(i++) ?: error("Incomplete hunk.")
@@ -46,10 +90,10 @@ internal object ReviewedRepairPatch {
                     if (lines.getOrNull(i) == "\\ No newline at end of file") i++
                 }
             }
-            require(hunks > 0) { "Each file must contain a text hunk." }
+            require(hunks > 0) { "Each non-rename operation must contain a text hunk." }
         }
         require(paths.isNotEmpty()) { "Paste a unified Git diff first." }
-        Patch(text, paths.toList())
+        Patch(text, changes.toList())
     }
 
     private fun count(value: String): Int =
@@ -76,10 +120,26 @@ internal object ReviewedRepairPatch {
         }
         appendLine("status=\$(git status --porcelain=v1 --untracked-files=all)")
         appendLine("test -z \"\$status\" || { echo 'Working tree is not clean; commit or save changes separately.'; exit 1; }")
+        // Do not traverse directory aliases, even if Git itself would reject the path.
         for (path in patch.paths) {
-            appendLine("entry=\$(git ls-files --stage -- ${quote(path)})")
-            appendLine("case \"\$entry\" in 100644\\ *|100755\\ *) ;; *) echo 'Patch target is not a tracked regular file.'; exit 1;; esac")
-            appendLine("test -f ${quote(path)} && test ! -L ${quote(path)} || { echo 'Patch target is not a regular file.'; exit 1; }")
+            val parents = path.split('/').dropLast(1)
+            for (length in 1..parents.size) {
+                val parent = quote(parents.take(length).joinToString("/"))
+                appendLine("test ! -L $parent && { test ! -e $parent || test -d $parent; } || { echo 'Unsafe parent directory.'; exit 1; }")
+            }
+        }
+        for (change in patch.changes) {
+            change.source?.let { path ->
+                appendLine("entry=\$(git ls-files --stage -- ${quote(path)})")
+                appendLine("case \"\$entry\" in 100644\\ *|100755\\ *) ;; *) echo 'Patch source is not a tracked regular file.'; exit 1;; esac")
+                appendLine("test -f ${quote(path)} && test ! -L ${quote(path)} || { echo 'Patch source is not a regular file.'; exit 1; }")
+            }
+            if (change.operation in setOf(Operation.CREATE, Operation.RENAME)) {
+                val target = quote(requireNotNull(change.destination))
+                appendLine("test ! -e $target && test ! -L $target || { echo 'Patch destination already exists.'; exit 1; }")
+                appendLine("test -z \"\$(git ls-files -- $target)\" || { echo 'Patch destination is already tracked.'; exit 1; }")
+                appendLine("if git check-ignore -q -- $target; then echo 'Patch destination is ignored by Git.'; exit 1; else code=\$?; test \"\$code\" -eq 1 || exit 1; fi")
+            }
         }
         val input = "printf '%s' ${quote(patch.text)}"
         appendLine("$input | git apply --check --index -")
