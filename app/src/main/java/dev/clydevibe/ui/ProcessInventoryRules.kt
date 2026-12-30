@@ -73,7 +73,6 @@ internal object ProcessInventoryRules {
             "if [ -z \"\$current\" ] || [ -z \"\$current_elapsed\" ]; then echo 'Process already exited'; exit 1; fi; " +
             "if [ \"\$current\" != \"\$expected\" ] || [ \"\$current_elapsed\" != \"\$expected_elapsed\" ]; then echo 'PID identity changed; refusing to signal'; exit 1; fi; " +
             "kill -TERM \"\$pid\" && echo 'Sent SIGTERM to PID \$pid'"
-            "kill -TERM \"\$pid\" && echo 'Sent SIGTERM to PID \$pid'"
     }
 
     private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
