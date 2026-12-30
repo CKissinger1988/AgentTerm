@@ -214,6 +214,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Explicit on-device-only push-to-talk for the terminal and editor uses Android 12+ on-device speech recognizer where installed, with no system fallback on errors or unavailable models. Existing recognition activity remains the default. Foreground cancel, timeout, microphone permission and wake-listener resume are handled; no partial speech is executed or persisted.
 
+- External launcher command and voice-action extras require a complete bounded foreground review before execution; hidden control/format characters are rejected and line endings normalized. In-app nonexported voice handoffs retain their original behavior using exact, one-time, expiring in-process action tokens. Shared terminal text displays its complete bounded preview rather than a truncated prefix, with a warning that multiline/raw input can execute commands.
+
 **Remaining:** validated offline model availability for supported devices/languages, dedicated wake-word model, wake receiver coverage in every screen, and Galaxy battery/DeX acceptance testing.
 
 ### Phase 12 — OBD / OBD-II vehicle workbench

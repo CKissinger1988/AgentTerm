@@ -362,7 +362,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         startActivity(
             Intent(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra("dev.clydevibe.VOICE_ACTION", action),
+                .putExtra(ExternalLaunchReview.EXTRA_VOICE_ACTION, action)
+                .putExtra(ExternalLaunchReview.EXTRA_INTERNAL_VOICE_TOKEN,
+                    ExternalLaunchReview.voiceHandoffs.issue(action, android.os.SystemClock.elapsedRealtime())),
         )
     }
 

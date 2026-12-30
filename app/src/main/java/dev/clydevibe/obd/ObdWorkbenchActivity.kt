@@ -25,6 +25,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import dev.clydevibe.MainActivity
+import dev.clydevibe.ui.ExternalLaunchReview
 import dev.clydevibe.voice.HeyClydeWakeService
 import dev.clydevibe.voice.VoiceCommandRouter
 import dev.clydevibe.voice.VoiceRecognitionSettings
@@ -401,7 +402,9 @@ class ObdWorkbenchActivity : Activity() {
         startActivity(
             Intent(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra("dev.clydevibe.VOICE_ACTION", action),
+                .putExtra(ExternalLaunchReview.EXTRA_VOICE_ACTION, action)
+                .putExtra(ExternalLaunchReview.EXTRA_INTERNAL_VOICE_TOKEN,
+                    ExternalLaunchReview.voiceHandoffs.issue(action, android.os.SystemClock.elapsedRealtime())),
         )
     }
 
