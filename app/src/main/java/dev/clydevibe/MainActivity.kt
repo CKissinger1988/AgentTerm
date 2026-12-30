@@ -56,6 +56,7 @@ import dev.clydevibe.term.SessionActivityFormatter
 import dev.clydevibe.ui.ExtraKeysView
 import dev.clydevibe.ui.LayoutPolicy
 import dev.clydevibe.ui.KeyboardShortcutBindings
+import dev.clydevibe.ui.TerminalContextMenu
 import dev.clydevibe.ui.TerminalView
 import dev.clydevibe.ui.ProjectIdeActivity
 import dev.clydevibe.ui.ProjectCommandRunner
@@ -977,7 +978,12 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     private fun refreshExtraKeys() {
         if (::extraKeys.isInitialized) {
-            extraKeys.visibility = if (shouldShowPhoneExtraKeys() && env.showExtraKeys) View.VISIBLE else View.GONE
+            val visible = if (shouldShowPhoneExtraKeys()) {
+                env.showExtraKeys
+            } else {
+                env.showExtraKeys && env.showExtraKeysInDesktop
+            }
+            extraKeys.visibility = if (visible) View.VISIBLE else View.GONE
         }
     }
 
@@ -2830,11 +2836,10 @@ jobs:
         toggle(
             "Show extra keys row",
             if (shouldShowPhoneExtraKeys()) "Keep the on-screen Esc, Ctrl, Alt and navigation keys visible."
-            else "Available on phone layouts; tablets and DeX use hardware keys.",
-            env.showExtraKeys,
-            enabled = shouldShowPhoneExtraKeys(),
+            else "Opt-in on tablets and DeX; hidden by default so hardware keyboards get the full canvas.",
+            if (shouldShowPhoneExtraKeys()) env.showExtraKeys else env.showExtraKeysInDesktop,
         ) {
-            env.showExtraKeys = it
+            if (shouldShowPhoneExtraKeys()) env.showExtraKeys = it else env.showExtraKeysInDesktop = it
             refreshExtraKeys()
         }
         toggle("Vibrate on terminal bell", "Haptic feedback when a terminal bell is received.", env.vibrateOnBell) {
@@ -3018,15 +3023,15 @@ jobs:
         )
     }
 
-    private fun showFindDialog() {
+    private fun showFindDialog(view: TerminalView = activeTerminalView()) {
         val input = EditText(this).apply { setHint("Text to find") }
         val padding = (16 * dp).toInt()
         input.setPadding(padding, padding / 2, padding, padding / 2)
         AlertDialog.Builder(this)
             .setTitle("Find in terminal")
             .setView(input)
-            .setPositiveButton("Next") { _, _ -> findInTerminal(input.text.toString(), true) }
-            .setNeutralButton("Previous") { _, _ -> findInTerminal(input.text.toString(), false) }
+            .setPositiveButton("Next") { _, _ -> findInTerminal(input.text.toString(), true, view) }
+            .setNeutralButton("Previous") { _, _ -> findInTerminal(input.text.toString(), false, view) }
             .setNegativeButton("Close", null)
             .show()
     }
@@ -3879,10 +3884,10 @@ jobs:
             .show()
     }
 
-    private fun findInTerminal(query: String, forward: Boolean) {
+    private fun findInTerminal(query: String, forward: Boolean, view: TerminalView = activeTerminalView()) {
         val q = query.trim()
         if (q.isEmpty()) return
-        if (!termView.findInTerminal(q, forward)) {
+        if (!view.findInTerminal(q, forward)) {
             Toast.makeText(this, "No match found", Toast.LENGTH_SHORT).show()
         }
     }
@@ -4589,6 +4594,26 @@ jobs:
     override fun onFontSizeChanged(sp: Float) {
         env.fontSizeSp = sp
         splitTerminalView?.fontSizeSp = sp
+    }
+
+    override fun onContextAction(action: TerminalContextMenu.Action, link: String?, view: TerminalView) {
+        when (action) {
+            TerminalContextMenu.Action.OPEN_LINK -> if (link != null) confirmOpenUrl(link)
+            TerminalContextMenu.Action.FIND_OUTPUT -> showFindDialog(view)
+            TerminalContextMenu.Action.BOOKMARK -> addTerminalBookmark(view)
+            TerminalContextMenu.Action.EXPORT_TRANSCRIPT -> exportTerminalTranscript(view)
+            TerminalContextMenu.Action.SPLIT_PANE -> showSplitTerminalDialog()
+            TerminalContextMenu.Action.CLOSE_SESSION -> {
+                val target = view.session ?: return
+                AlertDialog.Builder(this)
+                    .setTitle("Close " + target.displayTitle + "?")
+                    .setMessage("The terminal process in this pane will be stopped.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Close") { _, _ -> service?.closeSession(target) }
+                    .show()
+            }
+            else -> Unit
+        }
     }
 
     private fun confirmOpenUrl(url: String) {

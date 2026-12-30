@@ -54,6 +54,9 @@ grep -F 'Save env' "$root/app/src/main/java/dev/clydevibe/ui/ApiWorkbenchActivit
 grep -F 'ApiEnvironmentStore' "$root/app/src/main/java/dev/clydevibe/ui/ApiWorkbenchActivity.kt" >/dev/null
 grep -F 'AndroidKeyStore' "$root/app/src/main/java/dev/clydevibe/ui/ApiEnvironmentStore.kt" >/dev/null
 grep -F 'addTerminalBookmark' "$root/app/src/main/java/dev/clydevibe/service/TerminalService.kt" >/dev/null
+grep -F 'TerminalContextMenu.actions' "$root/app/src/main/java/dev/clydevibe/ui/TerminalView.kt" >/dev/null
+grep -F 'onContextAction' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
+grep -F 'showExtraKeysInDesktop' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
 grep -F 'bookmarks' "$root/app/src/main/java/dev/clydevibe/service/TerminalService.kt" >/dev/null
 
 grep -F 'Enable explicit write transactions' "$root/app/src/main/java/dev/clydevibe/ui/DatabaseWorkbenchActivity.kt" >/dev/null

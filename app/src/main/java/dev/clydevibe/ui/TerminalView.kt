@@ -55,6 +55,7 @@ class TerminalView(context: Context) : View(context) {
         fun onUrlTapped(url: String)
         fun onModifiersChanged()
         fun onFontSizeChanged(sp: Float)
+        fun onContextAction(action: TerminalContextMenu.Action, link: String?, view: TerminalView) = Unit
     }
 
     var callbacks: Callbacks? = null
@@ -483,7 +484,7 @@ class TerminalView(context: Context) : View(context) {
     /** Shows a real focusable popup so hardware-mouse clicks are delivered to its actions. */
     private var mouseContextPopup: PopupWindow? = null
 
-    private fun showMouseContextMenu(x: Float, y: Float) {
+    private fun showMouseContextMenu(x: Float, y: Float, link: String?) {
         mouseContextPopup?.dismiss()
         val previous = actionMode
         actionMode = null
@@ -495,6 +496,9 @@ class TerminalView(context: Context) : View(context) {
         val hasClipboardText = clipboard.hasPrimaryClip() &&
             (clipboard.primaryClipDescription?.hasMimeType("text/*") == true)
         val hasSelectedText = hasSelection && selectionText().isNotEmpty()
+        val actions = TerminalContextMenu.actions(
+            TerminalContextMenu.State(hasSelectedText, hasClipboardText, link)
+        )
 
         val menu = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -509,47 +513,44 @@ class TerminalView(context: Context) : View(context) {
         }
 
         lateinit var popup: PopupWindow
-        fun addAction(label: String, enabled: Boolean = true, action: () -> Unit) {
+        fun runAction(action: TerminalContextMenu.Action) {
+            when (action) {
+                TerminalContextMenu.Action.COPY -> copySelection()
+                TerminalContextMenu.Action.PASTE -> pasteFromClipboard()
+                TerminalContextMenu.Action.SELECT_ALL -> {
+                    selectAll()
+                    showSelectionMenu()
+                    return
+                }
+                TerminalContextMenu.Action.SHARE -> shareSelection()
+                else -> callbacks?.onContextAction(action, link, this)
+            }
+        }
+        for (action in actions) {
             val item = TextView(context).apply {
-                text = label
+                text = TerminalContextMenu.label(action)
                 textSize = 14f
-                setTextColor(if (enabled) Color.WHITE else Color.GRAY)
+                setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding((16 * density).roundToInt(), 0, (24 * density).roundToInt(), 0)
-                minHeight = (44 * density).roundToInt()
-                isEnabled = enabled
-                isClickable = enabled
+                minHeight = (40 * density).roundToInt()
+                isClickable = true
                 setOnClickListener {
                     popup.dismiss()
-                    action()
+                    runAction(action)
                 }
-                if (enabled) {
-                    setBackgroundResource(android.R.drawable.list_selector_background)
-                }
+                setBackgroundResource(android.R.drawable.list_selector_background)
             }
             menu.addView(item, LinearLayout.LayoutParams(
-                (176 * density).roundToInt(), LinearLayout.LayoutParams.WRAP_CONTENT
+                (184 * density).roundToInt(), LinearLayout.LayoutParams.WRAP_CONTENT
             ))
         }
 
-        addAction("Copy", hasSelectedText) { copySelection() }
-        addAction("Paste", hasClipboardText) { pasteFromClipboard() }
-        addAction("Select all") {
-            selectAll()
-            showSelectionMenu()
-        }
-        addAction("Share", hasSelectedText) { shareSelection() }
-
-        popup = PopupWindow(menu,
-            (188 * density).roundToInt(),
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            true
-        ).apply {
+        val width = (196 * density).roundToInt()
+        popup = PopupWindow(menu, width, LinearLayout.LayoutParams.WRAP_CONTENT, true).apply {
             isOutsideTouchable = true
             isFocusable = true
-            setBackgroundDrawable(GradientDrawable().apply {
-                setColor(Color.TRANSPARENT)
-            })
+            setBackgroundDrawable(GradientDrawable().apply { setColor(Color.TRANSPARENT) })
             setOnDismissListener {
                 if (mouseContextPopup === this) mouseContextPopup = null
             }
@@ -559,9 +560,10 @@ class TerminalView(context: Context) : View(context) {
         val location = IntArray(2)
         getLocationOnScreen(location)
         val screenX = (location[0] + x.roundToInt()).coerceIn(0,
-            (resources.displayMetrics.widthPixels - (188 * density).roundToInt()).coerceAtLeast(0))
+            (resources.displayMetrics.widthPixels - width).coerceAtLeast(0))
+        val maxHeight = (56 * actions.size * density).roundToInt() + resources.displayMetrics.heightPixels / 3
         val screenY = (location[1] + y.roundToInt()).coerceIn(0,
-            (resources.displayMetrics.heightPixels - (220 * density).roundToInt()).coerceAtLeast(0))
+            (resources.displayMetrics.heightPixels - maxHeight).coerceAtLeast(0))
         popup.showAtLocation(this, Gravity.TOP or Gravity.START, screenX, screenY)
     }
 
@@ -788,7 +790,10 @@ class TerminalView(context: Context) : View(context) {
             reporting = emu != null && emu.mouseMode != 0)
         if (press.releasePrevious) reportSecondaryRelease()
         when (press.route) {
-            SecondaryMouseGesture.Route.MENU -> showMouseContextMenu(ev.x, ev.y)
+            SecondaryMouseGesture.Route.MENU -> {
+                locate(ev.x, ev.y)
+                showMouseContextMenu(ev.x, ev.y, urlAt(hitAbs, hitCol))
+            }
             SecondaryMouseGesture.Route.TERMINAL -> {
                 if (emu == null) return
                 locate(ev.x, ev.y)

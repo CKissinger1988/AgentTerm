@@ -56,6 +56,10 @@ class AppEnv(val context: Context) {
     var showExtraKeys: Boolean
         get() = prefs.getBoolean("show_extra_keys", true)
         set(v) { prefs.edit().putBoolean("show_extra_keys", v).apply() }
+    /** Opt-in on tablets/DeX; hidden by default in desktop layouts where hardware keys are primary. */
+    var showExtraKeysInDesktop: Boolean
+        get() = prefs.getBoolean("show_extra_keys_desktop", false)
+        set(v) { prefs.edit().putBoolean("show_extra_keys_desktop", v).apply() }
     var vibrateOnBell: Boolean
         get() = prefs.getBoolean("vibrate_on_bell", true)
         set(v) { prefs.edit().putBoolean("vibrate_on_bell", v).apply() }
