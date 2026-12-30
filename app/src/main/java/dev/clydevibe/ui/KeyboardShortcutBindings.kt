@@ -77,7 +77,7 @@ internal object KeyboardShortcutBindings {
             return "Ctrl+Tab is reserved for switching sessions."
         }
         val conflict = current.entries.firstOrNull { it.key != action && it.value == binding }
-        return conflict?.let { "That shortcut is already assigned to \${it.key.label}." }
+        return conflict?.let { "That shortcut is already assigned to " + it.key.label + "." }
     }
 
     private fun keyName(code: Int): String = when {
