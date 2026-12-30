@@ -45,6 +45,8 @@ grep -F 'clydevibe-desktop start' "$root/app/src/main/java/dev/clydevibe/ui/Linu
 grep -F 'Process inventory' "$root/app/src/main/java/dev/clydevibe/ui/EnvironmentWorkbenchActivity.kt" >/dev/null
 grep -F 'ps -ww -eo pid,ppid,stat,etime,pcpu,pmem,comm,args' "$root/app/src/main/java/dev/clydevibe/ui/EnvironmentWorkbenchActivity.kt" >/dev/null
 grep -F 'linuxRdpClientInstalled' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
+grep -F 'Speak recent output' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
+grep -F 'TerminalSpeechSupport.summarize' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
 grep -F 'Save terminal transcript…' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
 grep -F 'Bookmark this position…' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
 grep -F 'TerminalBookmarkRules.currentLineIndex' "$root/app/src/main/java/dev/clydevibe/ui/TerminalView.kt" >/dev/null

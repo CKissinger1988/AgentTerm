@@ -97,7 +97,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Unrecognized speech remains editable dictation; it is never silently executed as a shell command.
 - Wake listener can pause while the user dictates a full command and resume afterward.
 
-**Remaining:** richer command coverage across every IDE panel and Git operation, streaming partial command UX, spoken agent responses, language/provider settings, robust wake-word model with offline guarantee, wake receiver coverage in every screen, and Galaxy battery/DeX acceptance testing.
+**Implemented next slice:** explicit Speak recent output action in Agent Operations Center, with a 10-line/1,000-character cap and redaction of common bearer, API, provider, and private-key credentials before text-to-speech.\n\n**Remaining:** richer command coverage across every IDE panel and Git operation, streaming partial command UX, language/provider settings, robust wake-word model with offline guarantee, wake receiver coverage in every screen, and Galaxy battery/DeX acceptance testing.
 
 ### Phase 12 — OBD / OBD-II vehicle workbench
 **Implemented foundation**
