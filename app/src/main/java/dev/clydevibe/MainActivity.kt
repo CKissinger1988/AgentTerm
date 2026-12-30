@@ -58,6 +58,7 @@ import dev.clydevibe.ui.LayoutPolicy
 import dev.clydevibe.ui.KeyboardShortcutBindings
 import dev.clydevibe.ui.TerminalContextMenu
 import dev.clydevibe.ui.TerminalView
+import dev.clydevibe.ui.TerminalTranscriptSnapshot
 import dev.clydevibe.ui.ProjectIdeActivity
 import dev.clydevibe.ui.ProjectCommandRunner
 import dev.clydevibe.ui.ApiWorkbenchActivity
@@ -69,6 +70,7 @@ import dev.clydevibe.obd.CalibrationWorkbenchActivity
 import dev.clydevibe.voice.HeyClydeWakeService
 import dev.clydevibe.voice.VoiceCommandRouter
 import dev.clydevibe.voice.VoiceRecognitionSettings
+import dev.clydevibe.voice.OnDeviceDictation
 import dev.clydevibe.voice.VoiceFeedback
 
 class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callbacks {
@@ -80,7 +82,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         const val REQUEST_VOICE_INPUT = 6
         const val REQUEST_WAKE_MICROPHONE = 7
         const val REQUEST_EXPORT_TRANSCRIPT = 8
+        const val REQUEST_DICTATION_MICROPHONE = 9
     }
+
+    private val localDictation = OnDeviceDictation(this)
 
     private data class GitOperation(
         val session: TerminalSession,
@@ -205,6 +210,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingTranscriptExport = savedInstanceState?.getString("main.terminal_transcript_snapshot")
+        TerminalTranscriptSnapshot.prune(cacheDir, pendingTranscriptExport)
         try {
             env = AppEnv(this)
             agentProfiles = AgentProfileStore(this)
@@ -376,18 +383,22 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             return
         }
         if (requestCode == REQUEST_EXPORT_TRANSCRIPT) {
-            val transcript = pendingTranscriptExport
+            val snapshot = TerminalTranscriptSnapshot.resolve(cacheDir, pendingTranscriptExport)
             pendingTranscriptExport = null
-            if (resultCode == RESULT_OK && data?.data != null && transcript != null) {
+            if (resultCode == RESULT_OK) {
                 runCatching {
-                    contentResolver.openOutputStream(data.data!!)?.bufferedWriter()?.use { it.write(transcript) }
-                        ?: error("Could not open the selected document.")
+                    val destination = data?.data ?: error("No document selected.")
+                    val transcript = snapshot ?: error("The saved transcript is no longer available.")
+                    contentResolver.openOutputStream(destination)?.use { output ->
+                        transcript.inputStream().use { it.copyTo(output) }
+                    } ?: error("Could not open the selected document.")
                 }.onSuccess {
                     Toast.makeText(this, "Terminal transcript saved.", Toast.LENGTH_LONG).show()
                 }.onFailure {
                     Toast.makeText(this, "Transcript export failed: ${it.message}", Toast.LENGTH_LONG).show()
                 }
             }
+            snapshot?.delete()
             return
         }
         if (requestCode != REQUEST_APP_INSTALL_PERMISSION) return
@@ -406,8 +417,31 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
      * selected by Android). Recognized text is pasted, never executed automatically.
      */
     private fun startVoiceCodingInput() {
+        if (localDictation.isActive) return
+        val strict = VoiceRecognitionSettings.read(this).onDeviceOnlyDictation
+        if (strict) {
+            when (VoiceRecognitionSettings.dictationRoute(true, OnDeviceDictation.isAvailable(this))) {
+                VoiceRecognitionSettings.DictationRoute.UNAVAILABLE -> {
+                    Toast.makeText(this, "On-device recognition is unavailable; no system fallback was used.", Toast.LENGTH_LONG).show()
+                    resumeHeyClydeListener()
+                    return
+                }
+                else -> Unit
+            }
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_DICTATION_MICROPHONE)
+                return
+            }
+        }
         if (HeyClydeWakeService.isEnabled(this)) {
             startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_PAUSE))
+        }
+        if (strict) {
+            localDictation.start { text, error ->
+                error?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
+                if (text == null || !handleVoiceText(text)) resumeHeyClydeListener()
+            }
+            return
         }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -460,7 +494,12 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             isChecked = current.preferOfflineDictation
         }
         content.addView(offline)
-        content.addView(label("Voice commands currently use English phrases. Other speech languages can be used for dictation. On-device-only applies to the wake listener; push-to-talk uses Android's selected recognition activity. Saving changes stops an active wake listener; enable it again when ready."))
+        val strictDictation = android.widget.CheckBox(this).apply {
+            text = "On-device only for push-to-talk (no system fallback)"
+            isChecked = current.onDeviceOnlyDictation
+        }
+        content.addView(strictDictation)
+        content.addView(label("Voice commands use English phrases. Other supported recognition languages can be used for dictation. Strict dictation requires Android 12+ and an installed on-device model. Saving changes stops an active wake listener; enable it again when ready."))
         VoiceRecognitionSettings.lastWakeError(this)?.let { content.addView(label("Last wake issue: $it")) }
         val dialog = AlertDialog.Builder(this)
             .setTitle("Voice recognition settings")
@@ -475,7 +514,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     language.error = "Enter a valid language tag, such as en-US."
                     return@setOnClickListener
                 }
-                val updated = VoiceRecognitionSettings.Config(tag, providers[provider.selectedItemPosition], offline.isChecked)
+                val updated = VoiceRecognitionSettings.Config(tag, providers[provider.selectedItemPosition], offline.isChecked, strictDictation.isChecked)
                 val wasListening = HeyClydeWakeService.isEnabled(this)
                 VoiceRecognitionSettings.save(this, updated)
                 if (wasListening && updated != current) {
@@ -599,8 +638,14 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     override fun onPause() {
+        localDictation.cancel()
         try { unregisterReceiver(heyClydeReceiver) } catch (_: IllegalArgumentException) {}
         super.onPause()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("main.terminal_transcript_snapshot", pendingTranscriptExport)
     }
 
     private fun openProjectIde(
@@ -906,6 +951,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     override fun onDestroy() {
+        localDictation.cancel()
         service?.let {
             // A replacement Activity may already be bound after configuration recreation.
             // Only clear callbacks if this instance still owns the service UI connection.
@@ -920,6 +966,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         templateRunner?.close()
         templateRunner = null
         try { unbindService(connection) } catch (_: IllegalArgumentException) {}
+        if (isFinishing) {
+            TerminalTranscriptSnapshot.resolve(cacheDir, pendingTranscriptExport)?.delete()
+            pendingTranscriptExport = null
+        }
         super.onDestroy()
     }
 
@@ -957,6 +1007,12 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         } else if (requestCode == REQUEST_BLE_SCAN) {
             if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) scanBleAdapters()
             else Toast.makeText(this, "Location permission is needed to scan for BLE devices on this Android version.", Toast.LENGTH_LONG).show()
+        } else if (requestCode == REQUEST_DICTATION_MICROPHONE) {
+            if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) startVoiceCodingInput()
+            else {
+                Toast.makeText(this, "Microphone permission is required for on-device voice input.", Toast.LENGTH_LONG).show()
+                resumeHeyClydeListener()
+            }
         } else if (requestCode == REQUEST_WAKE_MICROPHONE) {
             if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) confirmEnableHeyClyde()
             else Toast.makeText(this, "Microphone permission is required for Hey Clyde voice activation.", Toast.LENGTH_LONG).show()
@@ -4451,14 +4507,26 @@ jobs:
             Toast.makeText(this, "There is no terminal output to export.", Toast.LENGTH_SHORT).show()
             return
         }
-        pendingTranscriptExport = transcript
+        if (pendingTranscriptExport != null) {
+            Toast.makeText(this, "Finish the pending transcript export first.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val snapshot = runCatching { TerminalTranscriptSnapshot.create(cacheDir, transcript) }.getOrElse {
+            Toast.makeText(this, "Could not prepare transcript export.", Toast.LENGTH_LONG).show()
+            return
+        }
+        pendingTranscriptExport = snapshot.name
         val safeName = session.displayTitle.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifBlank { "terminal" }
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "text/plain"
             putExtra(Intent.EXTRA_TITLE, "clydevibe-$safeName-transcript.txt")
         }
-        startActivityForResult(intent, REQUEST_EXPORT_TRANSCRIPT)
+        runCatching { startActivityForResult(intent, REQUEST_EXPORT_TRANSCRIPT) }.onFailure {
+            pendingTranscriptExport = null
+            snapshot.delete()
+            Toast.makeText(this, "Could not open document picker.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun addTerminalBookmark(view: TerminalView = activeTerminalView()) {

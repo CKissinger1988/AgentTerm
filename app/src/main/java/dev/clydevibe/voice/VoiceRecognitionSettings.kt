@@ -14,11 +14,18 @@ internal object VoiceRecognitionSettings {
     }
 
     enum class Engine { ON_DEVICE, SYSTEM }
+    enum class DictationRoute { SYSTEM_ACTIVITY, ON_DEVICE, UNAVAILABLE }
+
+    fun dictationRoute(onDeviceOnly: Boolean, onDeviceAvailable: Boolean): DictationRoute =
+        if (!onDeviceOnly) DictationRoute.SYSTEM_ACTIVITY
+        else if (onDeviceAvailable) DictationRoute.ON_DEVICE
+        else DictationRoute.UNAVAILABLE
 
     data class Config(
         val languageTag: String = "",
         val wakeProvider: WakeProvider = WakeProvider.PREFER_ON_DEVICE,
         val preferOfflineDictation: Boolean = true,
+        val onDeviceOnlyDictation: Boolean = false,
     )
 
     private const val PREFS = "voice_recognition_settings"
@@ -53,6 +60,7 @@ internal object VoiceRecognitionSettings {
             runCatching { WakeProvider.valueOf(prefs.getString("wake_provider", "").orEmpty()) }
                 .getOrDefault(WakeProvider.PREFER_ON_DEVICE),
             prefs.getBoolean("offline_dictation", true),
+            prefs.getBoolean("on_device_only_dictation", false),
         )
     }
 
@@ -61,6 +69,7 @@ internal object VoiceRecognitionSettings {
         prefs(context).edit().putString("language", normalized)
             .putString("wake_provider", config.wakeProvider.name)
             .putBoolean("offline_dictation", config.preferOfflineDictation)
+            .putBoolean("on_device_only_dictation", config.onDeviceOnlyDictation)
             .remove("wake_error").apply()
     }
 
