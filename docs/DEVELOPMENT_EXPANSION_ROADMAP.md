@@ -144,7 +144,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Reviewed Python root requirements pin changes: exact add/change/remove through a private bounded UTF-8 snapshot; PEP 503 name matching, a bounded PEP 440 exact-version subset, preserved unrelated named requirements and comments, and fail-closed matching complex syntax, duplicates, ambiguous paths/options and continuations. Only the reviewed single-file Git patch can update `requirements.txt`; no pip, install, network or resolution.
 
-**Remaining:** broader dependency management across package managers, reviewed dependency mutations (root npm, Go and Python manifest slices implemented above; lockfile/dependency resolution and other managers remain), and richer preview-to-editor workflow. SQLite editing is now explicit, validated, and transactional.
+- Reviewed Rust root Cargo.toml dependency edits: add/change an exact full-semver version as a `=version` requirement or remove one root `[dependencies]` entry on a bounded private snapshot. Preserves unrelated lines, comments and other tables; rejects duplicate keys, complex inline tables or dependency subtables, workspace/patch/replace manifests, multi-line entries and strings, non-semver existing requirements, symlinks and malformed input. Only the reviewed single-file Git patch can update `Cargo.toml`; no Cargo command, network access or `Cargo.lock` mutation occurs.
+
+**Remaining:** broader dependency management across package managers, reviewed dependency mutations (root npm, Go, Python and Rust/Cargo manifest slices implemented above; lockfile/dependency resolution and other managers remain), and richer preview-to-editor workflow. SQLite editing is now explicit, validated, and transactional.
 
 ### Phase 7 — Checkpoints and isolated agent work
 **Partially implemented**

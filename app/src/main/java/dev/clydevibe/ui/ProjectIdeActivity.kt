@@ -2144,9 +2144,51 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun previewPythonRequirementMutation(request: PythonRequirementMutation.Request) =
         previewDependencyManifestPatch("requirements.txt", PythonRequirementMutation.previewCommand(request), "Python and Git")
 
+    private fun showCargoDependencyMutation() {
+        if (!repairReady()) return
+        AlertDialog.Builder(this).setTitle("Review Cargo declaration change")
+            .setItems(arrayOf("Add or change exact version", "Remove dependency declaration")) { _, index ->
+                val action = if (index == 0) CargoDependencyMutation.Action.SET else CargoDependencyMutation.Action.REMOVE
+                val name = EditText(this).apply {
+                    hint = "Crate name (e.g. serde)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact Cargo version (e.g. 1.0.219)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(128))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(name)
+                    if (action == CargoDependencyMutation.Action.SET) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare Cargo.toml change")
+                    .setMessage("Prepare a bounded private Cargo.toml diff. Exact versions are stored as =version requirements in the root [dependencies] table. Complex inline tables, dependency subtables, workspace/patch manifests, multi-line entries and unchanged declarations are refused. No Cargo command, download or lockfile change runs.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = CargoDependencyMutation.validate(name.text.toString().trim(), action,
+                            if (action == CargoDependencyMutation.Action.SET) version.text.toString().trim() else null)
+                        if (request == null) name.error = "Enter a valid crate name and, for additions, a full semantic version."
+                        else if (repairReady()) {
+                            dialog.dismiss()
+                            previewCargoDependencyMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewCargoDependencyMutation(request: CargoDependencyMutation.Request) =
+        previewDependencyManifestPatch("Cargo.toml", CargoDependencyMutation.previewCommand(request), "Python and Git")
+
     /** Dependency flows pass the same single-file, bounded Git patch and explicit review gate. */
     private fun previewDependencyManifestPatch(manifest: String, command: String, toolLabel: String) {
-        require(manifest in setOf("package.json", "go.mod", "requirements.txt"))
+        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Cargo.toml"))
         val dialog = AlertDialog.Builder(this).setTitle("Preparing private manifest diff")
             .setMessage("Preparing a private $manifest snapshot. No packages are installed or downloaded.")
             .setCancelable(false).show()
@@ -4799,6 +4841,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Review npm dependency declaration change" to { showNpmDependencyMutation() },
             "Review Python requirements pin change" to { showPythonRequirementMutation() },
             "Review Go dependency declaration change" to { showGoDependencyMutation() },
+            "Review Cargo dependency declaration change" to { showCargoDependencyMutation() },
             "Inspect Go dependency checksum records" to { showGoChecksumInventory() },
             "Review Git changes" to { showPanel(WorkspacePanel.CHANGES) },
             "Open project preview" to { showPanel(WorkspacePanel.PREVIEW); loadPreview() },
