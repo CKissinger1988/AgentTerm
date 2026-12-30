@@ -1,0 +1,23 @@
+package dev.clydevibe.env
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class ReleaseChannelTest {
+    private fun candidate(tag: String, pre: Boolean = true) = ReleaseChannel.Candidate(tag, pre, tag)
+    @Test fun alphaChoosesHighestAndroidCodeNotListOrderOrStableRelease() {
+        val candidates = listOf(candidate("test-v1.0.3-alpha.20100"), candidate("v9.0.0", false),
+            candidate("test-v1.0.3-alpha.31002"), candidate("test-v1.0.3-alpha.31001"))
+        assertEquals("1.0.3-alpha.31002", ReleaseChannel.select("1.0.3-alpha.31000", 31000, candidates)?.version)
+    }
+    @Test fun alphaNeverFallsBackToStableOrDowngrade() {
+        val candidates = listOf(candidate("test-v1.0.3-alpha.31000"), candidate("v9.0.0", false),
+            candidate("test-v1.0.3-alpha.99999999999"), candidate("test-v1.0.3-alpha.32000", false))
+        assertNull(ReleaseChannel.select("1.0.3-alpha.31000", 31000, candidates))
+    }
+    @Test fun stableOnlySelectsNewerStableAndLegacyTestCanFindAlpha() {
+        val candidates = listOf(candidate("test-v1.0.3-alpha.32000"), candidate("v1.0.4", false))
+        assertEquals("1.0.4", ReleaseChannel.select("1.0.3", 31000, candidates)?.version)
+        assertEquals("1.0.3-alpha.32000", ReleaseChannel.select("1.0.3-test.123", 20123, candidates)?.version)
+    }
+}
