@@ -150,7 +150,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** persisted speech language and wake-recognizer selection (prefer on-device, on-device-only with no system fallback, or Android system provider), provider failure reporting, and a separate advisory offline preference for Android push-to-talk. Failed dictation launch resumes the wake listener. English voice commands remain the allow-list; other recognition languages support dictation.
 
-**Remaining:** streaming partial-command feedback (without executing partial commands), fully offline push-to-talk and dedicated wake-word model with hardware validation, wake receiver coverage in every screen, and Galaxy battery/DeX acceptance testing.
+**Implemented next slice:** streaming wake-recognition status in the existing microphone notification, indicating the wake phrase, possible allow-listed action, waiting for final recognition, and dictation pause. Partial speech never triggers a command, never displays raw dictated arguments, and is not stored. Providers that do not issue partial results retain the final-recognition flow.
+
+**Remaining:** fully offline push-to-talk and dedicated wake-word model with hardware validation, wake receiver coverage in every screen, and Galaxy battery/DeX acceptance testing.
 
 ### Phase 12 — OBD / OBD-II vehicle workbench
 **Implemented foundation**

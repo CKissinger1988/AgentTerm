@@ -7,3 +7,7 @@ Recognized text is inserted at the cursor in the active terminal or source edito
 Speech recognition is delegated to Android; ClydeVibe does not record or upload audio itself. Availability, offline recognition, language support, and provider choice depend on the device's installed speech service and Android settings.
 
 If no recognizer is installed or enabled, ClydeVibe displays a clear message instead of failing silently.
+
+### Live wake feedback
+
+When the recognition provider emits partial results, the existing microphone notification shows a generic listening status or possible allow-listed action after “Hey Clyde.” Raw speech and filename/search arguments are not displayed or stored. Partial recognition never dispatches an action; only final recognition enters the existing command router.

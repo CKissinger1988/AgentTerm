@@ -5,6 +5,18 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class VoiceCommandRouterTest {
+    @Test fun partialFeedbackContainsOnlyGenericStatusOrAllowListedAction() {
+        assertNull(VoiceCommandRouter.partialFeedback("ordinary conversation"))
+        assertNull(VoiceCommandRouter.partialFeedback("Hey"))
+        assertEquals("Wake phrase heard · listening for command", VoiceCommandRouter.partialFeedback("Hey Clyde"))
+        assertEquals("Possible command: build project · awaiting final recognition",
+            VoiceCommandRouter.partialFeedback("Hey Clyde, build project"))
+        assertEquals("Possible command: open file by name · awaiting final recognition",
+            VoiceCommandRouter.partialFeedback("Hey Clyde open file private-secret.txt"))
+        assertEquals("Command or dictation in progress · awaiting final recognition",
+            VoiceCommandRouter.partialFeedback("Hey Clyde dictate a private password"))
+    }
+
     @Test fun routesNavigationCommands() {
         assertEquals(VoiceCommandRouter.Action.OPEN_IDE, VoiceCommandRouter.parse("Hey Clyde, open project IDE"))
         assertEquals(VoiceCommandRouter.Action.OPEN_OBD, VoiceCommandRouter.parse("open vehicle diagnostics"))
