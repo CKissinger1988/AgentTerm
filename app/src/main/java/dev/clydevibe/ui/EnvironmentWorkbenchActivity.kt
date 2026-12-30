@@ -24,6 +24,7 @@ import java.io.File
 /** In-app view of the Ubuntu toolchain with explicit, user-triggered installs. */
 class EnvironmentWorkbenchActivity : Activity() {
     private lateinit var runner: ProjectCommandRunner
+    private lateinit var browseRunner: ProjectCommandRunner
     private lateinit var env: AppEnv
     private lateinit var projectRoot: File
     private var lastPreviewFingerprint: String? = null
@@ -59,6 +60,7 @@ class EnvironmentWorkbenchActivity : Activity() {
         projectRoot = if (requested == root || requested.path.startsWith(root.path + File.separator)) requested
             else File(root, "root")
         runner = ProjectCommandRunner(env, projectRoot)
+        browseRunner = ProjectCommandRunner(env, projectRoot)
         buildUi()
         refreshHostSummary()
         runTool("doctor")
@@ -171,7 +173,11 @@ class EnvironmentWorkbenchActivity : Activity() {
         addRemoteField(root, "Port", remotePort)
         addRemoteField(root, "Path", remotePath)
         addRemoteField(root, "Task", remoteTaskCommand)
-        root.addView(action("Run remote task") { runRemoteTask(readRemoteProfile()) }, LinearLayout.LayoutParams(-1, dp(38)))
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(action("Run remote task") { runRemoteTask(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(38), 1f))
+            addView(action("Browse remote") { browseRemote(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(38), 1f))
+        })
         val remoteActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         remoteActions.addView(action("Connect SSH") { connectRemote(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(38), 1f))
         remoteActions.addView(action("Save profile") { saveRemoteProfile(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(38), 1f))
@@ -310,6 +316,106 @@ class EnvironmentWorkbenchActivity : Activity() {
         status.text = "Remote command started in a separate terminal session."
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
         return session
+    }
+
+    private fun browseRemote(profile: RemoteSshProfile?, segments: List<String> = emptyList(), file: Boolean = false) {
+        if (profile == null) return
+        if (!File(env.rootfs, "usr/bin/ssh").isFile) {
+            showRemoteInstallRequired()
+            return
+        }
+        val command = runCatching { RemoteReadBrowser.command(profile, segments, file) }.getOrElse {
+            Toast.makeText(this, it.message ?: "Invalid remote path.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val progress = AlertDialog.Builder(this)
+            .setTitle("Reading remote project")
+            .setMessage("Connecting to ${profile.displayName} with existing SSH trust and noninteractive authentication…")
+            .setCancelable(false)
+            .setNegativeButton("Stop") { _, _ -> browseRunner.stop() }
+            .show()
+        val captured = StringBuilder()
+        var overflow = false
+        browseRunner.run(command, object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) {
+                if (captured.length + text.length > RemoteReadBrowser.MAX_OUTPUT_CHARS) overflow = true
+                val remaining = RemoteReadBrowser.MAX_OUTPUT_CHARS - captured.length
+                if (remaining > 0) captured.append(text.take(remaining))
+            }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (isFinishing || isDestroyed) return
+                progress.dismiss()
+                if (overflow || exitCode != 0 || error != null) {
+                    val detail = if (overflow) "Remote response exceeded the size limit." else
+                        DebugAssist.safeHistoryOutput(captured.toString(), error).takeLast(1_500)
+                    AlertDialog.Builder(this@EnvironmentWorkbenchActivity)
+                        .setTitle("Remote browse unavailable")
+                        .setMessage("Check the network and verify the host key in an interactive SSH session first. Browsing requires noninteractive key authentication and cannot prompt for a password.\n\n$detail")
+                        .setNeutralButton("Connect SSH") { _, _ -> connectRemote(profile) }
+                        .setPositiveButton("Close", null).show()
+                    return
+                }
+                if (file) {
+                    val result = RemoteReadBrowser.preview(captured.toString())
+                    val preview = result.getOrNull()
+                    if (preview != null) {
+                        val viewer = TextView(this@EnvironmentWorkbenchActivity).apply {
+                            text = preview.text + if (preview.truncated) "\n\n[Preview truncated]" else ""
+                            typeface = android.graphics.Typeface.MONOSPACE
+                            textSize = 12f
+                            setTextIsSelectable(true)
+                            setPadding(dp(10), dp(10), dp(10), dp(10))
+                        }
+                        AlertDialog.Builder(this@EnvironmentWorkbenchActivity)
+                            .setTitle(segments.last())
+                            .setView(ScrollView(this@EnvironmentWorkbenchActivity).apply { addView(viewer) })
+                            .setNegativeButton("Close", null)
+                            .setPositiveButton("Back to folder") { _, _ -> browseRemote(profile, segments.dropLast(1)) }.show()
+                    } else {
+                        AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle("Preview unavailable")
+                            .setMessage(result.exceptionOrNull()?.message ?: "Remote file is not supported text.")
+                            .setPositiveButton("Back to folder") { _, _ -> browseRemote(profile, segments.dropLast(1)) }.show()
+                    }
+                } else {
+                    val result = RemoteReadBrowser.listing(captured.toString())
+                    val listing = result.getOrNull()
+                    if (listing != null) showRemoteListing(profile, segments, listing)
+                    else AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle("Remote listing unavailable")
+                        .setMessage(result.exceptionOrNull()?.message ?: "Could not read directory.")
+                        .setPositiveButton("Close", null).show()
+                }
+            }
+        })
+    }
+
+    private fun showRemoteListing(profile: RemoteSshProfile, segments: List<String>, listing: RemoteReadBrowser.Listing) {
+        val title = "Remote · /${segments.joinToString("/")}" +
+            if (listing.truncated || listing.skipped > 0) " · limited listing" else ""
+        val dialog = AlertDialog.Builder(this).setTitle(title).setNegativeButton("Close", null)
+        if (listing.entries.isEmpty()) dialog.setMessage("No supported regular files or directories were found.")
+        else dialog.setItems(listing.entries.map { if (it.directory) "[Folder] ${it.name}" else it.name }.toTypedArray()) { _, index ->
+            val entry = listing.entries.getOrNull(index) ?: return@setItems
+            browseRemote(profile, segments + entry.name, file = !entry.directory)
+        }
+        if (segments.isNotEmpty()) dialog.setNeutralButton("Parent") { _, _ -> browseRemote(profile, segments.dropLast(1)) }
+        else {
+            val tasks = RemoteReadBrowser.suggestedTasks(listing.entries)
+            if (tasks.isNotEmpty()) dialog.setNeutralButton("Suggested tasks") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("Manifest-based task suggestions")
+                    .setItems(tasks.toTypedArray()) { _, index ->
+                        val task = tasks.getOrNull(index) ?: return@setItems
+                        remoteHost.setText(profile.host)
+                        remoteUser.setText(profile.username)
+                        remotePort.setText(profile.port.toString())
+                        remotePath.setText(profile.remotePath)
+                        remoteTaskCommand.setText(task)
+                        Toast.makeText(this, "Task suggested only. Review the command and select Run remote task.", Toast.LENGTH_LONG).show()
+                    }
+                    .setNegativeButton("Close", null).show()
+            }
+        }
+        dialog.show()
     }
 
     private fun runRemoteTask(profile: RemoteSshProfile?) {
@@ -612,6 +718,7 @@ class EnvironmentWorkbenchActivity : Activity() {
 
     override fun onDestroy() {
         runner.close()
+        browseRunner.close()
         super.onDestroy()
     }
 
