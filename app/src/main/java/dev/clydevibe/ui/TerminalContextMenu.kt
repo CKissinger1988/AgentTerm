@@ -16,6 +16,7 @@ object TerminalContextMenu {
         val hasClipboard: Boolean,
         val link: String? = null,
         val canSplit: Boolean = true,
+        val supportedActions: Set<Action> = Action.entries.toSet(),
     ) {
         init {
             require(link == null || link.startsWith("https://") || link.startsWith("http://")) {
@@ -49,5 +50,5 @@ object TerminalContextMenu {
         add(Action.EXPORT_TRANSCRIPT)
         if (state.canSplit) add(Action.SPLIT_PANE)
         add(Action.CLOSE_SESSION)
-    }
+    }.filter { it in state.supportedActions }
 }

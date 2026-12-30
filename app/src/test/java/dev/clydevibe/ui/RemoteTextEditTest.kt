@@ -29,7 +29,7 @@ class RemoteTextEditTest {
 
     @Test fun realWriterRejectsStaleAndAliasedFiles() {
         assumeTrue(runCatching {
-            ProcessBuilder("python3", "-c", "import fcntl, os; assert hasattr(os, 'O_NOFOLLOW')").start().waitFor() == 0
+            ProcessBuilder("python3", "-c", "import fcntl, os; assert hasattr(os, 'O_NOFOLLOW') and hasattr(os, 'listxattr')").start().waitFor() == 0
         }.getOrDefault(false))
         val root = Files.createTempDirectory("remote-edit").toFile()
         try {
@@ -49,6 +49,17 @@ class RemoteTextEditTest {
             assertNotEquals(0, run(listOf(file.name), "first\n", "stale").first)
             assertNotEquals(0, run(listOf(file.name), "second\n", "third", "truncated").first)
             assertEquals("second\n", file.readText())
+            val xattr = ProcessBuilder("python3", "-c",
+                "import os,sys; os.setxattr(sys.argv[1], 'user.clydevibe_test', b'preserve')", file.path)
+                .redirectErrorStream(true).start()
+            xattr.inputStream.use { it.readBytes() }
+            if (xattr.waitFor() == 0) {
+                assertNotEquals(0, run(listOf(file.name), "second\n", "unsafe").first)
+                assertEquals("second\n", file.readText())
+                assertEquals(0, ProcessBuilder("python3", "-c",
+                    "import os,sys; assert os.getxattr(sys.argv[1], 'user.clydevibe_test') == b'preserve'; os.removexattr(sys.argv[1], 'user.clydevibe_test')",
+                    file.path).start().waitFor())
+            }
             Files.createSymbolicLink(File(root, "alias").toPath(), file.toPath())
             assertNotEquals(0, run(listOf("alias"), "second\n", "unsafe").first)
             val hardLinksSupported = runCatching { Files.createLink(File(root, "hard").toPath(), file.toPath()) }.isSuccess

@@ -35,6 +35,13 @@ class TerminalContextMenuTest {
         assertTrue(rich.size <= 10)
     }
 
+    @Test fun excludesActionsWithNoHandler() {
+        val supported = setOf(TerminalContextMenu.Action.SELECT_ALL, TerminalContextMenu.Action.FIND_OUTPUT)
+        assertEquals(supported.toList(), TerminalContextMenu.actions(
+            TerminalContextMenu.State(true, true, "https://example.com", supportedActions = supported)
+        ))
+    }
+
     @Test fun rejectsUnsafeLinkSchemes() {
         assertFalse(runCatching {
             TerminalContextMenu.State(false, false, "file:///etc/passwd")

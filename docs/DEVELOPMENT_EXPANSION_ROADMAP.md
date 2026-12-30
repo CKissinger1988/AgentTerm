@@ -62,7 +62,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Terminal secondary-click dispatch deduplicates Android touch and generic mouse events, preserves the press-time clipboard/terminal routing, and releases forwarded buttons exactly once on release, cancellation or session change.
 
-**Remaining:** richer mouse context menus and systematic Galaxy DeX acceptance testing of panel resizing, pointer input and persistence.
+- Rich pointer context menus offer clipboard, URL opening, output search, bookmarks, transcript export, split and confirmed close. Capability-driven actions are wired in the terminal and project IDE, with a scrollable popup bounded to the visible window. Phone and desktop extra-key settings are independent; desktop keys default to hidden.
+
+**Remaining:** systematic Galaxy DeX acceptance testing of panel resizing, pointer input, context actions and persistence.
 
 ### Phase 4 — Project intelligence and autonomous debugging
 **Project intelligence baseline implemented**
@@ -109,13 +111,17 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** native HTTP/API request workbench with saved project collections and secret-header redaction; SQLite database browser with bounded read-only query defaults; Linux environment/toolchain doctor.
 
+- Preview source navigation offers explicit existing local file and directory index candidates, opening selected files through the guarded editor. Remote URLs, hidden paths, symlink aliases, traversal and unresolvable dynamic routes are excluded; users can open Project Intelligence to locate other sources. No JavaScript injection or source-map claims.
+
 **Implemented next slice:** named API environments are encrypted with an Android Keystore AES-GCM key and can be saved, loaded, and deleted independently of request collections.
 
 **Implemented next slice:** named encrypted API environments with AES-GCM profile-name authentication; request URL, header, and body templates can reference the loaded environment values.
 
 - Compact toolchain catalog with fixed supported packs, explicit install confirmation, and dedicated persistent shell terminals for installation progress. SSH controls collapse into a separately scrollable pane so diagnostic output stays available on phones and resized DeX windows.
 
-**Remaining:** deeper dependency management and richer preview-to-editor workflow. SQLite editing is now explicit, validated, and transactional.
+- Native npm root dependency audit compares package.json with npm package-lock or shrinkwrap (formats 2/3), listing matching, changed, missing and lock-only declarations without displaying raw dependency specifications. Bounded reads reject symlinked or malformed files; comparisons do not claim resolved version, installed state, workspace, integrity or security verification. Open the manifest in the guarded editor for manual changes.
+
+**Remaining:** broader dependency management across package managers, reviewed dependency mutations, and richer preview-to-editor workflow. SQLite editing is now explicit, validated, and transactional.
 
 ### Phase 7 — Checkpoints and isolated agent work
 **Partially implemented**
@@ -167,6 +173,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Declared task suggestions from complete bounded npm, Makefile and Gradle manifest previews, with explicit folder/command review and no execution during discovery.
 
 - Explicit bounded existing-file remote text replacement with before/after review, SHA-256 and identity revalidation, no-symlink child traversal, cooperative locking and same-directory atomic replacement. Requires a compatible Linux/Python host; no automatic retry on ambiguous connection failure.
+
+- Remote replacement rejects extended attributes and refuses replacement if the remote host cannot inspect them, preventing silent loss of metadata.
 
 - Optional native tracked remote task mode uses noninteractive authenticated SSH with strict known-host verification, bounded redacted live output, explicit local connection stop, and per-project metadata-only history. Interactive SSH task mode remains available for authentication prompts. Transport failures or interrupted runs remain unknown; disconnect is not proof that the remote process stopped.
 
@@ -254,5 +262,6 @@ A phase is not complete merely because its documentation or UI entry point exist
 - SSH and RDP launchers are installed in the Linux desktop.
 - CI installs the actual desktop packages in an Ubuntu chroot, verifies the real viewer endpoint, and checks process cleanup.
 - Framebuffer resolution follows the measured Android desktop window, preserves aspect ratio, and is bounded for phone, DeX, and resized external-display windows.
+- Per-session private runtime directory, removed after supervised shutdown, without changing the permissions of an inherited runtime directory. OpenCode provisioning uses bounded download and execution retries with ELF64 architecture, version execution and PATH-shadow checks.
 
 **Remaining acceptance:** user-run physical Galaxy DeX checks for keyboard/mouse input, resizing, multi-window behavior, and sustained desktop stability. CI does not replace hardware acceptance.

@@ -48,18 +48,16 @@ start_session() {
   for tool in Xtigervnc xdpyinfo dbus-run-session startlxqt setsid websockify curl; do
     command -v "$tool" >/dev/null 2>&1 || { echo "Missing desktop command: $tool. Run clydevibe-desktop install."; return 127; }
   done
-  if [ -z "${XDG_RUNTIME_DIR:-}" ] || { ! mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null; } || [ ! -w "$XDG_RUNTIME_DIR" ]; then
-    XDG_RUNTIME_DIR=''
-    for candidate in "${TMPDIR:-/tmp}/clydevibe-xdg-runtime" "$HOME/.cache/clydevibe-xdg-runtime" "$HOME/.clydevibe-xdg-runtime"; do
-      if mkdir -p "$candidate" 2>/dev/null; then
-        XDG_RUNTIME_DIR="$candidate"
-        break
-      fi
-    done
-  fi
-  [ -n "${XDG_RUNTIME_DIR:-}" ] || { echo "No writable XDG_RUNTIME_DIR available for the LXQt desktop." >&2; return 1; }
-  export XDG_RUNTIME_DIR
-  chmod 700 "$XDG_RUNTIME_DIR"
+  # Never chmod or reuse an inherited/shared runtime directory. Allocate a
+  # private session directory under an available parent instead.
+  runtime_dir=''
+  for parent in "${XDG_RUNTIME_DIR:-}" "${TMPDIR:-/tmp}" "$HOME"; do
+    [ -n "$parent" ] && [ -d "$parent" ] && [ ! -L "$parent" ] && [ -w "$parent" ] || continue
+    runtime_dir="$(umask 077; mktemp -d "$parent/clydevibe-xdg-runtime.XXXXXX")" || continue
+    break
+  done
+  [ -n "$runtime_dir" ] || { echo "No writable XDG_RUNTIME_DIR available for the LXQt desktop." >&2; return 1; }
+  export XDG_RUNTIME_DIR="$runtime_dir"
   export DISPLAY=:1
   vnc_pid=''
   desktop_pid=''
@@ -96,6 +94,7 @@ start_session() {
       [ -n "$pid" ] || continue
       wait "$pid" 2>/dev/null || true
     done
+    rm -rf -- "$runtime_dir"
   }
   trap cleanup EXIT
   trap 'exit 0' HUP INT TERM
