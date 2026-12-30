@@ -162,10 +162,12 @@ jobs:
                   subprocess.run(["sh", "-n", str(path)], check=True)
           assert "@anthropic-ai/claude-code@latest" in source, "Fresh setup must install Claude Code"
           assert "claude --version" in source or "command -v claude" in source, "Fresh setup must verify Claude Code"
+          assert "clydevibe-opencode install" in source, "Fresh setup must use the verified OpenCode v2 installer"
           migration = Path("app/src/main/assets/scripts/clydevibe-migrate.sh").read_text()
           assert "@anthropic-ai/claude-code@latest" in migration, "Existing workspaces must receive Claude Code"
           assert "workspace-v4.done" in migration, "Claude migration must have its own completion marker"
-          print("Embedded provisioning scripts pass syntax and Claude Code integration checks.")
+          assert "clydevibe-opencode install" in migration, "Migration must use the verified OpenCode v2 installer"
+          print("Embedded provisioning scripts pass syntax, Claude Code and OpenCode v2 integration checks.")
           PY
 
       - name: Verify official Ubuntu Base archives and checksums
@@ -228,7 +230,8 @@ jobs:
           sudo mkdir -p "$rootfs/usr/local/bin"
           sudo cp app/src/main/assets/scripts/clydevibe-pkg.sh "$rootfs/usr/local/bin/clydevibe-pkg"
           sudo cp app/src/main/assets/scripts/clydevibe-tools.sh "$rootfs/usr/local/bin/clydevibe-tools"
-          sudo chmod +x "$rootfs/usr/local/bin/clydevibe-pkg" "$rootfs/usr/local/bin/clydevibe-tools"
+          sudo cp app/src/main/assets/scripts/clydevibe-opencode.sh "$rootfs/usr/local/bin/clydevibe-opencode"
+          sudo chmod +x "$rootfs/usr/local/bin/clydevibe-pkg" "$rootfs/usr/local/bin/clydevibe-tools" "$rootfs/usr/local/bin/clydevibe-opencode"
           python3 - <<'PY'
           from pathlib import Path
           source = Path("app/src/main/java/dev/clydevibe/env/RootfsConfigurator.kt").read_text()

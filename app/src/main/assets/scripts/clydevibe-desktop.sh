@@ -48,8 +48,17 @@ start_session() {
   for tool in Xtigervnc xdpyinfo dbus-run-session startlxqt setsid websockify curl; do
     command -v "$tool" >/dev/null 2>&1 || { echo "Missing desktop command: $tool. Run clydevibe-desktop install."; return 127; }
   done
-  export XDG_RUNTIME_DIR=/tmp/clydevibe-xdg-runtime
-  mkdir -p "$XDG_RUNTIME_DIR"
+  if [ -z "${XDG_RUNTIME_DIR:-}" ] || { ! mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null; } || [ ! -w "$XDG_RUNTIME_DIR" ]; then
+    XDG_RUNTIME_DIR=''
+    for candidate in "${TMPDIR:-/tmp}/clydevibe-xdg-runtime" "$HOME/.cache/clydevibe-xdg-runtime" "$HOME/.clydevibe-xdg-runtime"; do
+      if mkdir -p "$candidate" 2>/dev/null; then
+        XDG_RUNTIME_DIR="$candidate"
+        break
+      fi
+    done
+  fi
+  [ -n "${XDG_RUNTIME_DIR:-}" ] || { echo "No writable XDG_RUNTIME_DIR available for the LXQt desktop." >&2; return 1; }
+  export XDG_RUNTIME_DIR
   chmod 700 "$XDG_RUNTIME_DIR"
   export DISPLAY=:1
   vnc_pid=''

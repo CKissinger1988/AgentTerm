@@ -90,7 +90,8 @@ try:
         raise ValueError('file type or ownership')
     if original.st_size > limit or original.st_mode & 0o7000 or not original.st_mode & stat.S_IWUSR:
         raise ValueError('size or permissions')
-    if os.listxattr(source):
+    listxattr = getattr(os, 'listxattr', None)
+    if listxattr is not None and listxattr(source):
         raise ValueError('extended metadata')
     if hashlib.sha256(read_source()).hexdigest() != expected:
         raise ValueError('changed')
@@ -107,7 +108,7 @@ try:
             raise OSError('write')
         view = view[count:]
     os.fchmod(temporary, stat.S_IMODE(original.st_mode))
-    if os.listxattr(temporary):
+    if listxattr is not None and listxattr(temporary):
         raise ValueError('inherited metadata')
     os.fsync(temporary)
     if identity(os.fstat(temporary)) != identity(os.stat(temp_name, dir_fd=directory, follow_symlinks=False)):

@@ -394,4 +394,77 @@ if clydevibe-android device current 2>/dev/null; then
   echo "device selection survived disconnect" >&2; exit 1
 fi
 
+# ---- clydevibe-opencode -----------------------------------------------------
+check sh -n "$scripts/clydevibe-opencode.sh"
+opencode_tmp="$tmp/opencode"
+opencode_bin="$opencode_tmp/bin"
+opencode_fake="$opencode_tmp/fake"
+mkdir -p "$opencode_bin" "$opencode_fake"
+cp "$scripts/clydevibe-opencode.sh" "$opencode_fake/clydevibe-opencode"
+chmod +x "$opencode_fake/clydevibe-opencode"
+case "$(uname -m)" in
+  aarch64|arm64) good_machine=183; bad_machine=62 ;;
+  *) good_machine=62; bad_machine=183 ;;
+esac
+cat > "$opencode_fake/curl" <<'EOF'
+#!/bin/sh
+attempt_file="${CLYDEVIBE_TEST_ATTEMPTS:?}"
+n=0
+[ -f "$attempt_file" ] && n="$(cat "$attempt_file")"
+n=$((n + 1))
+printf '%s\n' "$n" > "$attempt_file"
+if [ "$n" -le "${CLYDEVIBE_TEST_DOWNLOAD_FAILURES:-0}" ]; then exit 7; fi
+out=''
+while [ "$#" -gt 0 ]; do
+  case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac
+done
+cat > "$out" <<'INSTALLER'
+#!/bin/sh
+printf '%s\n' "$*" >> "$CLYDEVIBE_TEST_INSTALLER_LOG"
+mkdir -p "$CLYDEVIBE_OPENCODE_BIN_DIR"
+cat > "$CLYDEVIBE_OPENCODE_BIN_DIR/opencode" <<'BIN'
+#!/bin/sh
+echo "v2.9.9"
+BIN
+chmod +x "$CLYDEVIBE_OPENCODE_BIN_DIR/opencode"
+INSTALLER
+EOF
+chmod +x "$opencode_fake/curl"
+cat > "$opencode_fake/od" <<EOF
+#!/bin/sh
+machine="\${CLYDEVIBE_TEST_MACHINE:-$good_machine}"
+lo=\$(expr "\$machine" % 256)
+hi=\$(expr "\$machine" / 256)
+printf ' %d %d\n' "\$lo" "\$hi"
+EOF
+chmod +x "$opencode_fake/od"
+export CLYDEVIBE_TEST_ATTEMPTS="$opencode_tmp/attempts"
+export CLYDEVIBE_TEST_INSTALLER_LOG="$opencode_tmp/installer.log"
+export CLYDEVIBE_OPENCODE_RETRY_DELAY=0
+: > "$CLYDEVIBE_TEST_INSTALLER_LOG"
+CLYDEVIBE_TEST_DOWNLOAD_FAILURES=1 \
+  CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" \
+  PATH="$opencode_fake:$PATH" \
+  sh "$scripts/clydevibe-opencode.sh" install | grep -F 'OpenCode v2.9.9 verified' >/dev/null
+check grep -Fx -- '--no-modify-path' "$CLYDEVIBE_TEST_INSTALLER_LOG" >/dev/null
+CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" \
+  PATH="$opencode_fake:$PATH" \
+  sh "$scripts/clydevibe-opencode.sh" verify | grep -F 'OpenCode v2.9.9 verified' >/dev/null
+# Wrong ELF architecture must be rejected rather than packaged or executed.
+if CLYDEVIBE_TEST_MACHINE="$bad_machine" CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" \
+    PATH="$opencode_fake:$PATH" \
+    sh "$scripts/clydevibe-opencode.sh" verify >/dev/null 2>&1; then
+  echo "accepted an OpenCode binary for the wrong architecture" >&2; exit 1
+fi
+# A permanently failing download must fail explicitly after the bounded retries.
+: > "$CLYDEVIBE_TEST_ATTEMPTS"
+if CLYDEVIBE_TEST_DOWNLOAD_FAILURES=99 CLYDEVIBE_OPENCODE_ATTEMPTS=2 \
+    CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" \
+    PATH="$opencode_fake:$PATH" \
+    sh "$scripts/clydevibe-opencode.sh" install >/dev/null 2>&1; then
+  echo "accepted a failed OpenCode installer download" >&2; exit 1
+fi
+unset CLYDEVIBE_TEST_ATTEMPTS CLYDEVIBE_TEST_INSTALLER_LOG CLYDEVIBE_OPENCODE_RETRY_DELAY \
+  CLYDEVIBE_TEST_DOWNLOAD_FAILURES CLYDEVIBE_OPENCODE_BIN_DIR CLYDEVIBE_TEST_MACHINE
+
 echo "Shell helper tests passed."

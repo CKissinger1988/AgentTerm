@@ -51,7 +51,8 @@ class RemoteTextEditTest {
             assertEquals("second\n", file.readText())
             Files.createSymbolicLink(File(root, "alias").toPath(), file.toPath())
             assertNotEquals(0, run(listOf("alias"), "second\n", "unsafe").first)
-            Files.createLink(File(root, "hard").toPath(), file.toPath())
+            val hardLinksSupported = runCatching { Files.createLink(File(root, "hard").toPath(), file.toPath()) }.isSuccess
+            assumeTrue("Host filesystem does not permit hard links", hardLinksSupported)
             assertNotEquals(0, run(listOf(file.name), "second\n", "unsafe").first)
             assertEquals("second\n", file.readText())
             assertFalse(root.listFiles().orEmpty().any { it.name.startsWith(".clydevibe-edit-") })
