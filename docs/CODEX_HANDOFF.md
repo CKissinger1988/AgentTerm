@@ -319,7 +319,9 @@ Both `main` and `integration/roadmap-continue` are pushed to `https://github.com
 
 ## 7. Remaining roadmap requirements
 
-The canonical list remains in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`. The completion claim is limited to implemented and tested slices above. Unfinished work includes:
+The canonical list remains in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`. Roadmap items are never removed; completed items stay listed and are marked with the implemented slice for Codex review. The completion claim is limited to implemented and tested slices above. Unfinished work includes:
+
+- Reviewed project-specific Gradle signing configuration: implemented slice above (`GradleSigningConfig.kt`, commit `3b6680a`, branch `feat/gradle-signing-config`, PR `#194`); awaits CI/merge and Codex review. Roadmap wording keeps this item listed.
 
 - Authorized automated trigger policy for workflows.
 - Automatic capture for richer smoke/test workflows.
