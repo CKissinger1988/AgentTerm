@@ -1,6 +1,8 @@
 package dev.clydevibe.ui
 
 import java.io.File
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
@@ -79,12 +81,12 @@ internal object GradleSigningConfig {
         if (!safeRegularFile(project, buildFile, BUILD_FILE_LIMIT)) {
             return Result(Status.UNSAFE_TARGET, "$relativeBuild must be a regular, non-linked text file of at most 256 KiB.")
         }
-        val bytes = runCatching { buildFile.readBytes() }.getOrNull()
+        val bytes = readBoundedBuildFile(buildFile)
             ?: return Result(Status.INVALID_BUILD_FILE, "$relativeBuild could not be read.")
-        if (bytes.size > BUILD_FILE_LIMIT || bytes.toString(Charsets.UTF_8).contains('\u0000')) {
+        val buildText = runCatching { Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString() }.getOrNull()
+        if (buildText == null || buildText.contains('\u0000')) {
             return Result(Status.INVALID_BUILD_FILE, "$relativeBuild is too large or is not a text file.")
         }
-        val buildText = bytes.toString(Charsets.UTF_8)
         if (existingSigning.containsMatchIn(buildText) || buildText.contains("clydevibe-signing.gradle")) {
             return Result(Status.ALREADY_CONFIGURED, "$relativeBuild already contains release signing or ClydeVibe signing configuration. Review it manually; nothing was changed.")
         }
@@ -101,6 +103,9 @@ internal object GradleSigningConfig {
             "\n$APPLY_COMMENT\napply(from = \"$scriptName\")\n"
         } else {
             "\n$APPLY_COMMENT\napply from: '$scriptName'\n"
+        }
+        if (bytes.size + addition.toByteArray(Charsets.UTF_8).size > BUILD_FILE_LIMIT) {
+            return Result(Status.INVALID_BUILD_FILE, "The reviewed apply line would exceed the build-file size limit.")
         }
         val plan = Plan(
             alias = alias,
@@ -133,22 +138,44 @@ internal object GradleSigningConfig {
         }.isSuccess
         if (!created) return Result(Status.FAILED, "${plan.scriptFileRelative} could not be created; it may already exist. Nothing was changed.")
         val appended = runCatching {
-            val bytes = buildFile.readBytes()
+            val bytes = readBoundedBuildFile(buildFile) ?: error("Build file unavailable before apply.")
             if (sha256(bytes) != plan.buildFileSha256) error("Build file changed before apply.")
             Files.write(buildFile.toPath(), plan.buildFileAddition.toByteArray(Charsets.UTF_8),
-                StandardOpenOption.WRITE, StandardOpenOption.APPEND)
+                StandardOpenOption.WRITE, StandardOpenOption.APPEND, LinkOption.NOFOLLOW_LINKS)
         }.isSuccess
         if (!appended) {
-            val removed = runCatching { Files.deleteIfExists(scriptFile.toPath()) }.getOrDefault(false)
+            // A failed append can be partial. Only remove the new script when the build file
+            // is demonstrably unchanged; otherwise preserve evidence and ask for manual review.
+            val unchanged = readBoundedBuildFile(buildFile)?.let { sha256(it) == plan.buildFileSha256 } == true
+            val removed = unchanged && runCatching {
+                readBoundedBuildFile(scriptFile)?.contentEquals(plan.scriptContent.toByteArray(Charsets.UTF_8)) == true &&
+                    Files.deleteIfExists(scriptFile.toPath())
+            }.getOrDefault(false)
             return Result(Status.FAILED, if (removed) {
-                "The build file changed or could not be updated. The new signing script was removed and nothing was applied."
+                "The build file could not be updated. Its reviewed bytes are unchanged and the new signing script was removed."
             } else {
-                "The build file could not be updated. Remove ${plan.scriptFileRelative} manually before retrying."
+                "Signing configuration may be incomplete or the files changed concurrently. Review ${plan.buildFileRelative} and ${plan.scriptFileRelative} manually before retrying."
             })
         }
         return Result(Status.APPLIED, "Created ${plan.scriptFileRelative} and appended the reviewed apply line to ${plan.buildFileRelative}. " +
             "No secrets were stored. Set $STORE_PASSWORD_ENV and $KEY_PASSWORD_ENV in the Linux environment before a release build.")
     }
+
+    /** Bounded, non-following read so a replaced or growing file cannot cause an unbounded allocation. */
+    private fun readBoundedBuildFile(file: File): ByteArray? = runCatching {
+        if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return null
+        Files.newInputStream(file.toPath(), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                if (output.size().toLong() + n > BUILD_FILE_LIMIT) return null
+                output.write(buffer, 0, n)
+            }
+            output.toByteArray()
+        }
+    }.getOrNull()
 
     private fun safeDirectory(project: File, dir: File): Boolean {
         val path = dir.toPath()

@@ -450,10 +450,15 @@ device_smoke() (
   shot="$directory/${stamp}_${safe_serial}_smoke.png"
   # noclobber ensures an existing capture cannot be overwritten.
   (set -C; cat "$tmp/screen.png" > "$shot") || exit 4
-  (set -C; printf 'Reviewed APK SHA-256: %s\nPackage: %s\nDevice: %s\nInstall: accepted\nLaunch: accepted\nScreenshot: captured\nNo logcat was collected. This is transport evidence, not UI or hardware acceptance.\n' "$actual" "$package" "$approved" > "$report") || exit 4
+  screenshot_sha="$(sha256sum < "$tmp/screen.png")"; screenshot_sha="${screenshot_sha%% *}"
+  saved_sha="$(sha256sum < "$shot")"; saved_sha="${saved_sha%% *}"
+  [ "$screenshot_sha" = "$saved_sha" ] || { echo "Saved screenshot changed during capture." >&2; exit 4; }
+  (set -C; printf 'Reviewed APK SHA-256: %s\nScreenshot SHA-256: %s\nPackage: %s\nDevice: %s\nInstall: accepted\nLaunch: accepted\nScreenshot: captured\nNo logcat was collected. This is transport evidence, not UI or hardware acceptance.\n' "$actual" "$screenshot_sha" "$package" "$approved" > "$report") || exit 4
   printf '%s\t%s\t%s\t%s\n' "$stamp" "$approved" "$report" "$shot" >> "$directory/history.tsv"
   echo "Install, launch and screenshot observed. Review device screenshot; no release acceptance is implied."
   echo "Smoke report: $report"
+  echo "Smoke evidence reviewed APK SHA-256: $actual"
+  echo "Smoke evidence screenshot SHA-256: $screenshot_sha"
   echo "Screenshot saved: $shot"
 )
 

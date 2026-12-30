@@ -45,6 +45,7 @@ import dev.clydevibe.voice.OnDeviceDictation
 import dev.clydevibe.voice.VoiceFeedback
 import dev.clydevibe.env.AppEnv
 import dev.clydevibe.env.SessionKind
+import dev.clydevibe.env.SessionLaunchAuthority
 import dev.clydevibe.service.TerminalService
 import dev.clydevibe.term.TerminalSession
 import org.json.JSONArray
@@ -90,6 +91,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private lateinit var deviceRunner: ProjectCommandRunner
     private lateinit var apkVerificationRunner: ProjectCommandRunner
     private var deviceLogcatStreaming = false
+    private var deviceActionEpoch = 0L
     private var deviceLogcatFilterInput: EditText? = null
     private lateinit var terminalDock: LinearLayout
     private lateinit var terminalPaneContainer: LinearLayout
@@ -1212,6 +1214,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val command = "exec " + arguments.joinToString(" ") { shellQuote(it) }
         val output = StringBuilder()
         deviceLogcatStreaming = true
+        deviceActionEpoch++
         deviceOutput?.text = "Starting continuous logcat stream… Use Stop stream to end it."
         deviceRunner.run(command, object : ProjectCommandRunner.Listener {
             override fun onOutput(text: String) {
@@ -1251,6 +1254,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             deviceLogcatStreaming = false
             deviceOutput?.append("\n[logcat stream stopped by another device action]")
         }
+        val actionEpoch = ++deviceActionEpoch
         val command = (listOf("clydevibe-android", "device", action) + arguments)
             .joinToString(" ") { shellQuote(it) }
         val output = StringBuilder()
@@ -1278,6 +1282,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                         .append(" command result: ")
                         .append(captured.outcome?.label ?: "unknown").append("]")
                 }
+                if (action == "smoke" && captureSmoke != null && exitCode == 0 && error == null) {
+                    recordSmokeScreenshotContent(captureSmoke, exitCode, output.toString(), actionEpoch)
+                }
                 output.append("\n[exit code: ").append(exitCode ?: "unknown").append("]")
                 deviceOutput?.text = output.toString().take(50000)
                 if (exitCode == 0 && action in setOf("screenshot", "capture", "smoke")) {
@@ -1287,6 +1294,49 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 }
             }
         })
+    }
+
+    /** Screenshot parsing and bounded PNG inspection run off the UI thread. */
+    private fun recordSmokeScreenshotContent(
+        reviewed: ReleaseLabHistory.Record,
+        exitCode: Int?,
+        commandOutput: String,
+        actionEpoch: Long,
+    ) {
+        Thread {
+            val lines = commandOutput.lineSequence().map { it.removeSuffix("\r") }.toList()
+            val reportedPath = lines.filter { it.startsWith("Screenshot saved: ") }
+                .singleOrNull()?.removePrefix("Screenshot saved: ")?.takeIf { it.startsWith("/") }
+            val capture = reportedPath?.let { raw ->
+                val projectPrefix = runCatching {
+                    "/${projectRoot.relativeTo(env.rootfs).invariantSeparatorsPath}/.clydevibe/device-tests/"
+                }.getOrNull() ?: return@let null
+                val relative = raw.removePrefix("/")
+                if (!raw.startsWith(projectPrefix) || raw.length > 4096 || raw.any { it.isISOControl() } ||
+                    '\\' in raw || relative.split('/').any { it.isEmpty() || it == "." || it == ".." }
+                ) return@let null
+                val candidate = File(env.rootfs, relative).absoluteFile
+                if (!DeviceTestHistory.isSafeCaptureFile(env.rootfs, projectRoot, candidate,
+                        DeviceTestHistory.MAX_CAPTURE_SCREENSHOT_BYTES)) return@let null
+                runCatching { candidate.canonicalFile }.getOrNull()?.takeIf { it == candidate }
+            }
+            if (reportedPath != null && capture != null) {
+                val verified = ScreenshotContentVerifier.verify(capture)
+                val relative = runCatching { capture.relativeTo(projectRoot.canonicalFile).invariantSeparatorsPath }.getOrNull()
+                val result = relative?.let {
+                    runCatching {
+                        ReleaseLabHistory.automatedSmokeScreenshotResult(
+                            reviewed, exitCode, commandOutput, reportedPath, it, verified, System.currentTimeMillis(),
+                        )
+                    }.getOrNull()
+                }
+                if (result != null) runOnUiThread {
+                    if (saveReleaseHistory(result) && actionEpoch == deviceActionEpoch && !isFinishing && !isDestroyed) {
+                        deviceOutput?.append("\n[Release Lab: recorded smoke screenshot content: ${result.outcome?.label}]")
+                    }
+                }
+            }
+        }.start()
     }
 
     private fun showDeviceTestHistory() {
@@ -1703,11 +1753,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             when (which) {
                 0, 1, 2 -> {
                     val kind = when (which) { 1 -> SessionKind.CODEX; 2 -> SessionKind.CLAUDE; else -> SessionKind.OPENCODE }
-                    startActivity(Intent().setClassName(this, "dev.clydevibe.MainActivity")
-                        .setAction("dev.clydevibe.OPEN_SESSION")
+                    startActivity(SessionLaunchAuthority.authorize(
+                        Intent().setClassName(this, "dev.clydevibe.MainActivity"), kind, worktree.path)
                         .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                        .putExtra("kind", kind.name)
-                        .putExtra(EXTRA_WORKING_DIRECTORY, worktree.path))
+                    )
                 }
                 3 -> reviewAgentWorktree(worktree)
                 4 -> confirmAgentWorktreeMerge(worktree)
@@ -1907,13 +1956,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                                     2 -> SessionKind.CLAUDE
                                     else -> SessionKind.OPENCODE
                                 }
-                                startActivity(
-                                    Intent().setClassName(this@ProjectIdeActivity, "dev.clydevibe.MainActivity")
-                                        .setAction("dev.clydevibe.OPEN_SESSION")
-                                        .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                                        .putExtra("kind", kind.name)
-                                        .putExtra(EXTRA_WORKING_DIRECTORY, worktreeLinux)
-                                )
+                                startActivity(SessionLaunchAuthority.authorize(
+                                    Intent().setClassName(this@ProjectIdeActivity, "dev.clydevibe.MainActivity"),
+                                    kind, worktreeLinux).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
                             }
                             .setNegativeButton("Later", null)
                             .show()
@@ -2005,12 +2050,59 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             }.setNegativeButton("Cancel", null).show()
     }
 
-    private fun previewNpmDependencyMutation(request: NpmDependencyMutation.Request) {
+    private fun previewNpmDependencyMutation(request: NpmDependencyMutation.Request) =
+        previewDependencyManifestPatch("package.json", NpmDependencyMutation.previewCommand(request), "Python")
+
+    private fun showGoDependencyMutation() {
+        if (!repairReady()) return
+        AlertDialog.Builder(this).setTitle("Review Go declaration change")
+            .setItems(arrayOf("Add or change exact version", "Remove dependency declaration")) { _, index ->
+                val action = if (index == 0) GoDependencyMutation.Action.SET else GoDependencyMutation.Action.REMOVE
+                val module = EditText(this).apply {
+                    hint = "Module path (e.g. example.com/project/module)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(512))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact Go module version (e.g. v1.2.3)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(128))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(module)
+                    if (action == GoDependencyMutation.Action.SET) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare go.mod change")
+                    .setMessage("Prepare a bounded private go.mod diff. Go runs with toolchain switching, workspace mode and module proxy access disabled. No packages are downloaded and no go.sum is changed. The checked Git patch is the only apply path.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = GoDependencyMutation.validate(module.text.toString().trim(), action,
+                            if (action == GoDependencyMutation.Action.SET) version.text.toString().trim() else null)
+                        if (request == null) module.error = "Enter a valid Go module path and, for additions, an exact v-prefixed version."
+                        else if (repairReady()) {
+                            dialog.dismiss()
+                            previewGoDependencyMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewGoDependencyMutation(request: GoDependencyMutation.Request) =
+        previewDependencyManifestPatch("go.mod", GoDependencyMutation.previewCommand(request), "local Go and Python")
+
+    /** Both dependency flows pass the same single-file, bounded Git patch and explicit review gate. */
+    private fun previewDependencyManifestPatch(manifest: String, command: String, toolLabel: String) {
+        require(manifest in setOf("package.json", "go.mod"))
         val dialog = AlertDialog.Builder(this).setTitle("Preparing private manifest diff")
-            .setMessage("Preparing a private JSON snapshot. No project package is installed.")
+            .setMessage("Preparing a private $manifest snapshot. No packages are installed or downloaded.")
             .setCancelable(false).show()
         val output = StringBuilder()
-        repairRunner.run(NpmDependencyMutation.previewCommand(request), object : ProjectCommandRunner.Listener {
+        repairRunner.run(command, object : ProjectCommandRunner.Listener {
             override fun onOutput(text: String) {
                 val left = ReviewedRepairPatch.MAX_CHARS + 1 - output.length
                 if (left > 0) output.append(text.take(left))
@@ -2019,8 +2111,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 if (isFinishing || isDestroyed) return
                 dialog.dismiss()
                 val patch = if (exitCode == 0 && error == null) ReviewedRepairPatch.parse(output.toString()).getOrNull() else null
-                if (patch == null || patch.paths != listOf("package.json") || patch.changes.singleOrNull()?.operation != ReviewedRepairPatch.Operation.MODIFY) {
-                    Toast.makeText(this@ProjectIdeActivity, "No bounded manifest diff was prepared. Check Python and Git availability, the package name and current declaration.", Toast.LENGTH_LONG).show()
+                if (patch == null || patch.paths != listOf(manifest) ||
+                    patch.changes.singleOrNull()?.operation != ReviewedRepairPatch.Operation.MODIFY) {
+                    Toast.makeText(this@ProjectIdeActivity,
+                        "No bounded $manifest diff was prepared. Check $toolLabel and Git availability and the declaration.", Toast.LENGTH_LONG).show()
                 } else if (repairReady()) runRepairPatch(patch, null, null)
             }
         })
@@ -3985,7 +4079,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         else {
             dialog.setItems(records.map { item ->
                 val date = android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", item.atMs)
-                val origin = if (item.source == ReleaseLabHistory.Source.USER) "reported" else "command exit"
+                val origin = when (item.source) {
+                    ReleaseLabHistory.Source.USER -> "reported"
+                    ReleaseLabHistory.Source.AUTOMATED_SMOKE_SCREENSHOT -> "verified capture"
+                    else -> "command exit"
+                }
                 val kind = item.check?.let { "${it.label} · ${item.outcome?.label} ($origin)" } ?: "Inspected"
                 "$date · $kind\n${item.path} · ${item.digest.take(12)}"
             }.toTypedArray()) { _, index ->
@@ -4000,6 +4098,13 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                             appendLine("Automated smoke command (install, launch, screenshot): ${item.outcome?.label}")
                             appendLine("Captured from the clydevibe-android smoke process exit status for the exact reviewed APK. " +
                                 "This records only command completion: a zero exit does not prove screenshot contents, UI behavior, hardware acceptance, signing trust or release approval.")
+                        } else if (item.source == ReleaseLabHistory.Source.AUTOMATED_SMOKE_SCREENSHOT) {
+                            appendLine("Automated smoke screenshot content: ${item.outcome?.label}")
+                            appendLine("Sampled PNG status: ${item.screenshotStatus?.label}")
+                            appendLine("Bound to the successful smoke command's exact reviewed APK SHA-256 and this capture path.")
+                            appendLine("Screenshot path: ${item.screenshotPath}")
+                            appendLine("Screenshot SHA-256: ${item.screenshotDigest}")
+                            appendLine("This checks PNG integrity and sampled pixel variation only. It does not verify expected-screen contents, UI behavior, hardware acceptance or release approval.")
                         } else if (item.source == ReleaseLabHistory.Source.AUTOMATED_INSTALL_COMMAND) {
                             appendLine("Automated reviewed install command: ${item.outcome?.label}")
                             appendLine("Captured from the clydevibe-android install-reviewed process exit status for the exact reviewed APK. " +
@@ -4029,7 +4134,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     private fun recordReleaseResult(item: ApkReleaseLab.Metadata) {
         val checks = ReleaseLabHistory.Check.values().filterNot {
-            it == ReleaseLabHistory.Check.SMOKE_COMMAND || it == ReleaseLabHistory.Check.INSTALL_COMMAND
+            it == ReleaseLabHistory.Check.SMOKE_COMMAND || it == ReleaseLabHistory.Check.SMOKE_SCREENSHOT_CONTENT ||
+                it == ReleaseLabHistory.Check.INSTALL_COMMAND
         }
         AlertDialog.Builder(this).setTitle("Record user-reported result")
             .setItems(checks.map { it.label }.toTypedArray()) { _, index ->
@@ -4515,6 +4621,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Workflow recipes" to { showWorkflowRecipes() },
             "Compare npm dependency declarations" to { showNpmDependencyAudit() },
             "Review npm dependency declaration change" to { showNpmDependencyMutation() },
+            "Review Go dependency declaration change" to { showGoDependencyMutation() },
             "Inspect Go dependency checksum records" to { showGoChecksumInventory() },
             "Review Git changes" to { showPanel(WorkspacePanel.CHANGES) },
             "Open project preview" to { showPanel(WorkspacePanel.PREVIEW); loadPreview() },

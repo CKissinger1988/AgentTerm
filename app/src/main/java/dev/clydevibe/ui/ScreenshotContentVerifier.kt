@@ -5,6 +5,9 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardOpenOption
 import java.util.zip.CRC32
 import java.util.zip.Inflater
 import java.util.zip.InflaterInputStream
@@ -47,18 +50,31 @@ internal object ScreenshotContentVerifier {
     private class BadPng(message: String) : Exception(message)
 
     fun verify(file: File, maxBytes: Long = DeviceTestHistory.MAX_CAPTURE_SCREENSHOT_BYTES): Result {
-        if (!file.isFile || !file.canRead()) {
-            return Result(Status.INVALID, null, null, null, null, detail = "Screenshot is missing or not readable.")
-        }
-        if (file.length() !in 1L..maxBytes) {
-            return Result(Status.INVALID, null, null, null, null,
-                detail = "Screenshot size is outside the inspection limit.")
-        }
         return try {
-            verifyBytes(file.readBytes(), maxBytes)
+            if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) || !file.canRead()) {
+                return Result(Status.INVALID, null, null, null, null, detail = "Screenshot is missing, linked or not readable.")
+            }
+            val length = file.length()
+            val limit = minOf(maxBytes, DeviceTestHistory.MAX_CAPTURE_SCREENSHOT_BYTES)
+            if (length !in 1L..limit) {
+                return Result(Status.INVALID, null, null, null, null, detail = "Screenshot size is outside the inspection limit.")
+            }
+            val data = ByteArray(length.toInt())
+            Files.newInputStream(file.toPath(), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { input ->
+                var offset = 0
+                while (offset < data.size) {
+                    val count = input.read(data, offset, data.size - offset)
+                    if (count <= 0) throw IOException("Screenshot shortened during inspection.")
+                    offset += count
+                }
+                if (input.read() != -1) throw IOException("Screenshot grew during inspection.")
+            }
+            verifyBytes(data, limit)
         } catch (error: IOException) {
             Result(Status.INVALID, null, null, null, null,
                 detail = "Could not read the screenshot: ${error.message ?: "I/O error"}")
+        } catch (error: SecurityException) {
+            Result(Status.INVALID, null, null, null, null, detail = "Screenshot access was denied.")
         } catch (error: OutOfMemoryError) {
             Result(Status.INVALID, null, null, null, null, detail = "Screenshot is too large to inspect safely.")
         }

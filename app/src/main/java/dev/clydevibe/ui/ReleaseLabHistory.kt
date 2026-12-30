@@ -11,10 +11,11 @@ internal object ReleaseLabHistory {
     enum class Check(val label: String) {
         INSTALL("Installation"), PHONE("Phone test"), DEX("Samsung DeX test"), EXTERNAL("Other external-display test"),
         SMOKE_COMMAND("Smoke command (install, launch, screenshot)"),
+        SMOKE_SCREENSHOT_CONTENT("Smoke screenshot sampled content"),
         INSTALL_COMMAND("Install command (install -r)")
     }
     enum class Outcome(val label: String) { PASS("Passed"), FAIL("Failed"), BLOCKED("Blocked") }
-    enum class Source { USER, AUTOMATED_SMOKE_COMMAND, AUTOMATED_INSTALL_COMMAND }
+    enum class Source { USER, AUTOMATED_SMOKE_COMMAND, AUTOMATED_INSTALL_COMMAND, AUTOMATED_SMOKE_SCREENSHOT }
 
     data class Record(
         val atMs: Long, val path: String, val digest: String, val size: Long,
@@ -22,6 +23,9 @@ internal object ReleaseLabHistory {
         val check: Check? = null, val outcome: Outcome? = null,
         val signers: List<String> = emptyList(),
         val source: Source = Source.USER,
+        val screenshotPath: String? = null,
+        val screenshotDigest: String? = null,
+        val screenshotStatus: ScreenshotContentVerifier.Status? = null,
     )
 
     fun fromMetadata(item: ApkReleaseLab.Metadata, now: Long): Record = Record(
@@ -58,6 +62,41 @@ internal object ReleaseLabHistory {
             source = Source.AUTOMATED_INSTALL_COMMAND)
     }
 
+    /** Records bounded PNG-content evidence bound to this run's exact reviewed APK and capture line. */
+    fun automatedSmokeScreenshotResult(
+        base: Record,
+        exitCode: Int?,
+        output: String,
+        reportedCapturePath: String,
+        projectRelativeCapturePath: String,
+        verified: ScreenshotContentVerifier.Result,
+        now: Long,
+    ): Record {
+        require(base.check == null && base.outcome == null && base.source == Source.USER && exitCode == 0) {
+            "Screenshot evidence requires a successful reviewed smoke run."
+        }
+        val lines = output.lineSequence().map { it.removeSuffix("\r") }.toList()
+        val reviewedLines = lines.filter { it.startsWith("Smoke evidence reviewed APK SHA-256: ") }
+        val screenshotHashLines = lines.filter { it.startsWith("Smoke evidence screenshot SHA-256: ") }
+        val captureLines = lines.filter { it.startsWith("Screenshot saved: ") }
+        require(reviewedLines.size == 1 && reviewedLines.single() ==
+            "Smoke evidence reviewed APK SHA-256: ${base.digest}" && screenshotHashLines.size == 1 &&
+            screenshotHashLines.single() == "Smoke evidence screenshot SHA-256: ${verified.sha256}" &&
+            captureLines.size == 1 && captureLines.single() == "Screenshot saved: $reportedCapturePath") {
+            "Smoke output does not bind this capture to the reviewed APK."
+        }
+        require(reportedCapturePath.startsWith("/") && reportedCapturePath.length <= 4096 &&
+            reportedCapturePath.none { it.isISOControl() })
+        require(projectRelativeCapturePath.startsWith(".clydevibe/device-tests/") &&
+            projectRelativeCapturePath.length <= 512 && projectRelativeCapturePath.none { it.isISOControl() } &&
+            projectRelativeCapturePath.split('/').none { it == ".." } && '\\' !in projectRelativeCapturePath)
+        require(verified.sha256?.matches(sha) == true)
+        val outcome = if (verified.status == ScreenshotContentVerifier.Status.CONTENT) Outcome.PASS else Outcome.BLOCKED
+        return base.copy(atMs = now, check = Check.SMOKE_SCREENSHOT_CONTENT, outcome = outcome,
+            source = Source.AUTOMATED_SMOKE_SCREENSHOT, screenshotPath = projectRelativeCapturePath,
+            screenshotDigest = verified.sha256, screenshotStatus = verified.status)
+    }
+
     fun add(history: List<Record>, record: Record): List<Record> {
         require(valid(record))
         val previous = if (record.check == null) history.filterNot {
@@ -74,11 +113,23 @@ internal object ReleaseLabHistory {
             (item.versionName?.length ?: 0) <= 120 &&
             item.packageId?.none { it.isISOControl() } != false && item.versionName?.none { it.isISOControl() } != false &&
             (item.versionCode ?: 0) >= 0 &&
+            ((item.screenshotPath == null && item.screenshotDigest == null && item.screenshotStatus == null) ||
+                (item.screenshotPath?.startsWith(".clydevibe/device-tests/") == true && item.screenshotPath.length <= 512 &&
+                    item.screenshotPath.none { it.isISOControl() } && item.screenshotPath.split('/').none { it == ".." } &&
+                    '\\' !in item.screenshotPath &&
+                    item.screenshotDigest?.let(sha::matches) == true && item.screenshotStatus != null)) &&
             (item.check == null) == (item.outcome == null) &&
             when (item.source) {
-                Source.USER -> item.check != Check.SMOKE_COMMAND && item.check != Check.INSTALL_COMMAND
-                Source.AUTOMATED_SMOKE_COMMAND -> item.check == Check.SMOKE_COMMAND && item.outcome != null
-                Source.AUTOMATED_INSTALL_COMMAND -> item.check == Check.INSTALL_COMMAND && item.outcome != null
+                Source.USER -> item.check != Check.SMOKE_COMMAND && item.check != Check.SMOKE_SCREENSHOT_CONTENT &&
+                    item.check != Check.INSTALL_COMMAND && item.screenshotPath == null && item.screenshotDigest == null &&
+                    item.screenshotStatus == null
+                Source.AUTOMATED_SMOKE_COMMAND -> item.check == Check.SMOKE_COMMAND && item.outcome != null &&
+                    item.screenshotPath == null && item.screenshotDigest == null && item.screenshotStatus == null
+                Source.AUTOMATED_INSTALL_COMMAND -> item.check == Check.INSTALL_COMMAND && item.outcome != null &&
+                    item.screenshotPath == null && item.screenshotDigest == null && item.screenshotStatus == null
+                Source.AUTOMATED_SMOKE_SCREENSHOT -> item.check == Check.SMOKE_SCREENSHOT_CONTENT && item.outcome != null &&
+                    item.screenshotPath != null && item.screenshotDigest != null &&
+                    item.outcome == (if (item.screenshotStatus == ScreenshotContentVerifier.Status.CONTENT) Outcome.PASS else Outcome.BLOCKED)
             } &&
             item.signers.size <= 8 && item.signers.all(sha::matches)
 
@@ -99,7 +150,8 @@ internal object ReleaseLabHistory {
     fun encode(records: List<Record>): String = records.take(MAX_RECORDS).map(::normalize).filter(::valid).joinToString("\n") {
         listOf(it.atMs, field(it.path), it.digest, it.size, field(it.packageId), field(it.versionName),
             it.versionCode ?: "", it.check?.name.orEmpty(), it.outcome?.name.orEmpty(),
-            it.signers.joinToString(","), it.source.name).joinToString("\t")
+            it.signers.joinToString(","), it.source.name, field(it.screenshotPath), it.screenshotDigest.orEmpty(),
+            it.screenshotStatus?.name.orEmpty()).joinToString("\t")
     }
 
     fun decode(raw: String): List<Record> {
@@ -107,14 +159,16 @@ internal object ReleaseLabHistory {
         return raw.lineSequence().take(MAX_RECORDS).mapNotNull { line ->
             runCatching {
                 val fields = line.split('\t')
-                require(fields.size in 9..11)
+                require(fields.size in 9..14)
                 Record(fields[0].toLong(), decodeField(fields[1]).orEmpty(), fields[2], fields[3].toLong(),
                     decodeField(fields[4]), decodeField(fields[5]), fields[6].takeIf { it.isNotEmpty() }?.toLong(),
                     fields[7].takeIf { it.isNotEmpty() }?.let { Check.valueOf(it) },
                     fields[8].takeIf { it.isNotEmpty() }?.let { Outcome.valueOf(it) },
                     completeSigners(fields.getOrNull(9)?.takeIf { it.isNotEmpty() }?.split(',').orEmpty()),
                     fields.getOrNull(10)?.takeIf { it.isNotEmpty() }
-                        ?.let { runCatching { Source.valueOf(it) }.getOrNull() } ?: Source.USER).takeIf(::valid)
+                        ?.let { runCatching { Source.valueOf(it) }.getOrNull() } ?: Source.USER,
+                    decodeField(fields.getOrNull(11).orEmpty()), fields.getOrNull(12)?.takeIf { it.isNotEmpty() },
+                    fields.getOrNull(13)?.takeIf { it.isNotEmpty() }?.let { ScreenshotContentVerifier.Status.valueOf(it) }).takeIf(::valid)
             }.getOrNull()
         }.sortedByDescending { it.atMs }.toList()
     }

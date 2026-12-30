@@ -8,6 +8,7 @@ import android.widget.Toast
 import dev.clydevibe.MainActivity
 import dev.clydevibe.env.AgentProfileStore
 import dev.clydevibe.env.SessionKind
+import dev.clydevibe.env.SessionLaunchAuthority
 import dev.clydevibe.obd.CalibrationWorkbenchActivity
 import dev.clydevibe.obd.ObdWorkbenchActivity
 import dev.clydevibe.ui.DatabaseWorkbenchActivity
@@ -63,8 +64,9 @@ internal class WorkbenchWakeNavigation(private val activity: Activity, private v
         }
     }
 
-    private fun session(kind: SessionKind): Intent = Intent(activity, MainActivity::class.java)
-        .setAction("dev.clydevibe.OPEN_SESSION").putExtra("kind", kind.name)
+    private fun session(kind: SessionKind): Intent = SessionLaunchAuthority.authorize(
+        Intent(activity, MainActivity::class.java), kind,
+    )
 
     fun resume() {
         if (registered) return

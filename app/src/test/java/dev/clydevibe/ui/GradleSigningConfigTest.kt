@@ -126,4 +126,12 @@ class GradleSigningConfigTest {
         Files.createSymbolicLink(File(linkedRoot, "app").toPath(), elsewhere.toPath())
         assertNotEquals(GradleSigningConfig.Status.READY, GradleSigningConfig.inspect(linkedRoot, alias, keystore).status)
     }
+    @Test fun invalidUtf8AndOversizedAdditionAreRefused() {
+        val invalid = project("build.gradle")
+        File(invalid, "app/build.gradle").appendBytes(byteArrayOf(0xc3.toByte(), 0x28))
+        assertEquals(GradleSigningConfig.Status.INVALID_BUILD_FILE, GradleSigningConfig.inspect(invalid, alias, keystore).status)
+        val huge = project("build.gradle", "android {}\n//" + "x".repeat(256 * 1024 - 13))
+        assertEquals(GradleSigningConfig.Status.INVALID_BUILD_FILE, GradleSigningConfig.inspect(huge, alias, keystore).status)
+        assertFalse(File(huge, "app/clydevibe-signing.gradle").exists())
+    }
 }

@@ -100,6 +100,57 @@ class ReleaseLabHistoryTest {
         }.isFailure)
     }
 
+    @Test fun automaticSmokeScreenshotEvidenceRequiresSuccessfulExactReviewedRunAndPersistsCaptureHash() {
+        val verified = ScreenshotContentVerifier.Result(ScreenshotContentVerifier.Status.CONTENT,
+            "b".repeat(64), 12, 12, "RGB · 8-bit", detail = "PNG decoded.")
+        val smokeOutput = "Smoke evidence reviewed APK SHA-256: ${record.digest}\r\n" +
+            "Smoke evidence screenshot SHA-256: ${verified.sha256}\r\n" +
+            "Screenshot saved: /workspace/app/.clydevibe/device-tests/run_smoke.png\r\n"
+        val capture = ReleaseLabHistory.automatedSmokeScreenshotResult(
+            record, 0, smokeOutput, "/workspace/app/.clydevibe/device-tests/run_smoke.png",
+            ".clydevibe/device-tests/run_smoke.png", verified, 60,
+        )
+        assertEquals(ReleaseLabHistory.Check.SMOKE_SCREENSHOT_CONTENT, capture.check)
+        assertEquals(ReleaseLabHistory.Outcome.PASS, capture.outcome)
+        assertEquals(ReleaseLabHistory.Source.AUTOMATED_SMOKE_SCREENSHOT, capture.source)
+        assertEquals("b".repeat(64), capture.screenshotDigest)
+        assertEquals(ScreenshotContentVerifier.Status.CONTENT, capture.screenshotStatus)
+        assertEquals(capture, ReleaseLabHistory.decode(ReleaseLabHistory.encode(listOf(capture))).single())
+        assertTrue(runCatching {
+            ReleaseLabHistory.automatedSmokeScreenshotResult(record, 1, smokeOutput,
+                "/workspace/app/.clydevibe/device-tests/run_smoke.png", ".clydevibe/device-tests/run_smoke.png", verified, 61)
+        }.isFailure)
+        assertTrue(runCatching {
+            ReleaseLabHistory.automatedSmokeScreenshotResult(record, 0,
+                smokeOutput.replaceFirst(record.digest, "c".repeat(64)),
+                "/workspace/app/.clydevibe/device-tests/run_smoke.png", ".clydevibe/device-tests/run_smoke.png", verified, 61)
+        }.isFailure)
+        assertTrue(runCatching {
+            ReleaseLabHistory.automatedSmokeScreenshotResult(record, 0,
+                smokeOutput.replace(verified.sha256!!, "c".repeat(64)),
+                "/workspace/app/.clydevibe/device-tests/run_smoke.png", ".clydevibe/device-tests/run_smoke.png", verified, 61)
+        }.isFailure)
+        assertTrue(runCatching {
+            ReleaseLabHistory.automatedSmokeScreenshotResult(record, 0, smokeOutput,
+                "/workspace/app/.clydevibe/device-tests/run_smoke.png", ".clydevibe/device-tests/../outside.png", verified, 61)
+        }.isFailure)
+        assertTrue(runCatching {
+            ReleaseLabHistory.automatedSmokeScreenshotResult(record, 0,
+                smokeOutput + "Screenshot saved: /workspace/app/.clydevibe/device-tests/old.png\r\n",
+                "/workspace/app/.clydevibe/device-tests/run_smoke.png", ".clydevibe/device-tests/run_smoke.png", verified, 61)
+        }.isFailure)
+        assertTrue(runCatching {
+            ReleaseLabHistory.automatedSmokeScreenshotResult(record, 0,
+                smokeOutput + "Smoke evidence screenshot SHA-256: ${verified.sha256}\r\n",
+                "/workspace/app/.clydevibe/device-tests/run_smoke.png", ".clydevibe/device-tests/run_smoke.png", verified, 61)
+        }.isFailure)
+        val blank = verified.copy(status = ScreenshotContentVerifier.Status.BLANK)
+        val blockedBlank = ReleaseLabHistory.automatedSmokeScreenshotResult(record, 0, smokeOutput,
+            "/workspace/app/.clydevibe/device-tests/run_smoke.png", ".clydevibe/device-tests/run_smoke.png", blank, 61)
+        assertEquals(ReleaseLabHistory.Outcome.BLOCKED, blockedBlank.outcome)
+        assertEquals(ScreenshotContentVerifier.Status.BLANK, blockedBlank.screenshotStatus)
+    }
+
     @Test fun comparesDistinctHistoricalApksWithoutUnioningSignerSets() {
         val a = "1".repeat(64)
         val b = "2".repeat(64)

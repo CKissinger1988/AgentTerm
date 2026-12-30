@@ -73,6 +73,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Terminal secondary-click dispatch deduplicates Android touch and generic mouse events, preserves the press-time clipboard/terminal routing, and releases forwarded buttons exactly once on release, cancellation or session change.
 
 - Rich pointer context menus offer clipboard, URL opening, output search, bookmarks, transcript export, split and confirmed close. Capability-driven actions are wired in the terminal and project IDE, with a scrollable popup bounded to the visible window. Phone and desktop extra-key settings are independent; desktop keys default to hidden.
+- Exported `OPEN_SESSION` requests now require an Android Keystore authenticated handoff to launch directly. Ordinary internal handoffs expire after five minutes; notification handoffs have a separate token scope restricted to Shell/OpenCode at `/root` so they remain usable for the lifetime of the notification. Unauthenticated requests (including static launcher shortcuts) queue the exact requested kind and working directory for foreground confirmation after service, install and first-run readiness; malformed extras fail closed.
 
 **Remaining:** systematic Galaxy DeX acceptance testing of panel resizing, pointer input, context actions and persistence.
 
@@ -114,6 +115,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** searchable device capture history by timestamp and serial, read-only two-capture screenshot comparison with side-by-side layout on DeX/tablets and stacked mobile previews, with a warning for different device serials.
 
+**Implemented next slice:** after a successful reviewed Android smoke command, require one emitted reviewed-APK SHA-256, screenshot SHA-256 and capture path; verify the digest against the safely resolved exact capture off the UI thread and record bounded PNG-content evidence separately from command-exit evidence. Uniform or unsupported/invalid captures are blocked sampled-content checks. Pixel variation does not establish expected UI, hardware acceptance or release approval. Manual screenshot verification and user-reported checks remain available.
+
 **Remaining:** direct Android USB permission forwarding into the Linux environment. Wireless debugging still requires the device owner's pairing approval; no Android authorization is bypassed.
 
 ### Phase 6 — Development workbenches
@@ -137,7 +140,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Reviewed npm manifest mutation: choose a dependency section and registry package name, add/change an exact version or remove a declaration. Strict bounded JSON is edited only in a private snapshot; malformed, duplicate-key, unsupported and unchanged manifests are rejected. The existing clean Git worktree/HEAD check and explicit patch review gate actual application. No npm, lifecycle scripts, network, package installation or lockfile mutation occurs; reconcile lockfiles separately.
 
-**Remaining:** broader dependency management across package managers, reviewed dependency mutations (root npm manifest slice implemented above; lockfile/dependency resolution and other managers remain), and richer preview-to-editor workflow. SQLite editing is now explicit, validated, and transactional.
+- Reviewed Go root declaration mutation: add/change one exact v-prefixed module version or remove a requirement. A bounded, no-follow snapshot is parsed and edited with local `go mod edit` under disabled toolchain switching, workspace mode, module proxy and checksum database; requirement duplicates and unsupported/missing declarations fail closed. Only the private `go.mod` copy is changed, and only a checked Git patch can apply it. No package download, network access, source or `go.sum` mutation occurs.
+
+**Remaining:** broader dependency management across package managers, reviewed dependency mutations (root npm and Go manifest slices implemented above; lockfile/dependency resolution and other managers remain), and richer preview-to-editor workflow. SQLite editing is now explicit, validated, and transactional.
 
 ### Phase 7 — Checkpoints and isolated agent work
 **Partially implemented**
