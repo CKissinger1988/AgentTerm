@@ -73,7 +73,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** compact dated project-context inventory from Project Intelligence with review, refresh, copy and explicit insert into a selected running agent without submitting it. Context excludes absolute root, file contents, raw script bodies and dependency versions, and limits metadata length. The timestamp and partial-scan warning remain visible.
 
-**Remaining:** deeper execution-path analysis, broader log triage, richer repair support for file creation/deletion/renames, and independent review.
+- Bounded first/tail task output capture and deterministic, redacted compiler/test/dependency/environment/exception triage with explicit agent diagnosis handoff. Pattern matches are clues, not verified root causes.
+
+**Remaining:** deeper execution-path analysis, broader repair support for file creation/deletion/renames, and independent review.
 
 
 ### Phase 5 — Android device bridge and visual debugging
