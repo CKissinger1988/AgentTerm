@@ -117,7 +117,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Compact toolchain catalog with fixed supported packs, explicit install confirmation, and dedicated persistent shell terminals for installation progress. SSH controls collapse into a separately scrollable pane so diagnostic output stays available on phones and resized DeX windows.
 
-**Remaining:** deeper dependency management and richer preview-to-editor workflow. SQLite editing is now explicit, validated, and transactional.
+- Native npm root dependency audit compares package.json with npm package-lock or shrinkwrap (formats 2/3), listing matching, changed, missing and lock-only declarations without displaying raw dependency specifications. Bounded reads reject symlinked or malformed files; comparisons do not claim resolved version, installed state, workspace, integrity or security verification. Open the manifest in the guarded editor for manual changes.
+
+**Remaining:** broader dependency management across package managers, reviewed dependency mutations, and richer preview-to-editor workflow. SQLite editing is now explicit, validated, and transactional.
 
 ### Phase 7 — Checkpoints and isolated agent work
 **Partially implemented**
