@@ -19,6 +19,7 @@ import dev.clydevibe.env.LinuxWorkingDirectory
 import dev.clydevibe.env.SessionKind
 import dev.clydevibe.external.ExternalDeviceManager
 import dev.clydevibe.term.AgentTaskState
+import dev.clydevibe.term.SessionRecoveryPolicy
 import dev.clydevibe.term.TerminalBookmark
 import dev.clydevibe.term.TerminalBookmarkRules
 import dev.clydevibe.term.TerminalSession
@@ -515,8 +516,8 @@ class TerminalService : Service(), TerminalSession.Listener {
             completedSessions[s.id] = CompletedSession(s.startedAtMs, exitCode)
             while (completedSessions.size > 100) completedSessions.remove(completedSessions.keys.first())
         }
-        if (s.restoredFromProfile && !s.userClosed && exitCode != 0 &&
-            System.currentTimeMillis() - s.startedAtMs in 0L..10_000L) {
+        if (SessionRecoveryPolicy.retainFailedLaunch(s.restoredFromProfile, s.userClosed, exitCode,
+                System.currentTimeMillis() - s.startedAtMs)) {
             // A failed fresh launch remains visible for explicit retry or discard.
             sessionProfileIds.remove(s)
         } else removeSessionProfile(s)
