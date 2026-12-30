@@ -1,6 +1,9 @@
 package dev.clydevibe.ui
 
+import java.io.File
+import java.nio.file.Files
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class SnapshotRestorePreviewTest {
@@ -12,23 +15,80 @@ class SnapshotRestorePreviewTest {
         assertNull(SnapshotRestorePreview.reviewedHash("Clydevibe-SHA256: invalid"))
     }
 
-    @Test fun previewDoesNotExtractAndLimitsDisplayedEntries() {
+    @Test fun commandsShareBoundedValidationAndQuotePaths() {
         val cmd = SnapshotRestorePreview.previewCommand("/root/path with 'quote'.tar.gz")
-        assertTrue(cmd.contains("--list"))
-        assertFalse(cmd.contains("--extract"))
-        assertTrue(cmd.contains("NR<=100"))
-        assertTrue(cmd.contains("pipefail"))
-        assertTrue(cmd.contains("sha256sum"))
-        assertTrue(cmd.contains("path with "))
+        assertTrue(cmd.contains("timeout --kill-after=2s 180s"))
+        assertTrue(cmd.contains("MAX_ENTRIES = 100000"))
+        assertTrue(cmd.contains("MAX_BYTES = 4 * 1024**3"))
+        assertTrue(cmd.contains("members[:100]"))
+        assertTrue(cmd.contains("os.O_NOFOLLOW"))
+        assertTrue(cmd.contains(" preview '/root/path with "))
+        val hash = "b".repeat(64)
+        val restore = SnapshotRestorePreview.restoreCommand("/root/copy.tar.gz", "/root/restored", hash)
+        assertTrue(restore.contains("timeout --kill-after=2s 300s"))
+        assertTrue(restore.contains(" restore '/root/copy.tar.gz' '/root/restored' '$hash'"))
+        assertTrue(runCatching { SnapshotRestorePreview.restoreCommand("archive", "target", "invalid") }.isFailure)
     }
 
-    @Test fun restoreChecksHashBeforeCreatingSeparateDestination() {
-        val hash = "b".repeat(64)
-        val cmd = SnapshotRestorePreview.restoreCommand("/root/copy.tar.gz", "/root/restored", hash)
-        assertTrue(cmd.indexOf(hash) < cmd.indexOf("mkdir --"))
-        assertTrue(cmd.indexOf("mkdir --") < cmd.indexOf("--extract"))
-        assertTrue(cmd.contains("--no-same-owner"))
-        assertFalse(cmd.contains("mkdir -p"))
-        assertTrue(runCatching { SnapshotRestorePreview.restoreCommand("archive", "target", "invalid") }.isFailure)
+    @Test fun actualArchiveValidationRejectsUnsafeStructureBeforeCreatingDestination() {
+        fun run(command: String, dir: File): Pair<Int, String> {
+            val p = ProcessBuilder("bash", "-c", command).directory(dir).redirectErrorStream(true).start()
+            val output = p.inputStream.bufferedReader().readText()
+            return p.waitFor() to output
+        }
+        val dir = Files.createTempDirectory("snapshot-check").toFile()
+        try {
+            assumeTrue(run("python3 -c 'import tarfile; assert hasattr(tarfile, \"data_filter\")'", dir).first == 0)
+            val generator = File(dir, "make.py")
+            generator.writeText("""
+import io, tarfile
+def archive(name, entries):
+    with tarfile.open(name + '.tar.gz', 'w:gz') as tar:
+        for path, kind, link in entries:
+            member = tarfile.TarInfo(path)
+            member.type = kind
+            member.linkname = link
+            data = b'hello' if kind == tarfile.REGTYPE else b''
+            member.size = len(data)
+            tar.addfile(member, io.BytesIO(data) if data else None)
+f, d, s, h = tarfile.REGTYPE, tarfile.DIRTYPE, tarfile.SYMTYPE, tarfile.LNKTYPE
+archive('good', [('.', d, ''), ('./file.txt', f, ''), ('./alias', s, 'file.txt'), ('./hard', h, './file.txt')])
+archive('traversal', [('../escape', f, '')])
+archive('absolute', [('/escape', f, '')])
+archive('link', [('alias', s, '../outside')])
+archive('special', [('fifo', tarfile.FIFOTYPE, '')])
+archive('duplicate', [('file', f, ''), ('./file', f, '')])
+archive('ancestor', [('file', f, ''), ('file/child', f, '')])
+archive('chain', [('file', f, ''), ('alias', s, 'file'), ('chain', s, 'alias')])
+""".trimIndent())
+            assertEquals(0, run("python3 make.py", dir).first)
+            val good = File(dir, "good.tar.gz").absolutePath
+            val target = File(dir, "restored")
+            val (previewCode, listing) = run(SnapshotRestorePreview.previewCommand(good), dir)
+            assertEquals(listing, 0, previewCode)
+            val digest = SnapshotRestorePreview.reviewedHash(listing)!!
+            assertFalse(target.exists())
+            assertNotEquals(0, run(SnapshotRestorePreview.restoreCommand(good, target.absolutePath, "0".repeat(64)), dir).first)
+            assertFalse(target.exists())
+            val (restoreCode, restoreOutput) = run(SnapshotRestorePreview.restoreCommand(good, target.absolutePath, digest), dir)
+            assertEquals(restoreOutput, 0, restoreCode)
+            assertEquals("hello", File(target, "file.txt").readText())
+            assertEquals("hello", File(target, "hard").readText())
+            assertTrue(Files.isSymbolicLink(File(target, "alias").toPath()))
+            assertNotEquals(0, run(SnapshotRestorePreview.restoreCommand(good, target.absolutePath, digest), dir).first)
+            for (name in listOf("traversal", "absolute", "link", "special", "duplicate", "ancestor", "chain")) {
+                val archive = File(dir, "$name.tar.gz")
+                val (code, output) = run(SnapshotRestorePreview.previewCommand(archive.absolutePath), dir)
+                assertNotEquals(output, 0, code)
+                assertNull(SnapshotRestorePreview.reviewedHash(output))
+                val badDigest = java.security.MessageDigest.getInstance("SHA-256").digest(archive.readBytes())
+                    .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                val invalidTarget = File(dir, "invalid-$name")
+                assertNotEquals(0, run(SnapshotRestorePreview.restoreCommand(archive.absolutePath, invalidTarget.absolutePath, badDigest), dir).first)
+                assertFalse(invalidTarget.exists())
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

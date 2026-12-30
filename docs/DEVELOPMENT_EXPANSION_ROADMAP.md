@@ -108,7 +108,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** timestamp and size metadata for the latest 100 snapshots, bounded read-only archive listing (first 100 entries), SHA-256 verification before and after the preview and before restoring, and explicit extraction into a newly created folder without overwriting an existing destination.
 
-**Remaining:** richer snapshot metadata (including originating branch and task), structural archive validation beyond GNU tar safeguards, and hardware restore acceptance. Existing worktree diff review, clean-checkout checks, explicit merge confirmation, branch integration, and conflict surfacing are implemented; no automatic conflict resolution is performed.
+**Implemented next slice:** bounded structural validation during snapshot preview and restore using Python tarfile's data filter, with a single opened archive and repeated SHA-256 checks. Rejects traversal and absolute paths, duplicate paths, special files, file/link ancestors, external or chained links, and oversized archives (100,000 entries, 4 GiB expanded data). Regular files and directories extract before simple internal links into a new destination; complex or dangling links are rejected rather than silently omitted. A failed extraction may leave an unopened partial copy.
+
+**Remaining:** richer snapshot metadata (including originating branch and task), and hardware restore acceptance. Existing worktree diff review, clean-checkout checks, explicit merge confirmation, branch integration, and conflict surfacing are implemented; no automatic conflict resolution is performed.
 
 ### Phase 8 — Workflow automation and release laboratory
 **Partially implemented**
