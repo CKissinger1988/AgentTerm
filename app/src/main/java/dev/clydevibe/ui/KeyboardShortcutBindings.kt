@@ -17,7 +17,7 @@ internal object KeyboardShortcutBindings {
         VOICE_DICTATION("Voice dictation", KeyEvent.KEYCODE_V, true),
         SETTINGS("Settings", KeyEvent.KEYCODE_S, true),
         CLOSE_SESSION("Close current session", KeyEvent.KEYCODE_W, true),
-        FONT_INCREASE("Increase terminal text", KeyEvent.KEYCODE_EQUALS, true),
+        FONT_INCREASE("Increase terminal text", KeyEvent.KEYCODE_EQUALS),
         FONT_DECREASE("Decrease terminal text", KeyEvent.KEYCODE_MINUS),
     }
 
@@ -28,8 +28,9 @@ internal object KeyboardShortcutBindings {
                 event.isCtrlPressed &&
                 !event.isAltPressed &&
                 !event.isMetaPressed &&
-                event.keyCode == keyCode &&
-                event.isShiftPressed == shift
+                (event.keyCode == keyCode ||
+                    (keyCode == KeyEvent.KEYCODE_EQUALS && event.keyCode == KeyEvent.KEYCODE_PLUS)) &&
+                (keyCode == KeyEvent.KEYCODE_EQUALS || event.isShiftPressed == shift)
 
         fun display(): String = buildString {
             append("Ctrl + ")
@@ -89,7 +90,7 @@ internal object KeyboardShortcutBindings {
         code in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> ('1' + (code - KeyEvent.KEYCODE_1)).toString()
         code == KeyEvent.KEYCODE_0 -> "0"
         code == KeyEvent.KEYCODE_TAB -> "Tab"
-        code == KeyEvent.KEYCODE_EQUALS -> "Equals"
+        code == KeyEvent.KEYCODE_EQUALS -> "Plus"
         code == KeyEvent.KEYCODE_MINUS -> "-"
         else -> "Key $code"
     }
