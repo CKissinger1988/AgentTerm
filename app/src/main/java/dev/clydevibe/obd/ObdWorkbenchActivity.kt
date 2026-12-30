@@ -621,7 +621,7 @@ class ObdWorkbenchActivity : Activity() {
                 val selected = profiles[index]
                 AlertDialog.Builder(this)
                     .setTitle(selected.name)
-                    .setMessage("Mode 22 PID: ${selected.pid.uppercase()}\nData bytes: ${selected.byteCount}\nSigned: ${selected.signed}\nScale: ${selected.scale}\nOffset: ${selected.offset}\nUnits: ${selected.units.ifBlank { "raw" }}")
+                    .setMessage("Mode 22 PID: ${selected.pid.uppercase()}\nData bytes: ${selected.byteCount}\nSigned: ${selected.signed}\nScale: ${selected.scale}\nOffset: ${selected.offset}\nRange: ${selected.minValue ?: "—"} to ${selected.maxValue ?: "—"}\nUnits: ${selected.units.ifBlank { "raw" }}")
                     .setPositiveButton("Read now") { _, _ -> readCustomPid(selected) }
                     .setNeutralButton("Delete") { _, _ ->
                         AlertDialog.Builder(this)
@@ -680,6 +680,18 @@ class ObdWorkbenchActivity : Activity() {
             setSingleLine(true)
             setTextColor(0xffdce6f2.toInt())
         }
+        val minValue = android.widget.EditText(this).apply {
+            hint = "Minimum value (optional)"
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
+            setTextColor(0xffdce6f2.toInt())
+        }
+        val maxValue = android.widget.EditText(this).apply {
+            hint = "Maximum value (optional)"
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
+            setTextColor(0xffdce6f2.toInt())
+        }
         val signed = android.widget.CheckBox(this).apply {
             text = "Signed two's-complement response"
             setTextColor(0xffdce6f2.toInt())
@@ -687,7 +699,7 @@ class ObdWorkbenchActivity : Activity() {
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(8))
-            listOf(name, pid, bytes, scale, offset, units, signed).forEach { addView(it, LinearLayout.LayoutParams(-1, dp(48))) }
+            listOf(name, pid, bytes, scale, offset, units, minValue, maxValue, signed).forEach { addView(it, LinearLayout.LayoutParams(-1, dp(48))) }
         }
         AlertDialog.Builder(this)
             .setTitle("Add manufacturer-specific read-only PID")
@@ -704,6 +716,8 @@ class ObdWorkbenchActivity : Activity() {
                         scale = scale.text.toString().toDouble(),
                         offset = offset.text.toString().toDouble(),
                         units = units.text.toString().trim(),
+                        minValue = minValue.text.toString().trim().takeIf { it.isNotEmpty() }?.toDouble(),
+                        maxValue = maxValue.text.toString().trim().takeIf { it.isNotEmpty() }?.toDouble(),
                     ).also(CustomPidSupport::validate)
                 }.getOrElse {
                     readings.text = "Custom PID not saved: ${it.message ?: "invalid definition"}"
