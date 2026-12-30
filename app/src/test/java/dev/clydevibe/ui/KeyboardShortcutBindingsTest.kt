@@ -22,6 +22,10 @@ class KeyboardShortcutBindingsTest {
             KeyboardShortcutBindings.Binding(KeyEvent.KEYCODE_MINUS, false),
             KeyboardShortcutBindings.parse("Ctrl+-"),
         )
+        assertEquals(
+            KeyboardShortcutBindings.Binding(KeyEvent.KEYCODE_EQUALS, false),
+            KeyboardShortcutBindings.parse("Ctrl+Plus"),
+        )
         assertNull(KeyboardShortcutBindings.parse("Alt+F4"))
         assertNull(KeyboardShortcutBindings.parse("Ctrl+Shift+Alt+E"))
         assertNull(KeyboardShortcutBindings.parse("Ctrl+Enter"))
