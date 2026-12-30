@@ -3,7 +3,7 @@
 Date: 2026-12-30
 Application ID: `dev.clydevibe`
 Primary repository: https://github.com/CKissinger1988/ClydeVibe
-Current `origin/main`: `8cda8f3` (recovery handoff after PR #197 `2c8ee10`). Latest verified main CI: run `52860620991` succeeded. See the most recent continuation sections below; earlier sections preserve historical state. Roadmap items are never removed; completed slices remain listed.
+Current `origin/main`: includes PR #198 merge `5d72553` (reviewed Cargo.toml edits) on top of `8cda8f3` (recovery handoff after PR #197 `2c8ee10`). Main CI for `8cda8f3`: run `52860620991` succeeded; PR #198 CI run `52863577568` succeeded. See the most recent continuation sections below; earlier sections preserve historical state. Roadmap items are never removed; completed slices remain listed.
 
 ## 1. Starting commit and repository state
 
@@ -406,4 +406,7 @@ The canonical list remains in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`. Roadmap i
 - Wired **Command palette → Review Cargo dependency declaration change** (`showCargoDependencyMutation` / `previewCargoDependencyMutation`) and allowed `Cargo.toml` in the shared dependency patch preview.
 - Added `app/src/test/java/dev/clydevibe/ui/CargoDependencyMutationTest.kt` (3 tests): validation, offline/private command checks, and real Python/Git preview apply for change, no-change, remove, add to an existing section, add a missing section, and rejection cases.
 - Local focused test `./gradlew --no-daemon -Pclydevibe.prebuiltNative=true testDebugUnitTest --tests 'dev.clydevibe.ui.CargoDependencyMutationTest'` passed (3 tests). `sh ./tools/test-scripts.sh` passed. Full `./gradlew --no-daemon -Pclydevibe.prebuiltNative=true testDebugUnitTest assembleRelease` passed: 73 test classes, 359 tests, 0 failures, 0 errors, 1 skipped; BUILD SUCCESSFUL. Local debug-signed Alpha APK: 3,105,951 bytes, SHA-256 `9ab1264df6d374404943b7689e56f7b2c4b93e2989e7eee30bb1b5c168501095` (not published).
-- Remaining roadmap items stay listed; this slice is pending CI, merge and Codex review.
+- PR `#198` opened and merged into `main` as `5d72553` after PR CI run `52863577568` on `697f80f` succeeded. Codex review remains.
+- Added `app/src/main/java/dev/clydevibe/ui/RemoteArtifactTransfer.kt` and wired **Retrieve file** in the remote file preview and preview-unavailable dialogs in `EnvironmentWorkbenchActivity`: retrieves one non-sensitive regular file up to 8 MiB using existing trusted noninteractive SSH and a host-side Python `O_NOFOLLOW` helper, parses framed base64 with SHA-256/size checks, and saves without overwrite into the project's ignored `.clydevibe/remote-artifacts` folder. Rejects symlinks, oversized/malformed output, invalid names, existing destinations and digest mismatches. No live SSH host test was performed.
+- Added `app/src/test/java/dev/clydevibe/ui/RemoteArtifactTransferTest.kt` (3 tests): eligibility/name validation, SSH command checks, and real local Python script transfer/parser/save/tamper/symlink/limit cases. Focused test passed. `sh ./tools/test-scripts.sh` passed. Full `./gradlew --no-daemon -Pclydevibe.prebuiltNative=true testDebugUnitTest assembleRelease` passed: 74 test classes, 362 tests, 0 failures, 0 errors, 1 skipped; BUILD SUCCESSFUL. Local debug-signed Alpha APK: 3,105,951 bytes, SHA-256 `22c2c72769c574bb412e72f1a7825995989855acae49a23489568fd72cf605d9` (not published).
+- Remaining roadmap items stay listed; the remote retrieval slice is pending PR CI, merge and Codex review.
