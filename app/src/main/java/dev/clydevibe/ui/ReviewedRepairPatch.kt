@@ -8,18 +8,20 @@ internal object ReviewedRepairPatch {
     private val hunk = Regex("@@ -([0-9]+)(?:,([0-9]+))? \\+([0-9]+)(?:,([0-9]+))? @@.*")
     private val headPattern = Regex("[0-9a-f]{40}|[0-9a-f]{64}")
 
-    enum class Operation { MODIFY, CREATE, DELETE, RENAME }
+    enum class Operation { MODIFY, CREATE, DELETE, RENAME, RENAME_EDIT }
     data class Change(val operation: Operation, val source: String?, val destination: String?) {
+        val destructive: Boolean get() = operation in setOf(Operation.DELETE, Operation.RENAME, Operation.RENAME_EDIT)
         val description: String get() = when (operation) {
             Operation.MODIFY -> "Modify $source"
             Operation.CREATE -> "Create $destination"
             Operation.DELETE -> "Delete $source"
             Operation.RENAME -> "Rename $source → $destination"
+            Operation.RENAME_EDIT -> "Rename and edit $source → $destination"
         }
     }
     data class Patch internal constructor(val text: String, val changes: List<Change>) {
         val paths: List<String> get() = changes.flatMap { listOfNotNull(it.source, it.destination).distinct() }
-        val destructive: Boolean get() = changes.any { it.operation in setOf(Operation.DELETE, Operation.RENAME) }
+        val destructive: Boolean get() = changes.any { it.destructive }
     }
 
     fun parse(raw: String): Result<Patch> = runCatching {
@@ -37,11 +39,13 @@ internal object ReviewedRepairPatch {
             require(safePath(source) && safePath(destination)) { "Only safe repository-relative paths are supported." }
             val change = when {
                 source != destination -> {
-                    require(lines.getOrNull(i++) == "similarity index 100%" &&
-                        lines.getOrNull(i++) == "rename from $source" && lines.getOrNull(i++) == "rename to $destination") {
-                        "Only an exact 100% rename without content/mode changes is supported."
+                    val similarity = Regex("similarity index (0|[1-9][0-9]?|100)%")
+                        .matchEntire(lines.getOrNull(i++).orEmpty())?.groupValues?.get(1)?.toInt()
+                        ?: error("Expected a valid Git similarity index.")
+                    require(lines.getOrNull(i++) == "rename from $source" && lines.getOrNull(i++) == "rename to $destination") {
+                        "Expected matching rename source and destination."
                     }
-                    Change(Operation.RENAME, source, destination)
+                    Change(if (similarity == 100) Operation.RENAME else Operation.RENAME_EDIT, source, destination)
                 }
                 lines.getOrNull(i) == "new file mode 100644" -> {
                     i++
@@ -70,6 +74,7 @@ internal object ReviewedRepairPatch {
                 "Expected matching text headers; binary and mode changes are not supported."
             }
             var hunks = 0
+            var hasTextChange = false
             while (i < lines.size && lines[i].startsWith("@@ ")) {
                 val range = hunk.matchEntire(lines[i++]) ?: error("Invalid hunk header.")
                 var old = count(range.groupValues[2])
@@ -82,15 +87,15 @@ internal object ReviewedRepairPatch {
                     val line = lines.getOrNull(i++) ?: error("Incomplete hunk.")
                     when (line.firstOrNull()) {
                         ' ' -> { old--; new-- }
-                        '-' -> old--
-                        '+' -> new--
+                        '-' -> { old--; hasTextChange = true }
+                        '+' -> { new--; hasTextChange = true }
                         else -> error("Invalid hunk content.")
                     }
                     require(old >= 0 && new >= 0) { "Hunk length mismatch." }
                     if (lines.getOrNull(i) == "\\ No newline at end of file") i++
                 }
             }
-            require(hunks > 0) { "Each non-rename operation must contain a text hunk." }
+            require(hunks > 0 && hasTextChange) { "Edited file operations must contain a text change." }
         }
         require(paths.isNotEmpty()) { "Paste a unified Git diff first." }
         Patch(text, changes.toList())
@@ -134,7 +139,7 @@ internal object ReviewedRepairPatch {
                 appendLine("case \"\$entry\" in 100644\\ *|100755\\ *) ;; *) echo 'Patch source is not a tracked regular file.'; exit 1;; esac")
                 appendLine("test -f ${quote(path)} && test ! -L ${quote(path)} || { echo 'Patch source is not a regular file.'; exit 1; }")
             }
-            if (change.operation in setOf(Operation.CREATE, Operation.RENAME)) {
+            if (change.operation in setOf(Operation.CREATE, Operation.RENAME, Operation.RENAME_EDIT)) {
                 val target = quote(requireNotNull(change.destination))
                 appendLine("test ! -e $target && test ! -L $target || { echo 'Patch destination already exists.'; exit 1; }")
                 appendLine("test -z \"\$(git ls-files -- $target)\" || { echo 'Patch destination is already tracked.'; exit 1; }")

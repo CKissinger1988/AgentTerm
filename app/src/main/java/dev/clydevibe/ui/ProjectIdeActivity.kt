@@ -2413,7 +2413,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         AlertDialog.Builder(this)
             .setTitle("Review agent repair")
-            .setMessage("Paste a standard Git unified diff for tracked text edits, nonexecutable new files, text deletions, or exact renames. Use a clean repository and pause other agents that are editing it. No changes are made by checking the patch." +
+            .setMessage("Paste a standard Git unified diff for tracked text edits, nonexecutable new files, text deletions, exact renames, or renames with text edits. Use a clean repository and pause other agents that are editing it. No changes are made by checking the patch." +
                 (failure?.let { "\n\nLinked failure: ${it.task} · ${android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", it.startedAt)}" } ?: ""))
             .setView(input)
             .setNegativeButton("Cancel", null)
@@ -2510,7 +2510,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             return
         }
         AlertDialog.Builder(this).setTitle("Confirm file deletions or renames")
-            .setMessage(patch.changes.filter { it.operation in setOf(ReviewedRepairPatch.Operation.DELETE, ReviewedRepairPatch.Operation.RENAME) }
+            .setMessage(patch.changes.filter { it.destructive }
                 .joinToString("\n") { it.description } + "\n\nThe working tree will change. Git HEAD remains unchanged; nothing is committed or staged.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Confirm operations") { _, _ -> if (repairReady()) runRepairPatch(patch, head, failure) }.show()
