@@ -20,4 +20,19 @@ class ReleaseChannelTest {
         assertEquals("1.0.4", ReleaseChannel.select("1.0.3", 31000, candidates)?.version)
         assertEquals("1.0.3-alpha.32000", ReleaseChannel.select("1.0.3-test.123", 20123, candidates)?.version)
     }
+
+    @Test fun userPinnedChannelsIgnoreOtherTracks() {
+        val candidates = listOf(candidate("test-v1.0.3-alpha.31001"), candidate("test-v1.0.3-alpha.31002"),
+            candidate("v1.0.3", false), candidate("v1.0.4", false))
+        assertEquals("1.0.3-alpha.31002",
+            ReleaseChannel.select("1.0.3", 31000, candidates, ReleaseChannel.Channel.ALPHA)?.version)
+        assertEquals("1.0.3-alpha.31002",
+            ReleaseChannel.select("1.0.3-alpha.31000", 31000, candidates, ReleaseChannel.Channel.ALPHA)?.version)
+        assertEquals("1.0.4",
+            ReleaseChannel.select("1.0.3-alpha.31000", 31000, candidates, ReleaseChannel.Channel.STABLE)?.version)
+        assertNull(ReleaseChannel.select("1.0.4", 31000, candidates, ReleaseChannel.Channel.STABLE))
+        assertNull(ReleaseChannel.select("1.0.3-alpha.31000", 31000, emptyList(), ReleaseChannel.Channel.STABLE))
+        assertEquals(ReleaseChannel.Channel.AUTO, ReleaseChannel.Channel.parse("bogus"))
+        assertEquals(ReleaseChannel.Channel.STABLE, ReleaseChannel.Channel.parse("STABLE"))
+    }
 }

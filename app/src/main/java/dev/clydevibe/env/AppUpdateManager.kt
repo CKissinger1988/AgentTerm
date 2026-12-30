@@ -15,7 +15,12 @@ import java.io.IOException
 object AppUpdateManager {
     data class Update(val version: String, val apk: File)
 
-    fun check(context: Context, currentVersion: String, onResult: (String?, Exception?) -> Unit) {
+    fun check(
+        context: Context,
+        currentVersion: String,
+        channel: ReleaseChannel.Channel = ReleaseChannel.Channel.AUTO,
+        onResult: (String?, Exception?) -> Unit,
+    ) {
         Thread({
             try {
                 val base = "https://api.github.com/repos/CKissinger1988/ClydeVibe"
@@ -36,7 +41,7 @@ object AppUpdateManager {
                     if (apks.size != 1) return@mapNotNull null
                     ReleaseChannel.Candidate(tag, release.optBoolean("prerelease"), apks.single())
                 }
-                val selected = ReleaseChannel.select(currentVersion, installedCode, candidates)
+                val selected = ReleaseChannel.select(currentVersion, installedCode, candidates, channel)
                 onResult(selected?.let { "${it.version}|${it.url}" }, null)
             } catch (e: Exception) {
                 onResult(null, e)

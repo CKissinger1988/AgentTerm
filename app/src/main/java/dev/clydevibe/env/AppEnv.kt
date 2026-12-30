@@ -44,6 +44,10 @@ class AppEnv(val context: Context) {
     var autoUpdate: Boolean
         get() = prefs.getBoolean("auto_update", true)
         set(v) { prefs.edit().putBoolean("auto_update", v).apply() }
+    /** User-managed update channel: AUTO follows the installed build, ALPHA or STABLE pins a track. */
+    var updateChannel: String
+        get() = ReleaseChannel.Channel.parse(prefs.getString("update_channel", "AUTO")).name
+        set(v) { prefs.edit().putString("update_channel", ReleaseChannel.Channel.parse(v).name).apply() }
     var lastUpdateCheckMs: Long
         get() = prefs.getLong("last_update_check_ms", 0L)
         set(v) { prefs.edit().putLong("last_update_check_ms", v).apply() }

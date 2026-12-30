@@ -58,6 +58,8 @@ grep -F 'bookmarks' "$root/app/src/main/java/dev/clydevibe/service/TerminalServi
 grep -F 'ApkReleaseLab.signingLineage' "$root/app/src/main/java/dev/clydevibe/ui/ProjectIdeActivity.kt" >/dev/null
 grep -F 'installedCertificates' "$root/app/src/main/java/dev/clydevibe/ui/ApkReleaseLab.kt" >/dev/null
 grep -F 'previousSigners' "$root/app/src/main/java/dev/clydevibe/ui/ReleaseLabHistory.kt" >/dev/null
+grep -F 'showUpdateChannelDialog' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
+grep -F 'update_channel' "$root/app/src/main/java/dev/clydevibe/env/AppEnv.kt" >/dev/null
 
 grep -F 'Enable explicit write transactions' "$root/app/src/main/java/dev/clydevibe/ui/DatabaseWorkbenchActivity.kt" >/dev/null
 grep -F 'validateWriteStatement' "$root/app/src/main/java/dev/clydevibe/ui/DatabaseQuerySupport.kt" >/dev/null
