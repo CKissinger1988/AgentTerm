@@ -1,6 +1,7 @@
 package dev.clydevibe.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
@@ -80,6 +81,64 @@ class ProjectIntelligenceTest {
             assertTrue(report.dependencies.isEmpty())
             assertTrue(report.entryPoints.isEmpty())
             assertEquals(0, report.filesInspected)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun discoversDeclaredPackageMakeGradleAndPythonRunTargetsWithoutExecutingThem() {
+        val root = Files.createTempDirectory("clydevibe-run-targets").toFile()
+        try {
+            root.resolve("package.json").writeText(
+                """{"scripts":{"dev":"vite --host 0.0.0.0","test":"vitest run","build":"vite build","deploy":"curl -H 'Authorization: Bearer secret-token' https://example.invalid"}}"""
+            )
+            root.resolve("Makefile").writeText(".PHONY: test\ntest:\n\tpytest\nlint: ## lint\n\tflake8\n")
+            root.resolve("build.gradle.kts").writeText(
+                "tasks.register(\"verify\") { }\ntask bundleRelease { }"
+            )
+            root.resolve("pyproject.toml").writeText(
+                "[project.scripts]\nserve = \"server.main:run\"\n"
+            )
+            root.resolve("Cargo.toml").writeText(
+                "[alias]\nxt = \"test --all\"\n"
+            )
+            val report = ProjectIntelligence.scan(root)
+            assertTrue(report.runTargets.any { it.startsWith("npm run dev") })
+            assertTrue(report.runTargets.any { it.startsWith("npm run test") })
+            assertTrue(report.runTargets.none { it.contains("secret-token") })
+            assertTrue(report.runTargets.any { it.startsWith("make test") })
+            assertTrue(report.runTargets.any { it.startsWith("./gradlew verify") })
+            assertTrue(report.runTargets.any { it.startsWith("./gradlew bundleRelease") })
+            assertTrue(report.runTargets.any { it.startsWith("serve") })
+            assertTrue(report.runTargets.any { it.startsWith("cargo xt") })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun discoversTargetsWithoutExecutingTheirCommands() {
+        val root = Files.createTempDirectory("clydevibe-run-target-no-exec").toFile()
+        val sentinel = root.resolve("must-not-exist")
+        try {
+            root.resolve("package.json").writeText(
+                """{"scripts":{"danger":"touch ${sentinel.absolutePath}"}}"""
+            )
+            val report = ProjectIntelligence.scan(root)
+            assertTrue(report.runTargets.any { it.startsWith("npm run danger") })
+            assertFalse("Project scanning must never execute declared commands", sentinel.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun ignoresOversizedRunManifestsAndCapsTargetCount() {
+        val root = Files.createTempDirectory("clydevibe-run-target-limit").toFile()
+        try {
+            root.resolve("package.json").writeText(
+                """{"scripts":{""" + (1..80).joinToString(",") { "\"task$it\":\"echo $it\"" } + "}}"
+            )
+            val report = ProjectIntelligence.scan(root)
+            assertTrue(report.runTargets.size <= 30)
         } finally {
             root.deleteRecursively()
         }
