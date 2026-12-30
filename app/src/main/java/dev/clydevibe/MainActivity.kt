@@ -147,6 +147,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         override fun onReceive(context: Context?, intent: Intent?) {
             val phrase = intent?.getStringExtra(HeyClydeWakeService.EXTRA_UTTERANCE).orEmpty()
             val tail = VoiceCommandRouter.wakeTail(phrase) ?: return
+            if (!HeyClydeWakeService.claim(this@MainActivity, intent)) return
             if (tail.isNotBlank()) {
                 val stopped = handleVoiceText(tail)
                 if (!stopped) resumeHeyClydeListener()
@@ -612,6 +613,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
         return when (action) {
             VoiceCommandRouter.Action.OPEN_AGENT_CENTER -> { VoiceFeedback.speak(this, "Opening the agent operations center."); showAgentOperationsCenter(); false }
+            VoiceCommandRouter.Action.OPEN_API_WORKBENCH -> { val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"; startActivity(Intent(this, ApiWorkbenchActivity::class.java).putExtra(ApiWorkbenchActivity.EXTRA_PROJECT, project)); false }
             VoiceCommandRouter.Action.OPEN_DATABASE_WORKBENCH -> { VoiceFeedback.speak(this, "Opening the read-only database browser."); val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"; startActivity(Intent(this, DatabaseWorkbenchActivity::class.java).putExtra(DatabaseWorkbenchActivity.EXTRA_PROJECT, project)); false }
             VoiceCommandRouter.Action.OPEN_LINUX_DESKTOP -> { VoiceFeedback.speak(this, "Opening the LXQt Linux desktop."); startActivity(Intent(this, LinuxDesktopActivity::class.java)); false }
             VoiceCommandRouter.Action.OPEN_SPLIT_TERMINAL -> { VoiceFeedback.speak(this, "Opening split terminal options."); showSplitTerminalDialog(); false }
@@ -668,9 +670,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     override fun onResume() {
         super.onResume()
-        val filter = IntentFilter(HeyClydeWakeService.ACTION_WAKE)
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(heyClydeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else registerReceiver(heyClydeReceiver, filter)
+        HeyClydeWakeService.register(this, heyClydeReceiver)
     }
 
     override fun onPause() {

@@ -28,6 +28,23 @@ class HeyClydeWakeService : Service() {
         const val ACTION_RESUME = "dev.clydevibe.voice.RESUME"
         const val ACTION_PAUSE = "dev.clydevibe.voice.PAUSE"
         const val EXTRA_UTTERANCE = "utterance"
+        private const val EXTRA_WAKE_TICKET = "wake_ticket"
+        private const val WAKE_PERMISSION = "dev.clydevibe.permission.INTERNAL_WAKE"
+        private val dispatchGate = WakeDispatchGate()
+
+        internal fun register(activity: android.app.Activity, receiver: android.content.BroadcastReceiver) {
+            val filter = android.content.IntentFilter(ACTION_WAKE)
+            if (Build.VERSION.SDK_INT >= 33)
+                activity.registerReceiver(receiver, filter, WAKE_PERMISSION, null, android.content.Context.RECEIVER_NOT_EXPORTED)
+            else activity.registerReceiver(receiver, filter, WAKE_PERMISSION, null)
+        }
+
+        internal fun claim(activity: android.app.Activity, intent: Intent?): Boolean {
+            if (intent == null || intent.action != ACTION_WAKE || !isEnabled(activity)) return false
+            return dispatchGate.claim(intent.getStringExtra(EXTRA_WAKE_TICKET),
+                activity.hasWindowFocus() && !activity.isFinishing && !activity.isDestroyed,
+                android.os.SystemClock.elapsedRealtime())
+        }
         private const val CHANNEL = "hey_clyde_voice"
         private const val NOTIFICATION_ID = 47
         private const val PREFS = "hey_clyde_voice"
@@ -64,6 +81,7 @@ class HeyClydeWakeService : Service() {
     // If no foreground activity handles a wake broadcast, resume without remaining stuck.
     private val unclaimedWake = Runnable {
         if (waitingForCommand && !destroyed) {
+            dispatchGate.invalidate()
             waitingForCommand = false
             scheduleRestart(900)
         }
@@ -125,6 +143,7 @@ class HeyClydeWakeService : Service() {
         when (intent?.action) {
             ACTION_STOP -> stopSelf()
             ACTION_PAUSE -> {
+                dispatchGate.invalidate()
                 waitingForCommand = true
                 partialWakeDetected = false
                 updateFeedback("Paused for dictation")
@@ -133,6 +152,7 @@ class HeyClydeWakeService : Service() {
                 try { recognizer?.cancel() } catch (_: Exception) {}
             }
             ACTION_RESUME -> {
+                dispatchGate.invalidate()
                 waitingForCommand = false
                 handler.removeCallbacks(unclaimedWake)
                 handler.removeCallbacks(restart)
@@ -194,7 +214,9 @@ class HeyClydeWakeService : Service() {
         try { recognizer?.cancel() } catch (_: Exception) {}
         handler.removeCallbacks(unclaimedWake)
         handler.postDelayed(unclaimedWake, 12_000)
-        sendBroadcast(Intent(ACTION_WAKE).setPackage(packageName).putExtra(EXTRA_UTTERANCE, utterance))
+        val ticket = dispatchGate.issue(android.os.SystemClock.elapsedRealtime())
+        sendBroadcast(Intent(ACTION_WAKE).setPackage(packageName).putExtra(EXTRA_UTTERANCE, utterance)
+            .putExtra(EXTRA_WAKE_TICKET, ticket), WAKE_PERMISSION)
         return true
     }
 
@@ -255,6 +277,7 @@ class HeyClydeWakeService : Service() {
 
     override fun onDestroy() {
         destroyed = true
+        dispatchGate.invalidate()
         handler.removeCallbacksAndMessages(null)
         try { recognizer?.cancel() } catch (_: Exception) {}
         try { recognizer?.destroy() } catch (_: Exception) {}

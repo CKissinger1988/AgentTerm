@@ -43,6 +43,7 @@ class ObdWorkbenchActivity : Activity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val phrase = intent?.getStringExtra(HeyClydeWakeService.EXTRA_UTTERANCE).orEmpty()
             val tail = VoiceCommandRouter.wakeTail(phrase) ?: return
+            if (!HeyClydeWakeService.claim(this@ObdWorkbenchActivity, intent)) return
             if (tail.isBlank()) { VoiceFeedback.speak(this@ObdWorkbenchActivity, "I'm listening."); startVoiceCommandInput() } else {
                 handleVoiceCommand(tail)
                 if (VoiceCommandRouter.parse(tail) != VoiceCommandRouter.Action.STOP_LISTENING) resumeHeyClyde()
@@ -320,9 +321,7 @@ class ObdWorkbenchActivity : Activity() {
     }
 
     private fun registerHeyClydeReceiver() {
-        val filter = IntentFilter(HeyClydeWakeService.ACTION_WAKE)
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(heyClydeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else registerReceiver(heyClydeReceiver, filter)
+        HeyClydeWakeService.register(this, heyClydeReceiver)
     }
 
     private fun startVoiceCommandInput() {
@@ -363,6 +362,11 @@ class ObdWorkbenchActivity : Activity() {
             VoiceCommandRouter.Action.OPEN_OBD -> { VoiceFeedback.speak(this, "Vehicle workbench is already open."); status.text = "Vehicle workbench is already open." }
             VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> dispatchMainVoiceAction("external_devices")
             VoiceCommandRouter.Action.OPEN_SETTINGS -> dispatchMainVoiceAction("settings")
+            VoiceCommandRouter.Action.OPEN_API_WORKBENCH -> {
+                val project = dev.clydevibe.env.AgentProfileStore(this).active()?.projectPath ?: "/root"
+                startActivity(Intent(this, dev.clydevibe.ui.ApiWorkbenchActivity::class.java)
+                    .putExtra(dev.clydevibe.ui.ApiWorkbenchActivity.EXTRA_PROJECT, project))
+            }
             VoiceCommandRouter.Action.OPEN_CALIBRATION -> dispatchMainVoiceAction("calibration")
             VoiceCommandRouter.Action.SHOW_SHORTCUTS -> dispatchMainVoiceAction("shortcuts")
             VoiceCommandRouter.Action.NEW_OPENCODE -> dispatchMainVoiceAction("new_opencode")

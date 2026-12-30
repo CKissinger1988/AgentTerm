@@ -1,6 +1,7 @@
 package dev.clydevibe.obd
 
 import android.app.Activity
+import dev.clydevibe.voice.WorkbenchWakeNavigation
 import android.app.AlertDialog
 import android.content.Intent
 import android.database.Cursor
@@ -28,6 +29,7 @@ import java.util.concurrent.Executors
  * and does not guess map definitions or checksum algorithms.
  */
 class CalibrationWorkbenchActivity : Activity() {
+    private val workbenchWake = WorkbenchWakeNavigation(this)
     private data class SelectedFile(val file: File, val displayName: String, val info: CalibrationFileAnalyzer.FileInfo)
 
     private val worker = Executors.newSingleThreadExecutor()
@@ -39,6 +41,10 @@ class CalibrationWorkbenchActivity : Activity() {
     private lateinit var reportButton: Button
     private lateinit var tableButton: Button
     private var pickingSlot = "original"
+
+    override fun onResume() { super.onResume(); workbenchWake.resume() }
+
+    override fun onPause() { workbenchWake.pause(); super.onPause() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

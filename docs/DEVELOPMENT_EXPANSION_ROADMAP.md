@@ -216,7 +216,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Explicit on-device-only push-to-talk for the terminal and editor uses Android 12+ on-device speech recognizer where installed, with no system fallback on errors or unavailable models. Existing recognition activity remains the default. Foreground cancel, timeout, microphone permission and wake-listener resume are handled; no partial speech is executed or persisted.
 
-**Remaining:** validated offline model availability for supported devices/languages, dedicated wake-word model, wake receiver coverage in every screen, and Galaxy battery/DeX acceptance testing.
+- Final wake dispatch uses an app-signature receiver permission on all supported Android versions and a short-lived one-use recognition ticket. Only a focused visible activity may claim a ticket, preventing duplicate handling in multiple resumed DeX windows. Environment, API, database, LXQt and calibration screens now support allow-listed navigation and stop-listening actions without executing SQL, HTTP requests, vehicle operations or arbitrary terminal input. Explicit API workbench navigation is also available from terminal, editor and OBD.
+
+**Remaining:** validated offline model availability for supported devices/languages, dedicated wake-word model, deeper context-specific commands in secondary panels, and Galaxy battery/DeX acceptance testing.
 
 ### Phase 12 — OBD / OBD-II vehicle workbench
 **Implemented foundation**

@@ -3,7 +3,7 @@ package dev.clydevibe.voice
 /** Allow-listed voice actions; unrecognized speech remains ordinary dictation. */
 object VoiceCommandRouter {
     enum class Action {
-        OPEN_IDE, OPEN_OBD, OPEN_ANDROID_DEVICE, OPEN_AGENT_CENTER, OPEN_DATABASE_WORKBENCH, OPEN_ENVIRONMENT_WORKBENCH, OPEN_LINUX_DESKTOP, OPEN_SPLIT_TERMINAL, START_ANDROID_LOGCAT_STREAM, STOP_ANDROID_LOGCAT_STREAM, OPEN_EXTERNAL_DEVICES, OPEN_SETTINGS, SHOW_SHORTCUTS,
+        OPEN_IDE, OPEN_OBD, OPEN_ANDROID_DEVICE, OPEN_AGENT_CENTER, OPEN_DATABASE_WORKBENCH, OPEN_API_WORKBENCH, OPEN_ENVIRONMENT_WORKBENCH, OPEN_LINUX_DESKTOP, OPEN_SPLIT_TERMINAL, START_ANDROID_LOGCAT_STREAM, STOP_ANDROID_LOGCAT_STREAM, OPEN_EXTERNAL_DEVICES, OPEN_SETTINGS, SHOW_SHORTCUTS,
         NEW_OPENCODE, NEW_CODEX, NEW_CLAUDE, NEW_SHELL, BUILD_HELP, TEST_HELP, STOP_LISTENING,
         READ_LIVE_DATA, READ_VIN, READ_READINESS, READ_STORED_CODES, READ_PENDING_CODES,
         READ_PERMANENT_CODES, CLEAR_CODES, START_DATA_LOG, STOP_DATA_LOG, START_LIVE_MONITOR, STOP_LIVE_MONITOR, OPEN_CALIBRATION, DISCOVER_SUPPORTED_PIDS, READ_FREEZE_FRAME,
@@ -135,6 +135,7 @@ object VoiceCommandRouter {
             text.startsWith("open file ") && text.length > 10 -> Action.OPEN_FILE_BY_NAME
             text.startsWith("search project for ") && text.length > 19 -> Action.SEARCH_PROJECT_FOR
             text.startsWith("find ") && text.endsWith(" in current file") && text.length > 22 -> Action.FIND_TEXT_IN_FILE
+            text in setOf("open api workbench", "open api requests", "open http workbench", "show api workbench") -> Action.OPEN_API_WORKBENCH
             text in setOf("open database browser", "show database browser", "open sqlite workbench", "open sqlite database", "show sqlite browser") -> Action.OPEN_DATABASE_WORKBENCH
             text in setOf("open environment workbench", "show environment workbench", "open toolchains", "manage developer tools", "check linux environment", "open remote workbench", "open remote development", "browse remote project") -> Action.OPEN_ENVIRONMENT_WORKBENCH
             text in setOf("open linux desktop", "show linux desktop", "start lxqt", "open lxqt", "open lxqt desktop", "launch desktop") -> Action.OPEN_LINUX_DESKTOP
