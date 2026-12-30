@@ -55,6 +55,7 @@ import dev.clydevibe.term.TerminalSession
 import dev.clydevibe.term.SessionActivityFormatter
 import dev.clydevibe.ui.ExtraKeysView
 import dev.clydevibe.ui.LayoutPolicy
+import dev.clydevibe.ui.KeyboardShortcutBindings
 import dev.clydevibe.ui.TerminalView
 import dev.clydevibe.ui.ProjectIdeActivity
 import dev.clydevibe.ui.ProjectCommandRunner
@@ -689,21 +690,30 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
     }
 
+    private fun keyboardBindings(): Map<KeyboardShortcutBindings.Action, KeyboardShortcutBindings.Binding> {
+        val preferences = getSharedPreferences("keyboard_shortcuts", MODE_PRIVATE)
+        return KeyboardShortcutBindings.load { action -> preferences.getString(action.name, null) }
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
             event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed
         ) {
-            val shift = event.isShiftPressed
+            val bindings = keyboardBindings()
             when {
-                event.keyCode == KeyEvent.KEYCODE_TAB -> {
-                    switchAdjacentTab(if (shift) -1 else 1)
+                bindings.getValue(KeyboardShortcutBindings.Action.NEXT_SESSION).matches(event) -> {
+                    switchAdjacentTab(1)
                     return true
                 }
-                shift && event.keyCode == KeyEvent.KEYCODE_E -> {
+                bindings.getValue(KeyboardShortcutBindings.Action.PREVIOUS_SESSION).matches(event) -> {
+                    switchAdjacentTab(-1)
+                    return true
+                }
+                bindings.getValue(KeyboardShortcutBindings.Action.OPEN_IDE).matches(event) -> {
                     openProjectIde()
                     return true
                 }
-                shift && event.keyCode == KeyEvent.KEYCODE_N -> {
+                bindings.getValue(KeyboardShortcutBindings.Action.NEW_SESSION).matches(event) -> {
                     val kind = when (env.defaultSessionKind) {
                         SessionKind.CODEX.name -> SessionKind.CODEX
                         SessionKind.CLAUDE.name -> SessionKind.CLAUDE
@@ -713,32 +723,31 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     openSession(kind)
                     return true
                 }
-                shift && event.keyCode == KeyEvent.KEYCODE_P -> {
+                bindings.getValue(KeyboardShortcutBindings.Action.OPEN_AGENT_CENTER).matches(event) -> {
                     showVibeCodingCommandCenter()
                     return true
                 }
-                shift && event.keyCode == KeyEvent.KEYCODE_V -> {
+                bindings.getValue(KeyboardShortcutBindings.Action.VOICE_DICTATION).matches(event) -> {
                     startVoiceCodingInput()
                     return true
                 }
-                shift && event.keyCode == KeyEvent.KEYCODE_S -> {
+                bindings.getValue(KeyboardShortcutBindings.Action.SETTINGS).matches(event) -> {
                     showSettingsDialog()
                     return true
                 }
-                shift && event.keyCode == KeyEvent.KEYCODE_W -> {
+                bindings.getValue(KeyboardShortcutBindings.Action.CLOSE_SESSION).matches(event) -> {
                     closeCurrentSessionWithConfirmation()
                     return true
                 }
-                event.keyCode == KeyEvent.KEYCODE_PLUS ||
-                    event.keyCode == KeyEvent.KEYCODE_EQUALS -> {
+                bindings.getValue(KeyboardShortcutBindings.Action.FONT_INCREASE).matches(event) -> {
                     changeFont(+1f)
                     return true
                 }
-                event.keyCode == KeyEvent.KEYCODE_MINUS -> {
+                bindings.getValue(KeyboardShortcutBindings.Action.FONT_DECREASE).matches(event) -> {
                     changeFont(-1f)
                     return true
                 }
-                event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {
+                !event.isShiftPressed && event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {
                     val index = event.keyCode - KeyEvent.KEYCODE_1
                     val target = service?.sessions?.filterNot { it.userClosed }?.getOrNull(index)
                     if (target != null) {
