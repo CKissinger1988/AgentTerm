@@ -54,7 +54,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - New remote terminal launches save the original local project binding separately from the remote endpoint and shell cwd. Explicit recovery opens that validated local project’s SSH controls; unavailable or legacy bindings require confirmation of the replacement local project, never replaying commands/transfers.
 
-**Remaining:** cross-device saved-profile transfer workflows and more granular reconnect profile selection.
+- Workspace launch profiles can be exported as a bounded data-only document containing agent/shell types and remote reconnect markers, including attached and pending sessions. Import explicitly selects an existing workspace and available local project; fresh IDs and a manual-launch flag prevent overwrites or automatic startup. The portable format excludes names, paths, task metadata, credentials, commands, output and bookmarks; existing on-device profiles retain all detailed metadata. Remote profiles still require explicit reconnection.
+
+**Remaining:** more granular reconnect profile selection, user-reviewed portability of additional non-secret profile metadata, and physical cross-device acceptance.
 
 ### Phase 3 — DeX workspace system
 **Foundation implemented**
