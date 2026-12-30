@@ -2023,14 +2023,15 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .setView(input)
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Check patch") { _, _ ->
-                ReviewedRepairPatch.parse(input.text.toString()).fold(
-                    onSuccess = { if (repairReady()) runRepairPatch(it, null) },
-                    onFailure = { failure ->
-                        AlertDialog.Builder(this).setTitle("Patch rejected")
-                            .setMessage(failure.message ?: "Invalid patch.")
-                            .setPositiveButton("Close", null).show()
-                    },
-                )
+                val parsed = ReviewedRepairPatch.parse(input.text.toString())
+                val patch = parsed.getOrNull()
+                if (patch == null) {
+                    AlertDialog.Builder(this).setTitle("Patch rejected")
+                        .setMessage(parsed.exceptionOrNull()?.message ?: "Invalid patch.")
+                        .setPositiveButton("Close", null).show()
+                } else if (repairReady()) {
+                    runRepairPatch(patch, null)
+                }
             }
             .show()
     }
