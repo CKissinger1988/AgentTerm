@@ -185,7 +185,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** native ADB discovery/selection, guarded APK install and launch, filtered/bounded logcat, screenshots and per-project capture history, plus a single release-variant APK build and ARM64 runtime verification.
 
-**Remaining:** direct Android USB permission forwarding into Linux, AAB/signing configuration, and app-run/debug feedback loop.
+- Separate local App Bundle task and manually dispatched remote AAB workflow; normal debug APK path remains unchanged. Signing is controlled by each project, not generated or certified by ClydeVibe.
+
+**Remaining:** direct Android USB permission forwarding into Linux, guided signing configuration, and app-run/debug feedback loop.
 
 ## Next implementation priorities
 
