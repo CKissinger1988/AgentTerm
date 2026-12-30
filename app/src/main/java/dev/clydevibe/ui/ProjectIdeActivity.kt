@@ -2186,7 +2186,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 if (exitCode != 0 || error != null || digest == null) {
                     AlertDialog.Builder(this@ProjectIdeActivity)
                         .setTitle("Snapshot preview unavailable")
-                        .setMessage("The archive could not be fully inspected, timed out, or changed during review. No files were extracted.")
+                        .setMessage("The archive could not be fully inspected, timed out, was structurally unsafe, or changed during review. No files were extracted.\n\n" +
+                            DebugAssist.safeHistoryOutput(output.toString(), error).takeLast(600))
                         .setPositiveButton("Close", null).show()
                     return
                 }
@@ -2227,7 +2228,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 if (snapshotBusy) return@setPositiveButton
                 snapshotBusy = true
                 val progress = AlertDialog.Builder(this).setTitle("Restoring snapshot")
-                    .setMessage("Checking the reviewed archive and extracting into the new folder.")
+                    .setMessage("Checking archive structure and the reviewed digest before extracting into the new folder. Pause other agents editing this archive.")
                     .setCancelable(false).show()
                 snapshotRunner.run(SnapshotRestorePreview.restoreCommand(archiveLinux, targetLinux, digest),
                     object : ProjectCommandRunner.Listener {
