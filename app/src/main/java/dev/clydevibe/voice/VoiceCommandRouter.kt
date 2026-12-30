@@ -10,8 +10,74 @@ object VoiceCommandRouter {
         OPEN_COMMAND_PALETTE, OPEN_PROJECT_FILES, QUICK_OPEN_FILE, SEARCH_PROJECT, FIND_IN_FILE,
         SAVE_CURRENT_FILE, BUILD_PROJECT, RUN_PROJECT_TESTS, SHOW_GIT_CHANGES, SHOW_TASKS,
         SHOW_PREVIEW, SHOW_TERMINAL, TOGGLE_SPLIT_WORKSPACE, REFRESH_GIT, OPEN_FILE_BY_NAME,
-        SEARCH_PROJECT_FOR, FIND_TEXT_IN_FILE
+        SEARCH_PROJECT_FOR, FIND_TEXT_IN_FILE,
+        SHOW_PROJECT_INTELLIGENCE, SHOW_DEVICE_HISTORY, SHOW_AGENT_WORKTREES, REVIEW_REPAIR_PATCH, SHOW_CHECKPOINTS, CREATE_CHECKPOINT, SHOW_GIT_BRANCHES, SHOW_PULL_REQUESTS, SHOW_GIT_CONFLICTS, PREPARE_GIT_COMMIT, PREPARE_PULL_REQUEST, PREPARE_FAILURE_DIAGNOSIS, CLOSE_EDITOR_TAB, NEXT_EDITOR_TAB, PREVIOUS_EDITOR_TAB, CREATE_FILE
     }
+
+    /** The same stable project route is used by terminal, wake and push-to-talk input. */
+    fun ideRoute(action: Action?): String? = when (action) {
+        Action.OPEN_COMMAND_PALETTE -> "command_palette"
+        Action.OPEN_PROJECT_FILES -> "files"
+        Action.QUICK_OPEN_FILE -> "quick_open"
+        Action.SEARCH_PROJECT -> "search"
+        Action.FIND_IN_FILE -> "find"
+        Action.SAVE_CURRENT_FILE -> "save"
+        Action.BUILD_PROJECT -> "build"
+        Action.RUN_PROJECT_TESTS -> "test"
+        Action.SHOW_GIT_CHANGES -> "changes"
+        Action.SHOW_TASKS -> "tasks"
+        Action.SHOW_PREVIEW -> "preview"
+        Action.SHOW_TERMINAL -> "terminal"
+        Action.TOGGLE_SPLIT_WORKSPACE -> "split"
+        Action.REFRESH_GIT -> "refresh_git"
+        Action.OPEN_FILE_BY_NAME -> "open_file"
+        Action.SEARCH_PROJECT_FOR -> "search_query"
+        Action.FIND_TEXT_IN_FILE -> "find_query"
+        Action.OPEN_ANDROID_DEVICE -> "android_device"
+        Action.START_ANDROID_LOGCAT_STREAM -> "android_logcat_stream"
+        Action.STOP_ANDROID_LOGCAT_STREAM -> "android_logcat_stop"
+        Action.BUILD_HELP -> "tasks"
+        Action.TEST_HELP -> "tasks"
+        Action.SHOW_PROJECT_INTELLIGENCE -> "intelligence"
+        Action.SHOW_DEVICE_HISTORY -> "device_history"
+        Action.SHOW_AGENT_WORKTREES -> "worktrees"
+        Action.REVIEW_REPAIR_PATCH -> "review_patch"
+        Action.SHOW_CHECKPOINTS -> "snapshots"
+        Action.CREATE_CHECKPOINT -> "checkpoint"
+        Action.SHOW_GIT_BRANCHES -> "branches"
+        Action.SHOW_PULL_REQUESTS -> "pull_requests"
+        Action.SHOW_GIT_CONFLICTS -> "conflicts"
+        Action.PREPARE_GIT_COMMIT -> "commit"
+        Action.PREPARE_PULL_REQUEST -> "create_pr"
+        Action.PREPARE_FAILURE_DIAGNOSIS -> "diagnosis"
+        Action.CLOSE_EDITOR_TAB -> "close_tab"
+        Action.NEXT_EDITOR_TAB -> "next_tab"
+        Action.PREVIOUS_EDITOR_TAB -> "previous_tab"
+        Action.CREATE_FILE -> "new_file"
+        else -> null
+    }
+
+    /** A wake phrase must start the utterance; a bare wake returns an empty command. */
+    fun wakeTail(utterance: String): String? {
+        val match = Regex("""^\s*hey\s+clyde\b[\s,:.!?]*""", RegexOption.IGNORE_CASE).find(utterance) ?: return null
+        return utterance.substring(match.range.last + 1).trim()
+    }
+
+    /** Preserve filename case/punctuation and search text; never normalize the payload into a command. */
+    fun argument(spoken: String, action: Action): String? {
+        val pattern = when (action) {
+            Action.OPEN_FILE_BY_NAME -> """open\s+file\s+(.+)"""
+            Action.SEARCH_PROJECT_FOR -> """search\s+project\s+for\s+(.+)"""
+            Action.FIND_TEXT_IN_FILE -> """find\s+(.+?)\s+in\s+current\s+file"""
+            else -> return null
+        }
+        return Regex("""^\s*(?:hey\s+clyde[\s,:]+)?$pattern\s*$""", RegexOption.IGNORE_CASE)
+            .matchEntire(spoken)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() && it.length <= 512 }
+    }
+
+    /** An explicit dictation prefix lets users insert text that happens to resemble a command. */
+    fun dictationText(spoken: String): String =
+        spoken.replace(Regex("""^\s*(?:hey\s+clyde[\s,:]+)?(?:dictate|insert text)\s+""", RegexOption.IGNORE_CASE), "").trim()
 
     fun parse(spoken: String): Action? {
         val text = spoken.lowercase()
@@ -21,6 +87,28 @@ object VoiceCommandRouter {
             .removePrefix("hey clyde ")
             .trim()
         return when {
+            text.startsWith("dictate ") || text.startsWith("insert text ") -> null
+            argument(spoken, Action.OPEN_FILE_BY_NAME) != null -> Action.OPEN_FILE_BY_NAME
+            argument(spoken, Action.SEARCH_PROJECT_FOR) != null -> Action.SEARCH_PROJECT_FOR
+            argument(spoken, Action.FIND_TEXT_IN_FILE) != null -> Action.FIND_TEXT_IN_FILE
+            text in setOf("show project intelligence", "analyze project", "inspect project") -> Action.SHOW_PROJECT_INTELLIGENCE
+            text in setOf("show device test history", "open device test history") -> Action.SHOW_DEVICE_HISTORY
+            text in setOf("show agent worktrees", "manage worktrees") -> Action.SHOW_AGENT_WORKTREES
+            text in setOf("review repair patch", "open patch review", "review proposed fix") -> Action.REVIEW_REPAIR_PATCH
+            text in setOf("show project snapshots", "show checkpoints", "restore project snapshot") -> Action.SHOW_CHECKPOINTS
+            text in setOf("create checkpoint", "create git checkpoint") -> Action.CREATE_CHECKPOINT
+            text in setOf("show git branches", "open git branches", "switch git branch") -> Action.SHOW_GIT_BRANCHES
+            text in setOf("show pull requests", "list pull requests") -> Action.SHOW_PULL_REQUESTS
+            text in setOf("show merge conflicts", "review git conflicts") -> Action.SHOW_GIT_CONFLICTS
+            text in setOf("prepare git commit", "commit staged changes") -> Action.PREPARE_GIT_COMMIT
+            text in setOf("prepare pull request", "create pull request") -> Action.PREPARE_PULL_REQUEST
+            text in setOf("diagnose last failure", "prepare agent diagnosis", "diagnose failed task") -> Action.PREPARE_FAILURE_DIAGNOSIS
+            text in setOf("close editor tab", "close current editor tab") -> Action.CLOSE_EDITOR_TAB
+            text in setOf("next editor tab") -> Action.NEXT_EDITOR_TAB
+            text in setOf("previous editor tab") -> Action.PREVIOUS_EDITOR_TAB
+            text in setOf("create new file", "new project file") -> Action.CREATE_FILE
+            text in setOf("how do i build", "show build help", "build help") -> Action.BUILD_HELP
+            text in setOf("how do i test", "show test help", "test help") -> Action.TEST_HELP
             text in setOf("open command palette", "show command palette", "show commands") -> Action.OPEN_COMMAND_PALETTE
             text in setOf("open project files", "show project files", "browse project files") -> Action.OPEN_PROJECT_FILES
             text in setOf("quick open", "quick open file", "show quick open") -> Action.QUICK_OPEN_FILE
@@ -39,7 +127,7 @@ object VoiceCommandRouter {
             text.startsWith("search project for ") && text.length > 19 -> Action.SEARCH_PROJECT_FOR
             text.startsWith("find ") && text.endsWith(" in current file") && text.length > 22 -> Action.FIND_TEXT_IN_FILE
             text in setOf("open database browser", "show database browser", "open sqlite workbench", "open sqlite database", "show sqlite browser") -> Action.OPEN_DATABASE_WORKBENCH
-            text in setOf("open environment workbench", "show environment workbench", "open toolchains", "manage developer tools", "check linux environment") -> Action.OPEN_ENVIRONMENT_WORKBENCH
+            text in setOf("open environment workbench", "show environment workbench", "open toolchains", "manage developer tools", "check linux environment", "open remote workbench", "open remote development", "browse remote project") -> Action.OPEN_ENVIRONMENT_WORKBENCH
             text in setOf("open linux desktop", "show linux desktop", "start lxqt", "open lxqt", "open lxqt desktop", "launch desktop") -> Action.OPEN_LINUX_DESKTOP
             text in setOf("split terminal", "open split terminal", "show split terminal", "open second terminal", "show second terminal", "split terminals") -> Action.OPEN_SPLIT_TERMINAL
             text in setOf("open agent center", "show agent center", "open agent operations center", "show agent operations", "open vibe coding command center") -> Action.OPEN_AGENT_CENTER
