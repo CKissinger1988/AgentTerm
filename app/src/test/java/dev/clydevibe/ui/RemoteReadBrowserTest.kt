@@ -40,6 +40,19 @@ class RemoteReadBrowserTest {
         assertEquals(RemoteReadBrowser.MAX_PREVIEW_BYTES, preview.text.length)
     }
 
+    @Test fun declaredManifestTasksUseOnlySafeNamesAndCompleteContent() {
+        val manifest = """{"packageManager":"pnpm@9.0.0","scripts":{"build":"echo secret","test:unit":"pytest","--help":"x","bad;echo":"x","other":7}}"""
+        assertEquals(listOf("pnpm run build", "pnpm run test:unit"), RemoteReadBrowser.declaredTasks("package.json", RemoteReadBrowser.Preview(manifest, false)))
+        assertTrue(RemoteReadBrowser.declaredTasks("package.json", RemoteReadBrowser.Preview(manifest, true)).isEmpty())
+        assertTrue(RemoteReadBrowser.declaredTasks("package.json", RemoteReadBrowser.Preview("broken", false)).isEmpty())
+        assertEquals(listOf("make build", "make test"), RemoteReadBrowser.declaredTasks("Makefile",
+            RemoteReadBrowser.Preview("build: test\n\techo hi\ntest: \n--bad: \n$(bad): ", false)))
+        assertEquals(listOf("./gradlew assembleDemo"), RemoteReadBrowser.declaredTasks("build.gradle.kts",
+            RemoteReadBrowser.Preview("tasks.register(\"assembleDemo\") {}", false)))
+        assertEquals("/project/folder name", RemoteReadBrowser.taskFolder(profile, listOf("folder name")).remotePath)
+        assertTrue(runCatching { RemoteReadBrowser.taskFolder(profile, listOf("..")) }.isFailure)
+    }
+
     @Test fun actualReadOnlyScriptListsPreviewsAndRefusesSymlinkEscape() {
         assumeTrue(runCatching {
             ProcessBuilder("bash", "-c", "find --version && head --version && base64 --version")

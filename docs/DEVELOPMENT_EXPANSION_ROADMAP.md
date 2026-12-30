@@ -144,7 +144,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Bounded nested filename search (up to eight levels, no symlink traversal, generated directories pruned).
 
-**Remaining:** remote editing, deeper task discovery and native remote build orchestration; live-network acceptance requires an authorized SSH host.
+- Declared task suggestions from complete bounded npm, Makefile and Gradle manifest previews, with explicit folder/command review and no execution during discovery.
+
+**Remaining:** remote editing and native remote build orchestration; live-network acceptance requires an authorized SSH host.
 
 ### Phase 10 — Voice coding and “Hey Clyde”
 **Implemented foundation**
