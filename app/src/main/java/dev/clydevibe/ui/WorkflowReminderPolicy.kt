@@ -36,6 +36,9 @@ internal object WorkflowReminderPolicy {
         return Due(projectPath, recipe.id, recipe.name, dueAt)
     }
 
+    fun isCurrentScheduledTrigger(trigger: WorkflowReviewTrigger.Trigger?, expectedDueAt: Long): Boolean =
+        expectedDueAt > 0 && trigger?.kind == WorkflowReviewTrigger.Kind.SCHEDULED && trigger.dueAt == expectedDueAt
+
     fun summaryText(due: Due): String =
         "Review workflow \"${due.recipeName}\". No task was started. Open ClydeVibe to review, edit or dismiss this reminder."
 

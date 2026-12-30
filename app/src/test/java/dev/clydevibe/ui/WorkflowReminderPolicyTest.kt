@@ -49,4 +49,13 @@ class WorkflowReminderPolicyTest {
         assertNotEquals(47, first)
         assertNotEquals(first, WorkflowReminderPolicy.notificationId("/root/two", id))
     }
+
+    @Test fun dismissOnlyMatchesTheDueTimestampShownByTheNotification() {
+        val current = WorkflowReviewTrigger.Trigger(WorkflowReviewTrigger.Kind.SCHEDULED, 8_000)
+        assertTrue(WorkflowReminderPolicy.isCurrentScheduledTrigger(current, 8_000))
+        assertFalse(WorkflowReminderPolicy.isCurrentScheduledTrigger(current, 5_000))
+        assertFalse(WorkflowReminderPolicy.isCurrentScheduledTrigger(null, 8_000))
+        assertFalse(WorkflowReminderPolicy.isCurrentScheduledTrigger(
+            WorkflowReviewTrigger.Trigger(WorkflowReviewTrigger.Kind.TASK_FAILURE, 8_000), 8_000))
+    }
 }
