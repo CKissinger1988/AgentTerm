@@ -3805,6 +3805,101 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         dialog.show()
     }
 
+    /** Reviews an additive Gradle signing script that reads passwords only from environment variables. */
+    private fun showGradleSigningSetup() {
+        val alias = EditText(this).apply {
+            hint = "Key alias"
+            setText("release")
+            setSingleLine(true)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+        }
+        val keystore = EditText(this).apply {
+            hint = "/root/.clydevibe/signing/key.../project-signing.p12"
+            setSingleLine(true)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(400))
+        }
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), 0)
+            addView(label("Signing key alias", 12f))
+            addView(alias)
+            addView(label("Keystore path inside the Linux environment", 12f).apply { setPadding(0, dp(10), 0, 0) })
+            addView(keystore)
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Reviewed Android release signing")
+            .setMessage("ClydeVibe can create app/clydevibe-signing.gradle(.kts) and append one apply line to the app module build file. " +
+                "Existing signing configuration is never overwritten. Passwords are read only from ${"CLYDEVIBE_SIGNING_STORE_PASSWORD"} and " +
+                "${"CLYDEVIBE_SIGNING_KEY_PASSWORD"} environment variables in the Linux environment and are never written to project files. " +
+                "This does not sign, build or publish anything, and does not change ClydeVibe release signing.")
+            .setView(fields).setNegativeButton("Cancel", null).setPositiveButton("Inspect", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val keyAlias = alias.text.toString().trim()
+                val keyPath = keystore.text.toString().trim()
+                val root = projectRoot
+                val progress = AlertDialog.Builder(this).setTitle("Inspecting signing setup")
+                    .setMessage("Reading the bounded app module build file…").setNegativeButton("Cancel", null).show()
+                Thread {
+                    val result = GradleSigningConfig.inspect(root, keyAlias, keyPath)
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed || !progress.isShowing) return@runOnUiThread
+                        progress.dismiss()
+                        val plan = result.plan
+                        if (result.status != GradleSigningConfig.Status.READY || plan == null) {
+                            AlertDialog.Builder(this).setTitle("Signing setup not ready")
+                                .setMessage(result.message).setPositiveButton("Close", null).show()
+                            return@runOnUiThread
+                        }
+                        dialog.dismiss()
+                        showGradleSigningReview(root, plan, result.message)
+                    }
+                }.start()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showGradleSigningReview(root: File, plan: GradleSigningConfig.Plan, explanation: String) {
+        val preview = TextView(this).apply {
+            text = buildString {
+                appendLine(explanation)
+                appendLine()
+                appendLine("New file: ${plan.scriptFileRelative}")
+                appendLine(plan.scriptContent)
+                appendLine("Appended to ${plan.buildFileRelative}:")
+                appendLine(plan.buildFileAddition.trim())
+                appendLine()
+                appendLine("Review the exact script and apply line. The build file is rechecked before writing. No password is stored in either file.")
+            }
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val review = AlertDialog.Builder(this).setTitle("Review signing configuration")
+            .setView(ScrollView(this).apply { addView(preview) })
+            .setNegativeButton("Cancel", null).setPositiveButton("Apply reviewed config", null).create()
+        review.setOnShowListener {
+            review.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val progress = AlertDialog.Builder(this).setTitle("Applying signing configuration")
+                    .setMessage("Creating the reviewed script and apply line…").setNegativeButton("Cancel", null).show()
+                Thread {
+                    val applied = GradleSigningConfig.applyPlan(root, plan)
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed || !progress.isShowing) return@runOnUiThread
+                        progress.dismiss()
+                        review.dismiss()
+                        AlertDialog.Builder(this).setTitle(if (applied.status == GradleSigningConfig.Status.APPLIED) "Signing configuration applied" else "Signing configuration not applied")
+                            .setMessage(applied.message + "\n\nReview the diff in Git changes and set the two password environment variables before a release build. A release build was not run.")
+                            .setPositiveButton("Close", null).show()
+                        refreshExplorer()
+                    }
+                }.start()
+            }
+        }
+        review.show()
+    }
+
     private fun showReleaseLab() {
         val apks = discoveredArtifacts.filter { it.extension.equals("apk", true) }
         val dialog = AlertDialog.Builder(this).setTitle("Release Lab · select APK")
@@ -4350,6 +4445,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Build project" to { launchTask("build") },
             "Build Android App Bundle" to { launchTask("bundle") },
             "Generate new Android project signing key" to { showProjectSigningSetup() },
+            "Configure reviewed Android release signing" to { showGradleSigningSetup() },
             "Run project tests" to { launchTask("test") },
             "Workflow recipes" to { showWorkflowRecipes() },
             "Compare npm dependency declarations" to { showNpmDependencyAudit() },
@@ -4431,6 +4527,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         menu.menu.add("Save current file")
         menu.menu.add("Build project")
         menu.menu.add("Test project")
+        menu.menu.add("Release signing config")
         menu.menu.add("Git changes")
         menu.menu.add("Project preview")
         menu.menu.add("Toggle split workspace")
@@ -4450,6 +4547,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 "Save current file" -> runEditorAction { saveCurrent() }
                 "Build project" -> launchTask("build")
                 "Test project" -> launchTask("test")
+                "Release signing config" -> showGradleSigningSetup()
                 "Git changes" -> showPanel(WorkspacePanel.CHANGES)
                 "Project preview" -> showPanel(WorkspacePanel.PREVIEW)
                 "Toggle split workspace" -> toggleSplitWorkspace()
