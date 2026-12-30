@@ -2287,7 +2287,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             durationMs = (System.currentTimeMillis() - started).coerceAtLeast(0),
             exitCode = exitCode,
             status = status,
-            output = activeTaskOutput.toString() + (error?.let { "\n\nRunner error: $it\n" } ?: ""),
+            output = DebugAssist.safeHistoryOutput(activeTaskOutput.toString(), error),
         ))
         while (taskHistory.size > 8) taskHistory.removeAt(taskHistory.lastIndex)
         activeTaskName = null
