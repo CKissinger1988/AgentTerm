@@ -71,7 +71,7 @@ internal object KeyboardShortcutBindings {
             key in setOf("-", "MINUS") -> KeyEvent.KEYCODE_MINUS
             else -> return null
         }
-        return Binding(code, shift)
+        return Binding(code, if (code == KeyEvent.KEYCODE_EQUALS) false else shift)
     }
 
     fun validate(action: Action, binding: Binding, current: Map<Action, Binding>): String? {
