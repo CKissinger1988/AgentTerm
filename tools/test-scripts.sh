@@ -218,6 +218,25 @@ clydevibe-android doctor | grep -F 'Android SDK root:' >/dev/null
 if clydevibe-android build "$tmp/project" >/dev/null 2>&1; then
   echo "Android build accepted a folder without a Gradle Android project" >&2; exit 1
 fi
+# Bundle builds use a separate task and do not report stale AAB outputs.
+android_fixture="$tmp/android fixture"
+mkdir -p "$android_fixture/app/build/outputs/bundle/release"
+touch "$android_fixture/settings.gradle.kts" "$android_fixture/app/build.gradle.kts"
+cat > "$android_fixture/gradlew" <<'EOF'
+#!/bin/sh
+[ "$*" = "--no-daemon --rerun-tasks bundleRelease" ] || exit 9
+[ "${FAKE_SKIP_BUNDLE:-0}" = 0 ] || exit 0
+printf 'fresh bundle' > app/build/outputs/bundle/release/app-release.aab
+EOF
+chmod +x "$android_fixture/gradlew"
+clydevibe-android bundle "$android_fixture" | grep -F 'AAB:' >/dev/null
+check test -s "$android_fixture/dist/app-release.aab"
+touch -t 200001010000 "$android_fixture/app/build/outputs/bundle/release/app-release.aab"
+if FAKE_SKIP_BUNDLE=1 clydevibe-android bundle "$android_fixture" >/dev/null 2>&1; then
+  echo "Bundle build accepted a stale artifact" >&2; exit 1
+fi
+grep -F 'name: android-aab' "$scripts/android-build.yml" >/dev/null
+grep -F 'run: gradle --no-daemon bundleRelease' "$scripts/android-build.yml" >/dev/null
 clydevibe-test doctor | grep -F 'Detected: npm' >/dev/null
 reply="$(printf 'NO\n' | clydevibe-test run 'printf SHOULD_NOT_RUN' || true)"
 case "$reply" in *'Cancelled.'*) ;; *) echo "custom command confirmation was not cancelled" >&2; exit 1;; esac

@@ -10,6 +10,12 @@ ClydeVibe can create native Android project source inside the Ubuntu workspace. 
 
 The normal IDE **Build** action recognizes Android Gradle projects and routes them through `clydevibe-android build`. The helper assembles a debug APK and copies it into the project's `dist/` directory; the IDE's artifact panel can then expose the APK for installation.
 
+## App bundles
+
+Use **Command palette → Build Android App Bundle** or run `clydevibe-android bundle .`. This runs the app module's `bundleRelease` task and copies newly generated release AABs into `dist/`. AABs are distribution artifacts, not directly installable APKs. The helper does not create, upload, or configure signing keys, and successful assembly does not certify signing.
+
+For a compatible remote host, the updated Android workflow template offers a manual **Run workflow** choice of `aab` and publishes the separate `android-aab` artifact. Push-triggered builds and normal remote-build remain debug APK only. Existing project workflows are not overwritten; review and commit the updated template before dispatching. Release signing must be configured in the project's own Gradle configuration and verified independently.
+
 ## Toolchain setup
 
 In the project's terminal, run:

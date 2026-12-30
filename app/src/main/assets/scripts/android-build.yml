@@ -3,6 +3,12 @@ on:
   push:
     branches: ["**"]
   workflow_dispatch:
+    inputs:
+      artifact_type:
+        description: Build artifact
+        type: choice
+        options: [apk, aab]
+        default: apk
 permissions:
   contents: read
 jobs:
@@ -21,9 +27,20 @@ jobs:
       - name: Install Android SDK components
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - name: Build debug APK
+        if: inputs.artifact_type != 'aab'
         run: gradle --no-daemon assembleDebug
       - uses: actions/upload-artifact@v4
+        if: inputs.artifact_type != 'aab'
         with:
           name: android-apk
           path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+      - name: Build release App Bundle
+        if: inputs.artifact_type == 'aab'
+        run: gradle --no-daemon bundleRelease
+      - uses: actions/upload-artifact@v4
+        if: inputs.artifact_type == 'aab'
+        with:
+          name: android-aab
+          path: app/build/outputs/bundle/release/*.aab
           if-no-files-found: error

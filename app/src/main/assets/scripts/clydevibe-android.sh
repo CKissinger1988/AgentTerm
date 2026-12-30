@@ -13,6 +13,7 @@ ClydeVibe Android development
   clydevibe-android doctor                 Inspect Java, Gradle, Android SDK and build tools
   clydevibe-android install                Install Java/Gradle and available Ubuntu Android SDK packages
   clydevibe-android build [DIR]            Build locally and copy APKs into DIR/dist
+  clydevibe-android bundle [DIR]           Build release AAB; uses project signing configuration
   clydevibe-android remote-build [BRANCH]  Push a clean branch, run GitHub Actions, download its APK
 
 Android device bridge (ADB over USB or Android Wireless Debugging):
@@ -180,6 +181,35 @@ build_project() {
   [ "$found" -eq 1 ] || { echo "Build finished but no APK artifact was found." >&2; exit 3; }
 }
 
+bundle_project() {
+  project="$(cd "${1:-.}" && pwd)"
+  [ -f "$project/settings.gradle" ] || [ -f "$project/settings.gradle.kts" ] || {
+    echo "No Gradle settings file found in $project" >&2; exit 2;
+  }
+  [ -f "$project/app/build.gradle" ] || [ -f "$project/app/build.gradle.kts" ] || {
+    echo "No Android app module found at app/build.gradle(.kts)" >&2; exit 2;
+  }
+  cd "$project"
+  marker="$(mktemp)"
+  trap 'rm -f "$marker"' EXIT
+  # Separate the marker from even sub-second fixture builds on coarse filesystems.
+  sleep 1
+  if [ -x ./gradlew ]; then ./gradlew --no-daemon --rerun-tasks bundleRelease
+  elif command -v gradle >/dev/null 2>&1; then gradle --no-daemon --rerun-tasks bundleRelease
+  else echo "Gradle is missing. Run clydevibe-android install." >&2; exit 127
+  fi
+  mkdir -p "$project/dist"
+  found=0
+  for bundle in "$project"/app/build/outputs/bundle/release/*.aab; do
+    [ -f "$bundle" ] && [ -s "$bundle" ] && [ "$bundle" -nt "$marker" ] || continue
+    cp -f "$bundle" "$project/dist/"
+    echo "AAB: $project/dist/${bundle##*/}"
+    found=1
+  done
+  [ "$found" -eq 1 ] || { echo "Build finished but no fresh release AAB was found." >&2; exit 3; }
+  echo "Bundle generated. Signing depends on the project's Gradle configuration; verify before distribution."
+}
+
 remote_build() {
   project="$(pwd -P)"
   branch="$(git branch --show-current 2>/dev/null || true)"
@@ -218,7 +248,7 @@ remote_build() {
   run_id=""
   attempt=0
   while [ "$attempt" -lt 30 ]; do
-    run_id="$(gh run list --workflow android-build.yml --branch "$branch" --limit 10 --json databaseId,headSha --jq ".[] | select(.headSha == \"$head_sha\") | .databaseId" 2>/dev/null | head -n 1 || true)"
+    run_id="$(gh run list --workflow android-build.yml --branch "$branch" --event push --limit 10 --json databaseId,headSha --jq ".[] | select(.headSha == \"$head_sha\") | .databaseId" 2>/dev/null | head -n 1 || true)"
     [ -n "$run_id" ] && break
     attempt=$((attempt + 1))
     sleep 5
@@ -444,6 +474,7 @@ case "${1:-help}" in
   doctor) doctor ;;
   install) install_toolchain ;;
   build) shift; build_project "${1:-.}" ;;
+  bundle) shift; bundle_project "${1:-.}" ;;
   remote-build) shift; remote_build "${1:-}" ;;
   device) shift; device_bridge "$@" ;;
   help|-h|--help) usage ;;
