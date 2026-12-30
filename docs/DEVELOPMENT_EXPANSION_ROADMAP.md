@@ -63,7 +63,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Native IDE panel exposes device selection, install/launch, logcat, filtered logcat, screenshot, capture, and history actions through a dedicated command runner without replacing terminal or agent sessions.
 - Fake-ADB shell tests cover target selection, authorization failures, install/launch, filtered and unfiltered logcat, capture, history, malformed endpoints, and disconnect.
 
-**Remaining:** direct Android USB permission forwarding into the Linux environment, richer device metadata/selection UX, live logcat streaming, screenshot viewing/annotation, and richer device test history UI. Wireless debugging still requires the device owner's pairing approval; no Android authorization is bypassed.
+**Implemented next slice:** screenshot annotation, redacted labeling, bounded PNG export, and per-project capture review.
+
+**Remaining:** direct Android USB permission forwarding into the Linux environment, richer device metadata/selection UX, live logcat streaming, screenshot viewing, and richer device test history UI. Wireless debugging still requires the device owner's pairing approval; no Android authorization is bypassed.
 
 ### Phase 6 — Development workbenches
 **Partially implemented**
