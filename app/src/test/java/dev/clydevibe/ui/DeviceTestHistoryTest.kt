@@ -77,6 +77,22 @@ class DeviceTestHistoryTest {
         }
     }
 
+    @Test fun rejectsCaptureDirectoryAliasToProjectRoot() {
+        val root = Files.createTempDirectory("clyde-history").toFile()
+        try {
+            val project = File(root, "root/projects/demo").apply { mkdirs() }
+            val metadata = File(project, ".clydevibe").apply { mkdirs() }
+            val log = File(project, "private.log").apply { writeText("private") }
+            val shot = File(project, "run.png").apply { writeBytes(byteArrayOf(1)) }
+            runCatching { Files.createSymbolicLink(File(metadata, "device-tests").toPath(), project.toPath()) }.getOrElse { return }
+            File(project, "history.tsv").writeText("20261229-120000-1\tDEVICE1\t/${log.relativeTo(root).path}\t/${shot.relativeTo(root).path}\n")
+            assertTrue(DeviceTestHistory.load(root, project).captures.isEmpty())
+            assertFalse(DeviceTestHistory.isSafeCaptureFile(root, project, log, 1024))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun rejectsSymlinksThatEscapeTheCaptureDirectory() {
         val root = Files.createTempDirectory("clyde-history").toFile()
         try {
