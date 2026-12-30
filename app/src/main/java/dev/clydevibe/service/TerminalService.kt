@@ -21,6 +21,7 @@ import dev.clydevibe.external.ExternalDeviceManager
 import dev.clydevibe.term.AgentTaskState
 import dev.clydevibe.term.WorkspaceNamePolicy
 import dev.clydevibe.term.PendingProfileTransfer
+import dev.clydevibe.term.PortableWorkspaceProfiles
 import dev.clydevibe.term.AgentActivityJournal
 import dev.clydevibe.term.SessionRecoveryPolicy
 import dev.clydevibe.term.TerminalBookmark
@@ -264,7 +265,7 @@ class TerminalService : Service(), TerminalSession.Listener {
         editor.apply()
     }
 
-    data class RecoveryProfile(val id: String, val kind: SessionKind, val name: String, val workspace: String, val needsRemoteReconnect: Boolean, val remoteProjectPath: String? = null)
+    data class RecoveryProfile(val id: String, val kind: SessionKind, val name: String, val workspace: String, val needsRemoteReconnect: Boolean, val remoteProjectPath: String? = null, val manualLaunchRequired: Boolean = false, val workingDirectory: String = "/root")
 
     private fun savedProfiles(): List<JSONObject> =
         (workspacePrefs.getStringSet("session_profiles", emptySet()) ?: emptySet())
@@ -277,7 +278,8 @@ class TerminalService : Service(), TerminalSession.Listener {
         val workspace = profile.optString("workspaceName").take(48).ifBlank { "Default" }
         return RecoveryProfile(id, kind, name, workspace, SessionRecoveryPolicy.needsRemoteReconnect(
             profile.optBoolean("remoteLaunchRequiresReview", false), workspace, name),
-            profile.optString("remoteProjectPath").takeIf { it.isNotBlank() })
+            profile.optString("remoteProjectPath").takeIf { it.isNotBlank() },
+            profile.optBoolean("manualLaunchRequired", false), profile.optString("workingDirectory", "/root"))
     }
 
     /** Saved launch metadata that is not attached to any current PTY. */
@@ -302,6 +304,29 @@ class TerminalService : Service(), TerminalSession.Listener {
         return true
     }
 
+    /** Export a workspace's saved launch types only, including attached terminals. */
+    internal fun portableWorkspace(workspace: String): String? {
+        if (workspaceSummaries().none { it.name == workspace }) return null
+        val profiles = savedProfiles().mapNotNull(::profileSummary).filter { it.workspace == workspace }
+        if (profiles.map { it.id }.distinct().size != profiles.size) return null
+        return PortableWorkspaceProfiles.encode(profiles.sortedBy { it.id }.map {
+            PortableWorkspaceProfiles.Entry(it.kind, it.needsRemoteReconnect)
+        })
+    }
+
+    /** Append fresh, inactive launch profiles. Existing metadata and processes are untouched. */
+    internal fun importPortableWorkspace(entries: List<PortableWorkspaceProfiles.Entry>, workspace: String, project: String): Boolean {
+        if (!::env.isInitialized || PortableWorkspaceProfiles.encode(entries) == null ||
+            workspaceSummaries().none { it.name == workspace }) return false
+        val directory = SessionRecoveryPolicy.remoteProject(env.rootfs, project) ?: return false
+        val existing = workspacePrefs.getStringSet("session_profiles", emptySet()).orEmpty().toSet()
+        val profiles = PortableWorkspaceProfiles.append(existing, entries, workspace, directory) ?: return false
+        val names = savedWorkspaceNames().toMutableSet().apply { add(workspace) }
+        workspacePrefs.edit().putStringSet("session_profiles", profiles).putStringSet("names", names).apply()
+        notifySessionsChanged()
+        return true
+    }
+
     fun retryRecoveryProfile(id: String): TerminalSession? {
         if (!::env.isInitialized || recoveryProfiles().none { it.id == id }) return null
         val profile = savedProfiles().firstOrNull { it.optString("id") == id } ?: return null
@@ -317,7 +342,7 @@ class TerminalService : Service(), TerminalSession.Listener {
 
     /** Reopen fresh PTYs from saved launch profiles after an unexpected process death. */
     private fun restoreSavedSessions() {
-        savedProfiles().forEach { restoreSavedProfile(it) }
+        savedProfiles().filter(PortableWorkspaceProfiles::allowsAutomaticLaunch).forEach { restoreSavedProfile(it) }
     }
 
     private fun restoreSavedProfile(profile: JSONObject): TerminalSession? {

@@ -59,6 +59,7 @@ import dev.clydevibe.ui.KeyboardShortcutBindings
 import dev.clydevibe.ui.TerminalContextMenu
 import dev.clydevibe.ui.TerminalView
 import dev.clydevibe.ui.TerminalTranscriptSnapshot
+import dev.clydevibe.term.PortableWorkspaceProfiles
 import dev.clydevibe.ui.ProjectIdeActivity
 import dev.clydevibe.ui.ProjectCommandRunner
 import dev.clydevibe.ui.ApiWorkbenchActivity
@@ -83,6 +84,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         const val REQUEST_WAKE_MICROPHONE = 7
         const val REQUEST_EXPORT_TRANSCRIPT = 8
         const val REQUEST_DICTATION_MICROPHONE = 9
+        const val REQUEST_EXPORT_WORKSPACE = 10
+        const val REQUEST_IMPORT_WORKSPACE = 11
     }
 
     private val localDictation = OnDeviceDictation(this)
@@ -125,6 +128,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var pendingVoiceAction: String? = null
     private var pendingAppUpdateUrl: String? = null
     private var pendingTranscriptExport: String? = null
+    private var pendingWorkspaceExport: String? = null
     private var suppressAutoOpen = false
     private var isDesktopLayout = false
     private var pendingGitOperation: GitOperation? = null
@@ -211,6 +215,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingTranscriptExport = savedInstanceState?.getString("main.terminal_transcript_snapshot")
+        pendingWorkspaceExport = savedInstanceState?.getString("main.portable_workspace")
         TerminalTranscriptSnapshot.prune(cacheDir, pendingTranscriptExport)
         try {
             env = AppEnv(this)
@@ -380,6 +385,37 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     if (!stopped) resumeHeyClydeListener()
                 } else resumeHeyClydeListener()
             } else resumeHeyClydeListener()
+            return
+        }
+        if (requestCode == REQUEST_EXPORT_WORKSPACE) {
+            val payload = pendingWorkspaceExport
+            pendingWorkspaceExport = null
+            if (resultCode == RESULT_OK) {
+                val destination = data?.data
+                Thread {
+                    val saved = runCatching {
+                        require(destination != null && payload != null && PortableWorkspaceProfiles.decode(payload) != null)
+                        contentResolver.openOutputStream(destination, "wt")?.use { it.write(payload.toByteArray(Charsets.US_ASCII)) }
+                            ?: error("Document unavailable")
+                    }.isSuccess
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) Toast.makeText(this, if (saved) "Workspace launch profiles exported." else
+                            "Workspace export failed. Choose a new document and retry.", Toast.LENGTH_LONG).show()
+                    }
+                }.start()
+            }
+            return
+        }
+        if (requestCode == REQUEST_IMPORT_WORKSPACE) {
+            val source = data?.data
+            if (resultCode == RESULT_OK && source != null) Thread {
+                val entries = runCatching { contentResolver.openInputStream(source)?.use(PortableWorkspaceProfiles::read) }.getOrNull()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (entries == null) Toast.makeText(this, "Invalid or unsupported workspace profile bundle.", Toast.LENGTH_LONG).show()
+                    else reviewPortableWorkspace(entries)
+                }
+            }.start()
             return
         }
         if (requestCode == REQUEST_EXPORT_TRANSCRIPT) {
@@ -646,6 +682,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("main.terminal_transcript_snapshot", pendingTranscriptExport)
+        outState.putString("main.portable_workspace", pendingWorkspaceExport)
     }
 
     private fun openProjectIde(
@@ -3151,7 +3188,83 @@ jobs:
                 groups.getOrNull(index)?.let { showWorkspaceActions(it.name) }
             }
             .setNeutralButton("New workspace") { _, _ -> editWorkspaceName(null) }
+            .setPositiveButton("Import profiles") { _, _ -> openPortableWorkspace() }
             .setNegativeButton("Close", null).show()
+    }
+
+    private fun exportPortableWorkspace(workspace: String) {
+        val payload = service?.portableWorkspace(workspace)
+        val entries = payload?.let(PortableWorkspaceProfiles::decode)
+        if (payload == null || entries == null) {
+            Toast.makeText(this, "Export requires 1–64 unambiguous saved profiles.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (pendingWorkspaceExport != null) return
+        AlertDialog.Builder(this).setTitle("Export launch profiles")
+            .setMessage("Export ${entries.size} launch types from $workspace, including remote reconnect markers? " +
+                "This portable file contains no names, project paths, commands, credentials, task notes, bookmarks or transcript. " +
+                "On another device you choose a local project and workspace.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Choose file") { _, _ ->
+                pendingWorkspaceExport = payload
+                runCatching { startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TITLE, "clydevibe-workspace-profiles.txt")
+                }, REQUEST_EXPORT_WORKSPACE) }.onFailure {
+                    pendingWorkspaceExport = null
+                    Toast.makeText(this, "Document picker unavailable.", Toast.LENGTH_LONG).show()
+                }
+            }.show()
+    }
+
+    private fun openPortableWorkspace() {
+        runCatching { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/plain"
+        }, REQUEST_IMPORT_WORKSPACE) }.onFailure {
+            Toast.makeText(this, "Document picker unavailable.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun reviewPortableWorkspace(entries: List<PortableWorkspaceProfiles.Entry>) {
+        val svc = service
+        if (svc == null) {
+            Toast.makeText(this, "Terminal service is not ready. Retry the import.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val groups = svc.workspaceSummaries().map { it.name }
+        val summary = entries.groupingBy { "${it.kind.label} · ${if (it.remote) "remote reconnect" else "local"}" }
+            .eachCount().entries.joinToString("\n") { "${it.key}: ${it.value}" }
+        AlertDialog.Builder(this).setTitle("Import ${entries.size} launch profiles")
+            .setMessage("$summary\n\nNo terminal will start. Choose a destination workspace and local project; each profile must be launched explicitly.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Choose workspace") { _, _ ->
+                AlertDialog.Builder(this).setTitle("Destination workspace")
+                    .setItems(groups.toTypedArray()) chooseWorkspace@{ _, index ->
+                        val workspace = groups.getOrNull(index) ?: return@chooseWorkspace
+                        val projects = listOfNotNull(agentProfiles.active()?.projectPath, "/root")
+                            .mapNotNull { dev.clydevibe.term.SessionRecoveryPolicy.remoteProject(env.rootfs, it) }.distinct()
+                        if (projects.isEmpty()) {
+                            Toast.makeText(this, "No available local project. Initialize the environment first.", Toast.LENGTH_LONG).show()
+                            return@chooseWorkspace
+                        }
+                        AlertDialog.Builder(this).setTitle("Choose local project")
+                            .setItems(projects.toTypedArray()) chooseProject@{ _, projectIndex ->
+                                val project = projects.getOrNull(projectIndex) ?: return@chooseProject
+                                AlertDialog.Builder(this).setTitle("Confirm import")
+                                    .setMessage("Add ${entries.size} inactive launch profiles to $workspace at $project? " +
+                                        "Existing profiles are retained; no credentials or remote hosts are imported.")
+                                    .setNegativeButton("Cancel", null)
+                                    .setPositiveButton("Import") { _, _ ->
+                                        val added = service === svc && svc.importPortableWorkspace(entries, workspace, project)
+                                        Toast.makeText(this, if (added) "Imported ${entries.size} pending profiles." else
+                                            "Destination changed or environment is unavailable. No profiles imported.", Toast.LENGTH_LONG).show()
+                                        if (added) showRecoveryProfiles(workspace)
+                                    }.show()
+                            }.setNegativeButton("Cancel", null).show()
+                    }.setNegativeButton("Cancel", null).show()
+            }.show()
     }
 
     private fun editWorkspaceName(old: String?) {
@@ -3200,6 +3313,7 @@ jobs:
             option("Review pending recovery profiles") { showRecoveryProfiles(name) }
             option("Move pending profiles") { showPendingProfileTransfer(name) }
         }
+        if (group.live + group.pending > 0) option("Export launch profiles") { exportPortableWorkspace(name) }
         if (!dev.clydevibe.term.WorkspaceNamePolicy.isReserved(name)) {
             option("Rename workspace") { editWorkspaceName(name) }
             if (group.live == 0 && group.pending == 0) option("Remove empty workspace") {
@@ -3292,13 +3406,13 @@ jobs:
                 .setPositiveButton("Close", null).show()
             return
         }
-        val labels = profiles.map { "${it.kind.label} · ${it.name} · ${it.workspace}" }
+        val labels = profiles.map { "${it.kind.label} · ${it.name} · ${it.workspace}" + if (it.manualLaunchRequired) " · imported" else "" }
         AlertDialog.Builder(this).setTitle("Recover saved terminal sessions")
             .setItems(labels.toTypedArray()) { _, index ->
                 val profile = profiles.getOrNull(index) ?: return@setItems
                 AlertDialog.Builder(this)
                     .setTitle(profile.name)
-                    .setMessage(if (profile.needsRemoteReconnect) "This was a remote command session. Reconnect from the remote workbench; no previous SSH command, task or sync will be replayed." else "The saved launch profile is not attached to a running PTY. Retry starts a fresh process in the saved workspace. Previous process state and scrollback cannot be restored.")
+                    .setMessage(if (profile.needsRemoteReconnect) "This was a remote command session. Reconnect from the remote workbench; no previous SSH command, task or sync will be replayed." else "The saved launch profile is not attached to a running PTY. Retry starts a fresh process in the saved workspace at ${profile.workingDirectory}. Previous process state and scrollback cannot be restored.")
                     .setNegativeButton("Cancel", null)
                     .setNeutralButton("Forget profile") { _, _ ->
                         AlertDialog.Builder(this)
