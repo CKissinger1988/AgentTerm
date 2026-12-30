@@ -422,9 +422,11 @@ class EnvironmentWorkbenchActivity : Activity() {
                         val tasks = RemoteReadBrowser.declaredTasks(segments.last(), preview)
                         val folder = runCatching { RemoteReadBrowser.taskFolder(profile, segments.dropLast(1)) }.getOrNull()
                         val canEdit = RemoteTextEdit.editable(segments, preview)
-                        if (canEdit || (tasks.isNotEmpty() && folder != null)) builder.setNeutralButton("File actions") { _, _ ->
+                        val canRetrieve = RemoteArtifactTransfer.eligible(segments)
+                        if (canEdit || canRetrieve || (tasks.isNotEmpty() && folder != null)) builder.setNeutralButton("File actions") { _, _ ->
                             val options = mutableListOf<Pair<String, () -> Unit>>()
                             if (canEdit) options += "Edit remote text…" to { editRemoteText(profile, segments, preview) }
+                            if (canRetrieve) options += "Retrieve file…" to { promptRemoteArtifactRetrieval(profile, segments) }
                             if (tasks.isNotEmpty() && folder != null) options += "Declared tasks" to { showRemoteTaskSuggestions(folder, tasks) }
                             AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle(segments.last())
                                 .setItems(options.map { it.first }.toTypedArray()) { _, index -> options.getOrNull(index)?.second?.invoke() }
@@ -432,9 +434,14 @@ class EnvironmentWorkbenchActivity : Activity() {
                         }
                         builder.show()
                     } else {
-                        AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle("Preview unavailable")
-                            .setMessage(result.exceptionOrNull()?.message ?: "Remote file is not supported text.")
-                            .setPositiveButton("Back to folder") { _, _ -> browseRemote(profile, returnSegments ?: segments.dropLast(1), query = query, page = page, recursive = recursive) }.show()
+                        val failure = AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle("Preview unavailable")
+                            .setMessage((result.exceptionOrNull()?.message ?: "Remote file is not supported text.") +
+                                "\n\nText preview is limited to 16,000 bytes. A regular non-sensitive file up to 8 MiB can still be retrieved into the local project.")
+                            .setPositiveButton("Back to folder") { _, _ -> browseRemote(profile, returnSegments ?: segments.dropLast(1), query = query, page = page, recursive = recursive) }
+                        if (RemoteArtifactTransfer.eligible(segments)) failure.setNeutralButton("Retrieve file") { _, _ ->
+                            promptRemoteArtifactRetrieval(profile, segments)
+                        }
+                        failure.show()
                     }
                 } else {
                     val result = RemoteReadBrowser.listing(captured.toString(), recursive)
@@ -612,6 +619,97 @@ class EnvironmentWorkbenchActivity : Activity() {
                         else "The file may have changed, the host may not support editing, or the connection may have failed. Reopen and verify the remote contents before retrying. No automatic retry was made.")
                     .setPositiveButton("Reopen file") { _, _ -> browseRemote(profile, segments, file = true) }
                     .setNegativeButton("Close", null).show()
+            }
+        })
+    }
+
+    private fun promptRemoteArtifactRetrieval(profile: RemoteSshProfile, segments: List<String>) {
+        if (!RemoteArtifactTransfer.eligible(segments)) {
+            Toast.makeText(this, "That remote file is not eligible for retrieval.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val name = EditText(this).apply {
+            setText(segments.last())
+            setSingleLine(true)
+            hint = "Local artifact file name"
+            filters = arrayOf(android.text.InputFilter.LengthFilter(128))
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Retrieve remote file")
+            .setMessage("Host: ${profile.displayName}\nRemote path: ${profile.remotePath.trimEnd('/')}/${segments.joinToString("/")}\n\n" +
+                "Saves one regular non-sensitive file up to 8 MiB into this project's .clydevibe/remote-artifacts folder. Existing files are never overwritten. Requires Python 3 on the SSH host; transfer is verified by SHA-256.")
+            .setView(name).setNegativeButton("Cancel", null).setPositiveButton("Retrieve", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val requested = name.text.toString().trim()
+                if (!RemoteArtifactTransfer.validName(requested)) {
+                    name.error = "Enter a simple file name up to 128 characters (letters, digits, dots, underscores, hyphens)."
+                } else {
+                    dialog.dismiss()
+                    retrieveRemoteFile(profile, segments, requested)
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun retrieveRemoteFile(profile: RemoteSshProfile, segments: List<String>, requestedName: String) {
+        val command = runCatching { RemoteArtifactTransfer.command(profile, segments) }.getOrElse {
+            Toast.makeText(this, it.message ?: "Invalid remote file.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val progress = AlertDialog.Builder(this).setTitle("Retrieving remote file")
+            .setMessage("Reading ${segments.last()} through the trusted SSH connection and verifying its digest…")
+            .setCancelable(false).setNegativeButton("Stop") { _, _ -> browseRunner.stop() }.show()
+        val captured = StringBuilder()
+        var overflow = false
+        browseRunner.run(command, object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) {
+                if (captured.length + text.length > RemoteArtifactTransfer.MAX_OUTPUT_CHARS) overflow = true
+                val remaining = RemoteArtifactTransfer.MAX_OUTPUT_CHARS - captured.length
+                if (remaining > 0) captured.append(text.take(remaining))
+            }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (isFinishing || isDestroyed) return
+                progress.dismiss()
+                if (overflow || exitCode != 0 || error != null) {
+                    val detail = if (overflow) "Remote response exceeded the retrieval limit." else
+                        DebugAssist.safeHistoryOutput(captured.toString(), error).takeLast(1_200)
+                    AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle("Remote retrieval unavailable")
+                        .setMessage("The file may be larger than 8 MiB, not a regular file, missing, or the host may lack Python 3. SSH needs existing trust and noninteractive authentication.\n\n$detail")
+                        .setPositiveButton("Close", null).show()
+                    return
+                }
+                val transfer = RemoteArtifactTransfer.parse(captured.toString()).getOrElse { failure ->
+                    AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle("Remote response rejected")
+                        .setMessage(failure.message ?: "Remote transfer could not be verified.")
+                        .setPositiveButton("Close", null).show()
+                    return
+                }
+                Thread {
+                    val saved = RemoteArtifactTransfer.save(projectRoot, requestedName, transfer)
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        saved.fold(onSuccess = { file ->
+                            val report = TextView(this@EnvironmentWorkbenchActivity).apply {
+                                textSize = 12f
+                                typeface = android.graphics.Typeface.MONOSPACE
+                                setTextIsSelectable(true)
+                                setPadding(dp(10), dp(10), dp(10), dp(10))
+                                text = "Local path: ${file.relativeTo(projectRoot).invariantSeparatorsPath}\n" +
+                                    "Source: ${profile.displayName}:${profile.remotePath.trimEnd('/')}/${segments.joinToString("/")}\n" +
+                                    "Size: ${transfer.size} bytes\nSHA-256: ${transfer.sha256}\n\n" +
+                                    "The saved file was written without overwriting and its local digest matches the remote digest. Retrieval does not verify trust, build provenance or executable safety."
+                            }
+                            AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle("Remote file retrieved")
+                                .setView(ScrollView(this@EnvironmentWorkbenchActivity).apply { addView(report) })
+                                .setPositiveButton("Close", null).show()
+                        }, onFailure = { failure ->
+                            AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle("Artifact not saved")
+                                .setMessage(failure.message ?: "The artifact could not be saved.")
+                                .setPositiveButton("Close", null).show()
+                        })
+                    }
+                }.start()
             }
         })
     }

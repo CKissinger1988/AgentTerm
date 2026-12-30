@@ -1,0 +1,113 @@
+package dev.clydevibe.ui
+
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.security.MessageDigest
+
+class RemoteArtifactTransferTest {
+    private fun sha(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    @Test fun eligibilityAndFileNameValidationAreConservative() {
+        assertTrue(RemoteArtifactTransfer.eligible(listOf("app", "build", "outputs", "app-release.apk")))
+        assertTrue(RemoteArtifactTransfer.eligible(listOf("artifact.bin")))
+        assertFalse(RemoteArtifactTransfer.eligible(emptyList()))
+        assertFalse(RemoteArtifactTransfer.eligible(listOf("..", "file")))
+        assertFalse(RemoteArtifactTransfer.eligible(listOf("folder/file")))
+        assertFalse(RemoteArtifactTransfer.eligible(listOf("bad\nname")))
+        assertFalse(RemoteArtifactTransfer.eligible(listOf(".env")))
+        assertFalse(RemoteArtifactTransfer.eligible(listOf("folder", "id_rsa")))
+        assertFalse(RemoteArtifactTransfer.eligible(listOf("signing.jks")))
+        assertTrue(RemoteArtifactTransfer.validName("app-release.apk"))
+        assertTrue(RemoteArtifactTransfer.validName("build_1.tar.gz"))
+        assertFalse(RemoteArtifactTransfer.validName(""))
+        assertFalse(RemoteArtifactTransfer.validName("../escape.apk"))
+        assertFalse(RemoteArtifactTransfer.validName(".hidden"))
+        assertFalse(RemoteArtifactTransfer.validName("dir/file.apk"))
+        assertFalse(RemoteArtifactTransfer.validName("name."))
+        assertFalse(RemoteArtifactTransfer.validName("a".repeat(129)))
+    }
+
+    @Test fun commandRequiresTrustedNoninteractiveSsh() {
+        val profile = RemoteSshProfile("build.example.test", "dev", 2222, "/srv/project")
+        val command = RemoteArtifactTransfer.command(profile, listOf("app", "output.apk"))
+        assertTrue(command.contains("-o BatchMode=yes"))
+        assertTrue(command.contains("-o StrictHostKeyChecking=yes"))
+        assertTrue(command.contains("-p 2222"))
+        assertTrue(command.contains("python3"))
+        assertTrue(command, command.contains("app") && command.contains("output.apk"))
+        assertFalse(command.contains("ssh-rsa"))
+        assertTrue(runCatching { RemoteArtifactTransfer.command(profile, listOf(".env")) }.isFailure)
+        assertTrue(runCatching { RemoteArtifactTransfer.command(profile.copy(host = "bad host"), listOf("a")) }.isFailure)
+    }
+
+    @Test fun remoteScriptTransfersOnlyBoundedRegularFilesAndParserRejectsTampering() {
+        assumeTrue(runCatching { ProcessBuilder("bash", "-c", "command -v python3").start().waitFor() == 0 }.getOrDefault(false))
+        val remote = Files.createTempDirectory("remote-artifact").toFile()
+        val local = Files.createTempDirectory("local-project").toFile()
+        try {
+            val binary = byteArrayOf(0, 1, 2, 3, 127, -1, -2, 65, 66, 10, 13)
+            File(remote, "sub").mkdirs()
+            val file = File(remote, "sub/artifact.bin").apply { writeBytes(binary) }
+            fun fetch(parts: List<String>): Pair<Int, String> {
+                val command = listOf("python3", "-I", "-c", RemoteArtifactTransfer.script, remote.absolutePath) + parts
+                val process = ProcessBuilder(command).redirectErrorStream(false).start()
+                val output = process.inputStream.bufferedReader().readText()
+                val errors = process.errorStream.bufferedReader().readText()
+                return process.waitFor() to (output + errors)
+            }
+            val (code, output) = fetch(listOf("sub", "artifact.bin"))
+            assertEquals(output, 0, code)
+            val transfer = RemoteArtifactTransfer.parse(output).getOrThrow()
+            assertArrayEquals(binary, transfer.bytes)
+            assertEquals(binary.size, transfer.size)
+            assertEquals(sha(binary), transfer.sha256)
+            assertEquals(binary.size, RemoteArtifactTransfer.parse("""
+                CV_REMOTE_ARTIFACT_BEGIN ${sha(binary)} ${binary.size}
+                ${java.util.Base64.getEncoder().encodeToString(binary)}
+                CV_REMOTE_ARTIFACT_END
+            """.trimIndent()).getOrThrow().size)
+            assertTrue(RemoteArtifactTransfer.parse(output.replace(sha(binary), "0".repeat(64))).isFailure)
+            assertTrue(RemoteArtifactTransfer.parse(output.replaceFirst(Regex("[A-Za-z0-9+/]"), "!")).isFailure)
+            assertTrue(RemoteArtifactTransfer.parse(output.lines().dropLast(2).joinToString("\n")).isFailure)
+            assertTrue(RemoteArtifactTransfer.parse(output + "\nCV_REMOTE_ARTIFACT_END").isFailure)
+            assertTrue(RemoteArtifactTransfer.parse(output.replace(" ${binary.size}\n", " 999\n")).isFailure)
+            assertTrue(RemoteArtifactTransfer.parse("x".repeat(RemoteArtifactTransfer.MAX_OUTPUT_CHARS + 1)).isFailure)
+
+            val saved = RemoteArtifactTransfer.save(local, "artifact.bin", transfer).getOrThrow()
+            assertEquals(".clydevibe/remote-artifacts/artifact.bin", saved.relativeTo(local).invariantSeparatorsPath)
+            assertArrayEquals(binary, saved.readBytes())
+            assertEquals("*\n!.gitignore\n", File(local, ".clydevibe/remote-artifacts/.gitignore").readText())
+            assertTrue(RemoteArtifactTransfer.save(local, "artifact.bin", transfer).isFailure)
+            assertTrue(RemoteArtifactTransfer.save(local, "../escape.bin", transfer).isFailure)
+            assertTrue(RemoteArtifactTransfer.save(local, "bad.bin", transfer.copy(sha256 = "0".repeat(64))).isFailure)
+
+            File(remote, "empty.bin").writeBytes(ByteArray(0))
+            val (emptyCode, emptyOutput) = fetch(listOf("empty.bin"))
+            assertEquals(emptyOutput, 0, emptyCode)
+            assertEquals(0, RemoteArtifactTransfer.parse(emptyOutput).getOrThrow().size)
+            File(remote, "big.bin").writeBytes(ByteArray(RemoteArtifactTransfer.MAX_BYTES + 1))
+            assertNotEquals(0, fetch(listOf("big.bin")).first)
+            assertNotEquals(0, fetch(listOf("sub", "missing.bin")).first)
+            assertNotEquals(0, fetch(listOf("..", "artifact.bin")).first)
+            Files.createSymbolicLink(File(remote, "link").toPath(), file.toPath())
+            assertNotEquals(0, fetch(listOf("link")).first)
+            Files.createSymbolicLink(File(remote, "linkdir").toPath(), File(remote, "sub").toPath())
+            assertNotEquals(0, fetch(listOf("linkdir", "artifact.bin")).first)
+            assertNotEquals(0, fetch(emptyList()).first)
+
+            val other = Files.createTempDirectory("local-symlink").toFile()
+            try {
+                File(other, ".clydevibe").delete()
+                Files.createSymbolicLink(File(other, ".clydevibe").toPath(), local.toPath())
+                assertTrue(RemoteArtifactTransfer.save(other, "other.bin", transfer).isFailure)
+            } finally { other.deleteRecursively() }
+        } finally {
+            remote.deleteRecursively()
+            local.deleteRecursively()
+        }
+    }
+}

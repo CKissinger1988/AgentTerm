@@ -223,7 +223,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Durable reusable SSH task recipes can be explicitly saved, loaded and deleted. Two to five commands are encrypted via Android Keystore AES-GCM with recipe, exact canonical project and SSH profile bindings; changed or unreadable data fails closed. Loading, and each subsequent step after success, still requires explicit foreground approval and identity revalidation. Unsaved task sequences retain existing behavior; no automatic replay or credential storage.
 
-**Remaining:** broader recipe portability/reconnect workflows, artifact retrieval orchestration, and broader remote editor capabilities; live-network acceptance requires an authorized SSH host.
+- Bounded remote artifact retrieval. Remote file previews offer **Retrieve file** for one non-sensitive regular file up to 8 MiB; the host-side Python helper traverses with `O_NOFOLLOW` directory handles and emits framed base64 with SHA-256 and size. The local parser enforces output and decoded-size limits, rejects malformed/duplicate framing, verifies the digest, and saves without overwrite into the project's ignored `.clydevibe/remote-artifacts` folder. Requires existing trusted noninteractive SSH and Python 3 on the host; retrieval does not verify trust, provenance or executable safety.
+
+**Remaining:** broader recipe portability/reconnect workflows, artifact retrieval orchestration (single-file retrieval slice implemented above; multi-artifact selection and post-task orchestration remain), and broader remote editor capabilities; live-network acceptance requires an authorized SSH host.
 
 ### Phase 10 — Voice coding and “Hey Clyde”
 **Implemented foundation**
