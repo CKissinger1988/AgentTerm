@@ -129,6 +129,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Native npm root dependency audit compares package.json with npm package-lock or shrinkwrap (formats 2/3), listing matching, changed, missing and lock-only declarations without displaying raw dependency specifications. Bounded reads reject symlinked or malformed files; comparisons do not claim resolved version, installed state, workspace, integrity or security verification. Open the manifest in the guarded editor for manual changes.
 
+- Go checksum inventory compares canonical root require entries to exact-version module and go.mod h1 records in bounded regular files. It lists only record presence, not hash values or integrity claims; missing records may be normal. Replacement/exclusion and unsupported directive syntax fail closed. No Go commands, network or mutations are performed.
+
 **Remaining:** broader dependency management across package managers, reviewed dependency mutations, and richer preview-to-editor workflow. SQLite editing is now explicit, validated, and transactional.
 
 ### Phase 7 — Checkpoints and isolated agent work
