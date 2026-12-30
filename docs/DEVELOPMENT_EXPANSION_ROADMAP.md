@@ -152,13 +152,13 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 ## Next implementation priorities
 
-1. Finish screenshot annotation/review and validate its failure and recovery paths.
-2. Autonomous debugging: connect build/test failures and logs to an agent-assisted diagnose → propose fix → review → apply → rerun loop. No silent destructive edits.
-3. Complete terminal workspace management with background process inventory and stronger reconnect/stop controls.
-4. Complete remote file browsing and IDE-native remote build/test discovery.
-5. Voice command expansion, partial-command UX, spoken agent responses, and wake-listener validation across every screen.
-6. OBD-II expansion: manufacturer-specific read-only profiles, trusted calibration definitions, and validated safe programming adapters only where protocol/hardware support is documented.
-7. Workflow automation, richer Release Lab, remote development, and full Galaxy DeX acceptance.
+1. Autonomous debugging: connect build/test failures and logs to a structured diagnose → reproduce → propose fix → review → apply → rerun loop. Current handoff is analysis-only and requires the user to approve changes.
+2. Terminal workspace management: stronger reconnect behavior, session recovery visibility, and cross-workspace process/session controls.
+3. Remote development: remote file browsing, deeper IDE-native remote build/test discovery, and clear offline/reconnect behavior.
+4. Voice coding: broader command coverage across IDE panels and Git, partial-command UX, language/provider settings, and a robust offline wake-word model with battery validation.
+5. OBD-II expansion: validated service/actuator tests, trusted calibration map definitions, and vehicle-specific programming adapters only where protocol and recovery support are documented.
+6. Workflow automation and Release Lab: visual recipes, approval gates, APK metadata/signature/version comparison, artifact history, and install/test result capture.
+7. Galaxy DeX acceptance: validate LXQt, resizable panels, keyboard shortcuts, mouse interaction, multi-window behavior, and sustained operation on actual Galaxy hardware.
 
 ## Validation gates
 
