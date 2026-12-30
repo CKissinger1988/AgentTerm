@@ -18,6 +18,20 @@ class AgentActivityJournalTest {
         assertEquals(history, AgentActivityJournal.decode(AgentActivityJournal.encode(history)))
     }
 
+    @Test fun filtersByAgentTypeAndSessionOrProfilePrefix() {
+        val first = event(3).copy(sessionId = 12, profileId = "profile-Alpha")
+        val second = event(2, SessionKind.OPENCODE).copy(sessionId = 2, type = AgentActivityJournal.Type.EXITED)
+        val third = event(1).copy(sessionId = 1, profileId = "profile-Beta")
+        val history = listOf(first, second, third)
+        assertEquals(history, AgentActivityJournal.filter(history, null, null, ""))
+        assertEquals(listOf(first, third), AgentActivityJournal.filter(history, SessionKind.CODEX, null, ""))
+        assertEquals(listOf(second), AgentActivityJournal.filter(history, null, AgentActivityJournal.Type.EXITED, ""))
+        assertEquals(listOf(first), AgentActivityJournal.filter(history, null, null, "#12"))
+        assertEquals(listOf(first), AgentActivityJournal.filter(history, SessionKind.CODEX, AgentActivityJournal.Type.TASK_UPDATED, "PROFILE-A"))
+        assertTrue(AgentActivityJournal.filter(history, SessionKind.OPENCODE, null, "profile-beta").isEmpty())
+        assertTrue(AgentActivityJournal.filter(history, null, null, "0").isEmpty())
+    }
+
     @Test fun rejectsShellAndMalformedEntriesAndDoesNotEncodeFreeFormIds() {
         assertTrue(AgentActivityJournal.append(emptyList(), event(1, SessionKind.SHELL)).isEmpty())
         assertTrue(AgentActivityJournal.decode("bad record").isEmpty())

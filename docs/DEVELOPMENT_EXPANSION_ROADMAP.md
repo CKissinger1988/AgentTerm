@@ -26,7 +26,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** durable metadata-only agent activity timeline, capped at 120 events, recording fresh starts/restores, task updates, workspace changes, recovery failures, and exits with elapsed time and exit code. User-controlled history clearing does not stop agents or remove task profiles. The journal does not store terminal output, commands, task titles/notes or workspace names.
 
-**Remaining:** richer live activity signals, per-agent filtering and independent review.
+**Implemented next slice:** the metadata-only journal refreshes live while visible, supports agent-kind and event-type filters plus session number/profile ID prefix, and clearly confirms that clearing removes all stored records. No terminal contents or task text are captured.
+
+**Remaining:** deeper live activity signals and independent review.
 
 ### Phase 2 — Persistent terminal workspaces
 **Partially implemented**
