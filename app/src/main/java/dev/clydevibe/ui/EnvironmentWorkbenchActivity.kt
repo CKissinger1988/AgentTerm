@@ -515,6 +515,7 @@ class EnvironmentWorkbenchActivity : Activity() {
 
     /** Inspect Linux processes inside the selected Ubuntu/PRoot project environment. */
     private fun showProcessInventory() {
+        processInventory = emptyList()
         status.text = "Inspecting Ubuntu processes…"
         output.text = ""
         val captured = StringBuilder()
