@@ -44,16 +44,27 @@ internal object KeyboardShortcutBindings {
     }
 
     fun load(read: (Action) -> String?): Map<Action, Binding> {
-        val result = defaults().toMutableMap()
-        val used = mutableSetOf<Pair<Int, Boolean>>()
-        Action.values().forEach { action ->
-            val parsed = read(action)?.let(::parse)
-            val candidate = parsed?.takeIf { validate(action, it, result) == null }
-                ?: result.getValue(action)
-            val key = candidate.keyCode to candidate.shift
-            if (used.add(key)) result[action] = candidate
+        val defaults = defaults()
+        // Resolve the complete saved mapping first, rather than checking each entry
+        // against defaults that another saved entry may have already freed.
+        val result = Action.values().associateWith { action ->
+            read(action)?.let(::parse)?.takeIf { validate(action, it, emptyMap()) == null }
+                ?: defaults.getValue(action)
+        }.toMutableMap()
+
+        // Repair conflicting/corrupt preferences deterministically. An action using
+        // its own default wins; otherwise the first action wins. Every repair
+        // restores at least one non-default entry, so even cascading conflicts end.
+        while (true) {
+            val conflicts = result.entries.groupBy { it.value }.values.filter { it.size > 1 }
+            if (conflicts.isEmpty()) return result
+            for (group in conflicts) {
+                val winner = group.firstOrNull { defaults.getValue(it.key) == it.value } ?: group.first()
+                for (entry in group) {
+                    if (entry.key != winner.key) result[entry.key] = defaults.getValue(entry.key)
+                }
+            }
         }
-        return result
     }
 
     fun parse(raw: String): Binding? {
