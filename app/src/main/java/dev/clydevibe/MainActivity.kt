@@ -69,6 +69,7 @@ import dev.clydevibe.obd.CalibrationWorkbenchActivity
 import dev.clydevibe.voice.HeyClydeWakeService
 import dev.clydevibe.voice.VoiceCommandRouter
 import dev.clydevibe.voice.VoiceRecognitionSettings
+import dev.clydevibe.voice.OnDeviceDictation
 import dev.clydevibe.voice.VoiceFeedback
 
 class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callbacks {
@@ -80,7 +81,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         const val REQUEST_VOICE_INPUT = 6
         const val REQUEST_WAKE_MICROPHONE = 7
         const val REQUEST_EXPORT_TRANSCRIPT = 8
+        const val REQUEST_DICTATION_MICROPHONE = 9
     }
+
+    private val localDictation = OnDeviceDictation(this)
 
     private data class GitOperation(
         val session: TerminalSession,
@@ -406,8 +410,31 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
      * selected by Android). Recognized text is pasted, never executed automatically.
      */
     private fun startVoiceCodingInput() {
+        if (localDictation.isActive) return
+        val strict = VoiceRecognitionSettings.read(this).onDeviceOnlyDictation
+        if (strict) {
+            when (VoiceRecognitionSettings.dictationRoute(true, OnDeviceDictation.isAvailable(this))) {
+                VoiceRecognitionSettings.DictationRoute.UNAVAILABLE -> {
+                    Toast.makeText(this, "On-device recognition is unavailable; no system fallback was used.", Toast.LENGTH_LONG).show()
+                    resumeHeyClydeListener()
+                    return
+                }
+                else -> Unit
+            }
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_DICTATION_MICROPHONE)
+                return
+            }
+        }
         if (HeyClydeWakeService.isEnabled(this)) {
             startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_PAUSE))
+        }
+        if (strict) {
+            localDictation.start { text, error ->
+                error?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
+                if (text == null || !handleVoiceText(text)) resumeHeyClydeListener()
+            }
+            return
         }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -460,7 +487,12 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             isChecked = current.preferOfflineDictation
         }
         content.addView(offline)
-        content.addView(label("Voice commands currently use English phrases. Other speech languages can be used for dictation. On-device-only applies to the wake listener; push-to-talk uses Android's selected recognition activity. Saving changes stops an active wake listener; enable it again when ready."))
+        val strictDictation = android.widget.CheckBox(this).apply {
+            text = "On-device only for push-to-talk (no system fallback)"
+            isChecked = current.onDeviceOnlyDictation
+        }
+        content.addView(strictDictation)
+        content.addView(label("Voice commands use English phrases. Other supported recognition languages can be used for dictation. Strict dictation requires Android 12+ and an installed on-device model. Saving changes stops an active wake listener; enable it again when ready."))
         VoiceRecognitionSettings.lastWakeError(this)?.let { content.addView(label("Last wake issue: $it")) }
         val dialog = AlertDialog.Builder(this)
             .setTitle("Voice recognition settings")
@@ -475,7 +507,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     language.error = "Enter a valid language tag, such as en-US."
                     return@setOnClickListener
                 }
-                val updated = VoiceRecognitionSettings.Config(tag, providers[provider.selectedItemPosition], offline.isChecked)
+                val updated = VoiceRecognitionSettings.Config(tag, providers[provider.selectedItemPosition], offline.isChecked, strictDictation.isChecked)
                 val wasListening = HeyClydeWakeService.isEnabled(this)
                 VoiceRecognitionSettings.save(this, updated)
                 if (wasListening && updated != current) {
@@ -599,6 +631,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     override fun onPause() {
+        localDictation.cancel()
         try { unregisterReceiver(heyClydeReceiver) } catch (_: IllegalArgumentException) {}
         super.onPause()
     }
@@ -906,6 +939,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     override fun onDestroy() {
+        localDictation.cancel()
         service?.let {
             // A replacement Activity may already be bound after configuration recreation.
             // Only clear callbacks if this instance still owns the service UI connection.
@@ -957,6 +991,12 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         } else if (requestCode == REQUEST_BLE_SCAN) {
             if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) scanBleAdapters()
             else Toast.makeText(this, "Location permission is needed to scan for BLE devices on this Android version.", Toast.LENGTH_LONG).show()
+        } else if (requestCode == REQUEST_DICTATION_MICROPHONE) {
+            if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) startVoiceCodingInput()
+            else {
+                Toast.makeText(this, "Microphone permission is required for on-device voice input.", Toast.LENGTH_LONG).show()
+                resumeHeyClydeListener()
+            }
         } else if (requestCode == REQUEST_WAKE_MICROPHONE) {
             if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) confirmEnableHeyClyde()
             else Toast.makeText(this, "Microphone permission is required for Hey Clyde voice activation.", Toast.LENGTH_LONG).show()
