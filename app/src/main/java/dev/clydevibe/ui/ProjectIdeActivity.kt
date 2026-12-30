@@ -1355,7 +1355,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     private fun showDeviceCaptureDetails(capture: DeviceTestHistory.Capture, captures: List<DeviceTestHistory.Capture>) {
         val others = captures.filter { it.screenshotFile != capture.screenshotFile }
-        val actions = mutableListOf("View screenshot", "View saved log")
+        val actions = mutableListOf("View screenshot", "View saved log", "Verify screenshot content")
         if (others.isNotEmpty()) actions.add("Compare screenshots")
         AlertDialog.Builder(this)
             .setTitle("${capture.timestamp} · ${capture.serial}")
@@ -1363,7 +1363,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 when (index) {
                     0 -> showDeviceScreenshot(capture.screenshotFile)
                     1 -> showDeviceLogcat(capture.logFile)
-                    2 -> chooseDeviceCapture("Choose comparison capture", others) { other ->
+                    2 -> verifyDeviceScreenshotContent(capture.screenshotFile)
+                    3 -> chooseDeviceCapture("Choose comparison capture", others) { other ->
                         showDeviceCaptureComparison(capture, other)
                     }
                 }
@@ -1372,6 +1373,44 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 chooseDeviceCapture("Device test history", captures) { showDeviceCaptureDetails(it, captures) }
             }
             .show()
+    }
+
+    private fun verifyDeviceScreenshotContent(screenshot: File) {
+        if (!DeviceTestHistory.isSafeCaptureFile(env.rootfs, projectRoot, screenshot, DeviceTestHistory.MAX_CAPTURE_SCREENSHOT_BYTES)) {
+            Toast.makeText(this, "Screenshot path is invalid or outside device history.", Toast.LENGTH_LONG).show()
+            return
+        }
+        Toast.makeText(this, "Verifying screenshot content…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val result = runCatching { ScreenshotContentVerifier.verify(screenshot) }.getOrElse { error ->
+                ScreenshotContentVerifier.Result(
+                    ScreenshotContentVerifier.Status.INVALID, null, null, null, null,
+                    detail = "Verification failed: ${error.message ?: error.javaClass.simpleName}",
+                )
+            }
+            val report = ScreenshotContentVerifier.format(result)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val text = TextView(this).apply {
+                    text = report
+                    textSize = 12f
+                    setTextColor(0xffdce6f2.toInt())
+                    typeface = android.graphics.Typeface.MONOSPACE
+                    setTextIsSelectable(true)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                }
+                AlertDialog.Builder(this)
+                    .setTitle("Screenshot content verification")
+                    .setView(ScrollView(this).apply { addView(text) })
+                    .setPositiveButton("Close", null)
+                    .setNeutralButton("Copy report") { _, _ ->
+                        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe screenshot verification", report))
+                        Toast.makeText(this, "Verification report copied.", Toast.LENGTH_SHORT).show()
+                    }
+                    .show()
+            }
+        }.start()
     }
 
     private fun showDeviceCaptureComparison(first: DeviceTestHistory.Capture, second: DeviceTestHistory.Capture) {

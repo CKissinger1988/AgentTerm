@@ -183,7 +183,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Combined Release Lab signature and lineage report. APK actions → **Combined signature + lineage report** runs installed-SDK `apksigner` on a digest-matched temporary copy, then verifies proof-of-rotation lineage for the same reviewed SHA-256. A pure assessment policy separates signature-and-lineage success, signature-only success without a lineage, lineage-only success when apksigner failed, signer mismatch, invalid/changed/tampered lineage, and unverified evidence. The report includes bounded redacted apksigner output, the lineage report, and observed reference comparisons for the same package ID. Passing both checks does not prove signer trust, guarantee Android update acceptance, or authorize publication.
 
-**Remaining:** authorized automated triggers, automatic capture for richer smoke/test workflows, and screenshot-content verification.
+- Bounded screenshot-content verification for saved device captures. Device test history → capture details → **Verify screenshot content** runs off the UI thread on a bounded project-confined capture and reports SHA-256, dimensions, PNG format, sampled colors and luminance range. It verifies PNG signature, chunk CRCs, non-interlaced 8-bit grayscale/grayscale-alpha/RGB/RGBA structure, bounded zlib decoding, row filters and sampled pixel variation, separating non-uniform image content from uniform/blank or corrupt captures. It rejects truncated, trailing-data, crc-failed, palette, 16-bit, interlaced or oversized images and reports unsupported formats explicitly. A blank result can still be a legitimate flat-color screen; the check does not perform OCR, recognize app controls or expected screens, or establish UI, smoke-test or hardware acceptance.
+
+**Remaining:** authorized automated triggers and automatic capture for richer smoke/test workflows.
 
 ### Phase 9 — Remote development
 **Implemented foundation**

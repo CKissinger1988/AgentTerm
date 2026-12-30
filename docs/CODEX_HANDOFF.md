@@ -9,8 +9,8 @@ Primary repository: https://github.com/CKissinger1988/ClydeVibe
 - Starting `origin/main`: `9b461f2` — `Add persisted workflow review schedules and standalone task event reminders (#190)`.
 - Open pull requests at handoff start: `#191` (`fix/external-launch-review`, head `c65809d`) and `#192` (`fix/foreground-wake-routing`, head `13ab70e`).
 - Open issues: `#167` (agent handoff directive) and `#171` (post-handoff regression review).
-- Current local branch: `integration/roadmap-continue`.
-- Local branch state: clean after this handoff commit. The commits have **not** been pushed. The Freebuff GitHub app is connected for the owner account, but terminal git still has no credential: `git push --dry-run` fails with `fatal: could not read Username for 'https://github.com'`. A remote branch `integration/roadmap-continue` was created through the GitHub app at `9b461f2` only (no local commits are on GitHub yet). `origin/main` is still `9b461f2` on GitHub.
+- Current local branch: `integration/roadmap-continue`, pushed to `origin` (previous remote head `0d715d6`, plus the screenshot-verification and handoff commits pushed next).
+- GitHub state: PR `#193` (https://github.com/CKissinger1988/ClydeVibe/pull/193) is open from `integration/roadmap-continue` to `main`. Android CI run `52817436945` for `0d715d6` **passed** and uploaded the `clydevibe-apk` workflow artifact. Publication did not run for the pull-request event. `origin/main` is still `9b461f2`.
 - No legacy branding strings were found in repository text. An old `AgentTerm-debug*.apk` asset still exists on the historical `v0.1.0-debug` GitHub release and needs cleanup when GitHub access is available.
 - Audit confirmed that the static findings in `#171` are addressed in current source: OpenCode curl timeouts, ELF64 magic/class/endian checks, PATH-shadow rejection, private LXQt runtime directories, immutable extended-attribute fail-closed replacement, independent desktop extra-key visibility, scrollable popup bounded to window bounds, and capability-filtered terminal context actions. No new code was needed for those findings; `#171` still needs final PR/issue closure with GitHub access.
 - The user request remains to continue the roadmap, test and document every slice, push everything, and keep this handoff current. Do not claim the roadmap is complete while the remaining items and hardware/account blockers below exist.
@@ -133,6 +133,17 @@ Primary repository: https://github.com/CKissinger1988/ClydeVibe
 - Added `ApkUpdateEvidenceTest` covering every combined status, digest mismatch rejection, failed-signature handling, signer mismatch, unavailable lineage and bounded/redacted output. Test count: 6.
 - Limits: `apksigner` still runs only when the Linux environment has an installed SDK; failure or cancellation produces `LINEAGE_ONLY` or `NOT_VERIFIED`, never a pass. No UI or physical-device test was done.
 
+### Screenshot content verification for device captures
+
+- Added `app/src/main/java/dev/clydevibe/ui/ScreenshotContentVerifier.kt`:
+  - Pure bounded PNG verifier: validates signature, chunk CRC32s, IEND/trailing data, dimensions (at most 8192 per side, 16M pixels), file size (32 MiB) and expanded raw pixels (64 MiB).
+  - Supports non-interlaced 8-bit grayscale, grayscale-alpha, RGB and RGBA. Reports palette, 16-bit and interlaced images as unsupported instead of silently accepting them.
+  - Inflates IDAT through bounded zlib decoding, reverses None/Sub/Up/Average/Paeth row filters, samples a grid of at most 128×128 points, and reports SHA-256, dimensions, format, sampled color count and luminance range.
+  - Classifies non-uniform content as `CONTENT`, single-color captures as `BLANK` (with a warning that a flat-color screen may be legitimate), and corrupt/unsupported input as `INVALID` or `UNSUPPORTED`. The report states it does not perform OCR or prove the expected app screen or UI/hardware acceptance.
+- Added Device test history → capture details → **Verify screenshot content**: checks the capture path through `DeviceTestHistory.isSafeCaptureFile`, verifies off the UI thread, and shows the report with a **Copy report** action. No file is modified or created.
+- Added `app/src/test/java/dev/clydevibe/ui/ScreenshotContentVerifierTest.kt` (6 tests): varied RGBA content/digest/report scope, uniform blank reporting, grayscale and Sub filter decoding, bad CRC/truncated/non-PNG/over-limit input, interlaced and oversized dimensions, and real-file digest stability.
+- Limits: not run on a device or emulator. Sampling can miss tiny anomalies and cannot confirm that the screenshot shows the expected screen, controls or text.
+
 ### Review fixes in `bf51d0b`
 
 - `ApkSigningLineage` now rejects a newest lineage node that specifies a child-signing algorithm; added a mutation test for this in the direct encoded-lineage test.
@@ -201,12 +212,19 @@ Continuation changes in commit `bf51d0b` (combined signature + lineage report an
 - Extended `ProjectIdeActivity.kt` with the combined report action and progress/cancel flow.
 - Updated `README.md`, `docs/DEVELOPMENT_EXPANSION_ROADMAP.md` and this handoff document.
 
+Screenshot-content verification slice (commit `Verify saved device screenshot content`):
+
+- Added `app/src/main/java/dev/clydevibe/ui/ScreenshotContentVerifier.kt` and `app/src/test/java/dev/clydevibe/ui/ScreenshotContentVerifierTest.kt`.
+- Extended `ProjectIdeActivity.kt` device capture details with **Verify screenshot content** and a copyable report dialog.
+- Updated `docs/DEVELOPMENT_EXPANSION_ROADMAP.md` and this handoff document.
+
 Architectural decisions:
 
 - Keep reminder policy (including exact/inexact selection), release history and proof-of-rotation verification pure/JVM-testable where possible; keep Android alarm/notification and Activity UI code thin.
 - Store only recipe identifiers/paths in alarm extras, and always re-read persisted recipes before notifying so stale or tampered extras cannot trigger an action.
 - Keep automated command evidence separate by check/source fields rather than merging it into user-reported results.
 - Keep proof-of-rotation verification separate from fingerprint comparison and from `apksigner` content-signature verification; never present one as the other.
+- Keep screenshot-content verification pure/JVM-testable and read-only; decode and sample bounded PNG data off the UI thread, and state clearly that content presence is not OCR, expected-screen matching or UI/hardware acceptance.
 - Preserve backward decoding for older Release Lab records and existing workflow recipe preferences.
 
 ## 4. Tests performed and actual results
@@ -218,8 +236,9 @@ Environment provisioned outside the repository under `/workspace/chats/6bbd02223
 - Focused Gradle tests after install capture: `ReleaseLabHistoryTest` + `ApkSigningLineageTest` — **passed**.
 - Focused `ApkSigningLineageTest` after multi-signer rotation changes — **passed** (8 tests).
 - Focused `ApkSigningLineageTest` + `ApkUpdateEvidenceTest` after review fixes and combined report — **passed** (14 tests).
-- Final full `./gradlew --no-daemon -Pclydevibe.prebuiltNative=true testDebugUnitTest assembleRelease` after all code/doc changes — **BUILD SUCCESSFUL**:
-  - 64 test classes, **316 tests**, 0 failures, 0 errors, 0 skipped.
+- Focused `ScreenshotContentVerifierTest` after the first digest expectation fix — **passed** (6 tests).
+- Final full `./gradlew --no-daemon -Pclydevibe.prebuiltNative=true testDebugUnitTest assembleRelease` after screenshot-verification code — **BUILD SUCCESSFUL**:
+  - 65 test classes, **322 tests**, 0 failures, 0 errors, 0 skipped.
 - `apksigner verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk` — **Verifies** with APK Signature Scheme v2, one debug signer (`CN=Android Debug`). Built APK is not v3 signed, so it has no lineage; this is expected for the local debug signing config.
 - `apksigner verify --min-sdk-version 28 --verbose --print-certs app/src/test/resources/signing/rotation-v3.apk` — **Verifies** with v3 and v3.1; reports new cert for SDK 33+ and old cert for SDK 24–32.
 - `apksigner verify --min-sdk-version 28 --verbose --print-certs app/src/test/resources/signing/single-key-v3.apk` — **Verifies** with v3, one signer, no v3.1.
@@ -231,7 +250,8 @@ Not performed in this environment:
 - No physical Samsung Galaxy, DeX, external display, keyboard/mouse, vehicle, SSH-host or notification-delivery hardware test.
 - No emulator/UI interaction or visual regression run.
 - No CI chroot provisioning or LXQt smoke run (CI workflow unchanged; local environment lacks root/sudo).
-- No GitHub CI run for the local commits because the branch could not be pushed.
+- GitHub Android CI run `52817436945` for pushed head `0d715d6` **passed** (pull-request event, `conclusion: success`), with artifact `clydevibe-apk` (2,952,999 bytes, expires 2027-01-13). The screenshot-verification commit needs its own CI run; publication was not attempted by the PR workflow.
+- No on-device or emulator UI check of the new screenshot-content verification dialog was run.
 - No automated test can prove that Android AlarmManager delivers at a desired wall-clock time under a specific OEM battery policy.
 - No full APK content-signature verification is performed by `ApkSigningLineage`; the existing `apksigner` action handles that separately.
 
@@ -251,22 +271,23 @@ Local branch: `integration/roadmap-continue`, based on `main` at `9b461f2`.
 - `d54de45` — Verify SDK-targeted multi-signer rotation across v2, v3 and v3.1 blocks.
 - `27e02d2` — Record multi-signer rotation verification results in handoff.
 - `bf51d0b` — Add combined signature and lineage report and tighten lineage review.
-- Final documentation-only commit adds this handoff update; see `git log -1`.
+- `0d715d6` — Record combined signature report and review fixes in handoff.
+- Screenshot-content verification commit follows `0d715d6` (message: `Verify saved device screenshot content`); this handoff commit follows it. See `git log -3`.
 
-GitHub PRs `#191` and `#192` remain open on GitHub. The connected GitHub app can read/write repository objects through integration tools, but it does not provide a terminal git credential and uploading the full changed tree through inline tool payloads is impractical. To push the exact local commits, save a repository-write GitHub token as the project secret `GITHUB_TOKEN` (Settings → Project settings → Secrets) and retry the terminal push in a later message.
+Branch `integration/roadmap-continue` is pushed to `https://github.com/CKissinger1988/ClydeVibe.git`, and PR `#193` is open against `main`. PRs `#191` and `#192` remain open but their commits are already merged into the integration branch and included in PR `#193`; close them once `#193` merges. Push authentication uses the project secret `GITHUB_TOKEN` through a repository-local credential helper; the secret value is never written to repository files.
 
 ## 6. APK build and release information
 
 - Local artifact: `app/build/outputs/apk/release/app-release.apk`
-- Local size: 3,040,331 bytes (about 2.90 MiB).
-- Local SHA-256: `8fe198d6df445726b5dc208a3643bd6f939abf962a01e92ad68b17e42ab1f058`.
-- Built from commit `bf51d0b` after all application code changes; only this handoff document changed afterward.
+- Local size: 3,056,715 bytes (about 2.92 MiB).
+- Local SHA-256: `3fd7936a1645e46384a6e2cc14baf37060e7e1888c62c9e883dd3338c4fba684`.
+- Built from the workspace after the screenshot-verification code changes; only this handoff document changed afterward.
 - APK manifest includes `android.permission.SCHEDULE_EXACT_ALARM` (confirmed with `aapt2 dump permissions`).
 - `versionCode`: `30400`
 - `versionName`: `1.0.3-alpha.30400`
 - `package`: `dev.clydevibe`; minSdk 26; targetSdk 28; compileSdk 35.
 - Signer: local debug key only (`CN=Android Debug`, cert SHA-256 `81738fc86c88b4d4bde73539161f1912e6c30c3a0b002e65b6b5ecaf67ee2b32`). This APK is **Alpha**, is not an in-place update for any existing build with a different signer, has no v3 lineage, and is not published.
-- No direct public APK download URL exists for this continuation because GitHub push/release publishing is blocked by missing GitHub credentials. Existing GitHub releases do not contain this build.
+- No direct public APK download URL exists yet for this build. CI uploaded a debug/Alpha test artifact (`clydevibe-apk`) on PR run `52817436945`, but it requires GitHub authentication and expires. A signed Alpha release can only appear after a pushed `main`/`fix/**` run with persistent test-signing secrets; that publication path has not yet been confirmed for this continuation.
 - No stable signing credentials were read, created or exposed. Stable signing and final DeX acceptance remain deferred.
 
 ## 7. Remaining roadmap requirements
@@ -274,7 +295,7 @@ GitHub PRs `#191` and `#192` remain open on GitHub. The connected GitHub app can
 The canonical list remains in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`. The completion claim is limited to implemented and tested slices above. Unfinished work includes:
 
 - Authorized automated trigger policy for workflows.
-- Automatic capture for richer smoke/test workflows, and screenshot-content verification.
+- Automatic capture for richer smoke/test workflows.
 - Broader dependency management and reviewed dependency mutations across package managers; richer preview-to-editor mapping.
 - Durable reusable remote recipes, artifact retrieval orchestration, broader remote editor capabilities, and live authorized SSH acceptance.
 - Direct authorized Android USB permission forwarding into the Linux environment.
@@ -287,21 +308,22 @@ The canonical list remains in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`. The compl
 
 ## 8. Known issues and genuine blockers
 
-- **Terminal git credential is absent.** The Freebuff GitHub app is connected, but the HTTPS clone still has no credential for `git push`; commit pushing, PR merging/closure and CI-triggered release publishing cannot run from the terminal until the owner saves a repository-write token as project secret `GITHUB_TOKEN`. Do not paste tokens into chat or files.
-- **Test signing secrets are not configured** in this environment. CI Alpha publication requires the repository's persistent test-signing secrets; local builds use the debug signer.
+- **GitHub publishing status:** project secret `GITHUB_TOKEN` now authenticates terminal pushes, `integration/roadmap-continue` is pushed, PR `#193` is open and PR CI passed on `0d715d6`. The new screenshot-verification commit still needs its own CI run and PR merge. Do not paste tokens into chat or files.
+- **Test signing secrets / Alpha publication:** local builds use the debug signer. CI Alpha publication requires repository persistent test-signing secrets on a pushed `main`/`fix/**` workflow run; PR run `52817436945` uploaded only a workflow artifact and did not publish a release.
 - **Physical hardware testing** remains owner-only. No hardware acceptance is claimed.
-- **PR #192 conflict** was resolved locally and tested, but GitHub will continue to show the PR as conflicted/open until the integration branch is pushed or a conflict-resolved branch is pushed and merged.
+- **PR #191/#192 closure:** both are merged into the pushed integration branch and included in PR `#193`; they remain open on GitHub until `#193` merges and they are closed.
+- **Screenshot verification limits:** supports only non-interlaced 8-bit grayscale, grayscale-alpha, RGB and RGBA PNG within 8192 px per side, 16M pixels, 32 MiB files and 64 MiB raw pixels. Palette, 16-bit, interlaced, trailing-data and corrupt files are rejected or reported unsupported. Sampling uses at most a 128×128 grid, so tiny differences may be missed; uniform captures may be legitimate flat-color screens. No OCR, expected-screen matching, UI test or device/emulator run exists.
 - **Notification delivery** depends on Android notification permission, OEM battery settings and Doze. Reminders default to inexact delivery; opt-in exact timing depends on Android exact-alarm access and can still be delayed by OEM policy. Force-stop clears pending alarms until relaunch. No physical exact-alarm permission flow or delivery test was done.
 - **Proof-of-rotation limits** are intentional and documented: up to one signer per v2/v3/v3.1 block is bound, though multiple SDK-targeted blocks from one lineage are supported; no APK content-signature verification inside the lineage parser; multiple signers inside one block report `UNAVAILABLE`; no proof attribute means no lineage conclusion; an Android-reported signer outside the verified block signers still produces `SIGNER_MISMATCH`. Verification does not prove update eligibility.
 - **Combined report limits:** `apksigner` runs only inside the Linux environment with an installed Android SDK; failure leaves signature evidence unverified. The report combines checks and observed reference comparisons only. It does not install the APK, establish signer trust, guarantee Android update acceptance, or authorize release. No combined-report UI flow was run on a device or emulator.
 
 ## 9. Exact recommended next development steps
 
-1. Save a repository-write GitHub token in Freebuff under Settings → Project settings → Secrets as `GITHUB_TOKEN`, then push `integration/roadmap-continue` from this workspace. Run CI on the exact head. If green, merge/close `#191` and `#192` as appropriate and merge the continuation into `main` (the local integration branch already contains tested local merges of both PRs).
-2. After GitHub access exists, delete the legacy `AgentTerm-debug*.apk` assets from the old `v0.1.0-debug` release, review/close issue `#171` with a note that its findings were verified, and check issue `#167` for any newer owner instructions.
-3. Produce one Alpha APK from the merged `main` CI run. Copy its direct asset URL into the handoff/issue. Do not promote to stable until stable signing and Galaxy/DeX hardware acceptance are complete.
+1. Push the screenshot-verification and handoff commits, confirm PR `#193` CI is green on the exact head, then merge PR `#193` to `main`. Close PRs `#191` and `#192` after the merge.
+2. Watch the resulting `main` CI run. If persistent test-signing secrets are configured, a single signed Alpha release `test-v1.0.3-alpha.<run>` should be published; copy its direct asset URL into this handoff and issue `#167`. If no release appears, record the test-signing secret blocker and do not claim an Alpha release.
+3. Clean up the legacy `AgentTerm-debug*.apk` assets from the old `v0.1.0-debug` release, and review/close issue `#171` with a note that its findings were verified while confirming issue `#167` has no newer owner instructions.
 4. Continue the remaining roadmap with small, independently tested slices. Feasible next slices that need no hardware/credentials:
    - Add automatic capture for richer reviewed smoke/test workflows beyond install-only and smoke.
    - Implement a reviewed project-specific Gradle signing configuration flow that does not store or expose key passwords and does not auto-overwrite project files.
-   - Add screenshot-content verification for device captures beyond PNG signature and size checks.
+   - Add an authorized automated trigger policy for workflows that preserves explicit foreground approval and never starts steps unexpectedly.
 5. Keep physical Galaxy/DeX, notification-delivery, SSH-host, vehicle/OBD and USB-permission acceptance clearly blocked until owner hardware/credentials are available. Never claim hardware acceptance from CI or unit tests.
