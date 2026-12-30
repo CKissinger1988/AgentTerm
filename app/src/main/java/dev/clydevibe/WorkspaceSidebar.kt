@@ -21,6 +21,8 @@ class WorkspaceSidebar(context: Context) : LinearLayout(context) {
     private val sections = linkedMapOf<String, View>()
     private val activityItems = linkedMapOf<String, TextView>()
     private var activeSection: String? = null
+    private var panelWidthDp = 220
+    private var resizeGrip: View? = null
     var isPanelVisible: Boolean = true
         private set
 
@@ -74,7 +76,8 @@ class WorkspaceSidebar(context: Context) : LinearLayout(context) {
         activeSection = key
         isPanelVisible = true
         panel.visibility = VISIBLE
-        updateOuterWidth(dp(260))
+        resizeGrip?.visibility = VISIBLE
+        updateOuterWidth(expandedWidthPixels())
         panelTitle.text = key.uppercase()
         panelBody.removeAllViews()
         (content.parent as? ViewGroup)?.removeView(content)
@@ -86,9 +89,52 @@ class WorkspaceSidebar(context: Context) : LinearLayout(context) {
     fun collapsePanel() {
         isPanelVisible = false
         panel.visibility = GONE
+        resizeGrip?.visibility = GONE
         updateOuterWidth(dp(48))
         updateActivityItems()
         requestLayout()
+    }
+
+    fun expandedWidthPixels(): Int = dp(40 + panelWidthDp + if (resizeGrip != null) 8 else 0)
+
+    /** Opt-in for wide project windows; existing narrow sidebars keep their original behavior. */
+    fun enablePanelResize(initialWidthDp: Int, maximumWidthDp: Int, onChanged: (Int) -> Unit) {
+        if (resizeGrip != null) return
+        val maximum = maximumWidthDp.coerceAtLeast(160)
+        fun applyWidth(value: Int) {
+            panelWidthDp = value.coerceIn(160, maximum)
+            panel.layoutParams = panel.layoutParams.apply { width = dp(panelWidthDp) }
+            if (isPanelVisible) updateOuterWidth(expandedWidthPixels())
+        }
+        val grip = View(context).apply {
+            setBackgroundColor(0xff253342.toInt())
+            contentDescription = "Resize project sidebar"
+            pointerIcon = android.view.PointerIcon.getSystemIcon(context, android.view.PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW)
+            var startX = 0f
+            var startWidth = 0
+            setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        startX = event.rawX
+                        startWidth = panelWidthDp
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        applyWidth(startWidth + ((event.rawX - startX) / resources.displayMetrics.density).toInt())
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                        onChanged(panelWidthDp)
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+        resizeGrip = grip
+        addView(grip, LayoutParams(dp(8), ViewGroup.LayoutParams.MATCH_PARENT))
+        grip.visibility = if (isPanelVisible) VISIBLE else GONE
+        applyWidth(initialWidthDp)
     }
 
     private fun updateActivityItems() {

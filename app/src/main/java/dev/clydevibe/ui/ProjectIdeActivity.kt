@@ -110,6 +110,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var wide = false
     private var splitWorkspace = false
     private var splitRatio = 0.5f
+    private var terminalHeightRatio = 0f
+    private var terminalSplitRatio = 0.5f
     private var activePanel = WorkspacePanel.EDITOR
     private var taskOutput: TextView? = null
     private var artifactRows: LinearLayout? = null
@@ -354,6 +356,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         loadTaskHistory()
         wide = resources.configuration.screenWidthDp >= 720 ||
             (resources.configuration.screenWidthDp >= 600 && resources.configuration.orientation == 2)
+        terminalHeightRatio = WorkspacePanelSizing.heightPreference(layoutPrefs.getFloat("terminal_height_${if (wide) "wide" else "phone"}", 0f))
+        terminalSplitRatio = WorkspacePanelSizing.split(layoutPrefs.getFloat("terminal_split_${if (wide) "wide" else "phone"}", 0.5f))
         buildWorkspace()
         refreshExplorer()
         val restoredPath = savedInstanceState?.getString(STATE_ACTIVE_FILE)
@@ -725,10 +729,16 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Return to the live Linux terminal. Existing CLI sessions remain available.",
             "Open terminal",
         ) { toggleTerminalDock() })
-        if (wide) workspaceSidebar.showSection("Explorer") else workspaceSidebar.collapsePanel()
+        if (wide) {
+            workspaceSidebar.enablePanelResize(
+                workspaceLayoutPreferences().getInt("sidebar_width_dp", 220),
+                (resources.configuration.screenWidthDp * 0.38f).toInt().coerceAtLeast(160),
+            ) { width -> workspaceLayoutPreferences().edit().putInt("sidebar_width_dp", width).apply() }
+            workspaceSidebar.showSection("Explorer")
+        } else workspaceSidebar.collapsePanel()
         body.addView(
             workspaceSidebar,
-            LinearLayout.LayoutParams(dp(if (wide) 260 else 40), -1),
+            LinearLayout.LayoutParams(if (wide) workspaceSidebar.expandedWidthPixels() else dp(40), -1),
         )
         body.addView(contentArea, LinearLayout.LayoutParams(0, -1, 1f))
         root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -751,14 +761,18 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                         true
                     }
                     android.view.MotionEvent.ACTION_MOVE -> {
-                        val maxHeight = (resources.displayMetrics.heightPixels * 0.65f).toInt()
-                        val height = (dragStartHeight + dragStartY - event.rawY).toInt()
-                            .coerceIn(dp(120), maxHeight)
+                        val available = root.height.coerceAtLeast(1)
+                        val desired = (dragStartHeight + dragStartY - event.rawY).toInt()
+                        val height = WorkspacePanelSizing.heightPixels(desired, available, dp(120))
+                        terminalHeightRatio = WorkspacePanelSizing.heightPreference(height.toFloat() / available)
                         terminalDock.layoutParams = terminalDock.layoutParams.apply { this.height = height }
                         true
                     }
                     android.view.MotionEvent.ACTION_UP,
-                    android.view.MotionEvent.ACTION_CANCEL -> true
+                    android.view.MotionEvent.ACTION_CANCEL -> {
+                        saveWorkspaceLayout()
+                        true
+                    }
                     else -> false
                 }
             }
@@ -804,6 +818,17 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         terminalPaneContainer.addView(primaryTerminalPane, LinearLayout.LayoutParams(-1, 0, 1f))
         terminalDock.addView(terminalPaneContainer, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(terminalDock, LinearLayout.LayoutParams(-1, dp(if (wide) 280 else 220)))
+        root.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            val available = bottom - top
+            if (available > 0 && available != oldBottom - oldTop) {
+                val desired = if (terminalHeightRatio > 0f) (available * terminalHeightRatio).toInt()
+                    else dp(if (wide) 280 else 220)
+                val height = WorkspacePanelSizing.heightPixels(desired, available, dp(120))
+                if (terminalDock.layoutParams.height != height) {
+                    terminalDock.layoutParams = terminalDock.layoutParams.apply { this.height = height }
+                }
+            }
+        }
 
         if (!wide) {
             val bottom = HorizontalScrollView(this)
@@ -853,6 +878,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                                 contentArea.requestLayout()
                                 true
                             }
+                            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                                saveWorkspaceLayout()
+                                true
+                            }
                             else -> true
                         }
                     }
@@ -876,7 +905,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         if (!::projectRoot.isInitialized) return
         workspaceLayoutPreferences().edit()
             .putBoolean("split", splitWorkspace)
-            .putFloat("split_ratio", splitRatio.coerceIn(0.25f, 0.75f))
+            .putFloat("split_ratio", WorkspacePanelSizing.split(splitRatio))
+            .putFloat("terminal_height_${if (wide) "wide" else "phone"}", terminalHeightRatio)
+            .putFloat("terminal_split_${if (wide) "wide" else "phone"}", terminalSplitRatio)
             .putString("panel", activePanel.name)
             .apply()
     }
@@ -3858,16 +3889,42 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         splitTerminalExtraKeys = extraKeys
         pane.addView(extraKeys, LinearLayout.LayoutParams(-1, -2))
         splitTerminalPane = pane
-        splitTerminalDivider = View(this).apply { setBackgroundColor(0xff34485d.toInt()) }
+        splitTerminalDivider = View(this).apply {
+            setBackgroundColor(0xff34485d.toInt())
+            contentDescription = "Resize the two terminal panes"
+            pointerIcon = android.view.PointerIcon.getSystemIcon(this@ProjectIdeActivity,
+                if (wide) android.view.PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW else android.view.PointerIcon.TYPE_VERTICAL_DOUBLE_ARROW)
+            setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> true
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        val location = IntArray(2)
+                        terminalPaneContainer.getLocationOnScreen(location)
+                        val total = if (wide) terminalPaneContainer.width else terminalPaneContainer.height
+                        val position = if (wide) event.rawX - location[0] else event.rawY - location[1]
+                        terminalSplitRatio = WorkspacePanelSizing.split(position / total.coerceAtLeast(1))
+                        (primaryTerminalPane.layoutParams as LinearLayout.LayoutParams).weight = terminalSplitRatio
+                        (pane.layoutParams as LinearLayout.LayoutParams).weight = 1f - terminalSplitRatio
+                        terminalPaneContainer.requestLayout()
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                        saveWorkspaceLayout()
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
         terminalPaneContainer.orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
         if (wide) {
-            terminalPaneContainer.addView(splitTerminalDivider, LinearLayout.LayoutParams(dp(1), -1))
-            terminalPaneContainer.addView(pane, LinearLayout.LayoutParams(0, -1, 1f))
-            primaryTerminalPane.layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
+            terminalPaneContainer.addView(splitTerminalDivider, LinearLayout.LayoutParams(dp(8), -1))
+            terminalPaneContainer.addView(pane, LinearLayout.LayoutParams(0, -1, 1f - terminalSplitRatio))
+            primaryTerminalPane.layoutParams = LinearLayout.LayoutParams(0, -1, terminalSplitRatio)
         } else {
-            terminalPaneContainer.addView(splitTerminalDivider, LinearLayout.LayoutParams(-1, dp(1)))
-            terminalPaneContainer.addView(pane, LinearLayout.LayoutParams(-1, 0, 1f))
-            primaryTerminalPane.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+            terminalPaneContainer.addView(splitTerminalDivider, LinearLayout.LayoutParams(-1, dp(8)))
+            terminalPaneContainer.addView(pane, LinearLayout.LayoutParams(-1, 0, 1f - terminalSplitRatio))
+            primaryTerminalPane.layoutParams = LinearLayout.LayoutParams(-1, 0, terminalSplitRatio)
         }
         attachSplitTerminalSession(session)
         pane.requestFocus()

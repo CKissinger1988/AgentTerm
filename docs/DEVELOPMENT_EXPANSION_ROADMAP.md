@@ -54,7 +54,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** configurable Ctrl-based hardware shortcuts with collision checks, reset-to-defaults, and persistent bindings.
 
-**Remaining:** fully resizable persisted panels beyond the current split workspace, richer mouse context menus, and systematic Galaxy DeX acceptance testing.
+- Project sidebar resizing in wide layouts, persisted terminal dock height, draggable split-terminal divider and immediate persistence of editor divider changes. Phone/wide terminal ratios are stored separately and clamped to the available window.
+
+**Remaining:** richer mouse context menus and systematic Galaxy DeX acceptance testing of panel resizing and persistence.
 
 ### Phase 4 — Project intelligence and autonomous debugging
 **Project intelligence baseline implemented**
