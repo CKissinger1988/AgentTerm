@@ -2735,6 +2735,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             addView(label("Project preview", 16f, 0xff83cfff.toInt()), LinearLayout.LayoutParams(0, -2, 1f))
             addView(button("Back") { if (previewWebView?.canGoBack() == true) previewWebView?.goBack() })
             addView(button("Reload") { loadPreview() })
+            addView(button("Source") { showPreviewSourceCandidates() })
         }
         root.addView(titleRow, LinearLayout.LayoutParams(-1, dp(44)))
         previewUrlField = EditText(this).apply {
@@ -2792,6 +2793,24 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         root.addView(previewWebView, LinearLayout.LayoutParams(-1, 0, 1f))
         return root
+    }
+
+    private fun showPreviewSourceCandidates() {
+        val url = previewWebView?.url.orEmpty()
+        val candidates = PreviewSourceNavigation.candidates(projectRoot, url)
+        if (candidates.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("No direct preview source")
+                .setMessage("Only existing local text files and directory index pages can be mapped directly. Dynamic routes, remote URLs, and generated assets may not correspond to one source file.")
+                .setNegativeButton("Close", null)
+                .setPositiveButton("Find project source") { _, _ -> showProjectIntelligence() }.show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Possible preview source")
+            .setItems(candidates.toTypedArray()) { _, index ->
+                val file = PreviewSourceNavigation.resolve(projectRoot, candidates[index])
+                if (file == null) Toast.makeText(this, "Source candidate changed or is unavailable.", Toast.LENGTH_SHORT).show()
+                else runEditorAction { openFile(file) }
+            }.setNegativeButton("Cancel", null).show()
     }
 
     private fun loadPreview() {
@@ -3777,6 +3796,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Compare npm dependency declarations" to { showNpmDependencyAudit() },
             "Review Git changes" to { showPanel(WorkspacePanel.CHANGES) },
             "Open project preview" to { showPanel(WorkspacePanel.PREVIEW); loadPreview() },
+            "Find current preview source" to { showPreviewSourceCandidates() },
             "Open Android device testing" to { showPanel(WorkspacePanel.ANDROID) },
             "Toggle split workspace" to { toggleSplitWorkspace() },
             "Show terminal" to { toggleTerminalDock() },
@@ -4673,7 +4693,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun isTextFile(file: File): Boolean {
         val ext = file.extension.lowercase()
         return ext in setOf("kt","kts","java","xml","json","md","txt","gradle","properties","toml",
-            "yaml","yml","py","js","jsx","ts","tsx","html","css","scss","sh","bash","c","h","cpp",
+            "yaml","yml","py","js","jsx","ts","tsx","html","htm","svg","vue","svelte","css","scss","sh","bash","c","h","cpp",
             "hpp","rs","go","sql","gitignore","env","lock") || file.name in setOf("Dockerfile","Makefile","README")
     }
 
