@@ -62,6 +62,11 @@ class TerminalSession(
         private set
     @Volatile var lastOutputAtMs: Long = 0L
         private set
+    /** Volatile transport counters only; no input or output text is retained here. */
+    @Volatile var lastPtyWriteAtMs: Long = 0L
+        private set
+    @Volatile var outputBytes: Long = 0L
+        private set
     @Volatile var exitCode: Int? = null
         private set
     @Volatile var userClosed: Boolean = false
@@ -107,6 +112,8 @@ class TerminalSession(
         pid = pidOut[0]
         startedAtMs = System.currentTimeMillis()
         lastOutputAtMs = 0L
+        lastPtyWriteAtMs = 0L
+        outputBytes = 0L
         try {
             val descriptor = ParcelFileDescriptor.adoptFd(master)
             pfd = descriptor
@@ -147,6 +154,7 @@ class TerminalSession(
                 if (n <= 0) break
                 emulator.process(buf, 0, n)
                 lastOutputAtMs = System.currentTimeMillis()
+                outputBytes = outputBytes.coerceAtMost(Long.MAX_VALUE - n.toLong()) + n.toLong()
             }
         } catch (_: IOException) {
             // EIO when the slave side closes - normal end of session.
@@ -186,8 +194,10 @@ class TerminalSession(
         try {
             writer.execute {
                 try {
-                    output?.write(data)
-                    output?.flush()
+                    val stream = output ?: return@execute
+                    stream.write(data)
+                    stream.flush()
+                    lastPtyWriteAtMs = System.currentTimeMillis()
                 } catch (_: IOException) {
                     // The process may have exited while input was queued.
                 }
