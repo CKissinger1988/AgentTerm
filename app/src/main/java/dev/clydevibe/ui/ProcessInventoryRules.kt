@@ -15,7 +15,7 @@ internal object ProcessInventoryRules {
         val commandLine: String,
     )
 
-    private val row = Regex("""^\\s*(\\d+)\\s+(\\d+)\\s+(\\S+)\\s+(\\S+)\\s+([0-9.]+)\\s+([0-9.]+)\\s+(\\S+)\\s+(.+)$""")
+    private val row = Regex("""^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+([0-9.]+)\s+([0-9.]+)\s+(\S+)\s+(.+)$""")
     private val protectedNames = setOf(
         "init", "systemd", "zygote", "zygote64", "system_server",
         "app_process", "app_process64", "proot", "proot-loader",
