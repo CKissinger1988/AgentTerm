@@ -31,7 +31,7 @@ The SSH session appears as its own terminal tab named `SSH user@host` in the **R
 
 Choose **Browse remote** in Ubuntu environment & toolchains. It uses a separate, time-bounded SSH read runner with `BatchMode=yes`, `StrictHostKeyChecking=yes`, and no agent forwarding. First verify the host key through interactive SSH; browsing requires noninteractive key authentication and never prompts for or stores credentials. A failed connection offers the interactive SSH route.
 
-The browser lists up to 120 regular files and directories at a time, navigates inside the configured project root, excludes symbolic links, and previews up to 16,000 bytes of UTF-8 text. It does not download into the local project or edit remote files. Manifest-based task suggestions populate the command field only; review the command before using Run remote task.
+The browser lists up to 120 regular files and directories per page, with up to five pages of a bounded 601-candidate scan (600 displayed, plus one overflow indicator). Use Browse options to search literal filename substrings (ASCII case-insensitive), navigate pages, refresh, or return to a parent. Searches are confined to the immediate directory; changing the directory on the server may change page results. The browser navigates inside the configured project root, excludes symbolic links, and previews up to 16,000 bytes of UTF-8 text. It does not download into the local project or edit remote files. Manifest-based task suggestions populate the command field only; review the command before using Run remote task.
 
 ## Current boundary
 

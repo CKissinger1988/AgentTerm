@@ -128,7 +128,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** bounded read-only remote directory navigation, UTF-8 text previews, and manifest-based build/test suggestions in the remote workbench using trusted-host, noninteractive SSH. Suggestions must be explicitly reviewed and run.
 
-**Remaining:** richer search/pagination, remote editing, deeper task discovery and native remote build orchestration; live-network acceptance requires an authorized SSH host.
+**Implemented next slice:** literal remote filename search and five bounded pages of up to 120 regular files/directories each, responsive list and browse options, refresh/parent navigation, and return from text preview to the same search/page. Results are read-only, limited to the current folder, and may shift when the remote directory changes.
+
+**Remaining:** recursive search, remote editing, deeper task discovery and native remote build orchestration; live-network acceptance requires an authorized SSH host.
 
 ### Phase 10 — Voice coding and “Hey Clyde”
 **Implemented foundation**
