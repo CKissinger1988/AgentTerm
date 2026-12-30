@@ -32,7 +32,7 @@ cp keystore.properties.example keystore.properties     # then edit the 4 values
 ./gradlew assembleRelease
 ```
 
-Without `keystore.properties`, local release builds use the local debug key and can only update an install signed by that same key. GitHub Actions publishes a release only when the repository has these Actions secrets configured: `CLYDEVIBE_KEYSTORE_BASE64`, `CLYDEVIBE_KEYSTORE_PASSWORD`, `CLYDEVIBE_KEY_ALIAS`, and `CLYDEVIBE_KEY_PASSWORD`. Keep the keystore and its passwords backed up; Android requires the same signing key for in-place app updates.
+Without `keystore.properties`, local release builds use the local debug key and can only update an install signed by that same key. All development builds are **Alpha**. CI publishes signed Alpha prereleases when the persistent test-signing secrets are configured. Stable publication is a separate explicitly requested workflow and requires these Actions secrets: `CLYDEVIBE_KEYSTORE_BASE64`, `CLYDEVIBE_KEYSTORE_PASSWORD`, `CLYDEVIBE_KEY_ALIAS`, and `CLYDEVIBE_KEY_PASSWORD`. Keep the keystore and its passwords backed up; Android requires the same signing key for in-place app updates.
 Install with `adb install -r app/build/outputs/apk/release/app-release.apk` or copy the APK to the phone.
 
 ## First run
@@ -80,7 +80,7 @@ Open **Settings → Developer workspace → On-device project testing** from a s
 
 This is local execution inside the app's Ubuntu/PRoot Linux environment, not an Android emulator or a full hardware-device farm. Android app builds may need an Android SDK/NDK and remote build host; Docker/Podman daemons, privileged containers and kernel-dependent integration tests are not assumed to work inside PRoot. Native compilation and test feasibility depend on the installed toolchain, device architecture, memory and available storage.
 
-**Update everything now** upgrades Ubuntu packages and only advances Codex/OpenCode when their update commands report a newer version. ClydeVibe checks the latest published GitHub release and only downloads an APK with a higher version; Android still asks you to confirm installation. Main-branch builds publish a unique increasing app version so the updater can distinguish them from the already-installed APK.
+**Update everything now** upgrades Ubuntu packages and only advances Codex/OpenCode when their update commands report a newer version. ClydeVibe checks the latest published GitHub release and only downloads an APK with a higher version; Android still asks you to confirm installation. Alpha APK versions include their Android version code. The Alpha updater only selects newer Alpha prereleases and never falls back to stable releases; stable builds use the stable channel. A different signer still requires a separately approved installation migration.
 
 ### Reusable project tool profiles
 
