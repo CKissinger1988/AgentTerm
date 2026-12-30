@@ -21,6 +21,19 @@ class WorkflowRecipeTest {
         assertNull(WorkflowRecipe.validate(id, "Test", listOf("test; echo hi")))
     }
 
+    @Test fun approvalGateIsOptInAndAppliesOnlyAfterFirstStep() {
+        val defaultRecipe = WorkflowRecipe.validate(id, "Verify", listOf("build", "test"))!!
+        assertFalse(WorkflowRecipe.Cursor(id, defaultRecipe).next(0, null, false)!!.requiresApproval)
+        val gated = WorkflowRecipe.validate(id, "Review", listOf("build", "test", "bundle"), true)!!
+        val first = WorkflowRecipe.Cursor(id, gated)
+        assertFalse(first.requiresApproval)
+        assertNull(first.next(1, null, false))
+        assertNull(first.next(0, null, true))
+        val second = first.next(0, null, false)!!
+        assertTrue(second.requiresApproval)
+        assertTrue(second.next(0, null, false)!!.requiresApproval)
+    }
+
     @Test fun runStepsInOrderOnlyOnConfirmedSuccess() {
         val recipe = WorkflowRecipe.validate(id, "Verify", listOf("build", "test", "bundle"))!!
         val start = WorkflowRecipe.Cursor(id, recipe)
