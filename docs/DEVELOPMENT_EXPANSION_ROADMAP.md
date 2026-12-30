@@ -36,7 +36,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** bounded Linux process inventory and explicit, user-confirmed graceful SIGTERM with PID, command-line, and elapsed-time revalidation; Android host and PRoot processes are protected. Running processes are not claimed to survive app-process death.
 
-**Remaining:** richer reconnect controls and stronger cross-workspace session management.
+**Implemented next slice:** explicit retry/forget for unattached saved launch profiles, fresh-process indicators, interrupted task review state, and explicit remote reconnection without replaying prior remote commands or sync transfers.
+
+**Remaining:** deeper reconnect controls and stronger cross-workspace session management.
 
 ### Phase 3 — DeX workspace system
 **Foundation implemented**
@@ -123,7 +125,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** explicit Speak recent output action in Agent Operations Center, with a 10-line/1,000-character cap and redaction of common bearer, API, provider, and private-key credentials before text-to-speech.
 
-**Remaining:** richer command coverage across every IDE panel and Git operation, streaming partial command UX, language/provider settings, robust wake-word model with offline guarantee, wake receiver coverage in every screen, and Galaxy battery/DeX acceptance testing.
+**Implemented next slice:** shared terminal/editor wake and push-to-talk routes for project analysis, editor tabs/files, device history, worktrees, patch review, Git branch/commit/PR/conflict/checkpoint dialogs and failure diagnosis. Build/test requests now require explicit confirmation; recognized commands never fall through into source dictation. Wake dispatch waits for final recognition, and unclaimed wake events recover automatically. Explicit “dictate” or “insert text” supports literal speech.
+
+**Remaining:** streaming partial-command feedback (without executing partial commands), language/provider settings, robust wake-word model with offline guarantee, wake receiver coverage in every screen, and Galaxy battery/DeX acceptance testing.
 
 ### Phase 12 — OBD / OBD-II vehicle workbench
 **Implemented foundation**
