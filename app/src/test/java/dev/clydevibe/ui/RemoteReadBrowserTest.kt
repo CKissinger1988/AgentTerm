@@ -19,6 +19,9 @@ class RemoteReadBrowserTest {
         assertTrue(command.contains("StrictHostKeyChecking=yes"))
         assertTrue(command.contains("timeout --kill-after=2s 25s"))
         assertTrue(runCatching { RemoteReadBrowser.command(profile, listOf(".."), false) }.isFailure)
+        assertTrue(runCatching { RemoteReadBrowser.command(profile, emptyList(), false, page = -1) }.isFailure)
+        assertTrue(runCatching { RemoteReadBrowser.command(profile, emptyList(), false, page = RemoteReadBrowser.MAX_PAGES) }.isFailure)
+        assertTrue(runCatching { RemoteReadBrowser.command(profile, emptyList(), false, query = "bad\n") }.isFailure)
         assertTrue(runCatching { RemoteReadBrowser.command(profile, listOf("a/b"), false) }.isFailure)
         assertTrue(runCatching { RemoteReadBrowser.command(profile, listOf("bad\nname"), true) }.isFailure)
     }
@@ -54,8 +57,8 @@ class RemoteReadBrowserTest {
             File(outside, "private.txt").writeText("outside")
             Files.createSymbolicLink(File(root, "escape").toPath(), outside.toPath())
             Files.createSymbolicLink(File(root, "link.txt").toPath(), File(outside, "private.txt").toPath())
-            fun run(segments: List<String>, file: Boolean): Pair<Int, String> {
-                val process = ProcessBuilder("bash", "-c", RemoteReadBrowser.script(remote, segments, file))
+            fun run(segments: List<String>, file: Boolean, query: String = "", page: Int = 0): Pair<Int, String> {
+                val process = ProcessBuilder("bash", "-c", RemoteReadBrowser.script(remote, segments, file, query, page))
                     .redirectErrorStream(true).start()
                 val output = process.inputStream.bufferedReader().readText()
                 return process.waitFor() to output
@@ -68,6 +71,27 @@ class RemoteReadBrowserTest {
             assertEquals("hello\n", RemoteReadBrowser.preview(content).getOrThrow().text)
             assertNotEquals(0, run(listOf("escape"), false).first)
             assertNotEquals(0, run(listOf("link.txt"), true).first)
+            repeat(250) { File(root, "page-%03d.txt".format(it)).writeText("content") }
+            File(root, "literal[star]*.txt").writeText("literal")
+            File(root, "literalstarZ.txt").writeText("not a match")
+            fun listing(query: String, page: Int = 0): RemoteReadBrowser.Listing {
+                val (code, result) = run(emptyList(), false, query, page)
+                assertEquals(result, 0, code)
+                return RemoteReadBrowser.listing(result).getOrThrow()
+            }
+            val firstPage = listing("PAGE-")
+            val secondPage = listing("page-", 1)
+            val thirdPage = listing("page-", 2)
+            assertEquals(120, firstPage.entries.size)
+            assertTrue(firstPage.truncated)
+            assertEquals(120, secondPage.entries.size)
+            assertTrue(secondPage.truncated)
+            assertEquals(10, thirdPage.entries.size)
+            assertFalse(thirdPage.truncated)
+            assertEquals(250, (firstPage.entries + secondPage.entries + thirdPage.entries).map { it.name }.toSet().size)
+            assertEquals(listOf("literal[star]*.txt"), listing("[star]*").entries.map { it.name })
+            assertTrue(listing("' \$(touch must-not-exist)").entries.isEmpty())
+            assertFalse(File(root, "must-not-exist").exists())
         } finally {
             root.deleteRecursively()
             outside.deleteRecursively()
