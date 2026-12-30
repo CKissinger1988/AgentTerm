@@ -3499,6 +3499,47 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         return true
     }
 
+    private fun showProjectSigningSetup() {
+        val input = EditText(this).apply {
+            hint = "New key alias"
+            setSingleLine(true)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("New Android project signing key")
+            .setMessage("For a new app or a separately managed upload key only. Do not generate a replacement for an app already signed with another key. " +
+                "The Java keytool opens in a new persistent terminal, prompts for the password without putting it in a command, and creates a private PKCS12 keystore under ~/.clydevibe/signing. " +
+                "Back up the keystore and password separately. No Gradle file or ClydeVibe release signing is changed.")
+            .setView(input).setNegativeButton("Cancel", null).setPositiveButton("Open keytool", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val alias = input.text.toString().trim()
+                if (!alias.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}"))) {
+                    input.error = "Use 1–64 letters, digits, dots, underscores or hyphens, starting with a letter or digit."
+                    return@setOnClickListener
+                }
+                val service = terminalService
+                if (service == null) {
+                    Toast.makeText(this, "Terminal service is still starting.", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                val linuxPath = "/" + projectRoot.relativeTo(env.rootfs).path
+                val session = service.createSession(SessionKind.SHELL, terminalView.gridCols, terminalView.gridRows, workingDirectory = linuxPath)
+                if (session == null) {
+                    Toast.makeText(this, "Could not start the dedicated signing terminal.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                session.customName = "Project key setup"
+                service.saveSessionProfile(session)
+                terminalDock.visibility = View.VISIBLE
+                attachTerminalSession(session)
+                session.write("clydevibe-android signing-key ${shellQuote(alias)}\r")
+                terminalView.requestFocus()
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
     private fun showReleaseLab() {
         val apks = discoveredArtifacts.filter { it.extension.equals("apk", true) }
         val dialog = AlertDialog.Builder(this).setTitle("Release Lab · select APK")
@@ -3899,6 +3940,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Previous editor tab" to { runEditorAction { cycleOpenTab(-1) } },
             "Build project" to { launchTask("build") },
             "Build Android App Bundle" to { launchTask("bundle") },
+            "Generate new Android project signing key" to { showProjectSigningSetup() },
             "Run project tests" to { launchTask("test") },
             "Workflow recipes" to { showWorkflowRecipes() },
             "Compare npm dependency declarations" to { showNpmDependencyAudit() },

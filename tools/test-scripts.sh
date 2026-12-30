@@ -33,6 +33,30 @@ check clydevibe-profile help >/dev/null
 check sh -n "$scripts/clydevibe-profile.sh"
 check sh -n "$scripts/clydevibe-test.sh"
 check sh -n "$scripts/clydevibe-android.sh"
+# Project keystore bootstrap is interactive-only and never reuses an output path.
+if clydevibe-android signing-key testalias </dev/null >"$tmp/noninteractive-key.log" 2>&1; then
+  echo "Key bootstrap accepted noninteractive input" >&2; exit 1
+fi
+if command -v script >/dev/null 2>&1; then
+  export FAKE_KEYTOOL_LOG="$tmp/keytool.log"
+  cat > "$tmp/bin/keytool" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$@" >> "$FAKE_KEYTOOL_LOG"
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "-keystore" ]; then shift; key="$1"; fi
+  shift
+done
+printf 'fake test keystore' > "$key"
+EOF
+  chmod +x "$tmp/bin/keytool"
+  check script -qec 'clydevibe-android signing-key testalias' /dev/null >/dev/null
+  check script -qec 'clydevibe-android signing-key testalias' /dev/null >/dev/null
+  check test "$(find "$HOME/.clydevibe/signing" -name project-signing.p12 | wc -l)" -eq 2
+  check test "$(find "$HOME/.clydevibe/signing" -name project-signing.p12 -perm 600 | wc -l)" -eq 2
+  if grep -Eq 'storepass|keypass' "$FAKE_KEYTOOL_LOG"; then echo "Password argument present" >&2; exit 1; fi
+  if script -qec 'clydevibe-android signing-key ../invalid' /dev/null >/dev/null; then echo "Accepted unsafe alias" >&2; exit 1; fi
+  rm "$tmp/bin/keytool"
+fi
 grep -F 'stream-logcat)' "$scripts/clydevibe-android.sh" >/dev/null
 grep -F 'exec "$adb_path" -s "$serial" logcat -v threadtime' "$scripts/clydevibe-android.sh" >/dev/null
 grep -F 'startAndroidLogcatStream' "$root/app/src/main/java/dev/clydevibe/ui/ProjectIdeActivity.kt" >/dev/null

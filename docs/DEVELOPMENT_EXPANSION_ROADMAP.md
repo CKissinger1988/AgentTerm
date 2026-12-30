@@ -249,7 +249,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Explicit Android smoke workflow reviews the APK package and SHA-256, pins the selected online device serial, installs a private digest-matched copy, verifies launcher acceptance and captures a PNG plus result report. It stops on changed device or failed step, captures no logcat, and does not imply UI or hardware acceptance. Results are available in device capture history.
 
-**Remaining:** direct Android USB permission forwarding into Linux, guided project signing configuration, and richer app-run/debug feedback and instrumentation.
+- New-project signing key bootstrap opens Java keytool in its own persistent interactive terminal. It requires hidden password prompts, validates the alias, creates a new private PKCS12 location with no overwrite, and reports the key path and backup requirement. It does not change Gradle configuration, sign an artifact, replace an existing key, or configure ClydeVibe stable signing.
+
+**Remaining:** direct Android USB permission forwarding into Linux, reviewed project-specific Gradle signing configuration, and richer app-run/debug feedback and instrumentation.
 
 ## Next implementation priorities
 

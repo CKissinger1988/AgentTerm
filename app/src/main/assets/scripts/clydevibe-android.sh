@@ -14,6 +14,7 @@ ClydeVibe Android development
   clydevibe-android install                Install Java/Gradle and available Ubuntu Android SDK packages
   clydevibe-android build [DIR]            Build locally and copy APKs into DIR/dist
   clydevibe-android bundle [DIR]           Build release AAB; uses project signing configuration
+  clydevibe-android signing-key ALIAS     Generate a new project key interactively; never overwrite
   clydevibe-android verify-apk APK SHA256  Verify the signature of the exact reviewed APK
   clydevibe-android remote-build [BRANCH]  Push a clean branch, run GitHub Actions, download its APK
 
@@ -60,6 +61,46 @@ find_apksigner() {
   done
   return 1
 }
+
+# Dedicated interactive project key generation; no password argument or project mutation.
+generate_signing_key() (
+  [ "$#" -eq 1 ] || { echo "Usage: clydevibe-android signing-key ALIAS" >&2; exit 2; }
+  alias="$1"
+  case "$alias" in ""|[!A-Za-z0-9]*|*[!A-Za-z0-9._-]*) echo "Invalid key alias." >&2; exit 2 ;; esac
+  [ "${#alias}" -le 64 ] || { echo "Invalid key alias." >&2; exit 2; }
+  [ -t 0 ] && [ -t 1 ] || { echo "Open an interactive terminal for hidden password prompts." >&2; exit 2; }
+  command -v keytool >/dev/null 2>&1 || { echo "Install the Java toolchain first." >&2; exit 127; }
+  umask 077
+  base="$HOME/.clydevibe"
+  store="$base/signing"
+  [ ! -L "$base" ] && [ ! -L "$store" ] || { echo "Signing directory must not be a symbolic link." >&2; exit 3; }
+  mkdir -p -- "$store" || exit 3
+  [ -d "$store" ] && [ "$(stat -c %a -- "$store")" = 700 ] || {
+    echo "Signing directory must have private mode 700. Review permissions before retrying." >&2; exit 3;
+  }
+  # Only a newly created private directory is used, never a caller-supplied output path.
+  directory="$(mktemp -d "$store/key.XXXXXXXX")" || exit 3
+  key="$directory/project-signing.p12"
+  printf '*\n' > "$directory/.gitignore" || { rmdir -- "$directory" 2>/dev/null || true; exit 3; }
+  printf 'Generating a NEW Android project signing key with alias %s.\n' "$alias"
+  printf 'Enter the password only at the keytool prompt. Save it separately; do not commit it.\n'
+  if keytool -genkeypair -storetype PKCS12 -keystore "$key" -alias "$alias" \
+      -keyalg RSA -keysize 3072 -validity 10000 && [ -f "$key" ] && [ ! -L "$key" ] && [ -s "$key" ] &&
+      chmod 600 -- "$key"; then
+    printf '\nProject key generated: %s\nAlias: %s\n' "$key" "$alias"
+    echo "Back up the keystore securely and keep the password separately. Do not replace an existing app signing key."
+    echo "Configure your project's release signing separately; no Gradle file, APK or release was changed."
+  else
+    if [ -e "$key" ]; then
+      printf 'Key generation was not confirmed; inspect the private directory before deleting or retrying: %s\n' "$directory" >&2
+    else
+      rm -f -- "$directory/.gitignore"
+      rmdir -- "$directory" 2>/dev/null || true
+      echo "Key generation failed or was cancelled." >&2
+    fi
+    exit 4
+  fi
+)
 
 verify_apk() (
   [ "$#" -eq 2 ] || { echo "Usage: clydevibe-android verify-apk APK SHA256" >&2; exit 2; }
@@ -585,6 +626,7 @@ case "${1:-help}" in
   install) install_toolchain ;;
   build) shift; build_project "${1:-.}" ;;
   bundle) shift; bundle_project "${1:-.}" ;;
+  signing-key) shift; generate_signing_key "$@" ;;
   verify-apk) shift; verify_apk "$@" ;;
   remote-build) shift; remote_build "${1:-}" ;;
   device) shift; device_bridge "$@" ;;
