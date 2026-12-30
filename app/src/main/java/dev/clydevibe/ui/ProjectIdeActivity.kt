@@ -439,6 +439,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         deviceRunner = ProjectCommandRunner(env, projectRoot)
         apkVerificationRunner = ProjectCommandRunner(env, projectRoot)
         loadTaskHistory()
+        runCatching { WorkflowReminderScheduler.syncProject(this, projectRoot.absolutePath, readWorkflowRecipes()) }
         wide = resources.configuration.screenWidthDp >= 720 ||
             (resources.configuration.screenWidthDp >= 600 && resources.configuration.orientation == 2)
         terminalHeightRatio = WorkspacePanelSizing.heightPreference(layoutPrefs.getFloat("terminal_height_${if (wide) "wide" else "phone"}", 0f))
@@ -1148,7 +1149,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                         "Existing app installation may be updated. No logcat is collected. Review the screenshot manually; this is not a release approval.")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Run smoke test") { _, _ ->
-                        runAndroidDeviceCommand("smoke", item.relativePath, pkg, selectedSerial, item.fingerprint.sha256)
+                        runAndroidDeviceCommand("smoke", item.relativePath, pkg, selectedSerial, item.fingerprint.sha256,
+                            captureSmoke = ReleaseLabHistory.fromMetadata(item, System.currentTimeMillis()))
                     }.show()
             }
         }.start()
@@ -1194,7 +1196,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         deviceOutput?.append("\n[logcat stream stopped by user]")
     }
 
-    private fun runAndroidDeviceCommand(action: String, vararg arguments: String) {
+    private fun runAndroidDeviceCommand(
+        action: String,
+        vararg arguments: String,
+        captureSmoke: ReleaseLabHistory.Record? = null,
+    ) {
         if (!::deviceRunner.isInitialized) return
         if (deviceLogcatStreaming) {
             deviceLogcatStreaming = false
@@ -1212,6 +1218,15 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
             override fun onFinished(exitCode: Int?, error: String?) {
                 if (!error.isNullOrBlank()) output.append("\n").append(error)
+                if (captureSmoke != null && action == "smoke") {
+                    val captured = runCatching {
+                        ReleaseLabHistory.automatedSmokeResult(captureSmoke, exitCode, error, System.currentTimeMillis())
+                    }.getOrNull()
+                    if (captured != null && saveReleaseHistory(captured)) {
+                        output.append("\n[Release Lab: recorded automated smoke command result: ")
+                            .append(captured.outcome?.label ?: "unknown").append("]")
+                    }
+                }
                 output.append("\n[exit code: ").append(exitCode ?: "unknown").append("]")
                 deviceOutput?.text = output.toString().take(50000)
                 if (exitCode == 0 && action in setOf("screenshot", "capture", "smoke")) {
@@ -3037,37 +3052,14 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         return if (File(projectRoot, "index.html").isFile) "python3 -m http.server 8000 --bind 0.0.0.0" else ""
     }
 
-    private fun readWorkflowRecipes(): List<WorkflowRecipe.Recipe> = runCatching {
-        val raw = getSharedPreferences("workflow_recipes", MODE_PRIVATE).getString(projectRoot.absolutePath, "[]") ?: "[]"
-        val array = JSONArray(raw)
-        (0 until minOf(array.length(), WorkflowRecipe.MAX_RECIPES)).mapNotNull { index ->
-            runCatching step@{
-                val item = array.getJSONObject(index)
-                val steps = item.getJSONArray("steps")
-                if (steps.length() !in 1..WorkflowRecipe.MAX_STEPS) return@step null
-                WorkflowRecipe.validate(item.getString("id"), item.getString("name"),
-                    (0 until steps.length()).map { steps.getString(it) },
-                    item.optBoolean("reviewBetweenSteps", false))?.copy(
-                    trigger = WorkflowReviewTrigger.restore(item.optString("triggerKind"),
-                        if (item.isNull("triggerAt")) null else item.optLong("triggerAt", -1)))
-            }.getOrNull()
-        }.distinctBy { it.id }
-    }.getOrDefault(emptyList())
+    private fun readWorkflowRecipes(): List<WorkflowRecipe.Recipe> =
+        WorkflowRecipeStore.read(this, projectRoot.absolutePath)
 
     private fun writeWorkflowRecipes(recipes: List<WorkflowRecipe.Recipe>) {
-        val array = JSONArray()
-        recipes.take(WorkflowRecipe.MAX_RECIPES).forEach { recipe ->
-            array.put(JSONObject().apply {
-                put("id", recipe.id); put("name", recipe.name)
-                put("steps", JSONArray(recipe.steps))
-                put("reviewBetweenSteps", recipe.reviewBetweenSteps)
-                recipe.trigger?.let { trigger ->
-                    put("triggerKind", trigger.kind.name)
-                    put("triggerAt", trigger.dueAt ?: JSONObject.NULL)
-                }
-            })
-        }
-        getSharedPreferences("workflow_recipes", MODE_PRIVATE).edit().putString(projectRoot.absolutePath, array.toString()).apply()
+        val previous = readWorkflowRecipes()
+        val bounded = recipes.take(WorkflowRecipe.MAX_RECIPES)
+        WorkflowRecipeStore.write(this, projectRoot.absolutePath, bounded)
+        runCatching { WorkflowReminderScheduler.rescheduleProject(this, projectRoot.absolutePath, previous, bounded) }
     }
 
     private fun showWorkflowRecipes() {
@@ -3106,11 +3098,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val current = readWorkflowRecipes().firstOrNull { it.id == id } ?: return
         val options = WorkflowReviewTrigger.Kind.entries
         val date = current.trigger?.dueAt?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) }
-        AlertDialog.Builder(this).setTitle("In-app review reminder · ${current.trigger?.kind?.label ?: "Off"}")
+        AlertDialog.Builder(this).setTitle("Review reminder · ${current.trigger?.kind?.label ?: "Off"}")
             .setNeutralButton("About") { _, _ ->
                 AlertDialog.Builder(this).setTitle("Review reminders")
                     .setMessage("Current: ${current.trigger?.kind?.label ?: "Off"}${date?.let { " · $it" }.orEmpty()}\n" +
-                        "When this project is open, due recipes are highlighted. No background alarm, automatic build, or replay occurs.")
+                        "Scheduled reminders post a private Android notification at the due time, including when this project is not open. Delivery is inexact under Doze/battery optimization, requires notification permission, and is cleared by Android force-stop; it is restored after reboot or clock changes. Event reminders are highlighted while this project is open. No automatic build, task start, or replay occurs.")
                     .setPositiveButton("Back") { _, _ -> configureWorkflowReviewTrigger(id) }.show()
             }.setItems((listOf("Off") + options.map { it.label }).toTypedArray()) { _, index ->
                 if (index == 0) saveWorkflowReviewTrigger(id, null)
@@ -3124,7 +3116,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                             filters = arrayOf(android.text.InputFilter.LengthFilter(5))
                         }
                         val dialog = AlertDialog.Builder(this).setTitle("Schedule one review")
-                            .setView(minutes).setMessage("Choose 1 minute to 7 days. The reminder is shown when the project is open at or after that time.")
+                            .setView(minutes).setMessage("Choose 1 minute to 7 days. A private Android notification is scheduled for the due time (inexact under battery optimization) and the recipe is highlighted when open. No task starts automatically.")
                             .setNegativeButton("Cancel", null).setPositiveButton("Schedule", null).create()
                         dialog.setOnShowListener {
                             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -3690,7 +3682,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         else {
             dialog.setItems(records.map { item ->
                 val date = android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", item.atMs)
-                val kind = item.check?.let { "${it.label} · ${item.outcome?.label} (reported)" } ?: "Inspected"
+                val origin = if (item.source == ReleaseLabHistory.Source.AUTOMATED_SMOKE_COMMAND) "command exit" else "reported"
+                val kind = item.check?.let { "${it.label} · ${item.outcome?.label} ($origin)" } ?: "Inspected"
                 "$date · $kind\n${item.path} · ${item.digest.take(12)}"
             }.toTypedArray()) { _, index ->
                 records.getOrNull(index)?.let { item ->
@@ -3700,7 +3693,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                         appendLine("Size: ${item.size} bytes")
                         appendLine("Application ID: ${item.packageId ?: "unavailable"}")
                         appendLine("Version: ${item.versionName ?: "unavailable"} (${item.versionCode ?: "unavailable"})")
-                        if (item.check != null) {
+                        if (item.source == ReleaseLabHistory.Source.AUTOMATED_SMOKE_COMMAND) {
+                            appendLine("Automated smoke command (install, launch, screenshot): ${item.outcome?.label}")
+                            appendLine("Captured from the clydevibe-android smoke process exit status for the exact reviewed APK. " +
+                                "This records only command completion: a zero exit does not prove screenshot contents, UI behavior, hardware acceptance, signing trust or release approval.")
+                        } else if (item.check != null) {
                             appendLine("User-reported ${item.check.label}: ${item.outcome?.label}")
                             appendLine("This does not verify installation, hardware results, signing or release approval.")
                         } else appendLine("Historical inspection only; the file may have changed or been removed.")
@@ -3724,7 +3721,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun recordReleaseResult(item: ApkReleaseLab.Metadata) {
-        val checks = ReleaseLabHistory.Check.values()
+        val checks = ReleaseLabHistory.Check.values().filterNot { it == ReleaseLabHistory.Check.SMOKE_COMMAND }
         AlertDialog.Builder(this).setTitle("Record user-reported result")
             .setItems(checks.map { it.label }.toTypedArray()) { _, index ->
                 val check = checks.getOrNull(index) ?: return@setItems

@@ -9,15 +9,18 @@ internal object ReleaseLabHistory {
     private val sha = Regex("[0-9a-f]{64}")
 
     enum class Check(val label: String) {
-        INSTALL("Installation"), PHONE("Phone test"), DEX("Samsung DeX test"), EXTERNAL("Other external-display test")
+        INSTALL("Installation"), PHONE("Phone test"), DEX("Samsung DeX test"), EXTERNAL("Other external-display test"),
+        SMOKE_COMMAND("Smoke command (install, launch, screenshot)")
     }
     enum class Outcome(val label: String) { PASS("Passed"), FAIL("Failed"), BLOCKED("Blocked") }
+    enum class Source { USER, AUTOMATED_SMOKE_COMMAND }
 
     data class Record(
         val atMs: Long, val path: String, val digest: String, val size: Long,
         val packageId: String?, val versionName: String?, val versionCode: Long?,
         val check: Check? = null, val outcome: Outcome? = null,
         val signers: List<String> = emptyList(),
+        val source: Source = Source.USER,
     )
 
     fun fromMetadata(item: ApkReleaseLab.Metadata, now: Long): Record = Record(
@@ -25,6 +28,20 @@ internal object ReleaseLabHistory {
         item.packageName?.filterNot { it.isISOControl() }?.take(200), item.versionName?.filterNot { it.isISOControl() }?.take(120),
         item.versionCode, signers = completeSigners(item.signingCertificates),
     )
+
+    /** Records only the reviewed smoke process exit status; it is not UI or hardware acceptance. */
+    fun automatedSmokeResult(base: Record, exitCode: Int?, error: String?, now: Long): Record {
+        require(base.check == null && base.outcome == null && base.source == Source.USER) {
+            "Automated smoke results require an uninspected metadata baseline."
+        }
+        val outcome = when {
+            exitCode == 0 && error == null -> Outcome.PASS
+            exitCode != null && exitCode != 0 -> Outcome.FAIL
+            else -> Outcome.BLOCKED
+        }
+        return base.copy(atMs = now, check = Check.SMOKE_COMMAND, outcome = outcome,
+            source = Source.AUTOMATED_SMOKE_COMMAND)
+    }
 
     fun add(history: List<Record>, record: Record): List<Record> {
         require(valid(record))
@@ -43,6 +60,10 @@ internal object ReleaseLabHistory {
             item.packageId?.none { it.isISOControl() } != false && item.versionName?.none { it.isISOControl() } != false &&
             (item.versionCode ?: 0) >= 0 &&
             (item.check == null) == (item.outcome == null) &&
+            when (item.source) {
+                Source.USER -> item.check != Check.SMOKE_COMMAND
+                Source.AUTOMATED_SMOKE_COMMAND -> item.check == Check.SMOKE_COMMAND && item.outcome != null
+            } &&
             item.signers.size <= 8 && item.signers.all(sha::matches)
 
     private fun field(value: String?): String = value?.let {
@@ -62,7 +83,7 @@ internal object ReleaseLabHistory {
     fun encode(records: List<Record>): String = records.take(MAX_RECORDS).map(::normalize).filter(::valid).joinToString("\n") {
         listOf(it.atMs, field(it.path), it.digest, it.size, field(it.packageId), field(it.versionName),
             it.versionCode ?: "", it.check?.name.orEmpty(), it.outcome?.name.orEmpty(),
-            it.signers.joinToString(",")).joinToString("\t")
+            it.signers.joinToString(","), it.source.name).joinToString("\t")
     }
 
     fun decode(raw: String): List<Record> {
@@ -70,12 +91,14 @@ internal object ReleaseLabHistory {
         return raw.lineSequence().take(MAX_RECORDS).mapNotNull { line ->
             runCatching {
                 val fields = line.split('\t')
-                require(fields.size == 9 || fields.size == 10)
+                require(fields.size in 9..11)
                 Record(fields[0].toLong(), decodeField(fields[1]).orEmpty(), fields[2], fields[3].toLong(),
                     decodeField(fields[4]), decodeField(fields[5]), fields[6].takeIf { it.isNotEmpty() }?.toLong(),
                     fields[7].takeIf { it.isNotEmpty() }?.let { Check.valueOf(it) },
                     fields[8].takeIf { it.isNotEmpty() }?.let { Outcome.valueOf(it) },
-                    completeSigners(fields.getOrNull(9)?.takeIf { it.isNotEmpty() }?.split(',').orEmpty())).takeIf(::valid)
+                    completeSigners(fields.getOrNull(9)?.takeIf { it.isNotEmpty() }?.split(',').orEmpty()),
+                    fields.getOrNull(10)?.takeIf { it.isNotEmpty() }
+                        ?.let { runCatching { Source.valueOf(it) }.getOrNull() } ?: Source.USER).takeIf(::valid)
             }.getOrNull()
         }.sortedByDescending { it.atMs }.toList()
     }

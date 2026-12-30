@@ -196,6 +196,12 @@ The responsive layout is based on Android window size and orientation rather tha
 
 Tap the **✦** button in the terminal toolbar while an OpenCode or Codex session is active. Choose a ready-made prompt for feature planning, implementation, debugging, code review, regression tests or project explanation. Review and customize the prompt before sending it. ClydeVibe pastes the complete multi-line prompt into the active agent session; it does not silently submit tasks or run them in the background.
 
+## Workflow recipes and review reminders
+
+Open **IDE → ⋮ → Workflow recipes** to build a named, manually started sequence of `build`, `test` and Android bundle tasks. Steps stop on a nonzero or unknown exit, cancellation, or unsaved editor changes. Enable approval gates to confirm each later step in the foreground.
+
+A recipe can also carry a review-only reminder: a one-shot time (1 minute to 7 days) or a definitive standalone build-success, test-failure or task-failure event. Scheduled reminders post a private Android notification at the due time, including when the project is closed, and restore after reboot, package replacement, clock or timezone changes. Delivery is inexact under Doze and battery optimization, needs notification permission, and is cleared by Android force-stop until ClydeVibe starts again. Event reminders are highlighted while the project is open. **Dismiss reminder** in the notification clears that one-shot schedule. Reminders never start a build, test, workflow step, repair or reproduction automatically.
+
 ## Safe Git checkpoints for AI coding
 
 ClydeVibe includes a small Git safety helper for preserving work before an AI agent makes changes:

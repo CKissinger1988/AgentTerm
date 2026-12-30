@@ -51,6 +51,27 @@ class ReleaseLabHistoryTest {
         assertEquals(record, ReleaseLabHistory.decode(legacy).single())
     }
 
+    @Test fun automatedSmokeResultsStayDistinctFromUserReportsAndValidateOrigin() {
+        val passed = ReleaseLabHistory.automatedSmokeResult(record, 0, null, 50)
+        assertEquals(ReleaseLabHistory.Check.SMOKE_COMMAND, passed.check)
+        assertEquals(ReleaseLabHistory.Outcome.PASS, passed.outcome)
+        assertEquals(ReleaseLabHistory.Source.AUTOMATED_SMOKE_COMMAND, passed.source)
+        assertEquals(listOf(passed), ReleaseLabHistory.decode(ReleaseLabHistory.encode(listOf(passed))))
+        assertEquals(ReleaseLabHistory.Outcome.FAIL,
+            ReleaseLabHistory.automatedSmokeResult(record, 1, null, 51).outcome)
+        assertEquals(ReleaseLabHistory.Outcome.BLOCKED,
+            ReleaseLabHistory.automatedSmokeResult(record, null, "runtime unavailable", 52).outcome)
+        // Automated checks cannot be claimed as user reports, and automated records cannot alter their check.
+        assertTrue(runCatching {
+            ReleaseLabHistory.add(emptyList(), record.copy(check = ReleaseLabHistory.Check.SMOKE_COMMAND,
+                outcome = ReleaseLabHistory.Outcome.PASS))
+        }.isFailure)
+        assertTrue(runCatching {
+            ReleaseLabHistory.add(emptyList(), passed.copy(check = ReleaseLabHistory.Check.INSTALL))
+        }.isFailure)
+        assertTrue(runCatching { ReleaseLabHistory.automatedSmokeResult(passed, 0, null, 60) }.isFailure)
+    }
+
     @Test fun comparesDistinctHistoricalApksWithoutUnioningSignerSets() {
         val a = "1".repeat(64)
         val b = "2".repeat(64)
