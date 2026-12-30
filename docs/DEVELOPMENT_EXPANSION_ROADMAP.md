@@ -85,7 +85,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Reviewed text repair additionally supports nonexecutable file creation, text deletion and pure 100%-similarity renames, with explicit operation listing, destination collision and symlink checks, and additional approval for deletion/rename.
 
-**Remaining:** deeper execution-path analysis, mixed rename-and-edit and broader repair formats, and independently verified review evidence beyond the user-reported patch review.
+- Reviewed repair now also accepts bounded rename-and-text-edit diffs with explicit destructive-operation confirmation, matching rename headers, validated text hunks, unchanged mode, collision checks and real Git check/apply/reverse-check regression coverage. Binary and mode changes remain rejected.
+
+**Remaining:** deeper execution-path analysis, broader repair formats, and independently verified review evidence beyond the user-reported patch review.
 
 
 ### Phase 5 — Android device bridge and visual debugging

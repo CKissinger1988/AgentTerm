@@ -73,6 +73,50 @@ class ReviewedRepairPatchTest {
         }
     }
 
+    @Test fun mixedRenameAndEditIsReviewedAndRevalidated() {
+        val diff = "diff --git a/old.txt b/new.txt\nsimilarity index 60%\nrename from old.txt\nrename to new.txt\n--- a/old.txt\n+++ b/new.txt\n@@ -1,3 +1,3 @@\n first\n-old\n+new\n last\n"
+        val patch = ReviewedRepairPatch.parse(diff).getOrThrow()
+        assertEquals(ReviewedRepairPatch.Operation.RENAME_EDIT, patch.changes.single().operation)
+        assertTrue(patch.destructive)
+        assertEquals(listOf("old.txt", "new.txt"), patch.paths)
+        assertTrue(ReviewedRepairPatch.parse(diff.replace("60%", "101%")).isFailure)
+        assertTrue(ReviewedRepairPatch.parse(diff.replace("60%", "100%")).isFailure)
+        assertTrue(ReviewedRepairPatch.parse(diff.replace("rename to new.txt", "rename to other.txt")).isFailure)
+        assertTrue(ReviewedRepairPatch.parse(diff.replace("--- a/old.txt", "new mode 100755\n--- a/old.txt")).isFailure)
+        assertTrue(ReviewedRepairPatch.parse(diff.substringBefore("--- a/old.txt")).isFailure)
+        assumeTrue(runCatching { ProcessBuilder("git", "--version").start().waitFor() == 0 }.getOrDefault(false))
+        val root = Files.createTempDirectory("repair-rename-edit").toFile()
+        try {
+            fun run(command: String): Pair<Int, String> {
+                val proc = ProcessBuilder("bash", "-c", command).directory(root).redirectErrorStream(true).start()
+                val output = proc.inputStream.bufferedReader().readText()
+                return proc.waitFor() to output
+            }
+            fun ok(command: String): String {
+                val (code, output) = run(command)
+                assertEquals(output, 0, code)
+                return output
+            }
+            ok("git init -q && git config user.name Test && git config user.email test@example.invalid && git config commit.gpgsign false")
+            val source = File(root, "old.txt").apply { writeText("first\nold\nlast\n") }
+            ok("git add . && git commit -qm initial")
+            val target = File(root, "new.txt")
+            val head = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(patch)))!!
+            target.writeText("unreviewed")
+            assertNotEquals(0, run(ReviewedRepairPatch.command(patch, head)).first)
+            assertTrue(source.exists())
+            assertEquals("unreviewed", target.readText())
+            target.delete()
+            ok(ReviewedRepairPatch.command(patch, head))
+            assertFalse(source.exists())
+            assertEquals("first\nnew\nlast\n", target.readText())
+            assertTrue(ok("git diff --cached --name-only").isBlank())
+            ok(ReviewedRepairPatch.verificationPrefix(patch, head))
+            target.writeText("changed again")
+            assertNotEquals(0, run(ReviewedRepairPatch.verificationPrefix(patch, head)).first)
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun checkAndApplyInRealGitRepository() {
         assumeTrue(runCatching {
             ProcessBuilder("bash", "-c", "git --version").start().waitFor() == 0
