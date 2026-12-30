@@ -3461,16 +3461,24 @@ jobs:
         panel.addView(dispatch)
         val divider = View(this).apply { setBackgroundColor(0xff263443.toInt()) }
         panel.addView(divider, LinearLayout.LayoutParams(-1, (1 * dp).toInt()))
-        val sessions = service?.sessions?.filter { it.kind in sessionKinds.map { entry -> entry.second } }.orEmpty()
+        val kindSet = sessionKinds.map { it.second }.toSet()
+        fun currentSessions() = service?.sessions?.filter { it.kind in kindSet }.orEmpty()
             .sortedWith(compareBy<TerminalSession> { it.workspaceName.lowercase() }.thenBy { it.id })
-        panel.addView(TextView(this).apply {
-            text = "RUNNING AGENTS  ·  ${sessions.count { it.isRunning && !it.userClosed }} ACTIVE"
+        val sessions = currentSessions()
+        val updates = mutableListOf<() -> Unit>()
+        val header = TextView(this).apply {
+            text = "AGENTS  ·  ${sessions.count { it.isRunning && !it.userClosed }} ACTIVE"
             textSize = 10f
             typeface = Typeface.DEFAULT_BOLD
             letterSpacing = .08f
             setTextColor(0xff83cfff.toInt())
             setPadding(0, (12 * dp).toInt(), 0, (6 * dp).toInt())
-        })
+            isClickable = true
+            isFocusable = true
+            tooltipText = "Refresh the list of agents and workspaces."
+            setOnClickListener { dialog?.dismiss(); showAgentOperationsCenter() }
+        }
+        panel.addView(header)
         if (sessions.isEmpty()) {
             panel.addView(TextView(this).apply {
                 text = "No agent sessions yet. Start OpenCode, Codex, or Claude above. Sessions continue running in the background when you leave this screen."
@@ -3497,23 +3505,30 @@ jobs:
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding((4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt())
                 }
-                val state = when {
-                    !target.isRunning || target.userClosed -> "STOPPED"
-                    target.restoredFromProfile -> "FRESH PROCESS · profile restored"
-                    else -> "RUNNING"
-                }
-                val taskLine = target.taskTitle?.let { title ->
-                    val updated = if (target.taskUpdatedAtMs > 0L) {
-                        " · updated " + android.text.format.DateUtils.getRelativeTimeSpanString(
-                            target.taskUpdatedAtMs, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS
-                        )
-                    } else ""
-                    "TASK  ·  $title  ·  ${target.taskState.displayLabel}$updated"
-                } ?: "NO TASK ASSIGNED"
-                val taskNoteLine = target.taskNotes?.takeIf { it.isNotBlank() }?.let { "NOTE  ·  $it" }.orEmpty()
-                val detail = TextView(this).apply {
-                    text = "${target.kind.label.uppercase()}  ·  ${target.displayTitle}\n${target.workspaceName}  ·  $state  ·  session #${target.id}\n${SessionActivityFormatter.summary(target.startedAtMs, target.lastOutputAtMs, System.currentTimeMillis())}\n$taskLine" +
+                fun detailsText(): String {
+                    val state = when {
+                        !target.isRunning -> "STOPPED"
+                        target.userClosed -> "STOPPING"
+                        target.restoredFromProfile -> "FRESH PROCESS · profile restored"
+                        else -> "RUNNING"
+                    }
+                    val now = System.currentTimeMillis()
+                    val taskLine = target.taskTitle?.let { title ->
+                        val updated = if (target.taskUpdatedAtMs > 0L) {
+                            " · updated " + android.text.format.DateUtils.getRelativeTimeSpanString(
+                                target.taskUpdatedAtMs, now, android.text.format.DateUtils.MINUTE_IN_MILLIS
+                            )
+                        } else ""
+                        "TASK  ·  $title  ·  ${target.taskState.displayLabel}$updated"
+                    } ?: "NO TASK ASSIGNED"
+                    val taskNoteLine = target.taskNotes?.takeIf { it.isNotBlank() }?.let { "NOTE  ·  $it" }.orEmpty()
+                    val activity = SessionActivityFormatter.liveSummary(target.startedAtMs, target.lastOutputAtMs,
+                        target.lastPtyWriteAtMs, target.outputBytes, target.isRunning, now)
+                    return "${target.kind.label.uppercase()}  ·  ${target.displayTitle}\n${target.workspaceName}  ·  $state  ·  session #${target.id}\n$activity\n$taskLine" +
                         if (taskNoteLine.isNotEmpty()) "\n$taskNoteLine" else ""
+                }
+                val detail = TextView(this).apply {
+                    text = detailsText()
                     textSize = 12f
                     setTextColor(if (target.isRunning) 0xffdce6f2.toInt() else 0xff8293a6.toInt())
                     setPadding((6 * dp).toInt(), (5 * dp).toInt(), (6 * dp).toInt(), (5 * dp).toInt())
@@ -3528,6 +3543,11 @@ jobs:
                             Toast.makeText(this@MainActivity, "That agent session has ended.", Toast.LENGTH_SHORT).show()
                         }
                     }
+                }
+                updates += {
+                    val refreshed = detailsText()
+                    if (detail.text.toString() != refreshed) detail.text = refreshed
+                    detail.setTextColor(if (target.isRunning) 0xffdce6f2.toInt() else 0xff8293a6.toInt())
                 }
                 row.addView(detail, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 val more = TextView(this).apply {
@@ -3711,7 +3731,24 @@ jobs:
             .setView(scroll)
             .setNegativeButton("Done", null)
             .create()
+        val initialLayout = sessions.map { it.id to it.workspaceName }
+        val refresh = object : Runnable {
+            override fun run() {
+                if (dialog?.isShowing != true || isFinishing || isDestroyed) return
+                if (scroll.windowVisibility != View.VISIBLE || !scroll.isShown) {
+                    scroll.postDelayed(this, 10_000)
+                    return
+                }
+                val currentList = currentSessions()
+                header.text = "AGENTS  ·  ${currentList.count { it.isRunning && !it.userClosed }} ACTIVE" +
+                    if (currentList.map { it.id to it.workspaceName } != initialLayout) " · LIST CHANGED, TAP TO REFRESH" else " · TAP TO REFRESH"
+                updates.forEach { it() }
+                scroll.postDelayed(this, 2_000)
+            }
+        }
+        dialog?.setOnDismissListener { scroll.removeCallbacks(refresh) }
         dialog?.show()
+        scroll.post(refresh)
     }
 
     private fun speakRecentAgentOutput(target: TerminalSession) {

@@ -30,7 +30,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Explicit peer review handoff for checked repair patches to a separate running agent selected by the user, with review receipt bound to HEAD and patch digest; advisory user-reported outcomes, no automatic submission or approval.
 
-**Remaining:** deeper live activity signals and independent review across other agent workflows.
+- Agent Operations Center refreshes visible session rows every two seconds while open, showing recent PTY output, successful PTY write age and output byte volume. These in-memory transport observations do not establish agent processing, token usage or completion. Lists that change while open show a refresh action; polling stops on dismissal.
+
+**Remaining:** independent review across other agent workflows and richer process-level activity evidence.
 
 ### Phase 2 — Persistent terminal workspaces
 **Partially implemented**
