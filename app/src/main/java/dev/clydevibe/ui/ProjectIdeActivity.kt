@@ -81,6 +81,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private lateinit var taskRunner: ProjectCommandRunner
     private lateinit var gitRunner: ProjectCommandRunner
     private lateinit var repairRunner: ProjectCommandRunner
+    private lateinit var snapshotRunner: ProjectCommandRunner
+    private var snapshotBusy = false
     private lateinit var previewRunner: ProjectCommandRunner
     private lateinit var worktreeRunner: ProjectCommandRunner
     private lateinit var deviceRunner: ProjectCommandRunner
@@ -343,6 +345,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         taskRunner = ProjectCommandRunner(env, projectRoot)
         gitRunner = ProjectCommandRunner(env, projectRoot)
         repairRunner = ProjectCommandRunner(env, projectRoot)
+        snapshotRunner = ProjectCommandRunner(env, projectRoot)
         previewRunner = ProjectCommandRunner(env, projectRoot)
         worktreeRunner = ProjectCommandRunner(env, projectRoot)
         deviceRunner = ProjectCommandRunner(env, projectRoot)
@@ -2011,7 +2014,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     private fun projectSnapshotDirectory(): File {
         val key = "${projectRoot.name}-${Integer.toHexString(projectRoot.absolutePath.hashCode())}"
-        return File(env.rootfs, "root/.clydevibe/snapshots/$key")
+        return File(env.rootfs.canonicalFile, "root/.clydevibe/snapshots/$key")
     }
 
     private fun linuxPath(file: File): String {
@@ -2029,7 +2032,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val project = projectRoot.canonicalFile
         val home = File(env.rootfs, "root").canonicalFile
         val snapshotStore = projectSnapshotDirectory().canonicalFile
-        if (project == root || project == home || project == snapshotStore ||
+        if (snapshotStore != projectSnapshotDirectory().absoluteFile ||
+            project == root || project == home || project == snapshotStore ||
             snapshotStore.path.startsWith(project.path + File.separator)) {
             Toast.makeText(this, "Choose a project folder rather than the Ubuntu root, home folder, or snapshot storage.", Toast.LENGTH_LONG).show()
             return
@@ -2056,62 +2060,135 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun showProjectSnapshots() {
-        val snapshots = projectSnapshotDirectory().listFiles()
-            ?.filter { it.isFile && it.name.endsWith(".tar.gz", true) }
-            ?.sortedByDescending { it.lastModified() }
-            .orEmpty()
+        if (snapshotBusy) {
+            Toast.makeText(this, "A snapshot operation is already running.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val directory = projectSnapshotDirectory().absoluteFile
+        val snapshots = runCatching {
+            if (directory.canonicalFile != directory) emptyList() else directory.listFiles()
+                ?.filter { it.isFile && it.canonicalFile == it.absoluteFile && it.name.endsWith(".tar.gz", true) }
+                ?.sortedByDescending { it.lastModified() }?.take(100).orEmpty()
+        }.getOrDefault(emptyList())
         if (snapshots.isEmpty()) {
             AlertDialog.Builder(this)
                 .setTitle("Project snapshots")
-                .setMessage("No project snapshots have been created yet. Use Snapshot to archive this project's files.")
-                .setPositiveButton("OK", null)
+                .setMessage("No readable project snapshots are available. Use Snapshot to archive this project's files.")
+                .setPositiveButton("Close", null)
                 .show()
             return
         }
+        val date = java.text.DateFormat.getDateTimeInstance()
         AlertDialog.Builder(this)
-            .setTitle("Restore a project snapshot")
+            .setTitle("Review a project snapshot")
             .setItems(snapshots.map { file ->
                 val size = if (file.length() >= 1_048_576) "%.1f MB".format(file.length() / 1_048_576f)
                     else "${file.length() / 1024} KB"
-                "${file.name} · $size"
-            }.toTypedArray()) { _, which ->
-                val archive = snapshots[which]
-                val parent = projectRoot.parentFile ?: File(env.rootfs, "root")
-                val target = File(parent, "${projectRoot.name}-restored-${System.currentTimeMillis()}").canonicalFile
-                val archiveLinux = linuxPath(archive)
-                val targetLinux = linuxPath(target)
-                AlertDialog.Builder(this)
-                    .setTitle("Restore into a new folder?")
-                    .setMessage("The original project will not be overwritten. Files will be extracted into $targetLinux.")
-                    .setNegativeButton("Cancel", null)
-                    .setPositiveButton("Restore") { _, _ ->
-                        gitDiffText?.text = "Restoring project snapshot…"
-                        val command = "if [ -e ${shellQuote(targetLinux)} ]; then echo 'Restore folder already exists'; exit 3; fi; " +
-                            "mkdir -p ${shellQuote(targetLinux)} && tar -xzf ${shellQuote(archiveLinux)} -C ${shellQuote(targetLinux)}"
-                        gitRunner.run(command, object : ProjectCommandRunner.Listener {
-                            override fun onOutput(text: String) { appendTo(gitDiffText, text) }
-                            override fun onFinished(exitCode: Int?, error: String?) {
-                                if (error != null || exitCode != 0) {
-                                    gitDiffText?.text = "Restore failed: ${error ?: "exit $exitCode"}"
-                                    return
-                                }
-                                gitDiffText?.text = "Snapshot restored to $targetLinux"
-                                AlertDialog.Builder(this@ProjectIdeActivity)
-                                    .setTitle("Snapshot restored")
-                                    .setMessage("The restored copy is ready at $targetLinux. Open it now?")
-                                    .setNegativeButton("Later", null)
-                                    .setPositiveButton("Open project") { _, _ ->
-                                        startActivity(Intent(this@ProjectIdeActivity, ProjectIdeActivity::class.java)
-                                            .putExtra(EXTRA_PROJECT, targetLinux))
-                                    }
-                                    .show()
-                            }
-                        })
-                    }
-                    .show()
-            }
+                "${file.name} · $size\n${date.format(java.util.Date(file.lastModified()))}"
+            }.toTypedArray()) { _, which -> previewProjectSnapshot(snapshots[which]) }
             .setNegativeButton("Close", null)
             .show()
+    }
+
+    private fun previewProjectSnapshot(archive: File) {
+        if (snapshotBusy) return
+        val archiveLinux = runCatching {
+            require(archive.canonicalFile == archive.absoluteFile &&
+                archive.parentFile == projectSnapshotDirectory().absoluteFile && archive.isFile)
+            linuxPath(archive)
+        }.getOrElse {
+            Toast.makeText(this, "Snapshot path is no longer valid.", Toast.LENGTH_LONG).show()
+            return
+        }
+        snapshotBusy = true
+        val output = StringBuilder()
+        val progress = AlertDialog.Builder(this)
+            .setTitle("Inspecting snapshot")
+            .setMessage("Reading archive entries and checking SHA-256. No files are being extracted.")
+            .setNegativeButton("Cancel") { _, _ -> snapshotBusy = false; snapshotRunner.stop() }
+            .setCancelable(false)
+            .show()
+        snapshotRunner.run(SnapshotRestorePreview.previewCommand(archiveLinux), object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) {
+                if (output.length < 28_000) output.append(text.take(28_000 - output.length))
+            }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                snapshotBusy = false
+                if (isFinishing || isDestroyed) return
+                progress.dismiss()
+                val digest = SnapshotRestorePreview.reviewedHash(output.toString())
+                if (exitCode != 0 || error != null || digest == null) {
+                    AlertDialog.Builder(this@ProjectIdeActivity)
+                        .setTitle("Snapshot preview unavailable")
+                        .setMessage("The archive could not be fully inspected, timed out, or changed during review. No files were extracted.")
+                        .setPositiveButton("Close", null).show()
+                    return
+                }
+                val listing = TextView(this@ProjectIdeActivity).apply {
+                    text = "Archive: ${archive.name}\nSHA-256: $digest\n\n" +
+                        output.toString().substringBeforeLast("Clydevibe-SHA256:")
+                    typeface = Typeface.MONOSPACE
+                    textSize = 12f
+                    setTextIsSelectable(true)
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                }
+                AlertDialog.Builder(this@ProjectIdeActivity)
+                    .setTitle("Snapshot contents (read-only)")
+                    .setView(ScrollView(this@ProjectIdeActivity).apply { addView(listing) })
+                    .setNegativeButton("Close", null)
+                    .setPositiveButton("Restore copy…") { _, _ ->
+                        confirmSnapshotRestore(archiveLinux, digest)
+                    }.show()
+            }
+        })
+    }
+
+    private fun confirmSnapshotRestore(archiveLinux: String, digest: String) {
+        val parent = projectRoot.parentFile ?: File(env.rootfs, "root")
+        val target = File(parent, "${projectRoot.name}-restored-${System.currentTimeMillis()}")
+        val targetLinux = runCatching {
+            require(target.canonicalFile == target.absoluteFile && !target.exists())
+            linuxPath(target)
+        }.getOrElse {
+            Toast.makeText(this, "The restore destination is unavailable.", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Restore into a new folder?")
+            .setMessage("The original project will not be overwritten. The reviewed archive will be checked again before extraction into $targetLinux.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Restore copy") { _, _ ->
+                if (snapshotBusy) return@setPositiveButton
+                snapshotBusy = true
+                val progress = AlertDialog.Builder(this).setTitle("Restoring snapshot")
+                    .setMessage("Checking the reviewed archive and extracting into the new folder.")
+                    .setCancelable(false).show()
+                snapshotRunner.run(SnapshotRestorePreview.restoreCommand(archiveLinux, targetLinux, digest),
+                    object : ProjectCommandRunner.Listener {
+                        override fun onOutput(text: String) = Unit
+                        override fun onFinished(exitCode: Int?, error: String?) {
+                            snapshotBusy = false
+                            if (isFinishing || isDestroyed) return
+                            progress.dismiss()
+                            if (error != null || exitCode != 0) {
+                                AlertDialog.Builder(this@ProjectIdeActivity)
+                                    .setTitle("Snapshot restore failed")
+                                    .setMessage("The archive check or extraction failed. A partial copy may exist at $targetLinux; it has not been opened.")
+                                    .setPositiveButton("Close", null).show()
+                                return
+                            }
+                            gitDiffText?.text = "Snapshot restored to $targetLinux"
+                            AlertDialog.Builder(this@ProjectIdeActivity)
+                                .setTitle("Snapshot restored")
+                                .setMessage("The restored copy is ready at $targetLinux. Open it now?")
+                                .setNegativeButton("Later", null)
+                                .setPositiveButton("Open project") { _, _ ->
+                                    startActivity(Intent(this@ProjectIdeActivity, ProjectIdeActivity::class.java)
+                                        .putExtra(EXTRA_PROJECT, targetLinux))
+                                }.show()
+                        }
+                    })
+            }.show()
     }
 
     /** Repair never inserts agent commands into a shell or modifies files before review. */
@@ -3814,6 +3891,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         if (::taskRunner.isInitialized) taskRunner.close()
         if (::gitRunner.isInitialized) gitRunner.close()
         if (::repairRunner.isInitialized) repairRunner.close()
+        if (::snapshotRunner.isInitialized) snapshotRunner.close()
         if (::previewRunner.isInitialized) previewRunner.close()
         if (::worktreeRunner.isInitialized) worktreeRunner.close()
         if (::deviceRunner.isInitialized) deviceRunner.close()

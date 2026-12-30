@@ -99,7 +99,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Worktree removal refuses active sessions and relies on Git's dirty-worktree protection; it does not force-delete user changes.
 - Agent launch validates canonical working directories remain inside the Ubuntu rootfs.
 
-**Remaining:** richer snapshot metadata and restore previews. Existing worktree diff review, clean-checkout checks, explicit merge confirmation, branch integration, and conflict surfacing are implemented; no automatic conflict resolution is performed.
+**Implemented next slice:** timestamp and size metadata for the latest 100 snapshots, bounded read-only archive listing (first 100 entries), SHA-256 verification before and after the preview and before restoring, and explicit extraction into a newly created folder without overwriting an existing destination.
+
+**Remaining:** richer snapshot metadata (including originating branch and task), structural archive validation beyond GNU tar safeguards, and hardware restore acceptance. Existing worktree diff review, clean-checkout checks, explicit merge confirmation, branch integration, and conflict surfacing are implemented; no automatic conflict resolution is performed.
 
 ### Phase 8 — Workflow automation and release laboratory
 **Partially implemented**
