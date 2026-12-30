@@ -320,14 +320,14 @@ class EnvironmentWorkbenchActivity : Activity() {
 
     private fun browseRemote(
         profile: RemoteSshProfile?, segments: List<String> = emptyList(), file: Boolean = false,
-        query: String = "", page: Int = 0,
+        query: String = "", page: Int = 0, recursive: Boolean = false, returnSegments: List<String>? = null,
     ) {
         if (profile == null) return
         if (!File(env.rootfs, "usr/bin/ssh").isFile) {
             showRemoteInstallRequired()
             return
         }
-        val command = runCatching { RemoteReadBrowser.command(profile, segments, file, if (file) "" else query, if (file) 0 else page) }.getOrElse {
+        val command = runCatching { RemoteReadBrowser.command(profile, segments, file, if (file) "" else query, if (file) 0 else page, !file && recursive) }.getOrElse {
             Toast.makeText(this, it.message ?: "Invalid remote path.", Toast.LENGTH_LONG).show()
             return
         }
@@ -373,16 +373,16 @@ class EnvironmentWorkbenchActivity : Activity() {
                             .setTitle(segments.last())
                             .setView(ScrollView(this@EnvironmentWorkbenchActivity).apply { addView(viewer) })
                             .setNegativeButton("Close", null)
-                            .setPositiveButton("Back to folder") { _, _ -> browseRemote(profile, segments.dropLast(1), query = query, page = page) }.show()
+                            .setPositiveButton("Back to folder") { _, _ -> browseRemote(profile, returnSegments ?: segments.dropLast(1), query = query, page = page, recursive = recursive) }.show()
                     } else {
                         AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle("Preview unavailable")
                             .setMessage(result.exceptionOrNull()?.message ?: "Remote file is not supported text.")
-                            .setPositiveButton("Back to folder") { _, _ -> browseRemote(profile, segments.dropLast(1), query = query, page = page) }.show()
+                            .setPositiveButton("Back to folder") { _, _ -> browseRemote(profile, returnSegments ?: segments.dropLast(1), query = query, page = page, recursive = recursive) }.show()
                     }
                 } else {
-                    val result = RemoteReadBrowser.listing(captured.toString())
+                    val result = RemoteReadBrowser.listing(captured.toString(), recursive)
                     val listing = result.getOrNull()
-                    if (listing != null) showRemoteListing(profile, segments, listing, query, page)
+                    if (listing != null) showRemoteListing(profile, segments, listing, query, page, recursive)
                     else AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle("Remote listing unavailable")
                         .setMessage(result.exceptionOrNull()?.message ?: "Could not read directory.")
                         .setPositiveButton("Close", null).show()
@@ -393,7 +393,7 @@ class EnvironmentWorkbenchActivity : Activity() {
 
     private fun showRemoteListing(
         profile: RemoteSshProfile, segments: List<String>, listing: RemoteReadBrowser.Listing,
-        query: String, page: Int,
+        query: String, page: Int, recursive: Boolean,
     ) {
         val title = "Remote · /${segments.joinToString("/")}"
         val panel = LinearLayout(this).apply {
@@ -404,6 +404,7 @@ class EnvironmentWorkbenchActivity : Activity() {
             text = buildString {
                 append("Page ${page + 1} · ${listing.entries.size} entries")
                 if (query.isNotEmpty()) append(" · Search: $query")
+                if (recursive) append(" · Nested search (up to ${RemoteReadBrowser.MAX_SEARCH_DEPTH} levels)")
                 if (listing.skipped > 0) append(" · ${listing.skipped} unsupported names skipped")
                 if (listing.truncated && page + 1 == RemoteReadBrowser.MAX_PAGES)
                     append("\nListing limit reached. Narrow your search.")
@@ -423,45 +424,55 @@ class EnvironmentWorkbenchActivity : Activity() {
         list.setOnItemClickListener { _, _, index, _ ->
             val entry = listing.entries.getOrNull(index) ?: return@setOnItemClickListener
             dialog.dismiss()
-            if (entry.directory) browseRemote(profile, segments + entry.name)
-            else browseRemote(profile, segments + entry.name, file = true, query = query, page = page)
+            val target = segments + entry.name.split('/')
+            if (entry.directory) browseRemote(profile, target)
+            else browseRemote(profile, target, file = true, query = query, page = page,
+                recursive = recursive, returnSegments = segments)
         }
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val options = mutableListOf<Pair<String, () -> Unit>>()
                 fun option(label: String, action: () -> Unit) { options.add(label to action) }
-                option("Search this folder") {
+                fun search(nested: Boolean) {
                     val input = EditText(this).apply {
                         setSingleLine(true)
                         hint = "Literal filename substring"
                         filters = arrayOf(android.text.InputFilter.LengthFilter(RemoteReadBrowser.MAX_QUERY_CHARS))
                         setText(query)
                     }
-                    AlertDialog.Builder(this).setTitle("Search remote folder")
-                        .setMessage("Search regular files and immediate subfolders by name. No files are edited.")
+                    AlertDialog.Builder(this).setTitle(if (nested) "Search nested folders" else "Search remote folder")
+                        .setMessage(if (nested) "Search names up to 8 levels deep, skipping common generated folders. Long paths are omitted. No files are edited."
+                            else "Search regular files and immediate subfolders by name. No files are edited.")
                         .setView(input).setNegativeButton("Cancel", null)
                         .setPositiveButton("Search") { _, _ ->
-                            dialog.dismiss()
-                            browseRemote(profile, segments, query = input.text.toString().trim())
+                            val term = input.text.toString().trim()
+                            if (nested && term.isBlank()) {
+                                Toast.makeText(this, "Enter a filename to search.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                dialog.dismiss()
+                                browseRemote(profile, segments, query = term, recursive = nested)
+                            }
                         }.show()
                 }
+                option("Search this folder") { search(false) }
+                option("Search nested folders") { search(true) }
                 if (query.isNotEmpty()) option("Clear search") {
                     dialog.dismiss(); browseRemote(profile, segments)
                 }
                 if (page > 0) option("Previous page") {
-                    dialog.dismiss(); browseRemote(profile, segments, query = query, page = page - 1)
+                    dialog.dismiss(); browseRemote(profile, segments, query = query, page = page - 1, recursive = recursive)
                 }
                 if (listing.truncated && page + 1 < RemoteReadBrowser.MAX_PAGES) option("Next page") {
-                    dialog.dismiss(); browseRemote(profile, segments, query = query, page = page + 1)
+                    dialog.dismiss(); browseRemote(profile, segments, query = query, page = page + 1, recursive = recursive)
                 }
                 option("Refresh page") {
-                    dialog.dismiss(); browseRemote(profile, segments, query = query, page = page)
+                    dialog.dismiss(); browseRemote(profile, segments, query = query, page = page, recursive = recursive)
                 }
                 if (segments.isNotEmpty()) option("Parent folder") {
                     dialog.dismiss(); browseRemote(profile, segments.dropLast(1))
                 }
                 else {
-                    val tasks = RemoteReadBrowser.suggestedTasks(listing.entries)
+                    val tasks = if (recursive) emptyList() else RemoteReadBrowser.suggestedTasks(listing.entries)
                     if (tasks.isNotEmpty()) option("Suggested tasks") {
                         AlertDialog.Builder(this).setTitle("Manifest-based task suggestions")
                             .setItems(tasks.toTypedArray()) { _, index ->
