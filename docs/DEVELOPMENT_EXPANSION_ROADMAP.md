@@ -275,7 +275,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - New-project signing key bootstrap opens Java keytool in its own persistent interactive terminal. It requires hidden password prompts, validates the alias, creates a new private PKCS12 location with no overwrite, and reports the key path and backup requirement. It does not change Gradle configuration, sign an artifact, replace an existing key, or configure ClydeVibe stable signing.
 
-**Remaining:** direct Android USB permission forwarding into Linux, reviewed project-specific Gradle signing configuration, and richer app-run/debug feedback and instrumentation.
+- Reviewed project-specific Gradle release signing configuration. **IDE → ⋮ → Release signing config** (and the command palette) validates a key alias and absolute keystore path, then reviews the exact new `app/clydevibe-signing.gradle` or `app/clydevibe-signing.gradle.kts` script and one apply line for an `app/build.gradle` or `app/build.gradle.kts` module. The script reads passwords only from `CLYDEVIBE_SIGNING_STORE_PASSWORD` and `CLYDEVIBE_SIGNING_KEY_PASSWORD` environment variables and fails release tasks when signing is not ready. Application rechecks the exact inspected build-file SHA-256, creates the script without overwrite, appends the single line, and removes the new script if the build file changed. Existing signing configuration, an existing script file, symbolic links, both Groovy and Kotlin build files, missing `android { }` blocks and changed inputs are refused. No password is stored in project files, no release build is run, and ClydeVibe's own release signing is unchanged.
+
+**Remaining:** direct Android USB permission forwarding into Linux, and richer app-run/debug feedback and instrumentation.
 
 ## Next implementation priorities
 
