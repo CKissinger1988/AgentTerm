@@ -772,21 +772,63 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     private fun showKeyboardShortcuts() {
+        val bindings = keyboardBindings()
+        val message = buildString {
+            appendLine("Ctrl + 1–9     Switch to session")
+            KeyboardShortcutBindings.Action.values().forEach { action ->
+                appendLine("\${action.label.padEnd(28)} \${bindings.getValue(action).display()}")
+            }
+        }
         AlertDialog.Builder(this)
             .setTitle("Hardware keyboard shortcuts")
-            .setMessage(
-                "Ctrl + Tab     Next session\n" +
-                "Ctrl + Shift + Tab     Previous session\n" +
-                "Ctrl + 1–9     Switch to session\n" +
-                "Ctrl + Shift + N     New default session\n" +
-                "Ctrl + Shift + P     Vibe coding command center\n" +
-                "Ctrl + Shift + V     Voice coding dictation\n" +
-                "Ctrl + Shift + E     Open project IDE\n" +
-                "Ctrl + Shift + S     Settings\n" +
-                "Ctrl + Shift + W     Close current session\n" +
-                "Ctrl + + / -     Increase / decrease terminal text"
-            )
+            .setMessage(message)
+            .setNeutralButton("Customize") { _, _ -> showKeyboardShortcutEditor() }
             .setPositiveButton("Got it", null)
+            .show()
+    }
+
+    private fun showKeyboardShortcutEditor() {
+        val bindings = keyboardBindings()
+        val actions = KeyboardShortcutBindings.Action.values()
+        AlertDialog.Builder(this)
+            .setTitle("Customize keyboard shortcuts")
+            .setItems(actions.map { "\${it.label} · \${bindings.getValue(it).display()}" }.toTypedArray()) { _, index ->
+                val action = actions.getOrNull(index) ?: return@setItems
+                val input = EditText(this).apply {
+                    setSingleLine(true)
+                    setText(bindings.getValue(action).display())
+                    hint = "Ctrl+Shift+E"
+                    setSelection(text.length)
+                }
+                AlertDialog.Builder(this)
+                    .setTitle(action.label)
+                    .setMessage("Enter a Ctrl-based shortcut. Example: Ctrl+Shift+E or Ctrl+Tab.")
+                    .setView(input)
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Save") { _, _ ->
+                        val candidate = KeyboardShortcutBindings.parse(input.text.toString())
+                        if (candidate == null) {
+                            Toast.makeText(this, "Unsupported shortcut. Use Ctrl plus a letter, number, Tab, Equals, or Minus.", Toast.LENGTH_LONG).show()
+                            return@setPositiveButton
+                        }
+                        val problem = KeyboardShortcutBindings.validate(action, candidate, bindings)
+                        if (problem != null) {
+                            Toast.makeText(this, problem, Toast.LENGTH_LONG).show()
+                            return@setPositiveButton
+                        }
+                        getSharedPreferences("keyboard_shortcuts", MODE_PRIVATE).edit()
+                            .putString(action.name, candidate.display()).apply()
+                        Toast.makeText(this, "Shortcut saved.", Toast.LENGTH_SHORT).show()
+                        showKeyboardShortcutEditor()
+                    }
+                    .show()
+            }
+            .setNeutralButton("Reset defaults") { _, _ ->
+                getSharedPreferences("keyboard_shortcuts", MODE_PRIVATE).edit().clear().apply()
+                Toast.makeText(this, "Default keyboard shortcuts restored.", Toast.LENGTH_SHORT).show()
+                showKeyboardShortcuts()
+            }
+            .setNegativeButton("Close", null)
             .show()
     }
 
