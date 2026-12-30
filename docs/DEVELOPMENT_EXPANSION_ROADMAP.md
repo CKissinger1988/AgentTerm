@@ -107,7 +107,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Optional SSH remote Linux environments with encrypted credential handling, explicit local/remote session distinction, project synchronization, and remote build/test task discovery.
 - Local Ubuntu/PRoot sessions remain available when remote hosts are offline.
 
-**Remaining:** richer remote file browsing and IDE-native remote build/test discovery.
+**Implemented next slice:** bounded read-only remote directory navigation, UTF-8 text previews, and manifest-based build/test suggestions in the remote workbench using trusted-host, noninteractive SSH. Suggestions must be explicitly reviewed and run.
+
+**Remaining:** richer search/pagination, remote editing, deeper task discovery and native remote build orchestration; live-network acceptance requires an authorized SSH host.
 
 ### Phase 10 — Voice coding and “Hey Clyde”
 **Implemented foundation**
