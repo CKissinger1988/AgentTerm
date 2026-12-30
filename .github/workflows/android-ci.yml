@@ -167,7 +167,12 @@ jobs:
           assert "@anthropic-ai/claude-code@latest" in migration, "Existing workspaces must receive Claude Code"
           assert "workspace-v4.done" in migration, "Claude migration must have its own completion marker"
           assert "clydevibe-opencode install" in migration, "Migration must use the verified OpenCode v2 installer"
-          print("Embedded provisioning scripts pass syntax, Claude Code and OpenCode v2 integration checks.")
+          usb = Path("app/src/main/assets/scripts/clydevibe-usb.sh").read_text()
+          subprocess.run(["sh", "-n", "app/src/main/assets/scripts/clydevibe-usb.sh"], check=True)
+          assert "35002" in usb and "35001" in usb, "USB permission bridge must document its localhost channels"
+          configurator = Path("app/src/main/java/dev/clydevibe/env/RootfsConfigurator.kt").read_text()
+          assert 'usr/local/bin/clydevibe-usb' in configurator, "USB permission CLI must be provisioned"
+          print("Embedded provisioning scripts pass syntax, Claude Code, OpenCode v2 and USB permission bridge checks.")
           PY
 
       - name: Verify official Ubuntu Base archives and checksums

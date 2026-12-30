@@ -3394,12 +3394,35 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             if (metadata.size == 1) {
                 val item = metadata.first()
                 val installed = ApkReleaseLab.installedCertificates(packageManager, packageName)
-                val previous = ReleaseLabHistory.previousSigners(releaseHistory(), item.packageName, item.fingerprint.sha256)
-                val versusInstalled = ApkReleaseLab.signingLineage(item.signingCertificates, installed)
-                val versusPrevious = ApkReleaseLab.signingLineage(item.signingCertificates, previous)
-                appendLine("Signing lineage versus installed app: ${versusInstalled.match.name.lowercase()} (${installed.size} reference certificate(s))")
-                appendLine("Signing lineage versus earlier inspected APKs: ${versusPrevious.match.name.lowercase()} (${previous.size} reference certificate(s))")
-                appendLine(versusInstalled.explanation)
+                // Only compare signing lineage against the installed app when the
+                // reviewed APK carries ClydeVibe's application ID; otherwise note that
+                // the in-place update comparison does not apply.
+                val showInstalledComparison = item.packageName == packageName
+                val signerSets = ReleaseLabHistory.previousSigners(releaseHistory(), item.packageName, item.fingerprint.sha256)
+                if (showInstalledComparison) {
+                    val versusInstalled = ApkReleaseLab.signingLineage(item.signingCertificates, installed)
+                    appendLine("Signing lineage versus installed app: ${versusInstalled.match.name.lowercase()} (${installed.size} reference certificate(s))")
+                    appendLine(versusInstalled.explanation)
+                } else {
+                    appendLine("Signing lineage versus installed app: cannot compare—reviewed APK has different application ID (${item.packageName ?: "null"}) than installed ClydeVibe.")
+                }
+                // Comparison versus each previously inspected APK, reported separately
+                val versusHistory = buildString {
+                    signerSets.singleOrNull()?.let { sigSet ->
+                        val versusSig = ApkReleaseLab.signingLineage(item.signingCertificates, sigSet.signers)
+                        appendLine(" versus earlier inspected APK (${sigSet.digest.take(8)}…): ${versusSig.match.name.lowercase()} (${sigSet.signers.size} reference certificate(s))")
+                        appendLine(versusSig.explanation)
+                    } ?: apply {
+                        // More than one historical record: compare against each and list results
+                        appendLine(" versus earlier inspected APKs (${signerSets.size} records):")
+                        signerSets.forEach { sigSet ->
+                            val versusSig = ApkReleaseLab.signingLineage(item.signingCertificates, sigSet.signers)
+                            appendLine("   • ${sigSet.digest.take(8)}…: ${versusSig.match.name.lowercase()} (${sigSet.signers.size} reference certificate(s))")
+                            appendLine("      ${versusSig.explanation.lines().map { "         " + it }.joinToString("\n")}")
+                        }
+                    }
+                }
+                appendLine(versusHistory.trim())
             }
             appendLine("Signer metadata reported by Android is not full APK signature verification, a signing-lineage check, or a guarantee that an update can install.")
         }
@@ -3440,25 +3463,64 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     private fun showSigningLineageReport(item: ApkReleaseLab.Metadata) {
         val installed = ApkReleaseLab.installedCertificates(packageManager, packageName)
-        val previous = ReleaseLabHistory.previousSigners(releaseHistory(), item.packageName, item.fingerprint.sha256)
-        val versusInstalled = ApkReleaseLab.signingLineage(item.signingCertificates, installed)
-        val versusPrevious = ApkReleaseLab.signingLineage(item.signingCertificates, previous)
-        val report = buildString {
-            appendLine("Reviewed APK: ${item.relativePath}")
-            appendLine("SHA-256: ${item.fingerprint.sha256}")
-            appendLine()
-            appendLine("Reviewed signer SHA-256 fingerprints (${item.signingCertificates.size}):")
-            if (item.signingCertificates.isEmpty()) appendLine("  Unavailable")
-            else item.signingCertificates.forEach { appendLine("  $it") }
-            appendLine()
-            appendLine("Versus installed ClydeVibe (${versusInstalled.match.name.lowercase()}):")
-            appendLine(versusInstalled.explanation)
-            appendLine()
-            appendLine("Versus previously inspected APKs (${versusPrevious.match.name.lowercase()}):")
-            appendLine(versusPrevious.explanation)
-            appendLine()
-            appendLine("Stable updates require the same signing key and a configured signing lineage. " +
-                "Inspecting certificates does not run apksigner, prove key continuity, or authorize publishing.")
+        // Only compare signing lineage against the installed app when the
+        // reviewed APK carries ClydeVibe's application ID; otherwise state that
+        // the in-place update comparison does not apply.
+        val showInstalledComparison = item.packageName == packageName
+        val signerSets = ReleaseLabHistory.previousSigners(releaseHistory(), item.packageName, item.fingerprint.sha256)
+        val report = when (showInstalledComparison) {
+            true -> {
+                val versusInstalled = ApkReleaseLab.signingLineage(item.signingCertificates, installed)
+                // Build per-record comparison versus previously inspected APKs
+                val versusHistorySections = signerSets.map { sigSet ->
+                    val versusSig = ApkReleaseLab.signingLineage(item.signingCertificates, sigSet.signers)
+                    " versus earlier inspected APK (${sigSet.digest.take(8)}…): ${versusSig.match.name.lowercase()} (${sigSet.signers.size} reference certificate(s))\n${versusSig.explanation}"
+                }
+                buildString {
+                    appendLine("Reviewed APK: ${item.relativePath}")
+                    appendLine("SHA-256: ${item.fingerprint.sha256}")
+                    appendLine()
+                    appendLine("Reviewed signer SHA-256 fingerprints (${item.signingCertificates.size}):")
+                    if (item.signingCertificates.isEmpty()) appendLine("  Unavailable")
+                    else item.signingCertificates.forEach { appendLine("  $it") }
+                    appendLine()
+                    appendLine("Versus installed ClydeVibe (${versusInstalled.match.name.lowercase()}):")
+                    appendLine(versusInstalled.explanation)
+                    if (signerSets.isNotEmpty()) {
+                        appendLine()
+                        if (signerSets.size == 1) {
+                            appendLine("Versus previously inspected APKs:")
+                        } else {
+                            appendLine("Versus previously inspected APKs (${signerSets.size} records):")
+                        }
+                        appendLine(versusHistorySections.joinToString("\n"))
+                    }
+                    appendLine()
+                    appendLine("Stable updates require the same signing key and a configured signing lineage. " +
+                        "Inspecting certificates does not run apksigner, prove key continuity, or authorize publishing.")
+                }
+            }
+            false -> {
+                val versusHistorySections = signerSets.map { sigSet ->
+                    val versusSig = ApkReleaseLab.signingLineage(item.signingCertificates, sigSet.signers)
+                    " versus earlier inspected APK (${sigSet.digest.take(8)}…): ${versusSig.match.name.lowercase()} (${sigSet.signers.size} reference certificate(s))\n${versusSig.explanation}"
+                }
+                buildString {
+                    appendLine("Reviewed APK: ${item.relativePath}")
+                    appendLine("SHA-256: ${item.fingerprint.sha256}")
+                    appendLine()
+                    appendLine("Reviewed signer SHA-256 fingerprints (${item.signingCertificates.size}):")
+                    if (item.signingCertificates.isEmpty()) appendLine("  Unavailable")
+                    else item.signingCertificates.forEach { appendLine("  $it") }
+                    appendLine()
+                    appendLine("Versus previously inspected APKs (${signerSets.size} records):")
+                    appendLine(versusHistorySections.joinToString("\n"))
+                    appendLine()
+                    appendLine("Stable updates require the same signing key and a configured signing lineage. " +
+                        "Inspecting certificates does not run apksigner, prove key continuity, or authorize publishing. " +
+                        "The installed-app comparison is not applicable because the reviewed APK has a different application ID than the installed ClydeVibe.")
+                }
+            }
         }
         val view = TextView(this).apply {
             text = report

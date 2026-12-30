@@ -75,6 +75,7 @@ class ExternalDeviceManager(private val context: Context) {
     @Volatile var tcpReady = false
         private set
 
+    private var usbPermissionBridge: UsbPermissionBridge? = null
     @Volatile private var tcpServer: ServerSocket? = null
     @Volatile private var usbSerialPort: UsbSerialPort? = null
     @Volatile private var activeUsbDeviceId: Int? = null
@@ -125,10 +126,23 @@ class ExternalDeviceManager(private val context: Context) {
             context.registerReceiver(usbReceiver, filter)
         }
         Thread({ startTcpServer() }, "clydevibe-device-tcp").start()
+        val manager = usbManager
+        if (manager != null && usbPermissionBridge == null) {
+            usbPermissionBridge = UsbPermissionBridge(
+                manager,
+                devices = ::usbDevices,
+                driverName = ::usbDriverName,
+                hasPermission = manager::hasPermission,
+                requestPermission = ::requestUsbPermission,
+            )
+            usbPermissionBridge?.start()
+        }
     }
 
     fun stop() {
         closed = true
+        usbPermissionBridge?.stop()
+        usbPermissionBridge = null
         try { context.unregisterReceiver(usbReceiver) } catch (_: IllegalArgumentException) {}
         cancelBleScan(notify = false)
         disconnect()

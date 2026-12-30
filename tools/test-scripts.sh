@@ -472,4 +472,26 @@ fi
 unset CLYDEVIBE_TEST_ATTEMPTS CLYDEVIBE_TEST_INSTALLER_LOG CLYDEVIBE_OPENCODE_RETRY_DELAY \
   CLYDEVIBE_TEST_DOWNLOAD_FAILURES CLYDEVIBE_OPENCODE_BIN_DIR CLYDEVIBE_TEST_MACHINE
 
+# ---- clydevibe-usb ----------------------------------------------------------
+check sh -n "$scripts/clydevibe-usb.sh"
+sh "$scripts/clydevibe-usb.sh" help | grep -F '127.0.0.1:35002' >/dev/null
+if sh "$scripts/clydevibe-usb.sh" request '0403:6001; id' >/dev/null 2>&1; then
+  echo "accepted an unsafe USB device identifier" >&2; exit 1
+fi
+if sh "$scripts/clydevibe-usb.sh" status >/dev/null 2>&1; then
+  echo "accepted an incomplete USB permission command" >&2; exit 1
+fi
+usb_fake="$tmp/usb-fake"
+mkdir -p "$usb_fake"
+cat > "$usb_fake/nc" <<'EOF'
+#!/bin/sh
+cat > "$CLYDEVIBE_USB_REQUEST_LOG"
+printf '0403:6001 USB serial [GRANTED]\n'
+EOF
+chmod +x "$usb_fake/nc"
+CLYDEVIBE_USB_REQUEST_LOG="$tmp/usb-request.log" \
+  PATH="$usb_fake:$PATH" sh "$scripts/clydevibe-usb.sh" request 0403:6001 | grep -F '[GRANTED]' >/dev/null
+check grep -Fx 'request 0403:6001' "$tmp/usb-request.log" >/dev/null
+grep -F 'usr/local/bin/clydevibe-usb' "$root/app/src/main/java/dev/clydevibe/env/RootfsConfigurator.kt" >/dev/null
+
 echo "Shell helper tests passed."

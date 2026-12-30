@@ -77,9 +77,14 @@ internal object ReleaseLabHistory {
         }.sortedByDescending { it.atMs }.toList()
     }
 
-    /** Prior signer fingerprints recorded for the same package, newest first, for lineage comparison. */
-    fun previousSigners(records: List<Record>, packageId: String?, excludeDigest: String? = null): List<String> =
+    data class SignerSet(val digest: String, val signers: List<String>)
+
+    /** Prior signer fingerprints recorded for the same package, newest first, for lineage comparison.
+     *  Returns each historical APK's signer set preserved separately (not flattened into one union). */
+    fun previousSigners(records: List<Record>, packageId: String?, excludeDigest: String? = null): List<SignerSet> =
         records.asSequence()
-            .filter { (packageId == null || it.packageId == packageId) && it.digest != excludeDigest && it.signers.isNotEmpty() }
-            .flatMap { it.signers.asSequence() }.distinct().toList()
+            .filter { packageId == null || it.packageId == packageId }
+            .filter { it.digest != excludeDigest }
+            .map { SignerSet(it.digest, it.signers) }
+            .toList()
 }
