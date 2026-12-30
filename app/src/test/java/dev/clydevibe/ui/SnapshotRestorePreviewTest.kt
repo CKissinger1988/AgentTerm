@@ -30,6 +30,35 @@ class SnapshotRestorePreviewTest {
         assertTrue(runCatching { SnapshotRestorePreview.restoreCommand("archive", "target", "invalid") }.isFailure)
     }
 
+    @Test fun newSnapshotRecordsAdvisoryProvenanceBoundToArchiveDigest() {
+        val dir = Files.createTempDirectory("snapshot-provenance").toFile()
+        try {
+            val project = File(dir, "project with spaces").apply { mkdir() }
+            File(project, "file.txt").writeText("test")
+            val archive = File(dir, "archive.tar.gz")
+            fun run(command: String): Pair<Int, String> {
+                val p = ProcessBuilder("bash", "-c", command).directory(dir).redirectErrorStream(true).start()
+                val output = p.inputStream.bufferedReader().readText()
+                return p.waitFor() to output
+            }
+            assumeTrue(run("python3 -c 'import hashlib; assert hasattr(hashlib, \"file_digest\")'").first == 0)
+            val (code, output) = run(SnapshotRestorePreview.createCommand(project.path, archive.path, "Build 'test'"))
+            assertEquals(output, 0, code)
+            val (previewCode, preview) = run(SnapshotRestorePreview.previewCommand(archive.path))
+            assertEquals(preview, 0, previewCode)
+            assertTrue(preview.contains("Recorded provenance (advisory"))
+            assertTrue(preview.contains("Build"))
+            assertNotNull(SnapshotRestorePreview.reviewedHash(preview))
+            File(archive.path + ".json").writeText("{}")
+            val (legacyCode, legacy) = run(SnapshotRestorePreview.previewCommand(archive.path))
+            assertEquals(legacy, 0, legacyCode)
+            assertTrue(legacy.contains("provenance unavailable"))
+            assertNotNull(SnapshotRestorePreview.reviewedHash(legacy))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun actualArchiveValidationRejectsUnsafeStructureBeforeCreatingDestination() {
         fun run(command: String, dir: File): Pair<Int, String> {
             val p = ProcessBuilder("bash", "-c", command).directory(dir).redirectErrorStream(true).start()

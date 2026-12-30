@@ -8,7 +8,7 @@ internal object SnapshotRestorePreview {
     // Ubuntu 24.04 provides Python 3.12 and tarfile's data extraction filter.
     // The same opened regular file is hashed, scanned and (if approved) extracted.
     private val validator = """
-import hashlib, os, posixpath, stat, sys, tarfile
+import hashlib, json, os, posixpath, stat, sys, tarfile
 
 MAX_ENTRIES = 100000
 MAX_BYTES = 4 * 1024**3
@@ -73,6 +73,22 @@ def inspect(archive):
                     (member.issym() and entries[link].isdir())), 'Archive link target is not a regular internal member')
     return members, total
 
+def show_metadata(path, expected):
+    try:
+        fd = os.open(path + '.json', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as source:
+            info = os.fstat(source.fileno())
+            require(stat.S_ISREG(info.st_mode) and info.st_size <= 4096, 'Invalid metadata')
+            meta = json.load(source)
+        require(meta.get('sha256') == expected and meta.get('version') == 1, 'Metadata mismatch')
+        print('Recorded provenance (advisory, not authenticated):')
+        for field in ('created', 'branch', 'commit', 'task'):
+            value = meta.get(field)
+            if isinstance(value, str) and value:
+                print(field.capitalize() + ':', ascii(value)[:300])
+    except (OSError, ValueError, TypeError, AttributeError):
+        print('Recorded provenance unavailable or does not match this archive.')
+
 def main():
     mode, archive_path, *args = sys.argv[1:]
     require(mode in ('preview', 'restore'), 'Invalid operation')
@@ -89,6 +105,7 @@ def main():
             members, total = inspect(archive)
             require(digest(source) == before, 'Archive changed during inspection')
             if mode == 'preview':
+                show_metadata(archive_path, before)
                 for member in members[:100]:
                     print(ascii(member.name)[:200])
                 print('Entries:', len(members))
@@ -110,6 +127,49 @@ except Exception as error:
     print('Snapshot rejected:', str(error)[:300], file=sys.stderr)
     sys.exit(2)
 """.trimIndent()
+
+    private val creator = """
+import datetime, hashlib, json, os, subprocess, sys, tempfile
+
+project, archive, task = sys.argv[1:]
+directory = os.path.dirname(archive)
+os.makedirs(directory, mode=0o700, exist_ok=True)
+def git_value(*args):
+    try:
+        return subprocess.check_output(['git', '-C', project, *args],
+            stderr=subprocess.DEVNULL, timeout=5).decode('utf-8', 'replace').strip()[:250]
+    except (OSError, subprocess.SubprocessError):
+        return ''
+
+branch = git_value('symbolic-ref', '--quiet', '--short', 'HEAD')
+commit = git_value('rev-parse', '--verify', 'HEAD')
+fd, temporary = tempfile.mkstemp(prefix='.snapshot-', dir=directory)
+os.close(fd)
+metadata = None
+try:
+    subprocess.run(['tar', "--exclude=.git", "--exclude=node_modules", "--exclude=build",
+        "--exclude=.gradle", "--exclude=.cxx", "--exclude=.clydevibe/snapshots",
+        '-czf', temporary, '-C', project, '.'], check=True)
+    if os.path.getsize(temporary) > 4 * 1024**3:
+        raise ValueError('Archive exceeds 4 GiB')
+    with open(temporary, 'rb') as source:
+        digest = hashlib.file_digest(source, 'sha256').hexdigest()
+    if branch != git_value('symbolic-ref', '--quiet', '--short', 'HEAD') or commit != git_value('rev-parse', '--verify', 'HEAD'):
+        branch, commit = '', ''
+    fd, metadata = tempfile.mkstemp(prefix='.metadata-', dir=directory)
+    with os.fdopen(fd, 'w') as output:
+        json.dump(dict(version=1, sha256=digest, created=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                       branch=branch, commit=commit, task=task[:250]), output)
+    os.replace(metadata, archive + '.json')
+    os.replace(temporary, archive)
+finally:
+    for path in (temporary, metadata):
+        if path and os.path.exists(path):
+            os.unlink(path)
+""".trimIndent()
+
+    fun createCommand(project: String, archive: String, task: String): String =
+        "timeout --kill-after=2s 300s python3 -c ${quote(creator)} ${quote(project)} ${quote(archive)} ${quote(task.take(250))}"
 
     fun previewCommand(archive: String): String =
         "timeout --kill-after=2s 180s python3 -c ${quote(validator)} preview ${quote(archive)}"
