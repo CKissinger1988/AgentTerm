@@ -12,7 +12,7 @@ internal object WorkflowRecipe {
         else -> "Unknown task"
     }
 
-    data class Recipe(val id: String, val name: String, val steps: List<String>, val reviewBetweenSteps: Boolean = false)
+    data class Recipe(val id: String, val name: String, val steps: List<String>, val reviewBetweenSteps: Boolean = false, val trigger: WorkflowReviewTrigger.Trigger? = null)
     fun validate(id: String, name: String, steps: List<String>, reviewBetweenSteps: Boolean = false): Recipe? {
         val clean = name.trim()
         if (!id.matches(Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) || clean.isEmpty() || clean.length > 48 ||
