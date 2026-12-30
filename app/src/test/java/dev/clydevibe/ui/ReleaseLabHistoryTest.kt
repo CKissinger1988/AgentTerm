@@ -1,0 +1,34 @@
+package dev.clydevibe.ui
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class ReleaseLabHistoryTest {
+    private val record = ReleaseLabHistory.Record(10, "app/build/outputs/测试.apk", "a".repeat(64), 99,
+        "dev.example", "1.0-alpha", 123)
+
+    @Test fun recordsRoundTripAndRetainUserDeclaredOutcome() {
+        val report = record.copy(atMs = 20, check = ReleaseLabHistory.Check.DEX, outcome = ReleaseLabHistory.Outcome.PASS)
+        val history = ReleaseLabHistory.add(listOf(record), report)
+        assertEquals(listOf(report, record), ReleaseLabHistory.decode(ReleaseLabHistory.encode(history)))
+        val changedBytes = record.copy(atMs = 30, digest = "b".repeat(64))
+        assertEquals(listOf(changedBytes, report, record), ReleaseLabHistory.add(history, changedBytes))
+        val reinspection = record.copy(atMs = 40)
+        assertEquals(listOf(reinspection, report), ReleaseLabHistory.add(history, reinspection))
+    }
+
+    @Test fun rejectsInvalidRecordsAndCapsHistory() {
+        assertTrue(runCatching { ReleaseLabHistory.add(emptyList(), record.copy(path = "../outside.apk")) }.isFailure)
+        assertTrue(runCatching { ReleaseLabHistory.add(emptyList(), record.copy(digest = "not a hash")) }.isFailure)
+        assertTrue(runCatching { ReleaseLabHistory.add(emptyList(), record.copy(check = ReleaseLabHistory.Check.PHONE)) }.isFailure)
+        assertEquals(listOf(record), ReleaseLabHistory.decode("broken record\n" + ReleaseLabHistory.encode(listOf(record))))
+        var history = emptyList<ReleaseLabHistory.Record>()
+        repeat(100) {
+            history = ReleaseLabHistory.add(history, record.copy(atMs = it + 1L,
+                check = ReleaseLabHistory.Check.INSTALL, outcome = ReleaseLabHistory.Outcome.BLOCKED))
+        }
+        assertEquals(ReleaseLabHistory.MAX_RECORDS, history.size)
+        assertEquals(100L, history.first().atMs)
+        assertEquals(history, ReleaseLabHistory.decode(ReleaseLabHistory.encode(history)))
+    }
+}
