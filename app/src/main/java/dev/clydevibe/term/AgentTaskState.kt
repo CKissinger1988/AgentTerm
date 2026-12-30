@@ -9,6 +9,9 @@ enum class AgentTaskState(val displayLabel: String) {
     NEEDS_REVIEW("Needs review"),
     COMPLETE("Complete");
 
+    /** A new process cannot truthfully claim the previous task is still executing. */
+    fun afterProcessRecovery(): AgentTaskState = if (this == IN_PROGRESS) NEEDS_REVIEW else this
+
     companion object {
         fun fromStored(value: String?): AgentTaskState =
             entries.firstOrNull { it.name == value } ?: IDLE

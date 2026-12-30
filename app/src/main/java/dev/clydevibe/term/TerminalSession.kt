@@ -43,6 +43,12 @@ class TerminalSession(
     val displayTitle: String get() = customName?.takeIf { it.isNotBlank() } ?: title
     /** User-assigned logical terminal workspace; does not affect the PTY process. */
     @Volatile var workspaceName: String = "Default"
+    /** True for a fresh PTY recreated from saved metadata; not a resumed process. */
+    @Volatile var restoredFromProfile: Boolean = false
+        internal set
+    /** Remote commands must be explicitly reconnected; never replay from launch metadata. */
+    @Volatile var remoteLaunchRequiresReview: Boolean = false
+        internal set
     /** User-assigned task metadata; this never changes the underlying CLI process. */
     @Volatile var taskTitle: String? = null
     @Volatile var taskState: AgentTaskState = AgentTaskState.IDLE

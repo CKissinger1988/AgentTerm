@@ -19,6 +19,7 @@ import dev.clydevibe.env.LinuxWorkingDirectory
 import dev.clydevibe.env.SessionKind
 import dev.clydevibe.external.ExternalDeviceManager
 import dev.clydevibe.term.AgentTaskState
+import dev.clydevibe.term.SessionRecoveryPolicy
 import dev.clydevibe.term.TerminalBookmark
 import dev.clydevibe.term.TerminalBookmarkRules
 import dev.clydevibe.term.TerminalSession
@@ -94,6 +95,7 @@ class TerminalService : Service(), TerminalSession.Listener {
                 .put("rows", session.emulator.rows)
                 .put("customName", session.customName ?: "")
                 .put("workspaceName", session.workspaceName)
+                .put("remoteLaunchRequiresReview", session.remoteLaunchRequiresReview)
                 .put("taskTitle", session.taskTitle ?: "")
                 .put("taskState", session.taskState.name)
                 .put("taskNotes", session.taskNotes ?: "")
@@ -191,6 +193,10 @@ class TerminalService : Service(), TerminalSession.Listener {
 
     private fun removeSessionProfile(session: TerminalSession) {
         val profileId = sessionProfileIds.remove(session) ?: return
+        removeProfileId(profileId)
+    }
+
+    private fun removeProfileId(profileId: String) {
         val profiles = (workspacePrefs.getStringSet("session_profiles", emptySet()) ?: emptySet())
             .filterNot { raw ->
                 runCatching { JSONObject(raw).optString("id") == profileId }.getOrDefault(false)
@@ -202,50 +208,85 @@ class TerminalService : Service(), TerminalSession.Listener {
         editor.apply()
     }
 
+    data class RecoveryProfile(val id: String, val kind: SessionKind, val name: String, val workspace: String, val needsRemoteReconnect: Boolean)
+
+    private fun savedProfiles(): List<JSONObject> =
+        (workspacePrefs.getStringSet("session_profiles", emptySet()) ?: emptySet())
+            .mapNotNull { runCatching { JSONObject(it) }.getOrNull() }
+
+    private fun profileSummary(profile: JSONObject): RecoveryProfile? {
+        val id = profile.optString("id").takeIf { it.isNotBlank() } ?: return null
+        val kind = runCatching { SessionKind.valueOf(profile.optString("kind")) }.getOrNull() ?: return null
+        val name = profile.optString("customName").take(64).ifBlank { kind.label }
+        val workspace = profile.optString("workspaceName").take(48).ifBlank { "Default" }
+        return RecoveryProfile(id, kind, name, workspace, SessionRecoveryPolicy.needsRemoteReconnect(
+            profile.optBoolean("remoteLaunchRequiresReview", false), workspace, name))
+    }
+
+    /** Saved launch metadata that is not attached to any current PTY. */
+    fun recoveryProfiles(): List<RecoveryProfile> = savedProfiles()
+        .mapNotNull(::profileSummary)
+        .filter { it.id !in sessionProfileIds.values }
+        .distinctBy { it.id }
+        .sortedWith(compareBy<RecoveryProfile> { it.workspace.lowercase() }.thenBy { it.name.lowercase() })
+
+    fun retryRecoveryProfile(id: String): TerminalSession? {
+        if (!::env.isInitialized || recoveryProfiles().none { it.id == id }) return null
+        val profile = savedProfiles().firstOrNull { it.optString("id") == id } ?: return null
+        return restoreSavedProfile(profile)
+    }
+
+    fun forgetRecoveryProfile(id: String): Boolean {
+        if (recoveryProfiles().none { it.id == id }) return false
+        removeProfileId(id)
+        notifySessionsChanged()
+        return true
+    }
+
     /** Reopen fresh PTYs from saved launch profiles after an unexpected process death. */
     private fun restoreSavedSessions() {
-        val profiles = (workspacePrefs.getStringSet("session_profiles", emptySet()) ?: emptySet()).toList()
-        profiles.forEach { raw ->
-            val profile = runCatching { JSONObject(raw) }.getOrNull() ?: return@forEach
-            val profileId = profile.optString("id").takeIf { it.isNotBlank() } ?: return@forEach
-            val kind = runCatching { SessionKind.valueOf(profile.optString("kind")) }.getOrNull() ?: return@forEach
-            val directory = profile.optString("workingDirectory", "/root")
-                .takeIf { it.startsWith("/") } ?: "/root"
-            val cols = profile.optInt("cols", 80).coerceIn(20, 300)
-            val rows = profile.optInt("rows", 24).coerceIn(5, 200)
-            runCatching {
-                val restored = createSession(
-                    kind, cols, rows, directory,
-                    restoredProfileId = profileId,
-                    restoredCustomName = profile.optString("customName").take(64).takeIf { it.isNotBlank() },
-                    restoredWorkspaceName = profile.optString("workspaceName").take(48).takeIf { it.isNotBlank() },
-                )
-                restored?.let { session ->
-                    session.taskTitle = profile.optString("taskTitle").take(160).takeIf { it.isNotBlank() }
-                    session.taskState = AgentTaskState.fromStored(profile.optString("taskState"))
-                    session.taskNotes = profile.optString("taskNotes").take(500).takeIf { it.isNotBlank() }
-                    session.taskUpdatedAtMs = profile.optLong("taskUpdatedAtMs", 0L)
-                    session.bookmarks.clear()
-                    profile.optJSONArray("bookmarks")?.let { savedBookmarks ->
-                        for (index in 0 until minOf(savedBookmarks.length(), TerminalBookmarkRules.MAX_BOOKMARKS)) {
-                            val saved = savedBookmarks.optJSONObject(index) ?: continue
-                            val id = saved.optString("id").take(64)
-                            val label = TerminalBookmarkRules.normalizeLabel(saved.optString("label")).orEmpty()
-                            val line = saved.optInt("absoluteLine", -1)
-                            val serial = saved.optLong("lineSerial", -1L)
-                            val created = saved.optLong("createdAtMs", 0L)
-                            val originalSession = saved.optLong("sessionStartedAtMs", 0L)
-                            if (id.isNotBlank() && label.isNotBlank() && line >= 0 && serial >= 0L && created > 0L) {
-                                session.bookmarks.add(TerminalBookmark(id, label, line, serial, created, originalSession))
-                            }
-                        }
+        savedProfiles().forEach { restoreSavedProfile(it) }
+    }
+
+    private fun restoreSavedProfile(profile: JSONObject): TerminalSession? {
+        val summary = profileSummary(profile) ?: return null
+        if (summary.id in sessionProfileIds.values || summary.needsRemoteReconnect) return null
+        val directory = profile.optString("workingDirectory", "/root")
+            .takeIf { it.startsWith("/") } ?: "/root"
+        val cols = profile.optInt("cols", 80).coerceIn(20, 300)
+        val rows = profile.optInt("rows", 24).coerceIn(5, 200)
+        return runCatching {
+            val session = createSession(
+                summary.kind, cols, rows, directory,
+                restoredProfileId = summary.id,
+                restoredCustomName = profile.optString("customName").take(64).takeIf { it.isNotBlank() },
+                restoredWorkspaceName = summary.workspace,
+            ) ?: return null
+            session.taskTitle = profile.optString("taskTitle").take(160).takeIf { it.isNotBlank() }
+            session.taskState = AgentTaskState.fromStored(profile.optString("taskState")).afterProcessRecovery()
+            session.taskNotes = profile.optString("taskNotes").take(500).takeIf { it.isNotBlank() }
+            session.taskUpdatedAtMs = profile.optLong("taskUpdatedAtMs", 0L)
+            session.bookmarks.clear()
+            profile.optJSONArray("bookmarks")?.let { savedBookmarks ->
+                for (index in 0 until minOf(savedBookmarks.length(), TerminalBookmarkRules.MAX_BOOKMARKS)) {
+                    val saved = savedBookmarks.optJSONObject(index) ?: continue
+                    val id = saved.optString("id").take(64)
+                    val label = TerminalBookmarkRules.normalizeLabel(saved.optString("label")).orEmpty()
+                    val line = saved.optInt("absoluteLine", -1)
+                    val serial = saved.optLong("lineSerial", -1L)
+                    val created = saved.optLong("createdAtMs", 0L)
+                    val originalSession = saved.optLong("sessionStartedAtMs", 0L)
+                    if (id.isNotBlank() && label.isNotBlank() && line >= 0 && serial >= 0L && created > 0L) {
+                        session.bookmarks.add(TerminalBookmark(id, label, line, serial, created, originalSession))
                     }
-                    saveSessionProfile(session)
                 }
-            }.onFailure { error ->
-                Log.w(TAG, "Could not restore saved terminal profile $profileId", error)
             }
-        }
+            saveSessionProfile(session)
+            notifySessionsChanged()
+            session
+        }.onFailure { error ->
+            Log.w(TAG, "Could not restore saved terminal profile", error)
+        }.getOrNull()
     }
 
     /** Workspace names are durable even when all PTY processes have exited or the app restarts. */
@@ -357,7 +398,7 @@ class TerminalService : Service(), TerminalSession.Listener {
         }
     }
 
-    fun createSession(kind: SessionKind, cols: Int, rows: Int, workingDirectory: String = "/root", restoredProfileId: String? = null, restoredCustomName: String? = null, restoredWorkspaceName: String? = null): TerminalSession? {
+    fun createSession(kind: SessionKind, cols: Int, rows: Int, workingDirectory: String = "/root", restoredProfileId: String? = null, restoredCustomName: String? = null, restoredWorkspaceName: String? = null, remoteLaunchRequiresReview: Boolean = false): TerminalSession? {
         val spec = try {
             LaunchBuilder.build(env, kind, workingDirectory)
         } catch (e: Exception) {
@@ -368,9 +409,13 @@ class TerminalService : Service(), TerminalSession.Listener {
         s.workingDirectory = LinuxWorkingDirectory.resolve(env.rootfs, workingDirectory)
         s.customName = restoredCustomName
         s.workspaceName = restoredWorkspaceName ?: "Default"
+        s.restoredFromProfile = restoredProfileId != null
+        s.remoteLaunchRequiresReview = remoteLaunchRequiresReview
         if (!s.start()) return null
         sessions.add(s)
-        persistSessionProfile(s, restoredProfileId ?: UUID.randomUUID().toString())
+        // Restore all saved task/bookmark metadata before replacing the persisted profile.
+        if (restoredProfileId != null) sessionProfileIds[s] = restoredProfileId
+        else persistSessionProfile(s)
         acquireWakeLockIfWanted()
         updateNotification()
         notifySessionsChanged()
@@ -475,7 +520,11 @@ class TerminalService : Service(), TerminalSession.Listener {
             completedSessions[s.id] = CompletedSession(s.startedAtMs, exitCode)
             while (completedSessions.size > 100) completedSessions.remove(completedSessions.keys.first())
         }
-        removeSessionProfile(s)
+        if (SessionRecoveryPolicy.retainFailedLaunch(s.restoredFromProfile, s.userClosed, exitCode,
+                System.currentTimeMillis() - s.startedAtMs)) {
+            // A failed fresh launch remains visible for explicit retry or discard.
+            sessionProfileIds.remove(s)
+        } else removeSessionProfile(s)
         sessions.remove(s)
         if (sessions.isEmpty()) releaseWakeLock() else updateNotification()
         dispatchUi { it.onSessionFinished(s, exitCode) }

@@ -295,7 +295,7 @@ class EnvironmentWorkbenchActivity : Activity() {
             Toast.makeText(this, "Terminal service is still starting. Try again in a moment.", Toast.LENGTH_LONG).show()
             return null
         }
-        val session = service.createSession(SessionKind.SHELL, 100, 30, workingDirectory = "/root")
+        val session = service.createSession(SessionKind.SHELL, 100, 30, workingDirectory = "/root", remoteLaunchRequiresReview = true)
         if (session == null) {
             Toast.makeText(this, "Could not start the remote terminal session.", Toast.LENGTH_LONG).show()
             return null

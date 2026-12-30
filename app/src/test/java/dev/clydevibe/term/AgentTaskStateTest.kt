@@ -15,4 +15,10 @@ class AgentTaskStateTest {
         assertEquals(AgentTaskState.IDLE, AgentTaskState.fromStored(""))
         assertEquals(AgentTaskState.IDLE, AgentTaskState.fromStored("NOT_A_REAL_STATE"))
     }
+    @Test fun freshProcessDoesNotClaimPriorTaskStillRunning() {
+        AgentTaskState.values().forEach { state ->
+            val expected = if (state == AgentTaskState.IN_PROGRESS) AgentTaskState.NEEDS_REVIEW else state
+            assertEquals(expected, state.afterProcessRecovery())
+        }
+    }
 }
