@@ -3062,6 +3062,43 @@ jobs:
             .setNegativeButton("Close", null).show()
     }
 
+    private fun showAgentActivityTimeline() {
+        val svc = service ?: return
+        val events = svc.agentActivityEvents()
+        val report = buildString {
+            if (events.isEmpty()) appendLine("No agent activity recorded yet.")
+            events.forEach { event ->
+                appendLine("${android.text.format.DateFormat.format("yyyy-MM-dd HH:mm:ss", event.atMs)} · ${event.kind.label.uppercase()}")
+                append(event.type.label)
+                event.sessionId?.let { append(" · session #$it") }
+                event.profileId?.let { append(" · profile ${it.take(8)}") }
+                event.taskState?.let { append(" · ${it.displayLabel}") }
+                event.exitCode?.let { append(" · exit $it") }
+                event.runtimeMs?.let { append(" · ${it / 1000}s elapsed") }
+                appendLine()
+                appendLine()
+            }
+        }
+        val view = TextView(this).apply {
+            text = report
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Agent activity timeline · ${events.size}")
+            .setView(android.widget.ScrollView(this).apply { addView(view) })
+            .setPositiveButton("Close", null)
+        if (events.isNotEmpty()) dialog.setNeutralButton("Clear history") { _, _ ->
+            AlertDialog.Builder(this).setTitle("Clear agent activity history?")
+                .setMessage("This removes only event metadata. Running terminals, tasks and saved project profiles are not affected.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Clear") { _, _ -> svc.clearAgentActivity() }.show()
+        }
+        dialog.show()
+    }
+
     private fun showAgentOperationsCenter() {
         val sessionKinds = listOf(
             "OpenCode" to SessionKind.OPENCODE,
@@ -3114,6 +3151,16 @@ jobs:
             })
         }
         panel.addView(starts)
+        panel.addView(TextView(this).apply {
+            text = "Agent activity timeline"
+            textSize = 12f
+            setTextColor(0xff8bd5ff.toInt())
+            minHeight = (40 * dp).toInt()
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { dialog?.dismiss(); showAgentActivityTimeline() }
+        })
         val dispatch = TextView(this).apply {
             text = "Dispatch one task to selected agents  →"
             textSize = 12f
@@ -3334,18 +3381,14 @@ jobs:
                                                     .setPositiveButton("Create") { _, _ ->
                                                         val value = name.text.toString().trim()
                                                         if (value.isNotEmpty()) {
-                                                            target.workspaceName = value
-                                                            service?.rememberWorkspace(value)
-                                                            service?.saveSessionProfile(target)
+                                                            service?.moveSessionToWorkspace(target, value)
                                                         }
                                                         dialog?.dismiss()
                                                         showAgentOperationsCenter()
                                                     }
                                                     .show()
                                             } else {
-                                                target.workspaceName = workspaces[which]
-                                                service?.rememberWorkspace(workspaces[which])
-                                                service?.saveSessionProfile(target)
+                                                service?.moveSessionToWorkspace(target, workspaces[which])
                                                 dialog?.dismiss()
                                                 showAgentOperationsCenter()
                                             }

@@ -19,6 +19,7 @@ import dev.clydevibe.env.LinuxWorkingDirectory
 import dev.clydevibe.env.SessionKind
 import dev.clydevibe.external.ExternalDeviceManager
 import dev.clydevibe.term.AgentTaskState
+import dev.clydevibe.term.AgentActivityJournal
 import dev.clydevibe.term.SessionRecoveryPolicy
 import dev.clydevibe.term.TerminalBookmark
 import dev.clydevibe.term.TerminalBookmarkRules
@@ -63,6 +64,46 @@ class TerminalService : Service(), TerminalSession.Listener {
 
     private val workspacePrefs by lazy { getSharedPreferences("terminal_workspaces", MODE_PRIVATE) }
     private val sessionProfileIds = mutableMapOf<TerminalSession, String>()
+    private val activityPrefs by lazy { getSharedPreferences("agent_activity_journal", MODE_PRIVATE) }
+
+    internal fun agentActivityEvents(): List<AgentActivityJournal.Event> =
+        AgentActivityJournal.decode(activityPrefs.getString("events", "").orEmpty())
+
+    internal fun clearAgentActivity() {
+        activityPrefs.edit().remove("events").apply()
+    }
+
+    private fun recordAgentEvent(event: AgentActivityJournal.Event) {
+        if (!AgentActivityJournal.isAgent(event.kind)) return
+        val updated = AgentActivityJournal.append(agentActivityEvents(), event)
+        activityPrefs.edit().putString("events", AgentActivityJournal.encode(updated)).apply()
+    }
+
+    private fun recordAgentEvent(
+        session: TerminalSession,
+        type: AgentActivityJournal.Type,
+        exitCode: Int? = null,
+    ) {
+        val now = System.currentTimeMillis()
+        recordAgentEvent(AgentActivityJournal.Event(
+            now, session.kind, type, session.id, sessionProfileIds[session], session.taskState,
+            exitCode, if (exitCode != null) (now - session.startedAtMs).coerceAtLeast(0L) else null,
+        ))
+    }
+
+    /** Moves logical workspace metadata; never restarts or writes to the agent PTY. */
+    fun moveSessionToWorkspace(session: TerminalSession, name: String): Boolean {
+        if (session !in sessions || session.userClosed) return false
+        val normalized = name.trim().take(48)
+        if (normalized.isEmpty()) return false
+        if (session.workspaceName == normalized) return true
+        session.workspaceName = normalized
+        rememberWorkspace(normalized)
+        saveSessionProfile(session)
+        recordAgentEvent(session, AgentActivityJournal.Type.WORKSPACE_MOVED)
+        notifySessionsChanged()
+        return true
+    }
 
     /**
      * Persist launch metadata, not process state. Android can kill the app's PTYs; when the
@@ -158,6 +199,7 @@ class TerminalService : Service(), TerminalSession.Listener {
         }
         session.taskUpdatedAtMs = System.currentTimeMillis()
         saveSessionProfile(session)
+        recordAgentEvent(session, AgentActivityJournal.Type.TASK_UPDATED)
         notifySessionsChanged()
     }
 
@@ -261,7 +303,11 @@ class TerminalService : Service(), TerminalSession.Listener {
                 restoredProfileId = summary.id,
                 restoredCustomName = profile.optString("customName").take(64).takeIf { it.isNotBlank() },
                 restoredWorkspaceName = summary.workspace,
-            ) ?: return null
+            ) ?: run {
+                recordAgentEvent(AgentActivityJournal.Event(System.currentTimeMillis(), summary.kind,
+                    AgentActivityJournal.Type.RECOVERY_FAILED, null, summary.id))
+                return null
+            }
             session.taskTitle = profile.optString("taskTitle").take(160).takeIf { it.isNotBlank() }
             session.taskState = AgentTaskState.fromStored(profile.optString("taskState")).afterProcessRecovery()
             session.taskNotes = profile.optString("taskNotes").take(500).takeIf { it.isNotBlank() }
@@ -282,6 +328,7 @@ class TerminalService : Service(), TerminalSession.Listener {
                 }
             }
             saveSessionProfile(session)
+            recordAgentEvent(session, AgentActivityJournal.Type.RESTORED)
             notifySessionsChanged()
             session
         }.onFailure { error ->
@@ -415,7 +462,10 @@ class TerminalService : Service(), TerminalSession.Listener {
         sessions.add(s)
         // Restore all saved task/bookmark metadata before replacing the persisted profile.
         if (restoredProfileId != null) sessionProfileIds[s] = restoredProfileId
-        else persistSessionProfile(s)
+        else {
+            persistSessionProfile(s)
+            recordAgentEvent(s, AgentActivityJournal.Type.STARTED)
+        }
         acquireWakeLockIfWanted()
         updateNotification()
         notifySessionsChanged()
@@ -516,6 +566,7 @@ class TerminalService : Service(), TerminalSession.Listener {
     override fun onSessionOpenUrl(s: TerminalSession, url: String) { dispatchUi { it.onSessionOpenUrl(s, url) } }
 
     override fun onSessionFinished(s: TerminalSession, exitCode: Int) {
+        recordAgentEvent(s, if (s.userClosed) AgentActivityJournal.Type.CLOSED else AgentActivityJournal.Type.EXITED, exitCode)
         synchronized(completedSessionsLock) {
             completedSessions[s.id] = CompletedSession(s.startedAtMs, exitCode)
             while (completedSessions.size > 100) completedSessions.remove(completedSessions.keys.first())

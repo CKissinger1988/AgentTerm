@@ -24,7 +24,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** persistent per-agent task title, queued/in-progress/blocked/needs-review/complete state, notes, update time, and multi-agent dispatch tracking. Task metadata survives app-process recreation without touching the agent PTY.
 
-**Remaining:** richer live activity events, elapsed time, event timelines, and independent review.
+**Implemented next slice:** durable metadata-only agent activity timeline, capped at 120 events, recording fresh starts/restores, task updates, workspace changes, recovery failures, and exits with elapsed time and exit code. User-controlled history clearing does not stop agents or remove task profiles. The journal does not store terminal output, commands, task titles/notes or workspace names.
+
+**Remaining:** richer live activity signals, per-agent filtering and independent review.
 
 ### Phase 2 — Persistent terminal workspaces
 **Partially implemented**
