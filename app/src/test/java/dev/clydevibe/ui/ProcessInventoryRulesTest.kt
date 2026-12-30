@@ -49,8 +49,16 @@ class ProcessInventoryRulesTest {
         assertTrue(command.contains("ps -ww -p"))
         assertTrue(command.contains("PID identity changed; refusing to signal"))
         assertTrue(command.contains("kill -TERM"))
+        assertTrue(command.contains("expected='node '\\\\''server.js'\\\\'''"))
         assertFalse(command.contains("kill -KILL"))
         assertFalse(command.contains("kill -9"))
+    }
+
+    @Test fun processInventoryIsCappedAtSixtyEntries() {
+        val rows = (2..80).joinToString("\\n") { pid ->
+            "$pid 1 S 00:01 0.0 0.1 node node worker-$pid"
+        }
+        assertEquals(60, ProcessInventoryRules.parse(rows).size)
     }
 
     @Test fun rejectsUnsafeProcessEntries() {
