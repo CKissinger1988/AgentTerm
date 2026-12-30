@@ -5,6 +5,13 @@ internal object SessionRecoveryPolicy {
     fun needsRemoteReconnect(marked: Boolean, workspace: String, name: String): Boolean =
         marked || (workspace == "Remote" && listOf("SSH ", "Remote task ·", "Sync ").any { name.startsWith(it) })
 
+    /** Legacy remote launches lack a local project binding; never silently infer it from the shell cwd. */
+    fun remoteProject(rootfs: java.io.File, savedPath: String?): String? {
+        if (savedPath == null || !savedPath.startsWith("/") || savedPath.length > 1024 ||
+            savedPath.any { it.isISOControl() } || savedPath.split('/').any { it == ".." }) return null
+        return runCatching { dev.clydevibe.env.LinuxWorkingDirectory.resolve(rootfs, savedPath) }.getOrNull()
+    }
+
     fun retainFailedLaunch(restored: Boolean, userClosed: Boolean, exitCode: Int, runtimeMs: Long): Boolean =
         restored && !userClosed && exitCode != 0 && runtimeMs in 0L..10_000L
 }

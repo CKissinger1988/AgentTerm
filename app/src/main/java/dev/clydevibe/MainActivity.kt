@@ -3256,8 +3256,26 @@ jobs:
                     }
                     .setPositiveButton(if (profile.needsRemoteReconnect) "Remote workbench" else "Retry launch") { _, _ ->
                         if (profile.needsRemoteReconnect) {
-                            val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"
-                            startActivity(Intent(this, EnvironmentWorkbenchActivity::class.java).putExtra(EnvironmentWorkbenchActivity.EXTRA_PROJECT, project))
+                            val fresh = svc.recoveryProfiles().singleOrNull { it.id == profile.id && it.needsRemoteReconnect }
+                            if (fresh == null) {
+                                Toast.makeText(this, "The remote profile is no longer pending recovery.", Toast.LENGTH_SHORT).show()
+                                return@setPositiveButton
+                            }
+                            val known = dev.clydevibe.term.SessionRecoveryPolicy.remoteProject(env.rootfs, fresh.remoteProjectPath)
+                            fun openRemote(project: String) {
+                                startActivity(Intent(this, EnvironmentWorkbenchActivity::class.java)
+                                    .putExtra(EnvironmentWorkbenchActivity.EXTRA_PROJECT, project)
+                                    .putExtra(EnvironmentWorkbenchActivity.EXTRA_OPEN_REMOTE, true))
+                            }
+                            if (known != null) openRemote(known)
+                            else {
+                                val fallback = dev.clydevibe.term.SessionRecoveryPolicy.remoteProject(env.rootfs,
+                                    agentProfiles.active()?.projectPath) ?: "/root"
+                                AlertDialog.Builder(this).setTitle("Choose local project for reconnect")
+                                    .setMessage("This saved session has no available original local project binding. Open the SSH workbench for $fallback instead? No SSH task or transfer will be replayed.")
+                                    .setNegativeButton("Cancel", null)
+                                    .setPositiveButton("Open workbench") { _, _ -> openRemote(fallback) }.show()
+                            }
                             return@setPositiveButton
                         }
                         val reopened = svc.retryRecoveryProfile(profile.id)

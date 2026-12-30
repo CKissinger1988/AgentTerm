@@ -48,7 +48,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Pending recovery profiles can be batch-transferred between existing workspace groups after explicit destination review. The transfer is all-or-nothing if a selected profile becomes attached, moves, disappears or has ambiguous identity; task notes, bookmarks, unknown future metadata and remote reconnect requirements remain intact. No processes or commands are started.
 
-**Remaining:** deeper reconnect controls and cross-device saved-profile transfer workflows.
+- New remote terminal launches save the original local project binding separately from the remote endpoint and shell cwd. Explicit recovery opens that validated local project’s SSH controls; unavailable or legacy bindings require confirmation of the replacement local project, never replaying commands/transfers.
+
+**Remaining:** cross-device saved-profile transfer workflows and more granular reconnect profile selection.
 
 ### Phase 3 — DeX workspace system
 **Foundation implemented**

@@ -150,6 +150,7 @@ class TerminalService : Service(), TerminalSession.Listener {
                 .put("customName", session.customName ?: "")
                 .put("workspaceName", session.workspaceName)
                 .put("remoteLaunchRequiresReview", session.remoteLaunchRequiresReview)
+                .put("remoteProjectPath", session.remoteProjectPath ?: "")
                 .put("taskTitle", session.taskTitle ?: "")
                 .put("taskState", session.taskState.name)
                 .put("taskNotes", session.taskNotes ?: "")
@@ -263,7 +264,7 @@ class TerminalService : Service(), TerminalSession.Listener {
         editor.apply()
     }
 
-    data class RecoveryProfile(val id: String, val kind: SessionKind, val name: String, val workspace: String, val needsRemoteReconnect: Boolean)
+    data class RecoveryProfile(val id: String, val kind: SessionKind, val name: String, val workspace: String, val needsRemoteReconnect: Boolean, val remoteProjectPath: String? = null)
 
     private fun savedProfiles(): List<JSONObject> =
         (workspacePrefs.getStringSet("session_profiles", emptySet()) ?: emptySet())
@@ -275,7 +276,8 @@ class TerminalService : Service(), TerminalSession.Listener {
         val name = profile.optString("customName").take(64).ifBlank { kind.label }
         val workspace = profile.optString("workspaceName").take(48).ifBlank { "Default" }
         return RecoveryProfile(id, kind, name, workspace, SessionRecoveryPolicy.needsRemoteReconnect(
-            profile.optBoolean("remoteLaunchRequiresReview", false), workspace, name))
+            profile.optBoolean("remoteLaunchRequiresReview", false), workspace, name),
+            profile.optString("remoteProjectPath").takeIf { it.isNotBlank() })
     }
 
     /** Saved launch metadata that is not attached to any current PTY. */

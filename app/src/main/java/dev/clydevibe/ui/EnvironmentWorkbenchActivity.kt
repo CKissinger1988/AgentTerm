@@ -60,6 +60,7 @@ class EnvironmentWorkbenchActivity : Activity() {
         val requested = File(root, linuxPath.trimStart('/')).canonicalFile
         projectRoot = if (requested == root || requested.path.startsWith(root.path + File.separator)) requested
             else File(root, "root")
+        remoteExpanded = savedInstanceState?.getBoolean("ssh.expanded") ?: intent.getBooleanExtra(EXTRA_OPEN_REMOTE, false)
         runner = ProjectCommandRunner(env, projectRoot)
         browseRunner = ProjectCommandRunner(env, projectRoot)
         buildUi()
@@ -131,7 +132,7 @@ class EnvironmentWorkbenchActivity : Activity() {
         actions.addView(action("Processes") { showProcessInventory() }, LinearLayout.LayoutParams(0, dp(38), 1f))
         actions.addView(action("Stop") { runner.stop(); status.text = "Stopping command…" }, LinearLayout.LayoutParams(0, dp(38), 1f))
         root.addView(actions)
-        val remoteToggle = action("SSH ▸") { }
+        val remoteToggle = action(if (remoteExpanded) "SSH ▾" else "SSH ▸") { }
         root.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(action("Toolchains…") { showToolchainPacks() }, LinearLayout.LayoutParams(0, dp(34), 1f))
@@ -141,7 +142,7 @@ class EnvironmentWorkbenchActivity : Activity() {
         val remoteControls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val remoteScroll = ScrollView(this).apply {
             addView(remoteControls)
-            visibility = android.view.View.GONE
+            visibility = if (remoteExpanded) android.view.View.VISIBLE else android.view.View.GONE
         }
         root.addView(remoteScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         remoteToggle.setOnClickListener {
@@ -336,6 +337,7 @@ class EnvironmentWorkbenchActivity : Activity() {
             return null
         }
         session.customName = title
+        session.remoteProjectPath = if (projectRoot == env.rootfs.canonicalFile) "/" else "/" + projectRoot.relativeTo(env.rootfs.canonicalFile).path
         session.workspaceName = "Remote"
         service.rememberWorkspace("Remote")
         service.saveSessionProfile(session)
@@ -911,6 +913,11 @@ class EnvironmentWorkbenchActivity : Activity() {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("ssh.expanded", remoteExpanded)
+    }
+
     override fun onDestroy() {
         runner.close()
         browseRunner.close()
@@ -919,5 +926,6 @@ class EnvironmentWorkbenchActivity : Activity() {
 
     companion object {
         const val EXTRA_PROJECT = "dev.clydevibe.ENVIRONMENT_PROJECT"
+        const val EXTRA_OPEN_REMOTE = "dev.clydevibe.OPEN_REMOTE_WORKBENCH"
     }
 }
