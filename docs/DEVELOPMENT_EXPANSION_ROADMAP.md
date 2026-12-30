@@ -227,6 +227,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - CSV live-data logging with Android share export and voice start/stop controls.
 - Read-only calibration image import, SHA-256/header inspection, byte-level comparison, and report export.
 
+- Read-only raw numeric table inspection uses explicit user-specified file offsets, dimensions and signed/unsigned 8-, 16-, or 32-bit endian encodings. Values are extracted from the same stream whose SHA-256 must match the imported image, with bounded table and image sizes. It does not infer map identities, scaling, ECU addresses, or vehicle programming data; Intel HEX and S-record containers are excluded from raw-table interpretation.
+
 **Remaining:** service/actuator tests, manufacturer-specific extended PID and ECU/TCU profiles, trusted calibration map definitions and visualization/editing, validated vendor-specific programming adapters, verified checksums, original readback/backup, recovery and stable-power interlocks. Generic ELM327 remains read/diagnostic oriented; ECU flashing requires validated vehicle-specific protocols and compatible hardware. No emissions or safety-system defeat workflows.
 
 ### Phase 11 — Native Android app development
