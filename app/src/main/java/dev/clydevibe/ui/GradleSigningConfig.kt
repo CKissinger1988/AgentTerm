@@ -20,7 +20,7 @@ internal object GradleSigningConfig {
     const val STORE_FILE_ENV = "CLYDEVIBE_SIGNING_STORE_FILE"
     const val KEY_ALIAS_ENV = "CLYDEVIBE_SIGNING_KEY_ALIAS"
     const val GROOVY_SCRIPT_NAME = "clydevibe-signing.gradle"
-    const val KOTLIN_SCRIPT_NAME = "clydevibe-signing.gradle.kts"
+    private const val LEGACY_KOTLIN_SCRIPT_NAME = "clydevibe-signing.gradle.kts"
     private const val BUILD_FILE_LIMIT = 256 * 1024L
     private val aliasPattern = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
     private val keystorePattern = Regex("^/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+\\.(p12|jks|keystore)$")
@@ -71,7 +71,9 @@ internal object GradleSigningConfig {
         val isKotlin = kotlinPresent
         val buildFile = if (isKotlin) kotlin else groovy
         val relativeBuild = "app/" + buildFile.name
-        val scriptName = if (isKotlin) KOTLIN_SCRIPT_NAME else GROOVY_SCRIPT_NAME
+        // Applied Kotlin script plugins lack generated type-safe Android accessors.
+        // A single dynamic Groovy script works with both root build-file DSLs.
+        val scriptName = GROOVY_SCRIPT_NAME
         val relativeScript = "app/$scriptName"
         val scriptFile = File(appDir, scriptName)
         if (!safeRegularFile(project, buildFile, BUILD_FILE_LIMIT)) {
@@ -89,8 +91,9 @@ internal object GradleSigningConfig {
         if (!androidBlock.containsMatchIn(buildText)) {
             return Result(Status.INVALID_BUILD_FILE, "$relativeBuild has no recognizable android { } block, so it is not a supported Android app module.")
         }
-        val scriptExists = runCatching { Files.exists(scriptFile.toPath(), LinkOption.NOFOLLOW_LINKS) }.getOrDefault(false) ||
-            runCatching { Files.isSymbolicLink(scriptFile.toPath()) }.getOrDefault(false)
+        val scriptExists = listOf(scriptFile, File(appDir, LEGACY_KOTLIN_SCRIPT_NAME)).any { candidate ->
+            Files.exists(candidate.toPath(), LinkOption.NOFOLLOW_LINKS)
+        }
         if (scriptExists) {
             return Result(Status.ALREADY_CONFIGURED, "$relativeScript already exists. Review it manually; nothing was overwritten.")
         }
@@ -104,7 +107,7 @@ internal object GradleSigningConfig {
             keystoreLinuxPath = keystoreLinuxPath,
             buildFileRelative = relativeBuild,
             scriptFileRelative = relativeScript,
-            scriptContent = if (isKotlin) kotlinScript(alias, keystoreLinuxPath) else groovyScript(alias, keystoreLinuxPath),
+            scriptContent = groovyScript(alias, keystoreLinuxPath),
             buildFileAddition = addition,
             buildFileSha256 = sha256(bytes),
         )
@@ -174,62 +177,18 @@ internal object GradleSigningConfig {
         |def clydevibeKeyAlias = System.getenv("$KEY_ALIAS_ENV") ?: "$alias"
         |def clydevibeSigningReady = clydevibeStorePassword && clydevibeKeyPassword && file(clydevibeStoreFile).isFile()
         |gradle.taskGraph.whenReady { graph ->
-        |    if (graph.allTasks.any { it.name == "assembleRelease" || it.name == "bundleRelease" } && !clydevibeSigningReady) {
+        |    if (graph.allTasks.any { task -> task.project == project && task.name ==~ /(?i)(assemble|bundle|package|install|sign|validateSigning).*release.*/ } && !clydevibeSigningReady) {
         |        throw new GradleException("Set $STORE_PASSWORD_ENV and $KEY_PASSWORD_ENV, and check the signing keystore path, before a release build.")
         |    }
         |}
-        |android {
-        |    signingConfigs {
-        |        release {
-        |            if (clydevibeSigningReady) {
-        |                storeFile file(clydevibeStoreFile)
-        |                storePassword clydevibeStorePassword
-        |                keyAlias clydevibeKeyAlias
-        |                keyPassword clydevibeKeyPassword
-        |            }
-        |        }
-        |    }
-        |    buildTypes {
-        |        release {
-        |            if (clydevibeSigningReady) {
-        |                signingConfig signingConfigs.release
-        |            }
-        |        }
-        |    }
+        |def clydevibeAndroid = extensions.getByName("android")
+        |def clydevibeRelease = clydevibeAndroid.signingConfigs.create("release")
+        |if (clydevibeSigningReady) {
+        |    clydevibeRelease.storeFile = file(clydevibeStoreFile)
+        |    clydevibeRelease.storePassword = clydevibeStorePassword
+        |    clydevibeRelease.keyAlias = clydevibeKeyAlias
+        |    clydevibeRelease.keyPassword = clydevibeKeyPassword
         |}
-        |""".trimMargin()
-
-    private fun kotlinScript(alias: String, keystore: String): String = """
-        |$APPLY_COMMENT
-        |// Passwords are read only from environment variables. Never commit them.
-        |val clydevibeStorePassword: String? = System.getenv("$STORE_PASSWORD_ENV")
-        |val clydevibeKeyPassword: String? = System.getenv("$KEY_PASSWORD_ENV")
-        |val clydevibeStoreFile: String = System.getenv("$STORE_FILE_ENV") ?: "$keystore"
-        |val clydevibeKeyAlias: String = System.getenv("$KEY_ALIAS_ENV") ?: "$alias"
-        |val clydevibeSigningReady: Boolean = !clydevibeStorePassword.isNullOrEmpty() && !clydevibeKeyPassword.isNullOrEmpty() && file(clydevibeStoreFile).isFile
-        |gradle.taskGraph.whenReady {
-        |    if (allTasks.any { it.name == "assembleRelease" || it.name == "bundleRelease" } && !clydevibeSigningReady) {
-        |        throw GradleException("Set $STORE_PASSWORD_ENV and $KEY_PASSWORD_ENV, and check the signing keystore path, before a release build.")
-        |    }
-        |}
-        |android {
-        |    signingConfigs {
-        |        create("release") {
-        |            if (clydevibeSigningReady) {
-        |                storeFile = file(clydevibeStoreFile)
-        |                storePassword = clydevibeStorePassword
-        |                keyAlias = clydevibeKeyAlias
-        |                keyPassword = clydevibeKeyPassword
-        |            }
-        |        }
-        |    }
-        |    buildTypes {
-        |        named("release") {
-        |            if (clydevibeSigningReady) {
-        |                signingConfig = signingConfigs.getByName("release")
-        |            }
-        |        }
-        |    }
-        |}
+        |clydevibeAndroid.buildTypes.getByName("release").signingConfig = clydevibeRelease
         |""".trimMargin()
 }

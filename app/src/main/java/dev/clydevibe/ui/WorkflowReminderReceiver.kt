@@ -15,8 +15,10 @@ class WorkflowReminderReceiver : BroadcastReceiver() {
             when (intent.action) {
                 WorkflowReminderScheduler.ACTION_DUE ->
                     WorkflowReminderScheduler.deliverDue(appContext, project, recipe)
-                WorkflowReminderScheduler.ACTION_DISMISS ->
-                    WorkflowReminderScheduler.dismiss(appContext, project, recipe)
+                WorkflowReminderScheduler.ACTION_DISMISS -> {
+                    val dueAt = intent.getLongExtra(WorkflowReminderScheduler.EXTRA_DUE_AT, Long.MIN_VALUE)
+                    if (dueAt != Long.MIN_VALUE) WorkflowReminderScheduler.dismiss(appContext, project, recipe, dueAt)
+                }
             }
         }
     }

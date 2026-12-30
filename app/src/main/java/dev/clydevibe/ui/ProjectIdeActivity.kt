@@ -1961,6 +1961,71 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }.start()
     }
 
+    private fun showNpmDependencyMutation() {
+        if (!repairReady()) return
+        AlertDialog.Builder(this).setTitle("Review npm declaration change")
+            .setItems(arrayOf("Add or change exact version", "Remove dependency declaration")) { _, index ->
+                val action = if (index == 0) NpmDependencyMutation.Action.SET else NpmDependencyMutation.Action.REMOVE
+                val sections = NpmDependencyMutation.sections
+                val section = android.widget.Spinner(this).apply {
+                    adapter = android.widget.ArrayAdapter(this@ProjectIdeActivity, android.R.layout.simple_spinner_dropdown_item, sections)
+                }
+                val name = EditText(this).apply {
+                    hint = "Package name (e.g. @scope/package)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(214))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact registry version (e.g. 1.2.3)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(128))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(section); addView(name)
+                    if (action == NpmDependencyMutation.Action.SET) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare manifest change")
+                    .setMessage("Prepare a diff on a private copy, without running npm or lifecycle scripts. The actual project is unchanged until you approve the checked Git patch. Lockfiles are not updated; reconcile them separately before building.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = NpmDependencyMutation.validate(sections[section.selectedItemPosition], name.text.toString().trim(),
+                            action, if (action == NpmDependencyMutation.Action.SET) version.text.toString().trim() else null)
+                        if (request == null) {
+                            name.error = "Enter a registry package name and, for additions, an exact version."
+                        } else if (repairReady()) {
+                            dialog.dismiss()
+                            previewNpmDependencyMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewNpmDependencyMutation(request: NpmDependencyMutation.Request) {
+        val dialog = AlertDialog.Builder(this).setTitle("Preparing private manifest diff")
+            .setMessage("Preparing a private JSON snapshot. No project package is installed.")
+            .setCancelable(false).show()
+        val output = StringBuilder()
+        repairRunner.run(NpmDependencyMutation.previewCommand(request), object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) {
+                val left = ReviewedRepairPatch.MAX_CHARS + 1 - output.length
+                if (left > 0) output.append(text.take(left))
+            }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (isFinishing || isDestroyed) return
+                dialog.dismiss()
+                val patch = if (exitCode == 0 && error == null) ReviewedRepairPatch.parse(output.toString()).getOrNull() else null
+                if (patch == null || patch.paths != listOf("package.json") || patch.changes.singleOrNull()?.operation != ReviewedRepairPatch.Operation.MODIFY) {
+                    Toast.makeText(this@ProjectIdeActivity, "No bounded manifest diff was prepared. Check Python and Git availability, the package name and current declaration.", Toast.LENGTH_LONG).show()
+                } else if (repairReady()) runRepairPatch(patch, null, null)
+            }
+        })
+    }
+
     private fun showNpmDependencyAudit() {
         val progress = AlertDialog.Builder(this).setTitle("Comparing npm dependencies")
             .setMessage("Reading bounded manifest and lockfile declarations…").setNegativeButton("Cancel", null).show()
@@ -3827,7 +3892,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             addView(keystore)
         }
         val dialog = AlertDialog.Builder(this).setTitle("Reviewed Android release signing")
-            .setMessage("ClydeVibe can create app/clydevibe-signing.gradle(.kts) and append one apply line to the app module build file. " +
+            .setMessage("ClydeVibe can create app/clydevibe-signing.gradle and append one apply line to the app module build file. " +
                 "Existing signing configuration is never overwritten. Passwords are read only from ${"CLYDEVIBE_SIGNING_STORE_PASSWORD"} and " +
                 "${"CLYDEVIBE_SIGNING_KEY_PASSWORD"} environment variables in the Linux environment and are never written to project files. " +
                 "This does not sign, build or publish anything, and does not change ClydeVibe release signing.")
@@ -4449,6 +4514,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Run project tests" to { launchTask("test") },
             "Workflow recipes" to { showWorkflowRecipes() },
             "Compare npm dependency declarations" to { showNpmDependencyAudit() },
+            "Review npm dependency declaration change" to { showNpmDependencyMutation() },
             "Inspect Go dependency checksum records" to { showGoChecksumInventory() },
             "Review Git changes" to { showPanel(WorkspacePanel.CHANGES) },
             "Open project preview" to { showPanel(WorkspacePanel.PREVIEW); loadPreview() },

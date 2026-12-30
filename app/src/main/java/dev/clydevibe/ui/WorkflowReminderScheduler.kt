@@ -22,6 +22,7 @@ internal object WorkflowReminderScheduler {
     const val ACTION_DISMISS = "dev.clydevibe.workflow.REMINDER_DISMISS"
     const val EXTRA_PROJECT = "dev.clydevibe.workflow.PROJECT"
     const val EXTRA_RECIPE = "dev.clydevibe.workflow.RECIPE"
+    const val EXTRA_DUE_AT = "dev.clydevibe.workflow.DUE_AT"
 
     private const val URI_SCHEME = "clydevibe-workflow"
     private const val URI_HOST = "reminder"
@@ -38,6 +39,8 @@ internal object WorkflowReminderScheduler {
                 current.trigger?.dueAt != null && current.trigger?.dueAt == previous.trigger?.dueAt
             if (!unchangedSchedule) {
                 cancelAlarm(context, projectPath, previous.id)
+                cancelNotification(context, projectPath, previous.id)
+            } else if (current?.name != previous.name) {
                 cancelNotification(context, projectPath, previous.id)
             }
         }
@@ -97,10 +100,10 @@ internal object WorkflowReminderScheduler {
         postNotification(context, due)
     }
 
-    fun dismiss(context: Context, projectPath: String, recipeId: String) {
+    fun dismiss(context: Context, projectPath: String, recipeId: String, expectedDueAt: Long) {
         val before = WorkflowRecipeStore.read(context, projectPath)
         val recipe = before.firstOrNull { it.id == recipeId } ?: return
-        if (recipe.trigger?.kind != WorkflowReviewTrigger.Kind.SCHEDULED) return
+        if (!WorkflowReminderPolicy.isCurrentScheduledTrigger(recipe.trigger, expectedDueAt)) return
         val after = before.map { if (it.id == recipeId) it.copy(trigger = null) else it }
         WorkflowRecipeStore.write(context, projectPath, after)
         rescheduleProject(context, projectPath, before, after)
@@ -134,10 +137,12 @@ internal object WorkflowReminderScheduler {
 
     private fun dismissPendingIntent(context: Context, due: WorkflowReminderPolicy.Due): PendingIntent {
         val data = Uri.Builder().scheme(URI_SCHEME).authority(URI_HOST)
-            .appendPath("dismiss").appendPath(key(due.projectPath, due.recipeId)).build()
+            .appendPath("dismiss").appendPath(key(due.projectPath, due.recipeId))
+            .appendPath(due.dueAt.toString()).build()
         val intent = Intent(context, WorkflowReminderReceiver::class.java)
             .setAction(ACTION_DISMISS).setData(data)
             .putExtra(EXTRA_PROJECT, due.projectPath).putExtra(EXTRA_RECIPE, due.recipeId)
+            .putExtra(EXTRA_DUE_AT, due.dueAt)
         return PendingIntent.getBroadcast(
             context, WorkflowReminderPolicy.notificationId(due.projectPath, due.recipeId), intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,

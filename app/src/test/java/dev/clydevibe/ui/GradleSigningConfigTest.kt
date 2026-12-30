@@ -30,9 +30,9 @@ class GradleSigningConfigTest {
         assertTrue(plan.scriptContent.contains(keystore))
         assertTrue(plan.scriptContent.contains(alias))
         assertTrue(plan.scriptContent.contains("signingConfigs"))
-        assertTrue(plan.scriptContent.contains("storePassword clydevibeStorePassword"))
+        assertTrue(plan.scriptContent.contains("storePassword = clydevibeStorePassword"))
         assertFalse(plan.scriptContent.contains("storePassword = \""))
-        assertTrue(plan.scriptContent.contains("assembleRelease"))
+        assertTrue(plan.scriptContent.contains("assemble|bundle|package|install|sign|validateSigning"))
         val applied = GradleSigningConfig.applyPlan(root, plan)
         assertEquals(GradleSigningConfig.Status.APPLIED, applied.status)
         val build = File(root, "app/build.gradle").readText()
@@ -42,19 +42,20 @@ class GradleSigningConfigTest {
         assertEquals(GradleSigningConfig.Status.ALREADY_CONFIGURED, GradleSigningConfig.inspect(root, alias, keystore).status)
     }
 
-    @Test fun kotlinDslPlanUsesKotlinScriptAndApply() {
+    @Test fun kotlinDslPlanUsesSharedDynamicGroovyScriptAndKotlinApply() {
         val root = project("build.gradle.kts")
         val inspected = GradleSigningConfig.inspect(root, alias, keystore)
         assertEquals(GradleSigningConfig.Status.READY, inspected.status)
         val plan = inspected.plan!!
-        assertEquals("app/clydevibe-signing.gradle.kts", plan.scriptFileRelative)
-        assertTrue(plan.buildFileAddition.contains("apply(from = \"clydevibe-signing.gradle.kts\")"))
-        assertTrue(plan.scriptContent.contains("val clydevibeStorePassword: String? = System.getenv"))
+        assertEquals("app/clydevibe-signing.gradle", plan.scriptFileRelative)
+        assertTrue(plan.buildFileAddition.contains("apply(from = \"clydevibe-signing.gradle\")"))
+        assertTrue(plan.scriptContent.contains("def clydevibeStorePassword = System.getenv"))
         assertTrue(plan.scriptContent.contains("create(\"release\")"))
-        assertTrue(plan.scriptContent.contains("signingConfig = signingConfigs.getByName(\"release\")"))
+        assertTrue(plan.scriptContent.contains("signingConfig = clydevibeRelease"))
+        assertTrue(plan.scriptContent.contains("extensions.getByName(\"android\")"))
         assertEquals(GradleSigningConfig.Status.APPLIED, GradleSigningConfig.applyPlan(root, plan).status)
         assertTrue(File(root, "app/build.gradle.kts").readText().endsWith(plan.buildFileAddition))
-        assertTrue(File(root, "app/clydevibe-signing.gradle.kts").isFile)
+        assertTrue(File(root, "app/clydevibe-signing.gradle").isFile)
     }
 
     @Test fun existingSigningOrScriptFileIsNeverOverwritten() {
@@ -65,6 +66,14 @@ class GradleSigningConfigTest {
         val inspected = GradleSigningConfig.inspect(withScript, alias, keystore)
         assertEquals(GradleSigningConfig.Status.ALREADY_CONFIGURED, inspected.status)
         assertEquals("existing", File(withScript, "app/clydevibe-signing.gradle").readText())
+    }
+
+    @Test fun legacyKotlinSigningScriptIsNeverOverwrittenOrDuplicated() {
+        val root = project("build.gradle.kts")
+        val legacy = File(root, "app/clydevibe-signing.gradle.kts").apply { writeText("existing") }
+        assertEquals(GradleSigningConfig.Status.ALREADY_CONFIGURED, GradleSigningConfig.inspect(root, alias, keystore).status)
+        assertEquals("existing", legacy.readText())
+        assertFalse(File(root, "app/clydevibe-signing.gradle").exists())
     }
 
     @Test fun missingAmbiguousAndNonAndroidBuildFilesAreRejected() {
