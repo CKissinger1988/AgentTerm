@@ -228,18 +228,22 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == transcriptRequestCode) {
-            val transcript = pendingTerminalTranscript
+            val snapshot = TerminalTranscriptSnapshot.resolve(cacheDir, pendingTerminalTranscript)
             pendingTerminalTranscript = null
-            if (resultCode == RESULT_OK && data?.data != null && transcript != null) {
+            if (resultCode == RESULT_OK) {
                 runCatching {
-                    contentResolver.openOutputStream(data.data!!)?.bufferedWriter()?.use { it.write(transcript) }
-                        ?: error("Could not open selected document")
+                    val destination = data?.data ?: error("No document selected")
+                    val transcript = snapshot ?: error("The saved transcript is no longer available")
+                    contentResolver.openOutputStream(destination)?.use { output ->
+                        transcript.inputStream().use { it.copyTo(output) }
+                    } ?: error("Could not open selected document")
                 }.onSuccess {
                     Toast.makeText(this, "Terminal transcript saved.", Toast.LENGTH_SHORT).show()
                 }.onFailure {
                     Toast.makeText(this, "Transcript export failed: ${it.message}", Toast.LENGTH_LONG).show()
                 }
             }
+            snapshot?.delete()
             return
         }
         if (requestCode != voiceRequestCode) return
@@ -352,6 +356,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingTerminalTranscript = savedInstanceState?.getString(STATE_TERMINAL_TRANSCRIPT)
+        TerminalTranscriptSnapshot.prune(cacheDir, pendingTerminalTranscript)
         env = AppEnv(this)
         val requested = intent.getStringExtra(EXTRA_PROJECT).orEmpty().ifBlank { "/root" }
         val relative = requested.trimStart('/').ifBlank { "root" }
@@ -4434,7 +4440,15 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     Toast.makeText(this, "There is no terminal output to export.", Toast.LENGTH_SHORT).show()
                     return
                 }
-                pendingTerminalTranscript = transcript
+                if (pendingTerminalTranscript != null) {
+                    Toast.makeText(this, "Finish the pending transcript export first.", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                val snapshot = runCatching { TerminalTranscriptSnapshot.create(cacheDir, transcript) }.getOrElse {
+                    Toast.makeText(this, "Could not prepare transcript export.", Toast.LENGTH_LONG).show()
+                    return
+                }
+                pendingTerminalTranscript = snapshot.name
                 val safeName = session.displayTitle.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifBlank { "terminal" }
                 runCatching {
                     startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
@@ -4444,6 +4458,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     }, transcriptRequestCode)
                 }.onFailure {
                     pendingTerminalTranscript = null
+                    snapshot.delete()
                     Toast.makeText(this, "Could not open document picker.", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -4548,6 +4563,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putString(STATE_TERMINAL_TRANSCRIPT, pendingTerminalTranscript)
         outState.putString(STATE_ACTIVE_FILE, activeFile?.path)
         outState.putString(STATE_BUFFER, if (::editor.isInitialized) editor.text.toString() else null)
         outState.putString(STATE_SAVED_TEXT, savedText)
@@ -4573,6 +4589,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     override fun onDestroy() {
+        if (isFinishing) {
+            TerminalTranscriptSnapshot.resolve(cacheDir, pendingTerminalTranscript)?.delete()
+            pendingTerminalTranscript = null
+        }
         releaseInspectionGeneration++
         releaseLabWorker.shutdownNow()
         if (::taskRunner.isInitialized && activeTaskName != null) {
@@ -4605,6 +4625,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         const val EXTRA_VOICE_TEXT = "dev.clydevibe.ide.VOICE_TEXT"
         const val EXTRA_WORKING_DIRECTORY = "dev.clydevibe.ide.WORKING_DIRECTORY"
         private const val MAX_EDIT_BYTES = 2L * 1024 * 1024
+        private const val STATE_TERMINAL_TRANSCRIPT = "ide.terminal_transcript_snapshot"
         private const val STATE_ACTIVE_FILE = "ide.active_file"
         private const val STATE_BUFFER = "ide.buffer"
         private const val STATE_SAVED_TEXT = "ide.saved_text"

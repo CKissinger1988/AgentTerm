@@ -478,9 +478,13 @@ printf '#!/bin/sh\necho v2.9.9\n' > "$opencode_bin/opencode"
 if CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" PATH="$opencode_fake:$PATH" sh "$scripts/clydevibe-opencode.sh" verify >/dev/null 2>&1; then
   echo "accepted non-ELF OpenCode" >&2; exit 1
 fi
-if CLYDEVIBE_OPENCODE_ATTEMPTS=999 PATH="$opencode_fake:$PATH" sh "$scripts/clydevibe-opencode.sh" install >/dev/null 2>&1; then
+: > "$CLYDEVIBE_TEST_ATTEMPTS"
+if CLYDEVIBE_OPENCODE_ATTEMPTS=999 CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" \
+    PATH="$opencode_fake:$PATH" sh "$scripts/clydevibe-opencode.sh" install > "$opencode_tmp/limit.log" 2>&1; then
   echo "accepted unbounded retry count" >&2; exit 1
 fi
+check grep -F 'Retry settings are outside supported bounds' "$opencode_tmp/limit.log"
+[ ! -s "$CLYDEVIBE_TEST_ATTEMPTS" ] || { echo "invalid retry settings attempted a download" >&2; exit 1; }
 # A permanently failing download must fail explicitly after the bounded retries.
 : > "$CLYDEVIBE_TEST_ATTEMPTS"
 if CLYDEVIBE_TEST_DOWNLOAD_FAILURES=99 CLYDEVIBE_OPENCODE_ATTEMPTS=2 \

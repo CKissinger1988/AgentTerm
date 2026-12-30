@@ -66,6 +66,11 @@ class TerminalView(context: Context) : View(context) {
         set(value) {
             cancelSecondaryGesture()
             mouseContextPopup?.dismiss()
+            if (field !== value) {
+                searchQuery = ""
+                searchAbs = -1
+                searchCol = 0
+            }
             field = value
             scrollOffset = 0
             scrollAccum = 0f
