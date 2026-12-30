@@ -22,7 +22,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Named workspace groups, custom workspace catalog persistence, and per-project panel/split layout restoration.
 - Command palette entry points for common project and agent actions.
 
-**Implemented next slice:** persistent per-agent task title, queued/in-progress/blocked/needs-review/complete state, notes, update time, and multi-agent dispatch tracking. Task metadata survives app-process recreation without touching the agent PTY.\n\n**Remaining:** richer live activity events, elapsed time, event timelines, and independent review.
+**Implemented next slice:** persistent per-agent task title, queued/in-progress/blocked/needs-review/complete state, notes, update time, and multi-agent dispatch tracking. Task metadata survives app-process recreation without touching the agent PTY.
+
+**Remaining:** richer live activity events, elapsed time, event timelines, and independent review.
 
 ### Phase 2 — Persistent terminal workspaces
 **Partially implemented**
@@ -30,9 +32,11 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Session metadata includes workspace assignment and working directory.
 - The terminal remains a first-class interactive surface.
 
-**Implemented next slice:** independent split terminal panes and PTYs, durable session/task metadata, output search, named scrollback bookmarks with stable ring-buffer line identity, user-directed bounded transcript export, and bounded Linux process inventory with explicit graceful SIGTERM for selected user-space processes. Process IDs and command lines are revalidated before signaling; Android/PRoot host processes are protected; command arguments are redacted in the UI. Running PTY processes are not claimed to survive app-process death.
+**Implemented next slice:** independent split terminal panes and PTYs, durable session/task metadata, output search, named scrollback bookmarks with stable ring-buffer line identity, and user-directed bounded transcript export. Bookmarks are marked unavailable when their original PTY session or scrollback line no longer exists. Running PTY processes are not claimed to survive app-process death.
 
-**Remaining:** richer reconnect/stop controls and stronger cross-workspace session management.
+**Implemented next slice:** bounded Linux process inventory and explicit, user-confirmed graceful SIGTERM with PID, command-line, and elapsed-time revalidation; Android host and PRoot processes are protected. Running processes are not claimed to survive app-process death.
+
+**Remaining:** richer reconnect controls and stronger cross-workspace session management.
 
 ### Phase 3 — DeX workspace system
 **Foundation implemented**
@@ -40,7 +44,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Per-project panel selection, split state, and split ratio persistence.
 - Narrow phone and wide-layout policies.
 
-**Remaining:** fully resizable persisted panels, configurable keybindings, richer mouse context menus, and systematic Galaxy DeX acceptance testing.
+**Implemented next slice:** configurable Ctrl-based hardware shortcuts with collision checks, reset-to-defaults, and persistent bindings.
+
+**Remaining:** fully resizable persisted panels beyond the current split workspace, richer mouse context menus, and systematic Galaxy DeX acceptance testing.
 
 ### Phase 4 — Project intelligence and autonomous debugging
 **Project intelligence baseline implemented**
@@ -59,14 +65,22 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Native IDE panel exposes device selection, install/launch, logcat, filtered logcat, screenshot, capture, and history actions through a dedicated command runner without replacing terminal or agent sessions.
 - Fake-ADB shell tests cover target selection, authorization failures, install/launch, filtered and unfiltered logcat, capture, history, malformed endpoints, and disconnect.
 
-**Remaining:** direct Android USB permission forwarding into the Linux environment, richer device metadata/selection UX, live logcat streaming, screenshot viewing/annotation, and richer device test history UI. Wireless debugging still requires the device owner's pairing approval; no Android authorization is bypassed.
+**Implemented next slice:** screenshot annotation, redacted labeling, bounded PNG export, and per-project capture review.
+
+**Remaining:** direct Android USB permission forwarding into the Linux environment, richer device metadata/selection UX, live logcat streaming, screenshot viewing, and richer device test history UI. Wireless debugging still requires the device owner's pairing approval; no Android authorization is bypassed.
 
 ### Phase 6 — Development workbenches
 **Partially implemented**
 - Existing project build/test task runner, Git changes/diff view, preview, and artifact history.
 - Project dependency declarations are visible through Project Intelligence.
 
-**Implemented next slice:** native HTTP/API request workbench with saved project collections and secret-header redaction; SQLite database browser with bounded read-only query defaults; Linux environment/toolchain doctor.\n\n**Implemented next slice:** named API environments are encrypted with an Android Keystore AES-GCM key and can be saved, loaded, and deleted independently of request collections.\n\n**Implemented next slice:** named encrypted API environments with AES-GCM profile-name authentication; request URL, header, and body templates can reference the loaded environment values.\n\n**Remaining:** schema-aware database editing behind explicit transactions, dependency/toolchain manager UX, and richer preview-to-editor workflow.
+**Implemented next slice:** native HTTP/API request workbench with saved project collections and secret-header redaction; SQLite database browser with bounded read-only query defaults; Linux environment/toolchain doctor.
+
+**Implemented next slice:** named API environments are encrypted with an Android Keystore AES-GCM key and can be saved, loaded, and deleted independently of request collections.
+
+**Implemented next slice:** named encrypted API environments with AES-GCM profile-name authentication; request URL, header, and body templates can reference the loaded environment values.
+
+**Remaining:** dependency/toolchain manager UX and richer preview-to-editor workflow. SQLite editing is now explicit, validated, and transactional.
 
 ### Phase 7 — Checkpoints and isolated agent work
 **Partially implemented**
@@ -85,9 +99,11 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 **Remaining:** visual workflow recipes and triggers, richer manual approval gates, APK metadata/signature/version comparison, artifact history improvements, install/test result capture, and release-channel controls. CI now builds one release-variant APK artifact and verifies ARM64 runtime packaging. Stable signing/publication remain disabled until configured and explicitly approved.
 
 ### Phase 9 — Remote development
-**Not implemented**
-- Optional remote Linux environments over SSH with secure credential handling.
-- Explicit local/remote session distinction and continued local PRoot operation when offline.
+**Implemented foundation**
+- Optional SSH remote Linux environments with encrypted credential handling, explicit local/remote session distinction, project synchronization, and remote build/test task discovery.
+- Local Ubuntu/PRoot sessions remain available when remote hosts are offline.
+
+**Remaining:** richer remote file browsing and IDE-native remote build/test discovery.
 
 ### Phase 10 — Voice coding and “Hey Clyde”
 **Implemented foundation**
@@ -99,7 +115,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Unrecognized speech remains editable dictation; it is never silently executed as a shell command.
 - Wake listener can pause while the user dictates a full command and resume afterward.
 
-**Implemented next slice:** explicit Speak recent output action in Agent Operations Center, with a 10-line/1,000-character cap and redaction of common bearer, API, provider, and private-key credentials before text-to-speech.\n\n**Remaining:** richer command coverage across every IDE panel and Git operation, streaming partial command UX, language/provider settings, robust wake-word model with offline guarantee, wake receiver coverage in every screen, and Galaxy battery/DeX acceptance testing.
+**Implemented next slice:** explicit Speak recent output action in Agent Operations Center, with a 10-line/1,000-character cap and redaction of common bearer, API, provider, and private-key credentials before text-to-speech.
+
+**Remaining:** richer command coverage across every IDE panel and Git operation, streaming partial command UX, language/provider settings, robust wake-word model with offline guarantee, wake receiver coverage in every screen, and Galaxy battery/DeX acceptance testing.
 
 ### Phase 12 — OBD / OBD-II vehicle workbench
 **Implemented foundation**
@@ -113,6 +131,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Parser regression tests for PID values, VIN, readiness, and P/C/B/U trouble-code families.
 
 **Implemented next slice**
+- User-defined manufacturer-specific read-only Mode 22 PID profiles with bounded identifiers and response parsing.
 - VIN identification, MIL/readiness status, stored/pending/permanent DTC reads.
 - CSV live-data logging with Android share export and voice start/stop controls.
 - Read-only calibration image import, SHA-256/header inspection, byte-level comparison, and report export.
@@ -127,17 +146,19 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - GitHub Actions Android build workflow and remote-build helper for ARM64 devices where x86_64-only Android SDK binaries cannot run inside PRoot.
 - APKs downloaded into project artifacts and installed through Android's package installer.
 
-**Implemented next slice:** native ADB discovery/selection, guarded APK install and launch, filtered/bounded logcat, screenshots and per-project capture history, plus a single release-variant APK build and ARM64 runtime verification.\n\n**Remaining:** screenshot annotation/review and richer device test history, direct Android USB permission forwarding into Linux, AAB/signing configuration, and app-run/debug feedback loop.
+**Implemented next slice:** native ADB discovery/selection, guarded APK install and launch, filtered/bounded logcat, screenshots and per-project capture history, plus a single release-variant APK build and ARM64 runtime verification.
+
+**Remaining:** richer device test history, direct Android USB permission forwarding into Linux, AAB/signing configuration, and app-run/debug feedback loop.
 
 ## Next implementation priorities
 
-1. Finish screenshot annotation/review and validate its failure and recovery paths.
-2. Autonomous debugging: connect build/test failures and logs to an agent-assisted diagnose → propose fix → review → apply → rerun loop. No silent destructive edits.
-3. Complete terminal workspace management with background process inventory and stronger reconnect/stop controls.
-4. Complete remote file browsing and IDE-native remote build/test discovery.
-5. Voice command expansion, partial-command UX, spoken agent responses, and wake-listener validation across every screen.
-6. OBD-II expansion: manufacturer-specific read-only profiles, trusted calibration definitions, and validated safe programming adapters only where protocol/hardware support is documented.
-7. Workflow automation, richer Release Lab, remote development, and full Galaxy DeX acceptance.
+1. Autonomous debugging: connect build/test failures and logs to a structured diagnose → reproduce → propose fix → review → apply → rerun loop. Current handoff is analysis-only and requires the user to approve changes.
+2. Terminal workspace management: stronger reconnect behavior, session recovery visibility, and cross-workspace process/session controls.
+3. Remote development: remote file browsing, deeper IDE-native remote build/test discovery, and clear offline/reconnect behavior.
+4. Voice coding: broader command coverage across IDE panels and Git, partial-command UX, language/provider settings, and a robust offline wake-word model with battery validation.
+5. OBD-II expansion: validated service/actuator tests, trusted calibration map definitions, and vehicle-specific programming adapters only where protocol and recovery support are documented.
+6. Workflow automation and Release Lab: visual recipes, approval gates, APK metadata/signature/version comparison, artifact history, and install/test result capture.
+7. Galaxy DeX acceptance: validate LXQt, resizable panels, keyboard shortcuts, mouse interaction, multi-window behavior, and sustained operation on actual Galaxy hardware.
 
 ## Validation gates
 
@@ -149,4 +170,14 @@ For every implementation slice:
 5. Actual Galaxy + DeX keyboard/mouse testing is performed by the user before release acceptance.
 
 A phase is not complete merely because its documentation or UI entry point exists. Each feature must have working behavior, regression coverage where practical, and clear failure states. CI success is not a substitute for physical-device acceptance.
-\n\n### Phase 13 — Integrated LXQt Linux desktop\n**Implemented and CI-smoke-tested**\n- Install, diagnose, start, and stop LXQt inside the existing Ubuntu/PRoot filesystem without replacing terminal or agent sessions.\n- Supervised TigerVNC, LXQt process group, and loopback-only noVNC viewer with readiness checks and clean shutdown.\n- SSH and RDP launchers are installed in the Linux desktop.\n- CI installs the actual desktop packages in an Ubuntu chroot, verifies the real viewer endpoint, and checks process cleanup.\n- Framebuffer resolution follows the measured Android desktop window, preserves aspect ratio, and is bounded for phone, DeX, and resized external-display windows.\n\n**Remaining acceptance:** user-run physical Galaxy DeX checks for keyboard/mouse input, resizing, multi-window behavior, and sustained desktop stability. CI does not replace hardware acceptance.
+
+
+### Phase 13 — Integrated LXQt Linux desktop
+**Implemented and CI-smoke-tested**
+- Install, diagnose, start, and stop LXQt inside the existing Ubuntu/PRoot filesystem without replacing terminal or agent sessions.
+- Supervised TigerVNC, LXQt process group, and loopback-only noVNC viewer with readiness checks and clean shutdown.
+- SSH and RDP launchers are installed in the Linux desktop.
+- CI installs the actual desktop packages in an Ubuntu chroot, verifies the real viewer endpoint, and checks process cleanup.
+- Framebuffer resolution follows the measured Android desktop window, preserves aspect ratio, and is bounded for phone, DeX, and resized external-display windows.
+
+**Remaining acceptance:** user-run physical Galaxy DeX checks for keyboard/mouse input, resizing, multi-window behavior, and sustained desktop stability. CI does not replace hardware acceptance.
