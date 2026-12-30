@@ -376,8 +376,14 @@ class EnvironmentWorkbenchActivity : Activity() {
                             .setPositiveButton("Back to folder") { _, _ -> browseRemote(profile, returnSegments ?: segments.dropLast(1), query = query, page = page, recursive = recursive) }
                         val tasks = RemoteReadBrowser.declaredTasks(segments.last(), preview)
                         val folder = runCatching { RemoteReadBrowser.taskFolder(profile, segments.dropLast(1)) }.getOrNull()
-                        if (tasks.isNotEmpty() && folder != null) builder.setNeutralButton("Declared tasks") { _, _ ->
-                            showRemoteTaskSuggestions(folder, tasks)
+                        val canEdit = RemoteTextEdit.editable(segments, preview)
+                        if (canEdit || (tasks.isNotEmpty() && folder != null)) builder.setNeutralButton("File actions") { _, _ ->
+                            val options = mutableListOf<Pair<String, () -> Unit>>()
+                            if (canEdit) options += "Edit remote text…" to { editRemoteText(profile, segments, preview) }
+                            if (tasks.isNotEmpty() && folder != null) options += "Declared tasks" to { showRemoteTaskSuggestions(folder, tasks) }
+                            AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle(segments.last())
+                                .setItems(options.map { it.first }.toTypedArray()) { _, index -> options.getOrNull(index)?.second?.invoke() }
+                                .setNegativeButton("Cancel", null).show()
                         }
                         builder.show()
                     } else {
@@ -491,6 +497,78 @@ class EnvironmentWorkbenchActivity : Activity() {
             }
         }
         dialog.show()
+    }
+
+    private fun editRemoteText(profile: RemoteSshProfile, segments: List<String>, preview: RemoteReadBrowser.Preview) {
+        val editor = EditText(this).apply {
+            setText(preview.text)
+            typeface = android.graphics.Typeface.MONOSPACE
+            textSize = 12f
+            gravity = Gravity.TOP or Gravity.START
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            minLines = 8
+            maxLines = 18
+            filters = arrayOf(android.text.InputFilter.LengthFilter(RemoteTextEdit.MAX_BYTES))
+            setHorizontallyScrolling(true)
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Edit · ${segments.last()}")
+            .setMessage("Existing UTF-8 files only, up to 16,000 bytes. Don't edit credentials here.")
+            .setView(editor).setNegativeButton("Cancel", null).setPositiveButton("Review", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val replacement = editor.text.toString()
+                val command = runCatching { RemoteTextEdit.command(profile, segments, preview, replacement) }.getOrElse {
+                    Toast.makeText(this, it.message ?: "Invalid edit.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                val beforeHash = RemoteTextEdit.digest(preview.text)
+                val afterHash = RemoteTextEdit.digest(replacement)
+                val report = TextView(this).apply {
+                    textSize = 12f
+                    typeface = android.graphics.Typeface.MONOSPACE
+                    setTextIsSelectable(true)
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                    text = "Host: ${profile.displayName}\nPath: ${profile.remotePath.trimEnd('/')}/${segments.joinToString("/")}\n" +
+                        "Original SHA-256: $beforeHash\nReplacement SHA-256: $afterHash\n\n" +
+                        "BEFORE\n${preview.text}\n\nAFTER\n$replacement"
+                }
+                AlertDialog.Builder(this).setTitle("Review remote replacement")
+                    .setMessage("Requires Python 3 on the SSH host. The original digest and file identity are checked again before atomic replacement. Avoid concurrent edits; saving replaces the entire file.")
+                    .setView(ScrollView(this).apply { addView(report) })
+                    .setNegativeButton("Back", null)
+                    .setPositiveButton("Save remote file") { _, _ ->
+                        dialog.dismiss()
+                        saveRemoteText(profile, segments, command, afterHash)
+                    }.show()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun saveRemoteText(profile: RemoteSshProfile, segments: List<String>, command: String, expected: String) {
+        val progress = AlertDialog.Builder(this).setTitle("Saving remote file")
+            .setMessage("Rechecking the reviewed file and saving through the trusted SSH connection…")
+            .setCancelable(false).show()
+        val result = StringBuilder()
+        var overflow = false
+        browseRunner.run(command, object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) {
+                if (result.length + text.length > 4096) overflow = true
+                if (result.length < 4096) result.append(text.take(4096 - result.length))
+            }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (isFinishing || isDestroyed) return
+                progress.dismiss()
+                val saved = !overflow && exitCode == 0 && error == null && RemoteTextEdit.confirmed(result.toString(), expected)
+                AlertDialog.Builder(this@EnvironmentWorkbenchActivity)
+                    .setTitle(if (saved) "Remote file saved" else "Remote save not confirmed")
+                    .setMessage(if (saved) "The host confirmed the replacement digest. Reopen the file to review."
+                        else "The file may have changed, the host may not support editing, or the connection may have failed. Reopen and verify the remote contents before retrying. No automatic retry was made.")
+                    .setPositiveButton("Reopen file") { _, _ -> browseRemote(profile, segments, file = true) }
+                    .setNegativeButton("Close", null).show()
+            }
+        })
     }
 
     private fun showRemoteTaskSuggestions(profile: RemoteSshProfile, tasks: List<String>) {
