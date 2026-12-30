@@ -1,0 +1,111 @@
+package dev.clydevibe.ui
+
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.util.Base64
+
+/** Bounded read-only browsing using already-trusted SSH hosts and noninteractive authentication. */
+internal object RemoteReadBrowser {
+    const val MAX_ENTRIES = 120
+    const val MAX_PREVIEW_BYTES = 16_000
+    const val MAX_OUTPUT_CHARS = 64_000
+    private const val BEGIN = "CV_REMOTE_READ_BEGIN"
+    private const val END = "CV_REMOTE_READ_END"
+
+    data class Entry(val name: String, val directory: Boolean)
+    data class Listing(val entries: List<Entry>, val truncated: Boolean, val skipped: Int)
+    data class Preview(val text: String, val truncated: Boolean)
+
+    /** Manifest hints only; the user reviews the command and explicitly runs it. */
+    fun suggestedTasks(entries: List<Entry>): List<String> = buildList {
+        val files = entries.filterNot { it.directory }.map { it.name }.toSet()
+        if ("gradlew" in files) addAll(listOf("./gradlew assembleDebug", "./gradlew test"))
+        if ("package.json" in files) addAll(listOf("npm run build", "npm test"))
+        if ("Cargo.toml" in files) addAll(listOf("cargo build", "cargo test"))
+        if ("go.mod" in files) addAll(listOf("go build ./...", "go test ./..."))
+        if ("pyproject.toml" in files) add("python -m pytest")
+    }
+
+    private fun validComponent(value: String): Boolean =
+        value.isNotEmpty() && value.length <= 255 && value !in setOf(".", "..") &&
+            value.none { it == '/' || it.isISOControl() || it == '\uFFFD' || Character.getType(it) == Character.FORMAT.toInt() }
+
+    internal fun script(profile: RemoteSshProfile, segments: List<String>, file: Boolean): String = buildString {
+        require(profile.validationError() == null) { "Invalid SSH profile." }
+        require(segments.size <= 32 && segments.all(::validComponent) && (!file || segments.isNotEmpty())) {
+            "Invalid remote browse path."
+        }
+        val folders = if (file) segments.dropLast(1) else segments
+        appendLine("set -eu")
+        appendLine("export CDPATH=")
+        appendLine("cd -- ${profile.shellQuote(profile.remotePath)}")
+        appendLine("root=\$(pwd -P)")
+        appendLine("prefix=\"\${root%/}/\"")
+        appendLine("cd -- ${profile.shellQuote("./" + folders.joinToString("/"))}")
+        appendLine("actual=\$(pwd -P)")
+        appendLine("case \"\$actual\" in \"\$root\"|\"\$prefix\"*) ;; *) echo 'Path is outside the remote project.'; exit 1;; esac")
+        appendLine("printf '%s\\n' $BEGIN")
+        if (file) {
+            val target = profile.shellQuote("./" + segments.last())
+            appendLine("test -f $target && test ! -L $target || { echo 'Not a regular file.'; exit 1; }")
+            appendLine("set -o pipefail")
+            appendLine("head -c ${MAX_PREVIEW_BYTES + 1} -- $target | base64 -w0")
+        } else {
+            appendLine("test -r . && test -x . || { echo 'Directory is not readable.'; exit 1; }")
+            appendLine("set +e")
+            appendLine("find -P . -mindepth 1 -maxdepth 1 \\( -type d -o -type f \\) -printf '%y\\t%f\\0' | head -z -n ${MAX_ENTRIES + 1} | base64 -w0")
+            appendLine("codes=(\"\${PIPESTATUS[@]}\")")
+            appendLine("set -e")
+            appendLine("(( ( codes[0] == 0 || codes[0] == 141 ) && codes[1] == 0 && codes[2] == 0 )) || exit 1")
+        }
+        appendLine("printf '\\n%s\\n' $END")
+    }
+
+    fun command(profile: RemoteSshProfile, segments: List<String>, file: Boolean): String {
+        val remote = "bash -c " + profile.shellQuote(script(profile, segments, file))
+        return "timeout --kill-after=2s 25s ssh -T -p ${profile.port} " +
+            "-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 -o ConnectionAttempts=1 " +
+            "-o ServerAliveInterval=5 -o ServerAliveCountMax=2 -o ClearAllForwardings=yes -o ForwardAgent=no " +
+            "-o PermitLocalCommand=no ${profile.shellQuote(profile.destination)} ${profile.shellQuote(remote)}"
+    }
+
+    private fun frame(output: String): ByteArray {
+        require(output.length <= MAX_OUTPUT_CHARS) { "Remote output exceeded the limit." }
+        val lines = output.lineSequence().map { it.trimEnd('\r') }.toList()
+        val start = lines.indexOf(BEGIN)
+        require(start >= 0 && lines.count { it == BEGIN } == 1 && lines.count { it == END } == 1 &&
+            lines.getOrNull(start + 2) == END) { "Remote response was missing or incomplete." }
+        return Base64.getDecoder().decode(lines[start + 1])
+    }
+
+    private fun decode(bytes: ByteArray): String =
+        Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
+
+    fun listing(output: String): Result<Listing> = runCatching {
+        val raw = frame(output)
+        val records = decode(raw).split('\u0000').filter { it.isNotEmpty() }
+        require(records.size <= MAX_ENTRIES + 1) { "Remote listing exceeded the limit." }
+        val entries = records.take(MAX_ENTRIES).mapNotNull { record ->
+            val type = record.getOrNull(0)
+            val name = record.drop(2)
+            if (record.getOrNull(1) == '\t' && type in setOf('d', 'f') && validComponent(name))
+                Entry(name, type == 'd') else null
+        }.distinctBy { it.name }
+        Listing(entries.sortedWith(compareByDescending<Entry> { it.directory }.thenBy { it.name.lowercase() }),
+            records.size > MAX_ENTRIES, minOf(records.size, MAX_ENTRIES) - entries.size)
+    }
+
+    fun preview(output: String): Result<Preview> = runCatching {
+        val bytes = frame(output)
+        require(bytes.size <= MAX_PREVIEW_BYTES + 1) { "Remote file exceeded the preview limit." }
+        val truncated = bytes.size > MAX_PREVIEW_BYTES
+        // A byte limit can cut a UTF-8 sequence; remove at most three trailing bytes only when truncated.
+        val limit = minOf(bytes.size, MAX_PREVIEW_BYTES)
+        val text = (0..(if (truncated) minOf(3, limit) else 0)).firstNotNullOfOrNull { trim ->
+            runCatching { decode(bytes.copyOf(limit - trim)) }.getOrNull()
+        } ?: error("File is not valid UTF-8 text.")
+        require(text.none { it.isISOControl() && it !in setOf('\n', '\r', '\t') }) { "Binary or control-character content is not displayed." }
+        Preview(text, truncated)
+    }
+}
