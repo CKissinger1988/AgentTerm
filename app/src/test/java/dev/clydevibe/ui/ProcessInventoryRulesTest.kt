@@ -47,6 +47,8 @@ class ProcessInventoryRulesTest {
         )
         val command = ProcessInventoryRules.stopCommand(entry)
         assertTrue(command.contains("ps -ww -p"))
+        assertTrue(command.contains("expected_elapsed"))
+        assertTrue(command.contains("-o etime="))
         assertTrue(command.contains("PID identity changed; refusing to signal"))
         assertTrue(command.contains("kill -TERM"))
         assertTrue(command.contains("expected=") && command.contains("server.js") && command.contains("\\'"))
