@@ -14,6 +14,7 @@ ClydeVibe Android development
   clydevibe-android install                Install Java/Gradle and available Ubuntu Android SDK packages
   clydevibe-android build [DIR]            Build locally and copy APKs into DIR/dist
   clydevibe-android bundle [DIR]           Build release AAB; uses project signing configuration
+  clydevibe-android verify-apk APK SHA256  Verify the signature of the exact reviewed APK
   clydevibe-android remote-build [BRANCH]  Push a clean branch, run GitHub Actions, download its APK
 
 Android device bridge (ADB over USB or Android Wireless Debugging):
@@ -49,6 +50,44 @@ find_sdkmanager() {
   done
   return 1
 }
+
+find_apksigner() {
+  command -v apksigner 2>/dev/null && return 0
+  # Prefer the installed known SDK build tools; other installed versions are accepted.
+  for candidate in "$SDK_ROOT/build-tools/35.0.0/apksigner" "$SDK_ROOT"/build-tools/*/apksigner; do
+    [ ! -x "$candidate" ] || { printf '%s\n' "$candidate"; return 0; }
+  done
+  return 1
+}
+
+verify_apk() (
+  [ "$#" -eq 2 ] || { echo "Usage: clydevibe-android verify-apk APK SHA256" >&2; exit 2; }
+  apk="$1"
+  expected="$2"
+  printf '%s\n' "$expected" | grep -Eq '^[a-f0-9]{64}$' || { echo "Expected a reviewed SHA-256 digest." >&2; exit 2; }
+  [ -f "$apk" ] && [ ! -L "$apk" ] && [ -s "$apk" ] || { echo "APK must be an existing nonempty regular file." >&2; exit 2; }
+  verifier="$(find_apksigner)" || { echo "apksigner is unavailable. Install a compatible Android SDK build-tools package first." >&2; exit 127; }
+  # Verify a private, bounded copy rather than a mutable build output. The digest
+  # must match the inspection even if the original is rebuilt during copying.
+  tmp="$(mktemp -d)" || exit 3
+  trap 'rm -rf -- "$tmp"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  head -c 536870913 -- "$apk" > "$tmp/reviewed.apk" || { echo "Could not copy APK for verification." >&2; exit 3; }
+  size="$(wc -c < "$tmp/reviewed.apk")"
+  [ "$size" -ge 1 ] && [ "$size" -le 536870912 ] || { echo "APK exceeds the 512 MiB verification limit." >&2; exit 3; }
+  actual="$(sha256sum < "$tmp/reviewed.apk")"
+  actual="${actual%% *}"
+  [ "$actual" = "$expected" ] || { echo "APK changed since inspection; refresh Release Lab metadata." >&2; exit 3; }
+  printf 'Reviewed APK SHA-256: %s\n' "$actual"
+  printf 'Verifier: %s\n' "$verifier"
+  if "$verifier" verify --verbose --print-certs "$tmp/reviewed.apk"; then
+    echo "Signature verification passed for the reviewed APK digest."
+  else
+    echo "Signature verification did not pass. Review verifier output; no release approval is implied." >&2
+    exit 4
+  fi
+)
 
 find_adb() {
   if [ -n "${CLYDEVIBE_ADB:-}" ]; then
@@ -106,6 +145,7 @@ doctor() {
     esac
   fi
   if find_sdkmanager >/dev/null 2>&1; then echo "[ok] sdkmanager available"; else echo "[missing] sdkmanager"; fi
+  if find_apksigner >/dev/null 2>&1; then echo "[ok] apksigner available"; else echo "[missing] apksigner"; fi
   echo "Use clydevibe-android install to install the locally available components."
 }
 
@@ -118,7 +158,7 @@ install_toolchain() {
   apt-get update
   apt-get install -y --no-install-recommends ca-certificates curl unzip file openjdk-17-jdk
   packages=""
-  for package in adb android-sdk android-sdk-platform-tools android-sdk-build-tools; do
+  for package in adb android-sdk android-sdk-platform-tools android-sdk-build-tools apksigner; do
     if apt-cache show "$package" >/dev/null 2>&1; then packages="$packages $package"; fi
   done
   if [ -n "$packages" ]; then
@@ -475,6 +515,7 @@ case "${1:-help}" in
   install) install_toolchain ;;
   build) shift; build_project "${1:-.}" ;;
   bundle) shift; bundle_project "${1:-.}" ;;
+  verify-apk) shift; verify_apk "$@" ;;
   remote-build) shift; remote_build "${1:-}" ;;
   device) shift; device_bridge "$@" ;;
   help|-h|--help) usage ;;

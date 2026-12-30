@@ -263,6 +263,37 @@ reply="$(printf 'NO\n' | clydevibe-test run 'printf SHOULD_NOT_RUN' || true)"
 case "$reply" in *'Cancelled.'*) ;; *) echo "custom command confirmation was not cancelled" >&2; exit 1;; esac
 printf 'RUN\n' | clydevibe-test run 'printf ALLOWED' | grep -F 'ALLOWED' >/dev/null
 
+# ---- Read-only APK signature verification -----------------------------------
+export FAKE_APKSIGNER_LOG="$tmp/apksigner.log"
+cat > "$tmp/bin/apksigner" <<'EOF'
+#!/bin/sh
+set -eu
+[ "$#" -eq 4 ] && [ "$1" = verify ] && [ "$2" = --verbose ] && [ "$3" = --print-certs ]
+[ -f "$4" ] && [ ! -L "$4" ]
+printf '%s\n' "$4" >> "$FAKE_APKSIGNER_LOG"
+printf 'Verifier digest: %s\n' "$(sha256sum < "$4")"
+exit "${FAKE_SIGNATURE_RC:-0}"
+EOF
+chmod +x "$tmp/bin/apksigner"
+reviewed_apk="$tmp/project/reviewed app.apk"
+printf 'reviewed APK bytes' > "$reviewed_apk"
+reviewed_sha="$(sha256sum < "$reviewed_apk")"; reviewed_sha="${reviewed_sha%% *}"
+clydevibe-android verify-apk "$reviewed_apk" "$reviewed_sha" | grep -F 'Signature verification passed for the reviewed APK digest.' >/dev/null
+check test "$(wc -l < "$FAKE_APKSIGNER_LOG")" -eq 1
+check test ! -e "$(tail -n 1 "$FAKE_APKSIGNER_LOG")"
+check test "$(cat "$reviewed_apk")" = 'reviewed APK bytes'
+printf 'rebuilt APK' > "$reviewed_apk"
+if clydevibe-android verify-apk "$reviewed_apk" "$reviewed_sha" >/dev/null 2>&1; then echo "accepted changed APK" >&2; exit 1; fi
+check test "$(wc -l < "$FAKE_APKSIGNER_LOG")" -eq 1
+printf 'reviewed APK bytes' > "$reviewed_apk"
+if FAKE_SIGNATURE_RC=1 clydevibe-android verify-apk "$reviewed_apk" "$reviewed_sha" >/dev/null 2>&1; then echo "accepted failing APK verifier" >&2; exit 1; fi
+check test "$(wc -l < "$FAKE_APKSIGNER_LOG")" -eq 2
+check test ! -e "$(tail -n 1 "$FAKE_APKSIGNER_LOG")"
+if clydevibe-android verify-apk "$reviewed_apk" bad-digest >/dev/null 2>&1; then echo "accepted invalid digest" >&2; exit 1; fi
+ln -s "$reviewed_apk" "$tmp/alias.apk"
+if clydevibe-android verify-apk "$tmp/alias.apk" "$reviewed_sha" >/dev/null 2>&1; then echo "accepted APK symlink" >&2; exit 1; fi
+check test "$(wc -l < "$FAKE_APKSIGNER_LOG")" -eq 2
+
 # ---- Android ADB device bridge ----------------------------------------------
 cat > "$tmp/bin/fake-adb" <<'EOF'
 #!/bin/sh

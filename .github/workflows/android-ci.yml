@@ -486,6 +486,8 @@ jobs:
           APK="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)"
           APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
+          APK_SHA="$(sha256sum < "$APK")"
+          PATH="$(dirname "$APKSIGNER"):$PATH" sh app/src/main/assets/scripts/clydevibe-android.sh verify-apk "$APK" "${APK_SHA%% *}"
           if [ "${CV_RELEASE_SIGNED:-false}" != "true" ]; then
             [[ "$CV_VERSION" =~ -alpha\.[0-9]+$ ]]
           fi
