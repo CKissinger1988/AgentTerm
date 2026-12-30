@@ -2274,7 +2274,7 @@ jobs:
                 }
                 val active = s === current
                 val dot = if (s.isRunning) "●" else "○"
-                val suffix = if (s.isRunning) "" else " · exited"
+                val suffix = if (!s.isRunning) " · exited" else if (s.restoredFromProfile) " · fresh" else ""
                 text = "$dot  ${i + 1} $prefix  ${s.title}$suffix"
                 maxEms = 18
                 maxLines = 1
@@ -2324,7 +2324,7 @@ jobs:
             val item = TextView(this).apply {
                 text = (if (session.isRunning) "●  " else "○  ") +
                     (index + 1).toString() + "  " + kind + "\n" + session.title +
-                    (if (session.isRunning) "" else "  · exited")
+                    (if (!session.isRunning) "  · exited" else if (session.restoredFromProfile) "  · fresh process" else "")
                 textSize = 11.5f
                 maxLines = 3
                 gravity = Gravity.CENTER_VERTICAL
@@ -2715,6 +2715,7 @@ jobs:
         }
 
         section("Getting started", "Reopen the guided workspace configuration at any time.")
+        row("Recover saved sessions", "Retry unattached launch profiles or forget their saved metadata.") { showRecoveryProfiles() }
         row("Workspace setup", "Configure your default agent, project directory, model, reusable instructions and update preferences.") {
             showFirstRunSetup()
         }
@@ -3022,6 +3023,48 @@ jobs:
      * Live control surface for persistent CLI agents. The terminal sessions remain owned by
      * TerminalService; this screen only observes, switches, starts, and explicitly closes them.
      */
+    private fun showRecoveryProfiles() {
+        val svc = service ?: return
+        val profiles = svc.recoveryProfiles()
+        if (profiles.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("Saved terminal recovery")
+                .setMessage("No saved launch profiles are waiting for recovery. A reopened terminal is always a fresh process, not a resumed PTY.")
+                .setPositiveButton("Close", null).show()
+            return
+        }
+        val labels = profiles.map { "${it.kind.label} · ${it.name} · ${it.workspace}" }
+        AlertDialog.Builder(this).setTitle("Recover saved terminal sessions")
+            .setItems(labels.toTypedArray()) { _, index ->
+                val profile = profiles.getOrNull(index) ?: return@setItems
+                AlertDialog.Builder(this)
+                    .setTitle(profile.name)
+                    .setMessage("The saved launch profile is not attached to a running PTY. Retry starts a fresh process in the saved workspace. Previous process state and scrollback cannot be restored.")
+                    .setNegativeButton("Cancel", null)
+                    .setNeutralButton("Forget profile") { _, _ ->
+                        AlertDialog.Builder(this)
+                            .setTitle("Forget saved session?")
+                            .setMessage("This removes only the saved launch metadata, task notes and bookmarks. It does not delete project files or stop any running terminal.")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Forget") { _, _ ->
+                                if (svc.forgetRecoveryProfile(profile.id)) showRecoveryProfiles()
+                                else Toast.makeText(this, "The profile is no longer pending recovery.", Toast.LENGTH_SHORT).show()
+                            }.show()
+                    }
+                    .setPositiveButton("Retry launch") { _, _ ->
+                        val reopened = svc.retryRecoveryProfile(profile.id)
+                        if (reopened == null) {
+                            Toast.makeText(this, "Could not launch the saved session; its profile remains available.", Toast.LENGTH_LONG).show()
+                            showRecoveryProfiles()
+                        } else {
+                            current = reopened
+                            attachCurrent()
+                            Toast.makeText(this, "Fresh terminal launched from saved metadata.", Toast.LENGTH_LONG).show()
+                        }
+                    }.show()
+            }
+            .setNegativeButton("Close", null).show()
+    }
+
     private fun showAgentOperationsCenter() {
         val sessionKinds = listOf(
             "OpenCode" to SessionKind.OPENCODE,
@@ -3038,12 +3081,23 @@ jobs:
             setTextColor(0xff91a1b3.toInt())
             setPadding(0, 0, 0, (10 * dp).toInt())
         }
+        var dialog: AlertDialog? = null
         panel.addView(intro)
+        val recoveryCount = service?.recoveryProfiles()?.size ?: 0
+        if (recoveryCount > 0) panel.addView(TextView(this).apply {
+            text = "Recover saved terminal sessions · $recoveryCount pending"
+            textSize = 12f
+            minHeight = (40 * dp).toInt()
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(0xff9be7c4.toInt())
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { dialog?.dismiss(); showRecoveryProfiles() }
+        })
         val starts = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        var dialog: AlertDialog? = null
         sessionKinds.forEach { (label, kind) ->
             starts.addView(TextView(this).apply {
                 text = "+ $label"
@@ -3116,7 +3170,11 @@ jobs:
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding((4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt())
                 }
-                val state = if (target.isRunning && !target.userClosed) "RUNNING" else "STOPPED"
+                val state = when {
+                    !target.isRunning || target.userClosed -> "STOPPED"
+                    target.restoredFromProfile -> "FRESH PROCESS · profile restored"
+                    else -> "RUNNING"
+                }
                 val taskLine = target.taskTitle?.let { title ->
                     val updated = if (target.taskUpdatedAtMs > 0L) {
                         " · updated " + android.text.format.DateUtils.getRelativeTimeSpanString(
