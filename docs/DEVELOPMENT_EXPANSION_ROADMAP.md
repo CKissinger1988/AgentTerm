@@ -220,7 +220,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - External launcher command and voice-action extras require a complete bounded foreground review before execution; hidden control/format characters are rejected and line endings normalized. In-app nonexported voice handoffs retain their original behavior using exact, one-time, expiring in-process action tokens. Shared terminal text displays its complete bounded preview rather than a truncated prefix, with a warning that multiline/raw input can execute commands.
 
-**Remaining:** validated offline model availability for supported devices/languages, dedicated wake-word model, wake receiver coverage in every screen, and Galaxy battery/DeX acceptance testing.
+- Final wake dispatch uses an app-signature receiver permission on all supported Android versions and a short-lived one-use recognition ticket. Only a focused visible activity may claim a ticket, preventing duplicate handling in multiple resumed DeX windows. Environment, API, database, LXQt and calibration screens now support allow-listed navigation and stop-listening actions without executing SQL, HTTP requests, vehicle operations or arbitrary terminal input. Explicit API workbench navigation is also available from terminal, editor and OBD.
+
+**Remaining:** validated offline model availability for supported devices/languages, dedicated wake-word model, deeper context-specific commands in secondary panels, and Galaxy battery/DeX acceptance testing.
 
 ### Phase 12 — OBD / OBD-II vehicle workbench
 **Implemented foundation**

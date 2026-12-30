@@ -1,6 +1,7 @@
 package dev.clydevibe.ui
 
 import android.app.Activity
+import dev.clydevibe.voice.WorkbenchWakeNavigation
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
@@ -25,6 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** A separate, resizable Android window for the optional PRoot LXQt desktop. */
 class LinuxDesktopActivity : Activity() {
+    private val workbenchWake = WorkbenchWakeNavigation(this)
     private lateinit var env: AppEnv
     private lateinit var runtime: DesktopRuntime
     private lateinit var remoteRuntime: DesktopRuntime
@@ -45,6 +47,10 @@ class LinuxDesktopActivity : Activity() {
             main.postDelayed(this, 1500)
         }
     }
+
+    override fun onResume() { super.onResume(); workbenchWake.resume() }
+
+    override fun onPause() { workbenchWake.pause(); super.onPause() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

@@ -61,6 +61,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         override fun onReceive(context: Context?, intent: Intent?) {
             val phrase = intent?.getStringExtra(HeyClydeWakeService.EXTRA_UTTERANCE).orEmpty()
             val tail = VoiceCommandRouter.wakeTail(phrase) ?: return
+            if (!HeyClydeWakeService.claim(this@ProjectIdeActivity, intent)) return
             if (tail.isBlank()) {
                 VoiceFeedback.speak(this@ProjectIdeActivity, "I'm listening.")
                 startVoiceDictation()
@@ -307,6 +308,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val project = linuxPath(projectRoot)
         when (action) {
             VoiceCommandRouter.Action.OPEN_IDE -> Toast.makeText(this, "Project IDE is already open.", Toast.LENGTH_SHORT).show()
+            VoiceCommandRouter.Action.OPEN_API_WORKBENCH -> startActivity(Intent(this, ApiWorkbenchActivity::class.java).putExtra(ApiWorkbenchActivity.EXTRA_PROJECT, project))
             VoiceCommandRouter.Action.OPEN_DATABASE_WORKBENCH -> startActivity(Intent(this, DatabaseWorkbenchActivity::class.java)
                 .putExtra(DatabaseWorkbenchActivity.EXTRA_PROJECT, project))
             VoiceCommandRouter.Action.OPEN_ENVIRONMENT_WORKBENCH -> startActivity(Intent(this, EnvironmentWorkbenchActivity::class.java)
@@ -391,9 +393,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             terminalExtraKeys.visibility = visibility
             splitTerminalExtraKeys?.visibility = visibility
         }
-        val filter = IntentFilter(HeyClydeWakeService.ACTION_WAKE)
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(heyClydeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else registerReceiver(heyClydeReceiver, filter)
+        HeyClydeWakeService.register(this, heyClydeReceiver)
         reviewRemindersVisible = true
         reviewReminderHandler.removeCallbacks(reviewReminderPoll)
         reviewReminderHandler.post(reviewReminderPoll)
