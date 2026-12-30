@@ -30,6 +30,18 @@ class DebugAssistTest {
         assertEquals("safetext", controls)
     }
 
+    @Test fun persistedTaskHistoryRedactsSecretsAndRemainsBounded() {
+        val token = "github_pat_" + "z".repeat(30)
+        val output = "x".repeat(70_000) + "\nclient_secret=\"private value\" token=$token"
+        val safe = DebugAssist.safeHistoryOutput(output, "password=runner-secret")
+        assertTrue(safe.length <= 60_000)
+        assertFalse(safe.contains(token))
+        assertFalse(safe.contains("private value"))
+        assertFalse(safe.contains("runner-secret"))
+        assertTrue(safe.contains("[REDACTED]"))
+        assertTrue(safe.contains("[REDACTED_CREDENTIAL]"))
+    }
+
     @Test fun redactsCommonCloudTokensJwtAndPrivateKeys() {
         val aws = "AKIA" + "A".repeat(16)
         val npm = "npm_" + "b".repeat(36)
