@@ -39,6 +39,7 @@ class EnvironmentWorkbenchActivity : Activity() {
     private lateinit var remoteTaskCommand: EditText
     private var terminalService: TerminalService? = null
     private var terminalBound = false
+    private var processInventory: List<ProcessInventoryRules.Entry> = emptyList()
 
     private val terminalConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -122,6 +123,10 @@ class EnvironmentWorkbenchActivity : Activity() {
         actions.addView(action("Processes") { showProcessInventory() }, LinearLayout.LayoutParams(0, dp(38), 1f))
         actions.addView(action("Stop") { runner.stop(); status.text = "Stopping command…" }, LinearLayout.LayoutParams(0, dp(38), 1f))
         root.addView(actions)
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(action("Stop listed process…") { showStopProcessDialog() }, LinearLayout.LayoutParams(0, dp(36), 1f))
+        })
         root.addView(TextView(this).apply {
             text = "Install toolchains"
             textSize = 13f
@@ -524,14 +529,59 @@ class EnvironmentWorkbenchActivity : Activity() {
                     output.text = DebugAssist.redact(captured.toString())
                 }
                 override fun onFinished(exitCode: Int?, error: String?) {
+                    processInventory = if (exitCode == 0 && error == null) {
+                        ProcessInventoryRules.parse(captured.toString())
+                    } else emptyList()
                     status.text = error ?: if (exitCode == 0) {
-                        "Process inventory refreshed · up to 59 processes · read-only"
+                        "Process inventory refreshed · ${processInventory.size} entries · read-only"
                     } else {
                         "Process inventory failed (exit ${exitCode ?: "unknown"})."
                     }
                 }
             },
         )
+    }
+
+    private fun showStopProcessDialog() {
+        val candidates = processInventory.filterNot(ProcessInventoryRules::isProtected)
+        if (candidates.isEmpty()) {
+            Toast.makeText(this, "Refresh the process inventory first; no safe stop candidates were found.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val labels = candidates.map { entry ->
+            "${entry.pid} · ${entry.comm} · ${entry.commandLine.take(90)}"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Select a Linux process")
+            .setItems(labels) { _, index -> confirmStopProcess(candidates[index]) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun confirmStopProcess(entry: ProcessInventoryRules.Entry) {
+        AlertDialog.Builder(this)
+            .setTitle("Send SIGTERM to process?")
+            .setMessage(
+                "PID: ${entry.pid}\nParent: ${entry.ppid}\nState: ${entry.state}\nElapsed: ${entry.elapsed}\n\n${entry.commandLine}\n\nClydeVibe will re-check the PID and command line before sending SIGTERM. It will not force-kill the process."
+            )
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Send SIGTERM") { _, _ -> stopListedProcess(entry) }
+            .show()
+    }
+
+    private fun stopListedProcess(entry: ProcessInventoryRules.Entry) {
+        status.text = "Requesting graceful stop for PID ${entry.pid}…"
+        output.text = ""
+        runner.run(ProcessInventoryRules.stopCommand(entry), object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) { output.append(text) }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                status.text = error ?: if (exitCode == 0) {
+                    "SIGTERM request sent to PID ${entry.pid}. Refresh the inventory to confirm it exited."
+                } else {
+                    "Could not stop PID ${entry.pid} (exit ${exitCode ?: "unknown"})."
+                }
+            }
+        })
     }
 
     private fun runTool(arguments: String) {
