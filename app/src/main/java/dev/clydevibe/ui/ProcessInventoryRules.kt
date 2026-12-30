@@ -66,10 +66,13 @@ internal object ProcessInventoryRules {
             entry.commandLine.none { it.isISOControl() }) { "Process command is not safe to verify." }
 
         val expected = shellQuote(entry.commandLine)
-        return "pid=${entry.pid}; expected=$expected; " +
+        val expectedElapsed = shellQuote(entry.elapsed)
+        return "pid=${entry.pid}; expected=$expected; expected_elapsed=$expectedElapsed; " +
             "current=\$(ps -ww -p \"\$pid\" -o args= 2>/dev/null | sed -n '1p'); " +
-            "if [ -z \"\$current\" ]; then echo 'Process already exited'; exit 1; fi; " +
-            "if [ \"\$current\" != \"\$expected\" ]; then echo 'PID identity changed; refusing to signal'; exit 1; fi; " +
+            "current_elapsed=\$(ps -ww -p \"\$pid\" -o etime= 2>/dev/null | tr -d ' '); " +
+            "if [ -z \"\$current\" ] || [ -z \"\$current_elapsed\" ]; then echo 'Process already exited'; exit 1; fi; " +
+            "if [ \"\$current\" != \"\$expected\" ] || [ \"\$current_elapsed\" != \"\$expected_elapsed\" ]; then echo 'PID identity changed; refusing to signal'; exit 1; fi; " +
+            "kill -TERM \"\$pid\" && echo 'Sent SIGTERM to PID \$pid'"
             "kill -TERM \"\$pid\" && echo 'Sent SIGTERM to PID \$pid'"
     }
 
