@@ -10,7 +10,7 @@ Primary repository: https://github.com/CKissinger1988/ClydeVibe
 - Open pull requests at handoff start: `#191` (`fix/external-launch-review`, head `c65809d`) and `#192` (`fix/foreground-wake-routing`, head `13ab70e`).
 - Open issues: `#167` (agent handoff directive) and `#171` (post-handoff regression review).
 - Current local branch: `integration/roadmap-continue`.
-- Local branch state: clean after this handoff commit. The branch has **not** been pushed because this environment has no GitHub credential or connected GitHub app. `git push --dry-run` fails with `fatal: could not read Username for 'https://github.com'`. `origin/main` is still `9b461f2` on GitHub.
+- Local branch state: clean after this handoff commit. The commits have **not** been pushed. The Freebuff GitHub app is connected for the owner account, but terminal git still has no credential: `git push --dry-run` fails with `fatal: could not read Username for 'https://github.com'`. A remote branch `integration/roadmap-continue` was created through the GitHub app at `9b461f2` only (no local commits are on GitHub yet). `origin/main` is still `9b461f2` on GitHub.
 - No legacy branding strings were found in repository text. An old `AgentTerm-debug*.apk` asset still exists on the historical `v0.1.0-debug` GitHub release and needs cleanup when GitHub access is available.
 - Audit confirmed that the static findings in `#171` are addressed in current source: OpenCode curl timeouts, ELF64 magic/class/endian checks, PATH-shadow rejection, private LXQt runtime directories, immutable extended-attribute fail-closed replacement, independent desktop extra-key visibility, scrollable popup bounded to window bounds, and capability-filtered terminal context actions. No new code was needed for those findings; `#171` still needs final PR/issue closure with GitHub access.
 - The user request remains to continue the roadmap, test and document every slice, push everything, and keep this handoff current. Do not claim the roadmap is complete while the remaining items and hardware/account blockers below exist.
@@ -178,7 +178,7 @@ Local branch: `integration/roadmap-continue`, based on `main` at `9b461f2`.
 - `1a492c1` — Verify APK rotation lineage and capture reviewed install results.
 - Final documentation-only commit adds this handoff update; see `git log -1`.
 
-GitHub PRs `#191` and `#192` remain open on GitHub until the branch is pushed and the PRs are merged/closed with an authenticated account. No push was attempted with credentials because none exist here.
+GitHub PRs `#191` and `#192` remain open on GitHub. The connected GitHub app can read/write repository objects through integration tools, but it does not provide a terminal git credential and uploading the full changed tree through inline tool payloads is impractical. To push the exact local commits, save a repository-write GitHub token as the project secret `GITHUB_TOKEN` (Settings → Project settings → Secrets) and retry the terminal push in a later message.
 
 ## 6. APK build and release information
 
@@ -211,7 +211,7 @@ The canonical list remains in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`. The compl
 
 ## 8. Known issues and genuine blockers
 
-- **GitHub authentication is absent.** The workspace has no token, no connected GitHub app, and the clone uses HTTPS without credentials. Commit pushing, PR merging/closure and release publishing cannot run until the owner connects GitHub or provides an authenticated environment. Do not paste tokens into chat or files.
+- **Terminal git credential is absent.** The Freebuff GitHub app is connected, but the HTTPS clone still has no credential for `git push`; commit pushing, PR merging/closure and CI-triggered release publishing cannot run from the terminal until the owner saves a repository-write token as project secret `GITHUB_TOKEN`. Do not paste tokens into chat or files.
 - **Test signing secrets are not configured** in this environment. CI Alpha publication requires the repository's persistent test-signing secrets; local builds use the debug signer.
 - **Physical hardware testing** remains owner-only. No hardware acceptance is claimed.
 - **PR #192 conflict** was resolved locally and tested, but GitHub will continue to show the PR as conflicted/open until the integration branch is pushed or a conflict-resolved branch is pushed and merged.
@@ -220,7 +220,7 @@ The canonical list remains in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`. The compl
 
 ## 9. Exact recommended next development steps
 
-1. Connect GitHub authentication in Freebuff, then push `integration/roadmap-continue` from this workspace or push a clean branch containing it. Run CI on the exact head. If green, merge/close `#191` and `#192` as appropriate and merge the continuation into `main`.
+1. Save a repository-write GitHub token in Freebuff under Settings → Project settings → Secrets as `GITHUB_TOKEN`, then push `integration/roadmap-continue` from this workspace. Run CI on the exact head. If green, merge/close `#191` and `#192` as appropriate and merge the continuation into `main` (the local integration branch already contains tested local merges of both PRs).
 2. After GitHub access exists, delete the legacy `AgentTerm-debug*.apk` assets from the old `v0.1.0-debug` release, review/close issue `#171` with a note that its findings were verified, and check issue `#167` for any newer owner instructions.
 3. Produce one Alpha APK from the merged `main` CI run. Copy its direct asset URL into the handoff/issue. Do not promote to stable until stable signing and Galaxy/DeX hardware acceptance are complete.
 4. Continue the remaining roadmap with small, independently tested slices. Feasible next slices that need no hardware/credentials:
