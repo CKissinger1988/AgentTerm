@@ -9,10 +9,26 @@ internal object RepairPeerReview {
         CHANGES("User-reported changes requested"),
         INCONCLUSIVE("User-reported inconclusive review")
     }
+    enum class Transport(val label: String) {
+        LEGACY("Transport not recorded"), QUEUED("PTY delivery not yet confirmed"),
+        CONFIRMED("Local PTY write confirmed"), UNCONFIRMED("PTY delivery unconfirmed")
+    }
     data class Receipt(
         val identity: TaskReproductionPolicy.RepairIdentity, val author: Agent, val reviewer: Agent,
-        val requestedAt: Long, val outcome: Outcome,
+        val requestedAt: Long, val outcome: Outcome, val transport: Transport = Transport.LEGACY,
     )
+
+    /** A late transport callback must never overwrite a newer review or its reported outcome. */
+    fun updateTransport(current: Receipt?, requested: Receipt, success: Boolean): Receipt? {
+        if (current == null || !sameRequest(current, requested) || current.transport != Transport.QUEUED) return null
+        return current.copy(transport = if (success) Transport.CONFIRMED else Transport.UNCONFIRMED)
+    }
+
+    fun updateOutcome(current: Receipt?, reviewed: Receipt, outcome: Outcome): Receipt? =
+        current?.takeIf { sameRequest(it, reviewed) && outcome != Outcome.REQUESTED }?.copy(outcome = outcome)
+
+    private fun sameRequest(a: Receipt, b: Receipt): Boolean =
+        a.identity == b.identity && a.author == b.author && a.reviewer == b.reviewer && a.requestedAt == b.requestedAt
 
     fun distinct(author: Agent, reviewer: Agent): Boolean =
         author.id > 0 && reviewer.id > 0 && author.startedAt > 0 && reviewer.startedAt > 0 &&

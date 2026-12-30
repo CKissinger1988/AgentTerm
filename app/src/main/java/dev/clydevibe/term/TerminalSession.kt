@@ -191,21 +191,46 @@ class TerminalSession(
 
     fun write(text: String) = write(text.toByteArray(Charsets.UTF_8))
 
-    override fun write(data: ByteArray) {
-        if (closed.get()) return
+    override fun write(data: ByteArray) = queueWrite(data, null)
+
+    /** Reports only whether the exact paste reached the local PTY stream. No submission or
+     * agent response is implied. A timeout/close is unconfirmed, not evidence of no delivery. */
+    internal fun pasteWithTransportReceipt(text: String, onResult: (Boolean) -> Unit) {
+        if (text.isBlank() || text.length > 32_000 || text.any(Char::isISOControl)) {
+            mainHandler.post { onResult(false) }
+            return
+        }
+        val delivered = AtomicBoolean(false)
+        val timeout = Runnable { if (delivered.compareAndSet(false, true)) onResult(false) }
+        mainHandler.postDelayed(timeout, 10_000L)
+        queueWrite(emulator.pasteBytes(text)) { success ->
+            if (delivered.compareAndSet(false, true)) {
+                mainHandler.removeCallbacks(timeout)
+                onResult(success)
+            }
+        }
+    }
+
+    private fun queueWrite(data: ByteArray, receipt: ((Boolean) -> Unit)?) {
+        fun report(success: Boolean) { if (receipt != null) mainHandler.post { receipt(success) } }
+        if (closed.get()) { report(false); return }
         try {
             writer.execute {
                 try {
-                    val stream = output ?: return@execute
+                    val stream = output
+                    if (stream == null) { report(false); return@execute }
                     stream.write(data)
                     stream.flush()
                     lastPtyWriteAtMs = System.currentTimeMillis()
+                    report(true)
                 } catch (_: IOException) {
                     // The process may have exited while input was queued.
+                    report(false)
                 }
             }
         } catch (_: RejectedExecutionException) {
             // A close racing with a final terminal reply is expected.
+            report(false)
         }
     }
 

@@ -2587,7 +2587,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val identity = TaskReproductionPolicy.repairIdentity(head, patch.text) ?: return
         val receipt = readRepairReview(identity)
         val preview = TextView(this).apply {
-            val review = receipt?.let { "${it.outcome.label} · ${it.reviewer.kind} session #${it.reviewer.id}" } ?: "No peer review recorded"
+            val review = receipt?.let { "${it.outcome.label} · ${it.reviewer.kind} session #${it.reviewer.id} · ${it.transport.label}" } ?: "No peer review recorded"
             text = "Checked HEAD: $head\nPatch SHA-256: ${identity.digest}\n$review (advisory)\nOperations:\n${patch.changes.joinToString("\n") { it.description }}\n\n${patch.text}"
             textSize = 12f
             typeface = Typeface.MONOSPACE
@@ -2672,12 +2672,20 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                                     Toast.makeText(this, "Agent sessions changed; select them again.", Toast.LENGTH_LONG).show()
                                     return@setPositiveButton
                                 }
-                                writeRepairReview(RepairPeerReview.Receipt(identity, reviewAgent(author), reviewAgent(reviewer),
-                                    System.currentTimeMillis(), RepairPeerReview.Outcome.REQUESTED))
+                                val requested = RepairPeerReview.Receipt(identity, reviewAgent(author), reviewAgent(reviewer),
+                                    System.currentTimeMillis(), RepairPeerReview.Outcome.REQUESTED, RepairPeerReview.Transport.QUEUED)
+                                writeRepairReview(requested)
                                 terminalService?.setActiveSession(reviewer)
-                                reviewer.emulator.paste(prompt)
+                                reviewer.pasteWithTransportReceipt(prompt) { success ->
+                                    RepairPeerReview.updateTransport(readRepairReview(identity), requested, success)?.let { updated ->
+                                        writeRepairReview(updated)
+                                        if (!isDestroyed && !isFinishing) Toast.makeText(this,
+                                            if (success) "Local PTY write confirmed. Check the prompt and press Enter yourself." else
+                                                "PTY delivery is unconfirmed. Check the agent prompt before retrying or submitting.", Toast.LENGTH_LONG).show()
+                                    }
+                                }
                                 startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-                                Toast.makeText(this, "Review prompt inserted. Press Enter to submit; then recheck the same patch to record the outcome.", Toast.LENGTH_LONG).show()
+                                Toast.makeText(this, "Review prompt queued; check delivery in the agent terminal before submitting.", Toast.LENGTH_LONG).show()
                             }.show()
                     }.setNegativeButton("Cancel") { _, _ -> showCheckedRepairPatch(patch, identity.head, failure) }.show()
             }.setNegativeButton("Cancel") { _, _ -> showCheckedRepairPatch(patch, identity.head, failure) }.show()
@@ -2690,13 +2698,14 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val author = agent("author")
         val reviewer = agent("reviewer")
         if (!RepairPeerReview.distinct(author, reviewer)) return@runCatching null
-        RepairPeerReview.Receipt(identity, author, reviewer, item.getLong("requestedAt"), RepairPeerReview.Outcome.valueOf(item.getString("outcome")))
+        RepairPeerReview.Receipt(identity, author, reviewer, item.getLong("requestedAt"), RepairPeerReview.Outcome.valueOf(item.getString("outcome")),
+            runCatching { RepairPeerReview.Transport.valueOf(item.optString("transport")) }.getOrDefault(RepairPeerReview.Transport.LEGACY))
     }.getOrNull()
 
     private fun writeRepairReview(receipt: RepairPeerReview.Receipt) {
         val item = JSONObject().apply {
             put("head", receipt.identity.head); put("digest", receipt.identity.digest)
-            put("requestedAt", receipt.requestedAt); put("outcome", receipt.outcome.name)
+            put("requestedAt", receipt.requestedAt); put("outcome", receipt.outcome.name); put("transport", receipt.transport.name)
             put("authorId", receipt.author.id); put("authorStart", receipt.author.startedAt); put("authorKind", receipt.author.kind)
             put("reviewerId", receipt.reviewer.id); put("reviewerStart", receipt.reviewer.startedAt); put("reviewerKind", receipt.reviewer.kind)
         }
@@ -2710,7 +2719,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .setItems((outcomes.map { it.label } + "Request new peer review").toTypedArray()) { _, index ->
                 if (index == outcomes.size) requestRepairPeerReview(patch, identity, failure)
                 else {
-                    outcomes.getOrNull(index)?.let { writeRepairReview(receipt.copy(outcome = it)) }
+                    outcomes.getOrNull(index)?.let { outcome ->
+                        val updated = RepairPeerReview.updateOutcome(readRepairReview(identity), receipt, outcome)
+                        if (updated != null) writeRepairReview(updated)
+                        else Toast.makeText(this, "Review request changed. Reopen the current receipt before recording an outcome.", Toast.LENGTH_LONG).show()
+                    }
                     showCheckedRepairPatch(patch, identity.head, failure)
                 }
             }.setNegativeButton("Back") { _, _ -> showCheckedRepairPatch(patch, identity.head, failure) }.show()
