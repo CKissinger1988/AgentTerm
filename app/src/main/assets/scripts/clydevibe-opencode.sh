@@ -40,7 +40,7 @@ verify() {
     actual="$(machine)" || fail "OpenCode is not a valid ELF64 little-endian executable."
     [ "$actual" = "$expected" ] || fail "OpenCode architecture mismatch: expected ELF machine $expected for $(uname -m), found $actual. Remove $BINARY and reinstall."
     version="$(timeout 20 "$BINARY" --version 2>/dev/null)" || fail "OpenCode failed to execute its version check."
-    printf '%s\n' "$version" | grep -Eq '^v?2\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$' ||
+    printf '%s\n' "$version" | grep -Eq '^(opencode[[:blank:]]+)?v?2\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$' ||
         fail "OpenCode is not v2 (reported: ${version:-unknown}). Run clydevibe-opencode install."
     resolved="$(command -v opencode || true)"
     if [ -n "$resolved" ] && [ "$(readlink -f "$resolved")" != "$(readlink -f "$BINARY")" ]; then

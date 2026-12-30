@@ -410,7 +410,7 @@ cp "$scripts/clydevibe-opencode.sh" "$opencode_fake/clydevibe-opencode"
 chmod +x "$opencode_fake/clydevibe-opencode"
 cat > "$opencode_tmp/version.c" <<'EOF'
 #include <stdio.h>
-int main(void) { puts("v2.9.9"); return 0; }
+int main(void) { puts("opencode v2.9.9"); return 0; }
 EOF
 check cc "$opencode_tmp/version.c" -o "$opencode_tmp/version"
 export CLYDEVIBE_TEST_BINARY="$opencode_tmp/version"
@@ -442,11 +442,23 @@ export CLYDEVIBE_OPENCODE_RETRY_DELAY=0
 CLYDEVIBE_TEST_DOWNLOAD_FAILURES=1 \
   CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" \
   PATH="$opencode_fake:$PATH" \
-  sh "$scripts/clydevibe-opencode.sh" install | grep -F 'OpenCode v2.9.9 verified' >/dev/null
+  sh "$scripts/clydevibe-opencode.sh" install | grep -F 'OpenCode opencode v2.9.9 verified' >/dev/null
 check grep -Fx -- '--no-modify-path' "$CLYDEVIBE_TEST_INSTALLER_LOG" >/dev/null
 CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" \
   PATH="$opencode_fake:$PATH" \
-  sh "$scripts/clydevibe-opencode.sh" verify | grep -F 'OpenCode v2.9.9 verified' >/dev/null
+  sh "$scripts/clydevibe-opencode.sh" verify | grep -F 'OpenCode opencode v2.9.9 verified' >/dev/null
+# Support both actual vendor output and bare v2 output while rejecting v1.
+for version in 'v2.9.9' '2.9.9' 'opencode v2.9.9'; do
+  printf '#include <stdio.h>\nint main(void) { puts("%s"); return 0; }\n' "$version" > "$opencode_tmp/version.c"
+  check cc "$opencode_tmp/version.c" -o "$opencode_bin/opencode"
+  CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" PATH="$opencode_fake:$PATH" sh "$scripts/clydevibe-opencode.sh" verify >/dev/null
+done
+printf '#include <stdio.h>\nint main(void) { puts("opencode v1.9.9"); return 0; }\n' > "$opencode_tmp/version.c"
+check cc "$opencode_tmp/version.c" -o "$opencode_bin/opencode"
+if CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" PATH="$opencode_fake:$PATH" sh "$scripts/clydevibe-opencode.sh" verify >/dev/null 2>&1; then
+  echo "accepted vendor-prefixed OpenCode v1" >&2; exit 1
+fi
+cp "$CLYDEVIBE_TEST_BINARY" "$opencode_bin/opencode"
 # A shadowing CLI must not be reported as the verified default.
 printf '#!/bin/sh\necho v1.0.0\n' > "$opencode_fake/opencode"
 chmod +x "$opencode_fake/opencode"
