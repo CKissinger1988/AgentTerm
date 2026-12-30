@@ -549,7 +549,7 @@ class EnvironmentWorkbenchActivity : Activity() {
             return
         }
         val labels = candidates.map { entry ->
-            "${entry.pid} · ${entry.comm} · ${entry.commandLine.take(90)}"
+            "${entry.pid} · ${entry.comm} · ${DebugAssist.redact(entry.commandLine).take(90)}"
         }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("Select a Linux process")
