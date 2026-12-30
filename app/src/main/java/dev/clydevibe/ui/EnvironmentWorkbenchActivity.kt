@@ -562,7 +562,7 @@ class EnvironmentWorkbenchActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Send SIGTERM to process?")
             .setMessage(
-                "PID: ${entry.pid}\nParent: ${entry.ppid}\nState: ${entry.state}\nElapsed: ${entry.elapsed}\n\n${entry.commandLine}\n\nClydeVibe will re-check the PID and command line before sending SIGTERM. It will not force-kill the process."
+                "PID: ${entry.pid}\nParent: ${entry.ppid}\nState: ${entry.state}\nElapsed: ${entry.elapsed}\n\n${DebugAssist.redact(entry.commandLine)}\n\nClydeVibe will re-check the PID and command line before sending SIGTERM. It will not force-kill the process."
             )
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Send SIGTERM") { _, _ -> stopListedProcess(entry) }
