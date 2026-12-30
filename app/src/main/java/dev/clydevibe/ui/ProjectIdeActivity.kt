@@ -125,7 +125,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var activeTaskStartedAt = 0L
     private var activeTaskReproductionOf: String? = null
     private var activeTaskRepair: TaskReproductionPolicy.RepairIdentity? = null
-    private var activeTaskOutput = StringBuilder()
+    private var activeTaskOutput = TaskLogTriage.Capture()
     private var gitStatusRows: LinearLayout? = null
     private var gitDiffText: TextView? = null
     private var deviceOutput: TextView? = null
@@ -2703,14 +2703,13 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         activeTaskReproductionOf = reproductionOf
         activeTaskRepair = repair
         activeTaskStartedAt = System.currentTimeMillis()
-        activeTaskOutput = StringBuilder()
+        activeTaskOutput = TaskLogTriage.Capture()
         taskStatus?.text = "Running ${task.replaceFirstChar { it.uppercase() }}…"
         taskOutput?.text = ""
         renderTaskHistory()
         taskRunner.run(command, object : ProjectCommandRunner.Listener {
             override fun onOutput(text: String) {
                 activeTaskOutput.append(text)
-                if (activeTaskOutput.length > 60_000) activeTaskOutput.delete(0, activeTaskOutput.length - 60_000)
                 appendTo(taskOutput, text)
             }
             override fun onFinished(exitCode: Int?, error: String?) {
@@ -2738,7 +2737,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             durationMs = (System.currentTimeMillis() - started).coerceAtLeast(0),
             exitCode = exitCode,
             status = status,
-            output = DebugAssist.safeHistoryOutput(activeTaskOutput.toString(), error),
+            output = DebugAssist.safeHistoryOutput(activeTaskOutput.snapshot(), error),
             reproductionOf = activeTaskReproductionOf,
             repair = activeTaskRepair,
         ))
@@ -2747,7 +2746,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         activeTaskReproductionOf = null
         activeTaskRepair = null
         activeTaskStartedAt = 0L
-        activeTaskOutput = StringBuilder()
+        activeTaskOutput = TaskLogTriage.Capture()
         saveTaskHistory()
         renderTaskHistory()
     }
@@ -2759,6 +2758,20 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             return
         }
         copyTaskDiagnosis(failed)
+    }
+
+    private fun showTaskLogTriage(entry: TaskHistoryEntry) {
+        val report = TextView(this).apply {
+            text = TaskLogTriage.summarize(entry.output)
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        AlertDialog.Builder(this).setTitle("Task log triage · ${entry.task}")
+            .setView(ScrollView(this).apply { addView(report) })
+            .setNegativeButton("Close", null)
+            .setPositiveButton("Prepare diagnosis") { _, _ -> copyTaskDiagnosis(entry) }.show()
     }
 
     private fun copyTaskDiagnosis(failed: TaskHistoryEntry) {
@@ -2931,6 +2944,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     (entry.exitCode?.let { " · exit $it" } ?: "")
             }, LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             if (entry.status == "failed") {
+                row.addView(actionItem("Triage") { showTaskLogTriage(entry) })
                 row.addView(actionItem("Diagnose") { copyTaskDiagnosis(entry) })
                 if (TaskReproductionPolicy.canRerun(entry.task, entry.status)) {
                     row.addView(actionItem("Re-run") { confirmTaskReproduction(entry) })
