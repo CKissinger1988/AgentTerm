@@ -18,6 +18,17 @@ class WorkflowReminderPolicyTest {
         assertNull(WorkflowReminderPolicy.alarmTime(null, 10))
     }
 
+    @Test fun exactAlarmModeRequiresOptInAndSystemPermission() {
+        assertEquals(WorkflowReminderPolicy.AlarmMode.INEXACT,
+            WorkflowReminderPolicy.alarmMode(exactRequested = false, exactAllowed = false))
+        assertEquals(WorkflowReminderPolicy.AlarmMode.INEXACT,
+            WorkflowReminderPolicy.alarmMode(exactRequested = false, exactAllowed = true))
+        assertEquals(WorkflowReminderPolicy.AlarmMode.INEXACT,
+            WorkflowReminderPolicy.alarmMode(exactRequested = true, exactAllowed = false))
+        assertEquals(WorkflowReminderPolicy.AlarmMode.EXACT,
+            WorkflowReminderPolicy.alarmMode(exactRequested = true, exactAllowed = true))
+    }
+
     @Test fun dueNotificationRevalidatesStoredScheduleAndPath() {
         val scheduled = recipe.copy(trigger = WorkflowReviewTrigger.Trigger(WorkflowReviewTrigger.Kind.SCHEDULED, 5_000))
         assertNull(WorkflowReminderPolicy.dueReminder("/root/project", scheduled, 4_999))

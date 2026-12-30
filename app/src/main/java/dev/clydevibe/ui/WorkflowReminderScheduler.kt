@@ -13,8 +13,9 @@ import android.os.Build
 import dev.clydevibe.R
 
 /**
- * Schedules inexact review-only alarms. Every delivery re-reads persisted recipe
- * state, so removed, changed or acknowledged reminders cannot produce a notification.
+ * Schedules review-only alarms. Exact timing is optional and falls back to inexact alarms when
+ * Android denies access. Every delivery re-reads persisted recipe state, so removed, changed or
+ * acknowledged reminders cannot produce a notification.
  */
 internal object WorkflowReminderScheduler {
     const val ACTION_DUE = "dev.clydevibe.workflow.REMINDER_DUE"
@@ -58,10 +59,28 @@ internal object WorkflowReminderScheduler {
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
         val pendingIntent = alarmPendingIntent(context, projectPath, recipe.id) ?: return
         val at = WorkflowReminderPolicy.alarmTime(recipe.trigger, System.currentTimeMillis())
-        runCatching {
-            if (at == null) alarmManager.cancel(pendingIntent)
-            else alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pendingIntent)
+        if (at == null) {
+            runCatching { alarmManager.cancel(pendingIntent) }
+            return
         }
+        val exact = WorkflowReminderPolicy.alarmMode(
+            WorkflowReminderSettings.exactRequested(context),
+            exactAlarmAllowed(context),
+        ) == WorkflowReminderPolicy.AlarmMode.EXACT
+        if (exact) {
+            val exactSet = runCatching {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pendingIntent)
+            }.isSuccess
+            if (exactSet) return
+        }
+        runCatching { alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pendingIntent) }
+    }
+
+    /** True when the platform supports exact alarms and the user has granted any required access. */
+    fun exactAlarmAllowed(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < 31) return true
+        val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return false
+        return alarmManager.canScheduleExactAlarms()
     }
 
     fun deliverDue(context: Context, projectPath: String, recipeId: String) {
@@ -172,4 +191,17 @@ internal object WorkflowReminderScheduler {
 
     private fun key(projectPath: String, recipeId: String): String =
         WorkflowReminderPolicy.requestKey(projectPath, recipeId)
+}
+
+/** Persists the opt-in exact-alarm preference separately from project recipe records. */
+internal object WorkflowReminderSettings {
+    private const val PREFS = "workflow_reminder_settings"
+    private const val EXACT_KEY = "exact_alarm_requested"
+
+    fun exactRequested(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(EXACT_KEY, false)
+
+    fun setExactRequested(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(EXACT_KEY, enabled).apply()
+    }
 }

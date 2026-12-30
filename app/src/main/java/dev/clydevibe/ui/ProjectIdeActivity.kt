@@ -131,6 +131,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var activeRecipe: WorkflowRecipe.Cursor? = null
     private val reviewReminderHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var reviewRemindersVisible = false
+    private var awaitingExactAlarmAccess = false
     private val announcedReviewReminders = mutableSetOf<String>()
     private val reviewReminderPoll = object : Runnable {
         override fun run() {
@@ -397,6 +398,15 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         reviewRemindersVisible = true
         reviewReminderHandler.removeCallbacks(reviewReminderPoll)
         reviewReminderHandler.post(reviewReminderPoll)
+        if (awaitingExactAlarmAccess && ::projectRoot.isInitialized) {
+            awaitingExactAlarmAccess = false
+            rescheduleReminderAlarms()
+            val allowed = WorkflowReminderScheduler.exactAlarmAllowed(this)
+            Toast.makeText(this,
+                if (allowed) "Exact-alarm access is allowed. Requested scheduled reminders will use exact timing."
+                else "Exact-alarm access is not allowed. Scheduled reminders stay inexact.",
+                Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onPause() {
@@ -3143,8 +3153,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .setNeutralButton("About") { _, _ ->
                 AlertDialog.Builder(this).setTitle("Review reminders")
                     .setMessage("Current: ${current.trigger?.kind?.label ?: "Off"}${date?.let { " · $it" }.orEmpty()}\n" +
-                        "Scheduled reminders post a private Android notification at the due time, including when this project is not open. Delivery is inexact under Doze/battery optimization, requires notification permission, and is cleared by Android force-stop; it is restored after reboot or clock changes. Event reminders are highlighted while this project is open. No automatic build, task start, or replay occurs.")
-                    .setPositiveButton("Back") { _, _ -> configureWorkflowReviewTrigger(id) }.show()
+                        "Scheduled reminders post a private Android notification at the due time, including when this project is not open. Delivery is inexact by default and can be delayed under Doze/battery optimization; you can request exact timing when Android allows it. Delivery requires notification permission and is cleared by Android force-stop; reminders are restored after reboot, clock or timezone changes. Event reminders are highlighted while this project is open. No automatic build, task start, or replay occurs.\n\nTiming: ${reminderTimingSummary()}")
+                    .setNegativeButton("Back") { _, _ -> configureWorkflowReviewTrigger(id) }
+                    .setPositiveButton("Timing") { _, _ -> showWorkflowReminderTiming(id) }.show()
             }.setItems((listOf("Off") + options.map { it.label }).toTypedArray()) { _, index ->
                 if (index == 0) saveWorkflowReviewTrigger(id, null)
                 else {
@@ -3157,7 +3168,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                             filters = arrayOf(android.text.InputFilter.LengthFilter(5))
                         }
                         val dialog = AlertDialog.Builder(this).setTitle("Schedule one review")
-                            .setView(minutes).setMessage("Choose 1 minute to 7 days. A private Android notification is scheduled for the due time (inexact under battery optimization) and the recipe is highlighted when open. No task starts automatically.")
+                            .setView(minutes).setMessage("Choose 1 minute to 7 days. A private Android notification is scheduled for the due time. Delivery uses inexact timing by default, or exact timing only when requested and allowed by Android; the recipe is highlighted when open. No task starts automatically.")
                             .setNegativeButton("Cancel", null).setPositiveButton("Schedule", null).create()
                         dialog.setOnShowListener {
                             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -3170,6 +3181,58 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     } else saveWorkflowReviewTrigger(id, WorkflowReviewTrigger.Trigger(kind))
                 }
             }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun reminderTimingSummary(): String {
+        val requested = WorkflowReminderSettings.exactRequested(this)
+        val allowed = WorkflowReminderScheduler.exactAlarmAllowed(this)
+        return when {
+            !requested -> "Inexact alarms (default). Exact timing is not requested."
+            allowed -> "Exact alarms when supported (requested and allowed). Android can still delay delivery under Doze or battery rules."
+            else -> "Exact timing is requested but not allowed by Android; reminders fall back to inexact alarms."
+        }
+    }
+
+    private fun rescheduleReminderAlarms() {
+        runCatching { WorkflowReminderScheduler.syncProject(this, projectRoot.absolutePath, readWorkflowRecipes()) }
+    }
+
+    private fun showWorkflowReminderTiming(id: String) {
+        val requested = WorkflowReminderSettings.exactRequested(this)
+        val allowed = WorkflowReminderScheduler.exactAlarmAllowed(this)
+        val status = when {
+            !requested -> "Reminders currently use inexact alarms."
+            allowed -> "Reminders currently request exact alarms when supported. Android can still delay delivery under Doze or battery rules."
+            else -> "Exact timing is requested, but Android exact-alarm access is not allowed. Reminders currently fall back to inexact alarms."
+        }
+        AlertDialog.Builder(this).setTitle("Reminder timing")
+            .setMessage("$status\n\nExact alarms can deliver closer to the selected time. Android 12 and newer may require special exact-alarm access for ClydeVibe. If access is denied or unavailable, reminders stay inexact. Reminders never start tasks automatically.")
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Use inexact") { _, _ ->
+                WorkflowReminderSettings.setExactRequested(this, false)
+                rescheduleReminderAlarms()
+                Toast.makeText(this, "Scheduled reminders will use inexact alarms.", Toast.LENGTH_SHORT).show()
+                showWorkflowReminderTiming(id)
+            }
+            .setPositiveButton("Use exact") { _, _ ->
+                WorkflowReminderSettings.setExactRequested(this, true)
+                rescheduleReminderAlarms()
+                if (Build.VERSION.SDK_INT >= 31 && !allowed) {
+                    val opened = runCatching {
+                        startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
+                    }.isSuccess
+                    if (opened) {
+                        awaitingExactAlarmAccess = true
+                        Toast.makeText(this, "Allow exact alarms for ClydeVibe. Without access, reminders stay inexact.", Toast.LENGTH_LONG).show()
+                    } else {
+                        Toast.makeText(this, "Exact-alarm settings are unavailable. Reminders stay inexact.", Toast.LENGTH_LONG).show()
+                        showWorkflowReminderTiming(id)
+                    }
+                } else {
+                    Toast.makeText(this, "Exact timing is requested and allowed.", Toast.LENGTH_SHORT).show()
+                    showWorkflowReminderTiming(id)
+                }
+            }.show()
     }
 
     private fun saveWorkflowReviewTrigger(id: String, trigger: WorkflowReviewTrigger.Trigger?) {

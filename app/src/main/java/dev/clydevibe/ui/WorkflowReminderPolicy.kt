@@ -10,7 +10,13 @@ internal object WorkflowReminderPolicy {
 
     data class Due(val projectPath: String, val recipeId: String, val recipeName: String, val dueAt: Long)
 
-    /** Inexact wake-up at the stored due time, or a short catch-up after boot/recovery. */
+    enum class AlarmMode { INEXACT, EXACT }
+
+    /** Exact alarms are used only when the user opted in and Android allows exact alarms. */
+    fun alarmMode(exactRequested: Boolean, exactAllowed: Boolean): AlarmMode =
+        if (exactRequested && exactAllowed) AlarmMode.EXACT else AlarmMode.INEXACT
+
+    /** Wake-up at the stored due time, or a short catch-up after boot/recovery. */
     fun alarmTime(trigger: WorkflowReviewTrigger.Trigger?, now: Long): Long? {
         if (trigger?.kind != WorkflowReviewTrigger.Kind.SCHEDULED) return null
         val dueAt = trigger.dueAt ?: return null
