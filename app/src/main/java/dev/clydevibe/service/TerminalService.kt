@@ -20,6 +20,7 @@ import dev.clydevibe.env.SessionKind
 import dev.clydevibe.external.ExternalDeviceManager
 import dev.clydevibe.term.AgentTaskState
 import dev.clydevibe.term.WorkspaceNamePolicy
+import dev.clydevibe.term.PendingProfileTransfer
 import dev.clydevibe.term.AgentActivityJournal
 import dev.clydevibe.term.SessionRecoveryPolicy
 import dev.clydevibe.term.TerminalBookmark
@@ -283,6 +284,21 @@ class TerminalService : Service(), TerminalSession.Listener {
         .filter { it.id !in sessionProfileIds.values }
         .distinctBy { it.id }
         .sortedWith(compareBy<RecoveryProfile> { it.workspace.lowercase() }.thenBy { it.name.lowercase() })
+
+    /** Main-thread-only atomic metadata move; revalidates the reviewed source and destination. */
+    fun movePendingProfiles(ids: Set<String>, source: String, destination: String): Boolean {
+        val profiles = workspacePrefs.getStringSet("session_profiles", emptySet()).orEmpty().toSet()
+        val result = PendingProfileTransfer.plan(profiles, sessionProfileIds.values.toSet(), ids, source,
+            destination, workspaceSummaries().map { it.name }) ?: return false
+        val names = savedWorkspaceNames().toMutableSet().apply { add(source); add(destination) }
+        workspacePrefs.edit().putStringSet("session_profiles", result.profiles).putStringSet("names", names).apply()
+        result.moved.forEach { moved ->
+            recordAgentEvent(AgentActivityJournal.Event(System.currentTimeMillis(), moved.kind,
+                AgentActivityJournal.Type.WORKSPACE_MOVED, null, moved.id))
+        }
+        notifySessionsChanged()
+        return true
+    }
 
     fun retryRecoveryProfile(id: String): TerminalSession? {
         if (!::env.isInitialized || recoveryProfiles().none { it.id == id }) return null

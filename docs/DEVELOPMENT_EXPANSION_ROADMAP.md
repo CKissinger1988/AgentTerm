@@ -46,7 +46,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** workspace manager lists attached shell and agent terminals and pending saved profiles. Create/rename custom groups, switch terminals, move selected attached sessions, or remove empty custom groups without restarting PTYs or deleting project files. Renaming updates pending metadata and retains tasks/bookmarks; reserved Default and Remote groups cannot be removed or renamed. Moving a legacy remote session preserves its explicit-reconnect requirement.
 
-**Remaining:** deeper reconnect controls and additional saved-profile transfer workflows.
+- Pending recovery profiles can be batch-transferred between existing workspace groups after explicit destination review. The transfer is all-or-nothing if a selected profile becomes attached, moves, disappears or has ambiguous identity; task notes, bookmarks, unknown future metadata and remote reconnect requirements remain intact. No processes or commands are started.
+
+**Remaining:** deeper reconnect controls and cross-device saved-profile transfer workflows.
 
 ### Phase 3 — DeX workspace system
 **Foundation implemented**

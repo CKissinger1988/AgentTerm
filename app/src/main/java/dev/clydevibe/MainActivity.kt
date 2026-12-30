@@ -3139,7 +3139,10 @@ jobs:
                 }.setNegativeButton("Cancel", null).show()
         }
         if (attached.isNotEmpty()) option("Move selected sessions") { showWorkspaceBulkMove(name) }
-        if (group.pending > 0) option("Review pending recovery profiles") { showRecoveryProfiles() }
+        if (group.pending > 0) {
+            option("Review pending recovery profiles") { showRecoveryProfiles(name) }
+            option("Move pending profiles") { showPendingProfileTransfer(name) }
+        }
         if (!dev.clydevibe.term.WorkspaceNamePolicy.isReserved(name)) {
             option("Rename workspace") { editWorkspaceName(name) }
             if (group.live == 0 && group.pending == 0) option("Remove empty workspace") {
@@ -3184,9 +3187,48 @@ jobs:
             }.show()
     }
 
-    private fun showRecoveryProfiles() {
+    private fun showPendingProfileTransfer(source: String) {
         val svc = service ?: return
-        val profiles = svc.recoveryProfiles()
+        val candidates = svc.recoveryProfiles().filter { it.workspace == source }
+        if (candidates.isEmpty()) {
+            Toast.makeText(this, "No pending profiles remain in this workspace.", Toast.LENGTH_SHORT).show()
+            showWorkspaceManager()
+            return
+        }
+        val marked = BooleanArray(candidates.size)
+        AlertDialog.Builder(this).setTitle("Move pending profiles")
+            .setMultiChoiceItems(candidates.map {
+                "${it.kind.label} · ${it.name}" + if (it.needsRemoteReconnect) " · reconnect required" else ""
+            }.toTypedArray(), marked) { _, index, checked -> marked[index] = checked }
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Choose destination") { _, _ ->
+                val selected = candidates.filterIndexed { index, _ -> marked[index] }
+                if (selected.isEmpty()) {
+                    Toast.makeText(this, "Select at least one pending profile.", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val destinations = svc.workspaceSummaries().map { it.name }.filter { it != source }
+                AlertDialog.Builder(this).setTitle("Move to workspace")
+                    .setItems(destinations.toTypedArray()) { _, index ->
+                        val destination = destinations.getOrNull(index) ?: return@setItems
+                        val remote = selected.count { it.needsRemoteReconnect }
+                        AlertDialog.Builder(this).setTitle("Confirm profile transfer")
+                            .setMessage("Move ${selected.size} saved profiles from $source to $destination? Task metadata and bookmarks stay attached. " +
+                                "No terminals are launched or stopped. $remote remote profile(s) still require explicit reconnection.")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Move") { _, _ ->
+                                val moved = svc.movePendingProfiles(selected.map { it.id }.toSet(), source, destination)
+                                Toast.makeText(this, if (moved) "Moved ${selected.size} pending profiles." else
+                                    "The workspace or selected profiles changed. No profiles were moved.", Toast.LENGTH_LONG).show()
+                                showWorkspaceManager()
+                            }.show()
+                    }.setNegativeButton("Cancel", null).show()
+            }.show()
+    }
+
+    private fun showRecoveryProfiles(workspace: String? = null) {
+        val svc = service ?: return
+        val profiles = svc.recoveryProfiles().filter { workspace == null || it.workspace == workspace }
         if (profiles.isEmpty()) {
             AlertDialog.Builder(this).setTitle("Saved terminal recovery")
                 .setMessage("No saved launch profiles are waiting for recovery. A reopened terminal is always a fresh process, not a resumed PTY.")
@@ -3207,7 +3249,7 @@ jobs:
                             .setMessage("This removes only the saved launch metadata, task notes and bookmarks. It does not delete project files or stop any running terminal.")
                             .setNegativeButton("Cancel", null)
                             .setPositiveButton("Forget") { _, _ ->
-                                if (svc.forgetRecoveryProfile(profile.id)) showRecoveryProfiles()
+                                if (svc.forgetRecoveryProfile(profile.id)) showRecoveryProfiles(workspace)
                                 else Toast.makeText(this, "The profile is no longer pending recovery.", Toast.LENGTH_SHORT).show()
                             }.show()
                     }
@@ -3220,7 +3262,7 @@ jobs:
                         val reopened = svc.retryRecoveryProfile(profile.id)
                         if (reopened == null) {
                             Toast.makeText(this, "Could not launch the saved session; its profile remains available.", Toast.LENGTH_LONG).show()
-                            showRecoveryProfiles()
+                            showRecoveryProfiles(workspace)
                         } else {
                             current = reopened
                             attachCurrent()
