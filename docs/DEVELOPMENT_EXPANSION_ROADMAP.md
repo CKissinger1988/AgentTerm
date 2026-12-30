@@ -139,7 +139,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Per-project manually triggered named workflow recipes with editable ordered build/test/App Bundle steps, explicit plan review, stop-on-failure and per-step history correlation. No auto-resume or background triggers.
 
-**Remaining:** scheduled/event triggers, richer manual approval gates, independent APK signature/lineage verification in Release Lab, automatic install/test result capture, and user-managed release-channel controls.
+- Explicit Release Lab APK signature verification with the installed SDK apksigner on a bounded temporary copy that must match the reviewed SHA-256. Reports verification output without claiming signing trust, lineage, update compatibility, or release approval.
+
+**Remaining:** scheduled/event triggers, richer manual approval gates, signing-lineage verification in Release Lab, automatic install/test result capture, and user-managed release-channel controls.
 
 ### Phase 9 — Remote development
 **Implemented foundation**

@@ -86,6 +86,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private lateinit var previewRunner: ProjectCommandRunner
     private lateinit var worktreeRunner: ProjectCommandRunner
     private lateinit var deviceRunner: ProjectCommandRunner
+    private lateinit var apkVerificationRunner: ProjectCommandRunner
     private var deviceLogcatStreaming = false
     private var deviceLogcatFilterInput: EditText? = null
     private lateinit var terminalDock: LinearLayout
@@ -355,6 +356,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         previewRunner = ProjectCommandRunner(env, projectRoot)
         worktreeRunner = ProjectCommandRunner(env, projectRoot)
         deviceRunner = ProjectCommandRunner(env, projectRoot)
+        apkVerificationRunner = ProjectCommandRunner(env, projectRoot)
         loadTaskHistory()
         wide = resources.configuration.screenWidthDp >= 720 ||
             (resources.configuration.screenWidthDp >= 600 && resources.configuration.orientation == 2)
@@ -3406,17 +3408,66 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .setNegativeButton("Close", null)
         val otherApks = discoveredArtifacts.filter { it.extension.equals("apk", true) && it != files.first() }
         if (files.size == 1) dialog.setPositiveButton("Actions") { _, _ ->
-            val actions = if (otherApks.isNotEmpty()) arrayOf("Record test result", "Compare another APK")
-                else arrayOf("Record test result")
-            AlertDialog.Builder(this).setTitle("APK actions").setItems(actions) { _, index ->
-                if (index == 0) recordReleaseResult(metadata.first())
-                else AlertDialog.Builder(this).setTitle("Select APK B")
-                    .setItems(otherApks.map { it.relativeTo(projectRoot).path }.toTypedArray()) { _, which ->
-                        otherApks.getOrNull(which)?.let { inspectReleaseApks(listOf(files.first(), it)) }
-                    }.setNegativeButton("Cancel", null).show()
+            val actions = listOf("Record test result", "Verify APK signature") +
+                if (otherApks.isNotEmpty()) listOf("Compare another APK") else emptyList()
+            AlertDialog.Builder(this).setTitle("APK actions").setItems(actions.toTypedArray()) { _, index ->
+                when (index) {
+                    0 -> recordReleaseResult(metadata.first())
+                    1 -> verifyReleaseApk(files.first(), metadata.first())
+                    2 -> AlertDialog.Builder(this).setTitle("Select APK B")
+                        .setItems(otherApks.map { it.relativeTo(projectRoot).path }.toTypedArray()) { _, which ->
+                            otherApks.getOrNull(which)?.let { inspectReleaseApks(listOf(files.first(), it)) }
+                        }.setNegativeButton("Cancel", null).show()
+                }
             }.setNegativeButton("Cancel", null).show()
         }
         dialog.show()
+    }
+
+    private fun verifyReleaseApk(file: File, metadata: ApkReleaseLab.Metadata) {
+        val apk = runCatching { ApkReleaseLab.safeApk(projectRoot, file) }.getOrElse {
+            Toast.makeText(this, "APK is no longer available. Refresh Release Lab.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val path = apk.relativeTo(projectRoot.canonicalFile).path
+        AlertDialog.Builder(this).setTitle("Verify reviewed APK?")
+            .setMessage("$path\nSHA-256: ${metadata.fingerprint.sha256}\n\nRuns installed Android SDK apksigner on a temporary copy (up to 512 MiB). No APK is installed, signed, or published. A pass does not establish signer trust, update compatibility, or hardware acceptance.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Verify") { _, _ ->
+                val progress = AlertDialog.Builder(this).setTitle("Verifying APK signature")
+                    .setMessage("Checking a digest-matched copy inside Ubuntu…")
+                    .setCancelable(false)
+                    .setNegativeButton("Stop") { _, _ -> apkVerificationRunner.stop() }.show()
+                val output = TaskLogTriage.Capture()
+                apkVerificationRunner.run(
+                    "clydevibe-android verify-apk ${shellQuote("./$path")} ${shellQuote(metadata.fingerprint.sha256)}",
+                    object : ProjectCommandRunner.Listener {
+                        override fun onOutput(text: String) { output.append(text) }
+                        override fun onFinished(exitCode: Int?, error: String?) {
+                            if (isFinishing || isDestroyed) return
+                            progress.dismiss()
+                            val report = buildString {
+                                appendLine("Reviewed SHA-256: ${metadata.fingerprint.sha256}")
+                                appendLine(if (exitCode == 0 && error == null) "Signature verification passed for the reviewed copy."
+                                    else "Signature not verified (exit ${exitCode ?: "unknown"}).")
+                                if (error != null) appendLine(error)
+                                appendLine()
+                                appendLine(DebugAssist.redact(output.snapshot()))
+                                appendLine("This result does not establish signer trust, signing lineage, update compatibility, or release approval.")
+                            }
+                            val details = TextView(this@ProjectIdeActivity).apply {
+                                text = report
+                                textSize = 12f
+                                typeface = Typeface.MONOSPACE
+                                setTextIsSelectable(true)
+                                setPadding(dp(12), dp(8), dp(12), dp(8))
+                            }
+                            AlertDialog.Builder(this@ProjectIdeActivity).setTitle("APK signature verification")
+                                .setView(ScrollView(this@ProjectIdeActivity).apply { addView(details) })
+                                .setPositiveButton("Close", null).show()
+                        }
+                    })
+            }.show()
     }
 
     private fun refreshArtifacts() {
@@ -4439,6 +4490,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         if (::previewRunner.isInitialized) previewRunner.close()
         if (::worktreeRunner.isInitialized) worktreeRunner.close()
         if (::deviceRunner.isInitialized) deviceRunner.close()
+        if (::apkVerificationRunner.isInitialized) apkVerificationRunner.close()
         previewWebView?.apply {
             stopLoading()
             destroy()
