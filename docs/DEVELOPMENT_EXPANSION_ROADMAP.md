@@ -137,7 +137,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** bounded per-project Release Lab inspection history plus explicitly user-reported install, phone, Samsung DeX and external-display outcomes, each linked to the inspected APK SHA-256, package/version and time. History remains viewable when artifacts disappear; clearing it does not delete APKs. Reports are not automated test evidence or stable release approval.
 
-**Remaining:** visual workflow recipes and triggers, richer manual approval gates, independent APK signature/lineage verification in Release Lab, automatic install/test result capture, and user-managed release-channel controls.
+- Per-project manually triggered named workflow recipes with editable ordered build/test/App Bundle steps, explicit plan review, stop-on-failure and per-step history correlation. No auto-resume or background triggers.
+
+**Remaining:** scheduled/event triggers, richer manual approval gates, independent APK signature/lineage verification in Release Lab, automatic install/test result capture, and user-managed release-channel controls.
 
 ### Phase 9 — Remote development
 **Implemented foundation**

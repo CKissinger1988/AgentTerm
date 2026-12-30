@@ -125,6 +125,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var activeTaskStartedAt = 0L
     private var activeTaskReproductionOf: String? = null
     private var activeTaskRepair: TaskReproductionPolicy.RepairIdentity? = null
+    private var activeRecipe: WorkflowRecipe.Cursor? = null
     private var activeTaskOutput = TaskLogTriage.Capture()
     private var gitStatusRows: LinearLayout? = null
     private var gitDiffText: TextView? = null
@@ -150,6 +151,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val id: String = java.util.UUID.randomUUID().toString(),
         val reproductionOf: String? = null,
         val repair: TaskReproductionPolicy.RepairIdentity? = null,
+        val recipeStep: String? = null,
     )
 
     private val terminalConnection = object : ServiceConnection {
@@ -2611,6 +2613,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             addView(button("Clear") { taskOutput?.text = "" })
         }
         root.addView(header, LinearLayout.LayoutParams(-1, dp(48)))
+        root.addView(actionItem("Workflow recipes") { showWorkflowRecipes() }, LinearLayout.LayoutParams(-1, dp(36)))
         root.addView(label("Recent runs", 11f, 0xff91a4b8.toInt()).apply {
             setPadding(dp(10), dp(4), dp(10), dp(2))
         })
@@ -2807,9 +2810,127 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         return if (File(projectRoot, "index.html").isFile) "python3 -m http.server 8000 --bind 0.0.0.0" else ""
     }
 
+    private fun readWorkflowRecipes(): List<WorkflowRecipe.Recipe> = runCatching {
+        val raw = getSharedPreferences("workflow_recipes", MODE_PRIVATE).getString(projectRoot.absolutePath, "[]") ?: "[]"
+        val array = JSONArray(raw)
+        (0 until minOf(array.length(), WorkflowRecipe.MAX_RECIPES)).mapNotNull { index ->
+            runCatching step@{
+                val item = array.getJSONObject(index)
+                val steps = item.getJSONArray("steps")
+                if (steps.length() !in 1..WorkflowRecipe.MAX_STEPS) return@step null
+                WorkflowRecipe.validate(item.getString("id"), item.getString("name"),
+                    (0 until steps.length()).map { steps.getString(it) })
+            }.getOrNull()
+        }.distinctBy { it.id }
+    }.getOrDefault(emptyList())
+
+    private fun writeWorkflowRecipes(recipes: List<WorkflowRecipe.Recipe>) {
+        val array = JSONArray()
+        recipes.take(WorkflowRecipe.MAX_RECIPES).forEach { recipe ->
+            array.put(JSONObject().apply {
+                put("id", recipe.id); put("name", recipe.name)
+                put("steps", JSONArray(recipe.steps))
+            })
+        }
+        getSharedPreferences("workflow_recipes", MODE_PRIVATE).edit().putString(projectRoot.absolutePath, array.toString()).apply()
+    }
+
+    private fun showWorkflowRecipes() {
+        val recipes = readWorkflowRecipes()
+        val actions = recipes.map { "${it.name}  ·  ${it.steps.joinToString(" → ") { task -> WorkflowRecipe.label(task) }}" } + "New recipe…"
+        AlertDialog.Builder(this).setTitle("Manual workflow recipes")
+            .setItems(actions.toTypedArray()) { _, index ->
+                if (index == recipes.size) {
+                    if (recipes.size >= WorkflowRecipe.MAX_RECIPES) Toast.makeText(this, "Remove a recipe before adding another.", Toast.LENGTH_SHORT).show()
+                    else editWorkflowRecipe(null)
+                } else recipes.getOrNull(index)?.let { recipe ->
+                    AlertDialog.Builder(this).setTitle(recipe.name).setItems(arrayOf("Review and run", "Edit steps", "Delete recipe")) { _, option ->
+                        when (option) {
+                            0 -> confirmWorkflowRecipe(recipe)
+                            1 -> editWorkflowRecipe(recipe)
+                            2 -> AlertDialog.Builder(this).setTitle("Delete recipe?")
+                                .setMessage("Remove this saved sequence? No project files or task history will be deleted.")
+                                .setNegativeButton("Cancel", null)
+                                .setPositiveButton("Delete") { _, _ -> writeWorkflowRecipes(readWorkflowRecipes().filterNot { it.id == recipe.id }); showWorkflowRecipes() }.show()
+                        }
+                    }.setNegativeButton("Back") { _, _ -> showWorkflowRecipes() }.show()
+                }
+            }.setNegativeButton("Close", null).show()
+    }
+
+    private fun editWorkflowRecipe(existing: WorkflowRecipe.Recipe?) {
+        val id = existing?.id ?: java.util.UUID.randomUUID().toString()
+        val steps = existing?.steps?.toMutableList() ?: mutableListOf("build", "test")
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
+        val name = EditText(this).apply {
+            hint = "Recipe name"
+            setSingleLine(true)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(48))
+            setText(existing?.name.orEmpty())
+        }
+        content.addView(name)
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(rows)
+        fun refresh() {
+            rows.removeAllViews()
+            steps.forEachIndexed { index, task ->
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL }
+                row.addView(label("${index + 1}. ${WorkflowRecipe.label(task)}", 12f, 0xffc5d3e2.toInt()), LinearLayout.LayoutParams(0, -2, 1f))
+                if (index > 0) row.addView(actionItem("↑") { java.util.Collections.swap(steps, index, index - 1); refresh() })
+                if (index < steps.lastIndex) row.addView(actionItem("↓") { java.util.Collections.swap(steps, index, index + 1); refresh() })
+                row.addView(actionItem("Remove") { steps.removeAt(index); refresh() })
+                rows.addView(row)
+            }
+        }
+        content.addView(actionItem("Add step") {
+            if (steps.size >= WorkflowRecipe.MAX_STEPS) Toast.makeText(this, "Maximum six steps.", Toast.LENGTH_SHORT).show()
+            else AlertDialog.Builder(this).setTitle("Add IDE task").setItems(WorkflowRecipe.allowed.map(WorkflowRecipe::label).toTypedArray()) { _, index ->
+                WorkflowRecipe.allowed.getOrNull(index)?.let { steps += it; refresh() }
+            }.setNegativeButton("Cancel", null).show()
+        })
+        refresh()
+        val dialog = AlertDialog.Builder(this).setTitle("Edit recipe")
+            .setView(ScrollView(this).apply { addView(content) })
+            .setNegativeButton("Cancel", null).setPositiveButton("Save", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val recipe = WorkflowRecipe.validate(id, name.text.toString(), steps)
+                val others = readWorkflowRecipes().filterNot { it.id == id }
+                if (recipe == null || others.size >= WorkflowRecipe.MAX_RECIPES || others.any { it.name.equals(recipe.name, ignoreCase = true) }) {
+                    Toast.makeText(this, "Enter a unique name and one to six supported tasks.", Toast.LENGTH_LONG).show()
+                } else {
+                    writeWorkflowRecipes(others + recipe)
+                    dialog.dismiss()
+                    showWorkflowRecipes()
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun confirmWorkflowRecipe(recipe: WorkflowRecipe.Recipe) {
+        if (activeTaskName != null || (activeFile != null && editor.text.toString() != savedText)) {
+            Toast.makeText(this, "Save editor changes and finish or stop the current task before running a recipe.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val plan = recipe.steps.mapIndexed { index, task -> "${index + 1}. ${WorkflowRecipe.label(task)}" }.joinToString("\n")
+        AlertDialog.Builder(this).setTitle("Run ${recipe.name}?")
+            .setMessage("$plan\n\nTasks run in order and may write generated outputs. Stops on any nonzero or unknown exit, cancellation, or unsaved editor changes. No install, upload, signing or publishing is automatic.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Run recipe") { _, _ ->
+                if (activeTaskName != null || (activeFile != null && editor.text.toString() != savedText)) {
+                    Toast.makeText(this, "Project state changed; review the recipe again.", Toast.LENGTH_SHORT).show()
+                } else {
+                    val cursor = WorkflowRecipe.Cursor(java.util.UUID.randomUUID().toString(), recipe)
+                    launchProjectCommand(cursor.task, recipeCursor = cursor)
+                }
+            }.show()
+    }
+
     private fun launchProjectCommand(
         task: String, reproductionOf: String? = null,
         repair: TaskReproductionPolicy.RepairIdentity? = null, verificationPrefix: String? = null,
+        recipeCursor: WorkflowRecipe.Cursor? = null,
     ) {
         if (activeTaskName != null) finishActiveTask(null, "Cancelled")
         val command = verificationPrefix?.let { "$it\n${taskCommand(task)}" } ?: taskCommand(task)
@@ -2817,9 +2938,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         activeTaskName = task
         activeTaskReproductionOf = reproductionOf
         activeTaskRepair = repair
+        activeRecipe = recipeCursor
         activeTaskStartedAt = System.currentTimeMillis()
         activeTaskOutput = TaskLogTriage.Capture()
-        taskStatus?.text = "Running ${task.replaceFirstChar { it.uppercase() }}…"
+        taskStatus?.text = recipeCursor?.let { "Running ${it.display} · ${WorkflowRecipe.label(task)}" } ?: "Running ${task.replaceFirstChar { it.uppercase() }}…"
         taskOutput?.text = ""
         renderTaskHistory()
         taskRunner.run(command, object : ProjectCommandRunner.Listener {
@@ -2828,10 +2950,19 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 appendTo(taskOutput, text)
             }
             override fun onFinished(exitCode: Int?, error: String?) {
+                val cursor = activeRecipe
+                val editorDirty = activeFile != null && editor.text.toString() != savedText
                 finishActiveTask(exitCode, error)
-                taskStatus?.text = error ?: "${task.replaceFirstChar { it.uppercase() }} finished with exit code $exitCode."
                 if (error != null) appendTo(taskOutput, "\n$error\n")
                 refreshArtifacts()
+                val next = cursor?.next(exitCode, error, editorDirty)
+                if (next != null && !isFinishing && !isDestroyed) {
+                    launchProjectCommand(next.task, recipeCursor = next)
+                } else {
+                    taskStatus?.text = if (cursor == null) error ?: "${task.replaceFirstChar { it.uppercase() }} finished with exit code $exitCode."
+                        else if (exitCode == 0 && error == null && cursor.index == cursor.recipe.steps.lastIndex) "Recipe completed: ${cursor.recipe.name}."
+                        else "Recipe stopped at ${cursor.display}: " + (error ?: if (editorDirty) "unsaved edits" else "exit $exitCode")
+                }
             }
         })
     }
@@ -2855,11 +2986,13 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             output = DebugAssist.safeHistoryOutput(activeTaskOutput.snapshot(), error),
             reproductionOf = activeTaskReproductionOf,
             repair = activeTaskRepair,
+            recipeStep = activeRecipe?.display,
         ))
         while (taskHistory.size > 8) taskHistory.removeAt(taskHistory.lastIndex)
         activeTaskName = null
         activeTaskReproductionOf = null
         activeTaskRepair = null
+        activeRecipe = null
         activeTaskStartedAt = 0L
         activeTaskOutput = TaskLogTriage.Capture()
         saveTaskHistory()
@@ -3007,6 +3140,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     id = item.optString("id").takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString(),
                     reproductionOf = item.optString("reproductionOf").takeIf { it.isNotBlank() && !item.isNull("reproductionOf") },
                     repair = TaskReproductionPolicy.restoreRepairIdentity(item.optString("repairHead"), item.optString("repairDigest")),
+                    recipeStep = item.optString("recipeStep").take(100).takeIf { it.isNotBlank() && !item.isNull("recipeStep") },
                 )
             }
         }
@@ -3020,6 +3154,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 put("id", entry.id)
                 entry.reproductionOf?.let { put("reproductionOf", it) }
                 entry.repair?.let { put("repairHead", it.head); put("repairDigest", it.digest) }
+                entry.recipeStep?.let { put("recipeStep", it) }
                 put("startedAt", entry.startedAt)
                 put("durationMs", entry.durationMs)
                 if (entry.exitCode == null) put("exitCode", JSONObject.NULL) else put("exitCode", entry.exitCode)
@@ -3051,12 +3186,12 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 orientation = LinearLayout.HORIZONTAL
                 gravity = android.view.Gravity.CENTER_VERTICAL
             }
-            val rerunMarker = if (entry.repair != null) " · verification" else if (entry.reproductionOf != null) " · rerun" else ""
+            val rerunMarker = if (entry.repair != null) " · verification" else if (entry.reproductionOf != null) " · rerun" else if (entry.recipeStep != null) " · recipe" else ""
             row.addView(actionItem("$marker ${entry.task.uppercase()} · ${android.text.format.DateFormat.format("HH:mm", entry.startedAt)}$rerunMarker") {
                 taskOutput?.text = entry.output
                 val elapsed = (entry.durationMs / 1000).coerceAtLeast(0)
                 taskStatus?.text = "${entry.task.replaceFirstChar { it.uppercase() }} · ${entry.status} · ${elapsed}s" +
-                    (entry.exitCode?.let { " · exit $it" } ?: "")
+                    (entry.exitCode?.let { " · exit $it" } ?: "") + (entry.recipeStep?.let { " · $it" } ?: "")
             }, LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             if (entry.status == "failed") {
                 row.addView(actionItem("Triage") { showTaskLogTriage(entry) })
@@ -3378,7 +3513,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun taskCommand(task: String): String = when (task) {
         "bundle" -> "clydevibe-android bundle ."
         "build" -> "if command -v clydevibe-test >/dev/null 2>&1; then clydevibe-test build; elif [ -x ./gradlew ]; then ./gradlew assembleDebug; elif [ -f package.json ]; then npm run build; elif [ -f Cargo.toml ]; then cargo build; elif [ -f go.mod ]; then go build ./...; elif [ -f CMakeLists.txt ]; then cmake -S . -B build && cmake --build build; else echo 'No supported build target detected'; exit 2; fi"
-        else -> "if command -v clydevibe-test >/dev/null 2>&1; then clydevibe-test test; elif [ -x ./gradlew ]; then ./gradlew test; elif [ -f package.json ]; then npm test; elif [ -f pyproject.toml ] || [ -d tests ]; then python -m pytest; elif [ -f Cargo.toml ]; then cargo test; elif [ -f go.mod ]; then go test ./...; else echo 'No supported test target detected'; exit 2; fi"
+        "test" -> "if command -v clydevibe-test >/dev/null 2>&1; then clydevibe-test test; elif [ -x ./gradlew ]; then ./gradlew test; elif [ -f package.json ]; then npm test; elif [ -f pyproject.toml ] || [ -d tests ]; then python -m pytest; elif [ -f Cargo.toml ]; then cargo test; elif [ -f go.mod ]; then go test ./...; else echo 'No supported test target detected'; exit 2; fi"
+        else -> "echo 'Unknown IDE task'; exit 2"
     }
 
     private fun appendTo(view: TextView?, text: String) {
@@ -3407,6 +3543,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Build project" to { launchTask("build") },
             "Build Android App Bundle" to { launchTask("bundle") },
             "Run project tests" to { launchTask("test") },
+            "Workflow recipes" to { showWorkflowRecipes() },
             "Review Git changes" to { showPanel(WorkspacePanel.CHANGES) },
             "Open project preview" to { showPanel(WorkspacePanel.PREVIEW); loadPreview() },
             "Open Android device testing" to { showPanel(WorkspacePanel.ANDROID) },
