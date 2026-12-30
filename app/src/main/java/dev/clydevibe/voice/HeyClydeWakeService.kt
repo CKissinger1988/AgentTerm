@@ -64,20 +64,41 @@ class HeyClydeWakeService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         startForeground(NOTIFICATION_ID, notification("Listening for “Hey Clyde” · Microphone active", open, stop))
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            stopSelf()
-            return
+        val config = VoiceRecognitionSettings.read(this)
+        val onDeviceAvailable = Build.VERSION.SDK_INT >= 31 &&
+            runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(this) }.getOrDefault(false)
+        val systemAvailable = runCatching { SpeechRecognizer.isRecognitionAvailable(this) }.getOrDefault(false)
+        val engines = VoiceRecognitionSettings.wakeEngines(config.wakeProvider, onDeviceAvailable, systemAvailable)
+        var selected: VoiceRecognitionSettings.Engine? = null
+        for (candidate in engines) {
+            val created = runCatching {
+                when (candidate) {
+                    VoiceRecognitionSettings.Engine.ON_DEVICE ->
+                        if (Build.VERSION.SDK_INT >= 31) SpeechRecognizer.createOnDeviceSpeechRecognizer(this) else null
+                    VoiceRecognitionSettings.Engine.SYSTEM -> SpeechRecognizer.createSpeechRecognizer(this)
+                }
+            }.getOrNull()
+            if (created != null) {
+                recognizer = created
+                selected = candidate
+                break
+            }
         }
-        recognizer = try {
-            if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-                SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-            } else SpeechRecognizer.createSpeechRecognizer(this)
-        } catch (_: Exception) { null }
         val engine = recognizer
         if (engine == null) {
+            val message = if (config.wakeProvider == VoiceRecognitionSettings.WakeProvider.ON_DEVICE_ONLY)
+                "On-device speech recognition is unavailable; no system fallback was used."
+            else "No configured speech recognition engine is available."
+            VoiceRecognitionSettings.reportWakeError(this, message)
+            android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
             stopSelf()
             return
         }
+        VoiceRecognitionSettings.reportWakeError(this, null)
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID,
+            notification(if (selected == VoiceRecognitionSettings.Engine.ON_DEVICE)
+                "Listening for Hey Clyde · on-device recognition"
+            else "Listening for Hey Clyde · Android system provider", open, stop))
         engine.setRecognitionListener(listener)
         startListening()
     }
@@ -118,7 +139,15 @@ class HeyClydeWakeService : Service() {
         }
 
         override fun onError(error: Int) {
-            if (!waitingForCommand) scheduleRestart(if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1600 else 1100)
+            if (waitingForCommand) return
+            if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ||
+                error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+                error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
+                VoiceRecognitionSettings.reportWakeError(this@HeyClydeWakeService,
+                    if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) "Microphone permission is unavailable."
+                    else "The selected recognizer cannot use the configured speech language.")
+                stopSelf()
+            } else scheduleRestart(if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1600 else 1100)
         }
     }
 
@@ -145,8 +174,8 @@ class HeyClydeWakeService : Service() {
         try {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault().toLanguageTag())
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, VoiceRecognitionSettings.effectiveLanguage(VoiceRecognitionSettings.read(this@HeyClydeWakeService)))
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 putExtra(RecognizerIntent.EXTRA_PROMPT, "Say Hey Clyde")
