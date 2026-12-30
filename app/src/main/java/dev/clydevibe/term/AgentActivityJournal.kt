@@ -33,6 +33,16 @@ internal object AgentActivityJournal {
             .take(MAX_EVENTS)
     }
 
+    /** Metadata-only filtering; preserves the persisted newest-first order. */
+    fun filter(history: List<Event>, kind: SessionKind?, type: Type?, identity: String): List<Event> {
+        val query = identity.trim().removePrefix("#")
+        return history.filter { event ->
+            (kind == null || event.kind == kind) && (type == null || event.type == type) &&
+                (query.isEmpty() || event.sessionId?.toString() == query ||
+                    event.profileId?.startsWith(query, ignoreCase = true) == true)
+        }
+    }
+
     /** Fixed-field encoding keeps malformed records isolated and excludes free-form text. */
     fun encode(events: List<Event>): String = events.take(MAX_EVENTS).joinToString("\n") { event ->
         listOf(event.atMs.toString(), event.kind.name, event.type.name,
