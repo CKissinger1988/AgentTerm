@@ -32,6 +32,7 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ScrollView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ProgressBar
@@ -59,6 +60,7 @@ import dev.clydevibe.ui.KeyboardShortcutBindings
 import dev.clydevibe.ui.TerminalContextMenu
 import dev.clydevibe.ui.TerminalView
 import dev.clydevibe.ui.TerminalTranscriptSnapshot
+import dev.clydevibe.ui.ExternalLaunchReview
 import dev.clydevibe.term.PortableWorkspaceProfiles
 import dev.clydevibe.ui.ProjectIdeActivity
 import dev.clydevibe.ui.ProjectCommandRunner
@@ -126,6 +128,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var pendingWorkingDirectory: String? = null
     private var pendingCommandCenter = false
     private var pendingVoiceAction: String? = null
+    private var pendingExternalCommand: String? = null
+    private var pendingExternalVoice: String? = null
+    private var externalReviewDialog: AlertDialog? = null
     private var pendingAppUpdateUrl: String? = null
     private var pendingTranscriptExport: String? = null
     private var pendingWorkspaceExport: String? = null
@@ -193,6 +198,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     pendingVoiceAction = null
                     dispatchMainVoiceAction(action)
                 }
+                showPendingExternalLaunchReview()
                 if (svc.sessions.isNotEmpty()) suppressAutoOpen = false
             } catch (e: Exception) {
                 showStartupFailure(e)
@@ -222,11 +228,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             agentProfiles = AgentProfileStore(this)
             buildUi()
             requestNotificationPermissionIfNeeded()
-            pendingKind = kindFrom(intent)
-            pendingWorkingDirectory = intent.getStringExtra(ProjectIdeActivity.EXTRA_WORKING_DIRECTORY)
+            pendingKind = if (savedInstanceState != null || intent.hasExtra(ProjectIdeActivity.EXTRA_COMMAND)) null else kindFrom(intent)
+            pendingWorkingDirectory = if (pendingKind != null) intent.getStringExtra(ProjectIdeActivity.EXTRA_WORKING_DIRECTORY) else null
+            intent.removeExtra("kind")
+            intent.removeExtra(ProjectIdeActivity.EXTRA_WORKING_DIRECTORY)
             pendingCommandCenter = intent.getBooleanExtra(ProjectIdeActivity.EXTRA_OPEN_COMMAND_CENTER, false)
-            pendingVoiceAction = if (savedInstanceState == null) intent.getStringExtra("dev.clydevibe.VOICE_ACTION") else null
-            intent.removeExtra("dev.clydevibe.VOICE_ACTION")
+            if (savedInstanceState == null) takeExternalLaunchExtras(intent)
+            else clearExternalLaunchExtras(intent)
             handlePendingSendIntent(intent)
             if (env.autoUpdate) maybeCheckAppUpdate()
 
@@ -315,18 +323,72 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        kindFrom(intent)?.let { openSession(it, workingDirectory = intent.getStringExtra(ProjectIdeActivity.EXTRA_WORKING_DIRECTORY)) }
-        intent.getStringExtra(ProjectIdeActivity.EXTRA_COMMAND)?.let { command ->
-            openSession(SessionKind.SHELL, initCommand = command + "\r")
-        }
+        val hasCommand = intent.hasExtra(ProjectIdeActivity.EXTRA_COMMAND)
+        if (!hasCommand) kindFrom(intent)?.let { openSession(it, workingDirectory = intent.getStringExtra(ProjectIdeActivity.EXTRA_WORKING_DIRECTORY)) }
+        intent.removeExtra("kind")
+        intent.removeExtra(ProjectIdeActivity.EXTRA_WORKING_DIRECTORY)
+        takeExternalLaunchExtras(intent)
         if (intent.getBooleanExtra(ProjectIdeActivity.EXTRA_OPEN_COMMAND_CENTER, false)) {
             if (service == null) pendingCommandCenter = true else showVibeCodingCommandCenter()
         }
-        intent.getStringExtra("dev.clydevibe.VOICE_ACTION")?.let { action ->
-            intent.removeExtra("dev.clydevibe.VOICE_ACTION")
-            if (service != null) dispatchMainVoiceAction(action) else pendingVoiceAction = action
-        }
+        showPendingExternalLaunchReview()
         handlePendingSendIntent(intent)
+    }
+
+    private fun clearExternalLaunchExtras(source: Intent) {
+        source.removeExtra(ProjectIdeActivity.EXTRA_COMMAND)
+        source.removeExtra(ExternalLaunchReview.EXTRA_VOICE_ACTION)
+        source.removeExtra(ExternalLaunchReview.EXTRA_INTERNAL_VOICE_TOKEN)
+    }
+
+    private fun takeExternalLaunchExtras(source: Intent) {
+        val command = runCatching { source.getStringExtra(ProjectIdeActivity.EXTRA_COMMAND) }.getOrNull()
+        val voice = runCatching { source.getStringExtra(ExternalLaunchReview.EXTRA_VOICE_ACTION) }.getOrNull()
+        val token = runCatching { source.getStringExtra(ExternalLaunchReview.EXTRA_INTERNAL_VOICE_TOKEN) }.getOrNull()
+        clearExternalLaunchExtras(source)
+        if (command != null) {
+            val reviewed = ExternalLaunchReview.command(command)
+            if (reviewed == null) Toast.makeText(this, "External command rejected: invalid or over 4096 characters.", Toast.LENGTH_LONG).show()
+            else pendingExternalCommand = reviewed
+        }
+        if (voice != null && voice in ExternalLaunchReview.voiceActions) {
+            if (ExternalLaunchReview.voiceHandoffs.consume(token, voice, android.os.SystemClock.elapsedRealtime())) {
+                if (service != null) dispatchMainVoiceAction(voice) else pendingVoiceAction = voice
+            } else pendingExternalVoice = voice
+        }
+    }
+
+    private fun showPendingExternalLaunchReview() {
+        if (isFinishing || isDestroyed || service == null || !env.isInstalled() || !env.firstRunComplete ||
+            externalReviewDialog?.isShowing == true) return
+        val command = pendingExternalCommand
+        val voice = if (command == null) pendingExternalVoice else null
+        if (command == null && voice == null) return
+        if (command != null) pendingExternalCommand = null else pendingExternalVoice = null
+        val preview = TextView(this).apply {
+            text = command ?: voice.orEmpty().replace('_', ' ')
+            setTextIsSelectable(true)
+            typeface = Typeface.MONOSPACE
+            setPadding((16 * dp).toInt(), (12 * dp).toInt(), (16 * dp).toInt(), (12 * dp).toInt())
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (command != null) "Review external shell command" else "Review external action")
+            .setMessage(if (command != null) "An outside launch requested terminal execution. Review the complete command. Approval runs it in a new shell; it may change files or contact services." else
+                "An outside launch requested this IDE action. Approve only if you intended it.")
+            .setView(ScrollView(this).apply { addView(preview) })
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton(if (command != null) "Run command" else "Continue") { _, _ ->
+                if (service == null || !env.isInstalled() || isFinishing || isDestroyed) {
+                    Toast.makeText(this, "Environment unavailable; no request was executed.", Toast.LENGTH_LONG).show()
+                } else if (command != null) openSession(SessionKind.SHELL, initCommand = command + "\r")
+                else if (voice != null) dispatchMainVoiceAction(voice)
+            }.create()
+        externalReviewDialog = dialog
+        dialog.setOnDismissListener {
+            externalReviewDialog = null
+            showPendingExternalLaunchReview()
+        }
+        dialog.show()
     }
 
     private fun dispatchMainVoiceAction(action: String) {
@@ -972,11 +1034,23 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     private fun handlePendingSendIntent(i: Intent) {
         if (i.action != Intent.ACTION_SEND || i.type != "text/plain") return
-        val text = i.getStringExtra(Intent.EXTRA_TEXT) ?: return
-        if (text.isBlank()) return
+        val raw = i.getStringExtra(Intent.EXTRA_TEXT) ?: return
+        i.removeExtra(Intent.EXTRA_TEXT)
+        val text = ExternalLaunchReview.sharedText(raw)
+        if (text == null) {
+            Toast.makeText(this, "Shared text is empty, contains unsupported controls, or exceeds 32,000 characters. Use a file for larger input.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val preview = TextView(this).apply {
+            this.text = text
+            setTextIsSelectable(true)
+            typeface = Typeface.MONOSPACE
+            setPadding((16 * dp).toInt(), (12 * dp).toInt(), (16 * dp).toInt(), (12 * dp).toInt())
+        }
         AlertDialog.Builder(this)
-            .setTitle("Paste shared text?")
-            .setMessage(if (text.length > 240) text.take(240) + "…" else text)
+            .setTitle("Review shared terminal text")
+            .setMessage("Review the complete incoming text. Multiline or raw input can execute commands in the active terminal.")
+            .setView(ScrollView(this).apply { addView(preview) })
             .setPositiveButton("Paste") { _, _ ->
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("shared", text))
@@ -988,6 +1062,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     override fun onDestroy() {
+        externalReviewDialog?.setOnDismissListener(null)
+        externalReviewDialog?.dismiss()
+        externalReviewDialog = null
+        pendingExternalCommand = null
+        pendingExternalVoice = null
         localDictation.cancel()
         service?.let {
             // A replacement Activity may already be bound after configuration recreation.
@@ -2101,6 +2180,7 @@ jobs:
         }
         maybeStartAutomaticEnvironmentUpdate()
         gitSidebar.refreshStatus()
+        showPendingExternalLaunchReview()
     }
 
     /** First-launch configuration is completed before the first agent session is launched. */
