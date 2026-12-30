@@ -50,6 +50,10 @@ internal object ProcessInventoryRules {
         return entry.pid <= 1 ||
             name in protectedNames ||
             name.startsWith("com.android.") ||
+            name.startsWith("com.samsung.") ||
+            name.startsWith("com.sec.") ||
+            name.startsWith("com.google.") ||
+            name.startsWith("com.qualcomm.") ||
             name.startsWith("android.") ||
             name.startsWith("dev.clydevibe") ||
             name.startsWith("com.clydevibe")
