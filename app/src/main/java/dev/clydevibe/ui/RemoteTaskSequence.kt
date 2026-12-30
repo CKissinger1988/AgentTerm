@@ -8,6 +8,8 @@ internal data class RemoteTaskSequence private constructor(
     val profile: RemoteSshProfile,
     val commands: List<String>,
     val index: Int,
+    val requiredProjectBinding: String? = null,
+    val requiredProfileBinding: String? = null,
 ) {
     val command: String get() = commands[index]
     val step: Int get() = index + 1
@@ -15,6 +17,9 @@ internal data class RemoteTaskSequence private constructor(
 
     fun next(outcome: RemoteTaskHistory.Outcome): RemoteTaskSequence? =
         if (outcome == RemoteTaskHistory.Outcome.SUCCESS && step < total) copy(index = index + 1) else null
+
+    fun bindTo(projectBinding: String, profileBinding: String): RemoteTaskSequence =
+        copy(requiredProjectBinding = projectBinding, requiredProfileBinding = profileBinding)
 
     companion object {
         fun review(profile: RemoteSshProfile, input: String): RemoteTaskSequence? {

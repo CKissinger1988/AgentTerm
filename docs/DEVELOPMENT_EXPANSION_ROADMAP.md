@@ -142,7 +142,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Reviewed Go root declaration mutation: add/change one exact v-prefixed module version or remove a requirement. A bounded, no-follow snapshot is parsed and edited with local `go mod edit` under disabled toolchain switching, workspace mode, module proxy and checksum database; requirement duplicates and unsupported/missing declarations fail closed. Only the private `go.mod` copy is changed, and only a checked Git patch can apply it. No package download, network access, source or `go.sum` mutation occurs.
 
-**Remaining:** broader dependency management across package managers, reviewed dependency mutations (root npm and Go manifest slices implemented above; lockfile/dependency resolution and other managers remain), and richer preview-to-editor workflow. SQLite editing is now explicit, validated, and transactional.
+- Reviewed Python root requirements pin changes: exact add/change/remove through a private bounded UTF-8 snapshot; PEP 503 name matching, a bounded PEP 440 exact-version subset, preserved unrelated named requirements and comments, and fail-closed matching complex syntax, duplicates, ambiguous paths/options and continuations. Only the reviewed single-file Git patch can update `requirements.txt`; no pip, install, network or resolution.
+
+**Remaining:** broader dependency management across package managers, reviewed dependency mutations (root npm, Go and Python manifest slices implemented above; lockfile/dependency resolution and other managers remain), and richer preview-to-editor workflow. SQLite editing is now explicit, validated, and transactional.
 
 ### Phase 7 — Checkpoints and isolated agent work
 **Partially implemented**
@@ -192,7 +194,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Bounded screenshot-content verification for saved device captures. Device test history → capture details → **Verify screenshot content** runs off the UI thread on a bounded project-confined capture and reports SHA-256, dimensions, PNG format, sampled colors and luminance range. It verifies PNG signature, chunk CRCs, non-interlaced 8-bit grayscale/grayscale-alpha/RGB/RGBA structure, bounded zlib decoding, row filters and sampled pixel variation, separating non-uniform image content from uniform/blank or corrupt captures. It rejects truncated, trailing-data, crc-failed, palette, 16-bit, interlaced or oversized images and reports unsupported formats explicitly. A blank result can still be a legitimate flat-color screen; the check does not perform OCR, recognize app controls or expected screens, or establish UI, smoke-test or hardware acceptance.
 
-**Remaining:** authorized automated triggers and automatic capture for richer smoke/test workflows.
+- Explicit one-shot foreground run authorization binds the exact recipe and trigger, expires after five minutes of monotonic elapsed time, and disarms on lifecycle/plan changes, edits, or another task. Scheduled triggers may execute when due; task-event triggers require the exact due event to have been observed in the foreground before approval. The run consumes the arm and acknowledges the reminder before launching; existing subsequent step approval gates remain. No background execution, persistent authorization or automatic replay.
+
+**Remaining:** additional authorized automated trigger policies and automatic capture for richer smoke/test workflows.
 
 ### Phase 9 — Remote development
 **Implemented foundation**
@@ -215,7 +219,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Native tracked remote task sequences accept 2–5 explicitly reviewed commands on the same trusted SSH profile. Each succeeding step requires fresh foreground approval after an observed successful result; failed, stopped or unknown outcomes cannot advance. Metadata-only history correlates sequence ID and step; commands, endpoint details and output are not retained. A local disconnect does not guarantee remote process termination.
 
-**Remaining:** durable reusable remote recipes, artifact retrieval orchestration, and broader remote editor capabilities; live-network acceptance requires an authorized SSH host.
+- Durable reusable SSH task recipes can be explicitly saved, loaded and deleted. Two to five commands are encrypted via Android Keystore AES-GCM with recipe, exact canonical project and SSH profile bindings; changed or unreadable data fails closed. Loading, and each subsequent step after success, still requires explicit foreground approval and identity revalidation. Unsaved task sequences retain existing behavior; no automatic replay or credential storage.
+
+**Remaining:** broader recipe portability/reconnect workflows, artifact retrieval orchestration, and broader remote editor capabilities; live-network acceptance requires an authorized SSH host.
 
 ### Phase 10 — Voice coding and “Hey Clyde”
 **Implemented foundation**
