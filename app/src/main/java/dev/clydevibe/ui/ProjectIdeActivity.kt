@@ -127,6 +127,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var activeTaskReproductionOf: String? = null
     private var activeTaskRepair: TaskReproductionPolicy.RepairIdentity? = null
     private var activeRecipe: WorkflowRecipe.Cursor? = null
+    private var taskLaunchEpoch = 0L
     private var activeTaskOutput = TaskLogTriage.Capture()
     private var gitStatusRows: LinearLayout? = null
     private var gitDiffText: TextView? = null
@@ -2821,7 +2822,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 val steps = item.getJSONArray("steps")
                 if (steps.length() !in 1..WorkflowRecipe.MAX_STEPS) return@step null
                 WorkflowRecipe.validate(item.getString("id"), item.getString("name"),
-                    (0 until steps.length()).map { steps.getString(it) })
+                    (0 until steps.length()).map { steps.getString(it) },
+                    item.optBoolean("reviewBetweenSteps", false))
             }.getOrNull()
         }.distinctBy { it.id }
     }.getOrDefault(emptyList())
@@ -2832,6 +2834,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             array.put(JSONObject().apply {
                 put("id", recipe.id); put("name", recipe.name)
                 put("steps", JSONArray(recipe.steps))
+                put("reviewBetweenSteps", recipe.reviewBetweenSteps)
             })
         }
         getSharedPreferences("workflow_recipes", MODE_PRIVATE).edit().putString(projectRoot.absolutePath, array.toString()).apply()
@@ -2839,7 +2842,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     private fun showWorkflowRecipes() {
         val recipes = readWorkflowRecipes()
-        val actions = recipes.map { "${it.name}  ·  ${it.steps.joinToString(" → ") { task -> WorkflowRecipe.label(task) }}" } + "New recipe…"
+        val actions = recipes.map { "${it.name}  ·  ${it.steps.joinToString(" → ") { task -> WorkflowRecipe.label(task) }}" + if (it.reviewBetweenSteps) " · Review gates" else "" } + "New recipe…"
         AlertDialog.Builder(this).setTitle("Manual workflow recipes")
             .setItems(actions.toTypedArray()) { _, index ->
                 if (index == recipes.size) {
@@ -2871,6 +2874,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             setText(existing?.name.orEmpty())
         }
         content.addView(name)
+        val reviewGates = android.widget.CheckBox(this).apply {
+            text = "Require approval before each subsequent step"
+            isChecked = existing?.reviewBetweenSteps ?: false
+        }
+        content.addView(reviewGates)
         val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(rows)
         fun refresh() {
@@ -2896,7 +2904,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .setNegativeButton("Cancel", null).setPositiveButton("Save", null).create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val recipe = WorkflowRecipe.validate(id, name.text.toString(), steps)
+                val recipe = WorkflowRecipe.validate(id, name.text.toString(), steps, reviewGates.isChecked)
                 val others = readWorkflowRecipes().filterNot { it.id == id }
                 if (recipe == null || others.size >= WorkflowRecipe.MAX_RECIPES || others.any { it.name.equals(recipe.name, ignoreCase = true) }) {
                     Toast.makeText(this, "Enter a unique name and one to six supported tasks.", Toast.LENGTH_LONG).show()
@@ -2915,7 +2923,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             Toast.makeText(this, "Save editor changes and finish or stop the current task before running a recipe.", Toast.LENGTH_LONG).show()
             return
         }
-        val plan = recipe.steps.mapIndexed { index, task -> "${index + 1}. ${WorkflowRecipe.label(task)}" }.joinToString("\n")
+        val plan = recipe.steps.mapIndexed { index, task ->
+            "${index + 1}. ${WorkflowRecipe.label(task)}" +
+                if (index > 0 && recipe.reviewBetweenSteps) " (approval required)" else ""
+        }.joinToString("\n")
         AlertDialog.Builder(this).setTitle("Run ${recipe.name}?")
             .setMessage("$plan\n\nTasks run in order and may write generated outputs. Stops on any nonzero or unknown exit, cancellation, or unsaved editor changes. No install, upload, signing or publishing is automatic.")
             .setNegativeButton("Cancel", null)
@@ -2934,6 +2945,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         repair: TaskReproductionPolicy.RepairIdentity? = null, verificationPrefix: String? = null,
         recipeCursor: WorkflowRecipe.Cursor? = null,
     ) {
+        taskLaunchEpoch++
         if (activeTaskName != null) finishActiveTask(null, "Cancelled")
         val command = verificationPrefix?.let { "$it\n${taskCommand(task)}" } ?: taskCommand(task)
         switchPanel(WorkspacePanel.TASKS)
@@ -2959,7 +2971,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 refreshArtifacts()
                 val next = cursor?.next(exitCode, error, editorDirty)
                 if (next != null && !isFinishing && !isDestroyed) {
-                    launchProjectCommand(next.task, recipeCursor = next)
+                    if (next.requiresApproval) reviewNextWorkflowStep(next)
+                    else launchProjectCommand(next.task, recipeCursor = next)
                 } else {
                     taskStatus?.text = if (cursor == null) error ?: "${task.replaceFirstChar { it.uppercase() }} finished with exit code $exitCode."
                         else if (exitCode == 0 && error == null && cursor.index == cursor.recipe.steps.lastIndex) "Recipe completed: ${cursor.recipe.name}."
@@ -2967,6 +2980,38 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 }
             }
         })
+    }
+
+    /** The approval applies only to this foreground run; no pending work is persisted or replayed. */
+    private fun reviewNextWorkflowStep(next: WorkflowRecipe.Cursor) {
+        val epoch = taskLaunchEpoch
+        taskStatus?.text = "Awaiting approval · ${next.display}"
+        fun stopRecipe() {
+            if (taskLaunchEpoch == epoch && activeTaskName == null) {
+                taskStatus?.text = "Recipe stopped before ${next.display}."
+            }
+        }
+        val lastOutput = taskHistory.firstOrNull()?.output.orEmpty()
+        val excerpt = lastOutput.takeLast(2000).ifBlank { "(No captured output)" }
+        val detail = TextView(this).apply {
+            text = "Previous step completed successfully.\n\n" +
+                "${next.display} · ${WorkflowRecipe.label(next.task)}\n\n" +
+                "Recent redacted output:\n$excerpt\n\n" +
+                "Continue only if you want this task to run. Closing this dialog stops the recipe."
+            setTextIsSelectable(true)
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+        }
+        AlertDialog.Builder(this).setTitle("Approve next workflow step?")
+            .setView(ScrollView(this).apply { addView(detail) })
+            .setNegativeButton("Stop recipe") { _, _ -> stopRecipe() }
+            .setOnCancelListener { stopRecipe() }
+            .setPositiveButton("Approve and run") { _, _ ->
+                if (taskLaunchEpoch != epoch || activeTaskName != null || isFinishing || isDestroyed ||
+                    (activeFile != null && editor.text.toString() != savedText)) {
+                    stopRecipe()
+                    Toast.makeText(this, "Project state changed; review and start a new recipe.", Toast.LENGTH_LONG).show()
+                } else launchProjectCommand(next.task, recipeCursor = next)
+            }.show()
     }
 
     private fun finishActiveTask(exitCode: Int?, error: String?) {

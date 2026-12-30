@@ -147,8 +147,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Release Lab compares complete current signer fingerprint sets from distinct APKs with the same known package ID; installed-app comparison is scoped to ClydeVibe. Reports distinguish matches, differences and unavailable evidence, without asserting signing-key rotation or update approval.
 - Persisted Auto/Alpha/Stable update-track selection. Explicit Stable selection can offer the same-base stable upgrade from an Alpha, but downloaded APK package ID, release version, Alpha code, strictly higher Android code and current signer set must all match the update policy. Concurrent downloads use separate private files.
+- Manual recipes optionally require an explicit foreground approval before every subsequent step. Existing recipes retain automatic advancement after confirmed success; gated recipes stop on dismissal, stale task state, or dirty editor. No pending step is persisted or replayed.
 
-**Remaining:** scheduled/event triggers, richer manual approval gates, cryptographic signing-key rotation lineage verification in Release Lab, and automatic install/test result capture.
+**Remaining:** scheduled/event triggers, cryptographic signing-key rotation lineage verification in Release Lab, and automatic install/test result capture.
 
 ### Phase 9 — Remote development
 **Implemented foundation**
