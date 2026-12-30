@@ -1063,6 +1063,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         )
         actionRow(
             "Install APK" to { runAndroidDeviceCommand("install", apk.text.toString().trim()) },
+            "Install → launch → screenshot" to { reviewAndroidSmoke(apk.text.toString().trim(), appId.text.toString().trim(), serial.text.toString().trim()) },
             "Launch" to { runAndroidDeviceCommand("launch", appId.text.toString().trim()) },
             "Logcat" to { runAndroidDeviceCommand("logcat") },
             "Filtered logcat" to {
@@ -1100,6 +1101,40 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         setHintTextColor(0xff71849a.toInt())
         setPadding(dp(8), dp(4), dp(8), dp(4))
         minHeight = dp(38)
+    }
+
+    private fun reviewAndroidSmoke(apkPath: String, requestedAppId: String, selectedSerial: String) {
+        if (!selectedSerial.matches(Regex("[A-Za-z0-9._:-]{1,128}")) || apkPath.isBlank()) {
+            Toast.makeText(this, "Enter an APK path and explicitly select its device serial first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val root = projectRoot
+        val source = if (apkPath.startsWith("/")) File(env.rootfs, apkPath.trimStart('/')) else File(root, apkPath)
+        val progress = AlertDialog.Builder(this).setTitle("Review Android smoke test")
+            .setMessage("Inspecting APK identity and SHA-256…").setNegativeButton("Cancel", null).show()
+        Thread {
+            val inspected = runCatching { ApkReleaseLab.inspect(root, source, packageManager) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || !progress.isShowing) return@runOnUiThread
+                progress.dismiss()
+                val item = inspected.getOrNull()
+                val pkg = item?.packageName
+                if (item == null || pkg.isNullOrBlank() ||
+                    (requestedAppId.isNotBlank() && requestedAppId != pkg)) {
+                    Toast.makeText(this, "APK identity unavailable or does not match the entered application ID.", Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                AlertDialog.Builder(this).setTitle("Install, launch and capture?")
+                    .setMessage("Device: $selectedSerial\nAPK: ${item.relativePath}\nPackage: $pkg\n" +
+                        "SHA-256: ${item.fingerprint.sha256}\n\n" +
+                        "Installs the exact reviewed APK on the selected device, requests its launcher, and captures the screen. " +
+                        "Existing app installation may be updated. No logcat is collected. Review the screenshot manually; this is not a release approval.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Run smoke test") { _, _ ->
+                        runAndroidDeviceCommand("smoke", item.relativePath, pkg, selectedSerial, item.fingerprint.sha256)
+                    }.show()
+            }
+        }.start()
     }
 
     private fun refreshAndroidDevices() {
@@ -1162,7 +1197,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 if (!error.isNullOrBlank()) output.append("\n").append(error)
                 output.append("\n[exit code: ").append(exitCode ?: "unknown").append("]")
                 deviceOutput?.text = output.toString().take(50000)
-                if (exitCode == 0 && action in setOf("screenshot", "capture")) {
+                if (exitCode == 0 && action in setOf("screenshot", "capture", "smoke")) {
                     val path = Regex("""(?:Screenshot saved:|Screenshot:)\s*(/[^\r\n]+\.png)""")
                         .find(output.toString())?.groupValues?.get(1)?.trim()
                     if (!path.isNullOrBlank()) showDeviceScreenshot(path)

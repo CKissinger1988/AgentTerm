@@ -320,11 +320,12 @@ fi
 if [ "$1" = "-s" ]; then
   shift 2
   case "$1" in
-    install) printf 'Success\n'; exit 0 ;;
+    install) printf '%s\n' "${FAKE_ADB_INSTALL_RESULT:-Success}"; exit "${FAKE_ADB_INSTALL_EXIT:-0}" ;;
     shell)
       shift
       case "$1" in
         monkey) printf 'Launching: Intent { act=android.intent.action.MAIN }\n'; exit 0 ;;
+        am) printf 'Status: %s\nActivity: %s\n' "${FAKE_ADB_LAUNCH_STATUS:-ok}" "${FAKE_ADB_LAUNCH_ACTIVITY:-com.example.clydetest/.MainActivity}"; exit 0 ;;
         getprop)
           case "$2" in
             ro.product.manufacturer) echo 'Samsung' ;;
@@ -379,6 +380,27 @@ clydevibe-android device info | grep -F 'ro.product.cpu.abi: arm64-v8a' >/dev/nu
 clydevibe-android device info | grep -F 'display size: Physical size: 2560x1600' >/dev/null
 clydevibe-android device install "$tmp/app.apk" | grep -F 'Success' >/dev/null
 clydevibe-android device launch com.example.clydetest | grep -F 'Launching' >/dev/null
+# Reviewed smoke workflow pins the target and reviewed bytes, and never calls logcat.
+smoke_apk="$tmp/project/smoke.apk"
+printf 'test apk bytes' > "$smoke_apk"
+smoke_sha="$(sha256sum < "$smoke_apk")"; smoke_sha="${smoke_sha%% *}"
+before="$(wc -l < "$FAKE_ADB_LOG")"
+clydevibe-android device smoke "$smoke_apk" com.example.clydetest TESTSERIAL "$smoke_sha" | grep -F 'Screenshot saved:'
+new_commands="$(tail -n "+$((before + 1))" "$FAKE_ADB_LOG")"
+printf '%s\n' "$new_commands" | grep -F -- '-s TESTSERIAL shell am start -W' >/dev/null
+if printf '%s\n' "$new_commands" | grep -F 'logcat' >/dev/null; then echo "smoke captured logcat" >&2; exit 1; fi
+if clydevibe-android device smoke "$smoke_apk" com.example.clydetest WRONG "$smoke_sha" >/dev/null 2>&1; then echo "accepted wrong approved smoke target" >&2; exit 1; fi
+before="$(wc -l < "$FAKE_ADB_LOG")"
+if FAKE_ADB_INSTALL_RESULT=Failure clydevibe-android device smoke "$smoke_apk" com.example.clydetest TESTSERIAL "$smoke_sha" >/dev/null 2>&1; then echo "accepted failed smoke install" >&2; exit 1; fi
+if tail -n "+$((before + 1))" "$FAKE_ADB_LOG" | grep -F 'shell am start' >/dev/null; then echo "launched after failed install" >&2; exit 1; fi
+before="$(wc -l < "$FAKE_ADB_LOG")"
+if FAKE_ADB_LAUNCH_STATUS=failed clydevibe-android device smoke "$smoke_apk" com.example.clydetest TESTSERIAL "$smoke_sha" >/dev/null 2>&1; then echo "accepted failed smoke launch" >&2; exit 1; fi
+if tail -n "+$((before + 1))" "$FAKE_ADB_LOG" | grep -F 'exec-out screencap' >/dev/null; then echo "captured after failed launch" >&2; exit 1; fi
+if FAKE_ADB_LAUNCH_ACTIVITY=android/.ResolverActivity clydevibe-android device smoke "$smoke_apk" com.example.clydetest TESTSERIAL "$smoke_sha" >/dev/null 2>&1; then echo "accepted different launched activity" >&2; exit 1; fi
+before="$(wc -l < "$FAKE_ADB_LOG")"
+printf 'changed' > "$smoke_apk"
+if clydevibe-android device smoke "$smoke_apk" com.example.clydetest TESTSERIAL "$smoke_sha" >/dev/null 2>&1; then echo "accepted changed smoke APK" >&2; exit 1; fi
+if tail -n "+$((before + 1))" "$FAKE_ADB_LOG" | grep -F 'install -r' >/dev/null; then echo "installed a changed APK" >&2; exit 1; fi
 clydevibe-android device logcat
 clydevibe-android device logcat 'ClydeVibe:D'
 clydevibe-android device live-logcat 5 'ClydeVibe:D'

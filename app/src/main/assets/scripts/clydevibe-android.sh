@@ -27,6 +27,7 @@ Android device bridge (ADB over USB or Android Wireless Debugging):
   clydevibe-android device disconnect [SERIAL]
   clydevibe-android device install APK
   clydevibe-android device launch APPLICATION_ID
+  clydevibe-android device smoke APK APPLICATION_ID SERIAL SHA256  Install, launch, screenshot; no logcat
   clydevibe-android device logcat [TAG:PRIORITY]
   clydevibe-android device live-logcat [SECONDS 5-120] [TAG:PRIORITY]
   clydevibe-android device stream-logcat [TAG:PRIORITY]  Stream logcat until the caller stops the process
@@ -346,6 +347,74 @@ selected_device() {
   printf '%s\n' "$serial"
 }
 
+# An explicitly reviewed single-target workflow. Transport success is not app/hardware acceptance.
+device_smoke() (
+  [ "$#" -eq 4 ] || { echo "Usage: device smoke APK APPLICATION_ID SERIAL SHA256" >&2; exit 2; }
+  apk="$1"; package="$2"; approved="$3"; expected="$4"
+  valid_serial "$approved" || { echo "Invalid reviewed device serial." >&2; exit 2; }
+  printf '%s\n' "$package" | grep -Eq '^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$' || exit 2
+  printf '%s\n' "$expected" | grep -Eq '^[a-f0-9]{64}$' || exit 2
+  [ -f "$apk" ] && [ ! -L "$apk" ] && [ -s "$apk" ] || { echo "Reviewed APK is missing." >&2; exit 2; }
+  root="$(pwd -P)"
+  resolved="$(realpath -e -- "$apk")" || exit 2
+  case "$resolved" in "$root"/*) ;; *) echo "APK must be inside this project." >&2; exit 2 ;; esac
+  serial="$(selected_device)" || exit $?
+  [ "$serial" = "$approved" ] || { echo "Selected device changed; review again." >&2; exit 3; }
+  adb_path="$(find_adb)" || exit 127
+  command -v timeout >/dev/null 2>&1 || exit 127
+  tmp="$(mktemp -d)" || exit 3
+  trap 'rm -rf -- "$tmp"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  head -c 536870913 -- "$resolved" > "$tmp/reviewed.apk" || exit 3
+  size="$(wc -c < "$tmp/reviewed.apk")"
+  [ "$size" -ge 1 ] && [ "$size" -le 536870912 ] || { echo "APK exceeds review limit." >&2; exit 3; }
+  actual="$(sha256sum < "$tmp/reviewed.apk")"; actual="${actual%% *}"
+  [ "$actual" = "$expected" ] || { echo "APK changed since review." >&2; exit 3; }
+  # Reject linked output directories and recheck the target before every side effect.
+  directory="$root/.clydevibe/device-tests"
+  [ ! -L "$root/.clydevibe" ] && [ ! -L "$directory" ] || { echo "Unsafe capture directory." >&2; exit 3; }
+  mkdir -p "$directory"
+  [ ! -L "$directory/history.tsv" ] && [ ! -L "$directory/.gitignore" ] || exit 3
+  [ -f "$directory/.gitignore" ] || printf '*\n!.gitignore\n' > "$directory/.gitignore"
+  [ "$(selected_device)" = "$approved" ] || { echo "Device changed before install." >&2; exit 3; }
+  echo "Installing reviewed APK on $approved…"
+  if ! timeout 180 "$adb_path" -s "$approved" install -r "$tmp/reviewed.apk" > "$tmp/install.txt" 2>&1 ||
+      ! tr -d '\r' < "$tmp/install.txt" | grep -Fxq Success; then
+    cat "$tmp/install.txt"; echo "Install acceptance not observed; launch not attempted." >&2; exit 4
+  fi
+  [ "$(selected_device)" = "$approved" ] || { echo "APK installed, but device selection changed before launch." >&2; exit 3; }
+  echo "Install succeeded. Requesting launcher activity…"
+  if ! timeout 45 "$adb_path" -s "$approved" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$package" > "$tmp/launch.txt" 2>&1; then
+    cat "$tmp/launch.txt"; echo "Launch acceptance not observed." >&2; exit 4
+  fi
+  tr -d '\r' < "$tmp/launch.txt" > "$tmp/launch.clean"
+  if ! grep -Fxq 'Status: ok' "$tmp/launch.clean" ||
+      ! awk -v pkg="$package" '$1 == "Activity:" && index($2, pkg "/") == 1 { found=1 } END { exit !found }' "$tmp/launch.clean"; then
+    cat "$tmp/launch.clean"; echo "Expected application launch was not confirmed." >&2; exit 4
+  fi
+  sleep 1
+  [ "$(selected_device)" = "$approved" ] || { echo "Install and launch accepted; selection changed before capture." >&2; exit 3; }
+  if ! timeout 45 "$adb_path" -s "$approved" exec-out screencap -p > "$tmp/screen.png"; then
+    echo "Install and launch accepted, but screenshot failed." >&2; exit 4
+  fi
+  size="$(wc -c < "$tmp/screen.png")"
+  signature="$(od -An -tx1 -N8 "$tmp/screen.png" | tr -d ' \n')"
+  [ "$size" -ge 8 ] && [ "$size" -le 33554432 ] && [ "$signature" = "89504e470d0a1a0a" ] ||
+    { echo "Screenshot unavailable or invalid." >&2; exit 4; }
+  stamp="$(date +%Y%m%d-%H%M%S)-$$"
+  safe_serial="$(printf '%s' "$approved" | tr -c 'A-Za-z0-9._-' '_')"
+  report="$directory/${stamp}_${safe_serial}_smoke.log"
+  shot="$directory/${stamp}_${safe_serial}_smoke.png"
+  # noclobber ensures an existing capture cannot be overwritten.
+  (set -C; cat "$tmp/screen.png" > "$shot") || exit 4
+  (set -C; printf 'Reviewed APK SHA-256: %s\nPackage: %s\nDevice: %s\nInstall: accepted\nLaunch: accepted\nScreenshot: captured\nNo logcat was collected. This is transport evidence, not UI or hardware acceptance.\n' "$actual" "$package" "$approved" > "$report") || exit 4
+  printf '%s\t%s\t%s\t%s\n' "$stamp" "$approved" "$report" "$shot" >> "$directory/history.tsv"
+  echo "Install, launch and screenshot observed. Review device screenshot; no release acceptance is implied."
+  echo "Smoke report: $report"
+  echo "Screenshot saved: $shot"
+)
+
 device_bridge() {
   action="${1:-help}"
   shift || true
@@ -418,6 +487,7 @@ device_bridge() {
       serial="$(selected_device)" || return $?
       adb_call -s "$serial" shell monkey -p "$package" -c android.intent.category.LAUNCHER 1
       ;;
+    smoke) device_smoke "$@" ;;
     logcat|live-logcat|screenshot|capture|stream-logcat)
       serial="$(selected_device)" || return $?
       directory="$PWD/.clydevibe/device-tests"
