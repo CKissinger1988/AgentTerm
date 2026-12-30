@@ -58,7 +58,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Project sidebar resizing in wide layouts, persisted terminal dock height, draggable split-terminal divider and immediate persistence of editor divider changes. Phone/wide terminal ratios are stored separately and clamped to the available window.
 
-**Remaining:** richer mouse context menus and systematic Galaxy DeX acceptance testing of panel resizing and persistence.
+- Terminal secondary-click dispatch deduplicates Android touch and generic mouse events, preserves the press-time clipboard/terminal routing, and releases forwarded buttons exactly once on release, cancellation or session change.
+
+**Remaining:** richer mouse context menus and systematic Galaxy DeX acceptance testing of panel resizing, pointer input and persistence.
 
 ### Phase 4 — Project intelligence and autonomous debugging
 **Project intelligence baseline implemented**
