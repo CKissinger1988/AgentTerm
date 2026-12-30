@@ -185,6 +185,8 @@ class EnvironmentWorkbenchActivity : Activity() {
         pullActions.addView(action("Apply pull") { runRemoteSync(readRemoteProfile(), RemoteSyncDirection.PULL, preview = false) },
             LinearLayout.LayoutParams(0, dp(38), 1f))
         root.addView(pullActions)
+        root.addView(action("Browse remote files") { showRemoteBrowser(readRemoteProfile()) },
+            LinearLayout.LayoutParams(-1, dp(38)))
         output = TextView(this).apply {
             text = "Choose a toolchain to install. Package installation runs inside Ubuntu PRoot."
             textSize = 12f
@@ -277,6 +279,165 @@ class EnvironmentWorkbenchActivity : Activity() {
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Install") { _, _ -> runTool("install remote") }
             .show()
+    }
+
+    private fun showRemoteBrowser(profile: RemoteSshProfile?) {
+        if (profile == null) return
+        if (!File(env.rootfs, "usr/bin/ssh").isFile || !File(env.rootfs, "usr/bin/scp").isFile) {
+            showRemoteInstallRequired()
+            return
+        }
+        loadRemoteDirectory(profile, "")
+    }
+
+    private fun loadRemoteDirectory(profile: RemoteSshProfile, relativePath: String) {
+        val command = runCatching { RemoteFileBrowserSupport.directoryCommand(profile, relativePath) }.getOrElse {
+            Toast.makeText(this, it.message ?: "Invalid remote directory.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val captured = StringBuilder()
+        status.text = "Listing remote files…"
+        output.text = "Remote file browsing requires key-based SSH. Connect SSH first to approve the host key and unlock/configure your key."
+        runner.run(command, object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) {
+                if (captured.length < RemoteFileBrowserSupport.MAX_OUTPUT_CHARS) {
+                    captured.append(text.take(RemoteFileBrowserSupport.MAX_OUTPUT_CHARS - captured.length))
+                }
+            }
+
+            override fun onFinished(exitCode: Int?, error: String?) {
+                val raw = captured.toString()
+                if (error != null || exitCode != 0) {
+                    output.text = DebugAssist.redact(raw).ifBlank {
+                        "Remote listing failed. Connect SSH interactively first, approve the host key, and ensure key-based authentication is available."
+                    }
+                    status.text = error ?: "Remote listing failed · exit code \${exitCode ?: "unknown"}"
+                    return
+                }
+                val listing = RemoteFileBrowserSupport.parseListing(raw)
+                status.text = "Remote directory loaded · \${listing.entries.size} entries"
+                showRemoteDirectory(profile, relativePath, listing)
+            }
+        })
+    }
+
+    private fun showRemoteDirectory(
+        profile: RemoteSshProfile,
+        relativePath: String,
+        listing: RemoteFileBrowserSupport.Listing,
+    ) {
+        val labels = listing.entries.map { entry ->
+            if (entry.isDirectory) "📁  \${entry.name}" else
+                "\${entry.name}  ·  \${formatRemoteSize(entry.sizeBytes)}"
+        }.toTypedArray()
+        val pathLabel = profile.remotePath.trimEnd('/') +
+            if (relativePath.isBlank()) "" else "/" + relativePath
+        val builder = AlertDialog.Builder(this)
+            .setTitle("Remote files · $pathLabel")
+            .setItems(labels) { _, index ->
+                val entry = listing.entries[index]
+                val child = RemoteFileBrowserSupport.childPath(relativePath, entry.name)
+                if (entry.isDirectory) loadRemoteDirectory(profile, child)
+                else showRemoteFileActions(profile, child, entry)
+            }
+            .setNegativeButton("Close", null)
+        if (relativePath.isNotBlank()) {
+            builder.setNeutralButton("Up one level") { _, _ ->
+                loadRemoteDirectory(profile, RemoteFileBrowserSupport.parentPath(relativePath))
+            }
+        }
+        builder.show()
+        if (listing.truncated || listing.skippedEntries > 0) {
+            Toast.makeText(this, "Showing the first \${listing.entries.size} safe entries; \${listing.skippedEntries} invalid entries skipped.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun showRemoteFileActions(
+        profile: RemoteSshProfile,
+        relativePath: String,
+        entry: RemoteFileBrowserSupport.Entry,
+    ) {
+        val builder = AlertDialog.Builder(this)
+            .setTitle(entry.name)
+            .setMessage("Remote path: \${profile.remotePath.trimEnd('/')}/$relativePath\nSize: \${formatRemoteSize(entry.sizeBytes)}\n\nOnly regular files are shown. Download copies this file into the current project; it does not modify the remote host.")
+            .setNegativeButton("Close", null)
+        if (entry.sizeBytes <= RemoteFileBrowserSupport.MAX_DOWNLOAD_BYTES) {
+            builder.setPositiveButton("Download to project") { _, _ ->
+                downloadRemoteFile(profile, relativePath, entry)
+            }
+        } else {
+            builder.setNeutralButton("Too large to download", null)
+        }
+        builder.show()
+    }
+
+    private fun downloadRemoteFile(
+        profile: RemoteSshProfile,
+        relativePath: String,
+        entry: RemoteFileBrowserSupport.Entry,
+    ) {
+        if (entry.sizeBytes > RemoteFileBrowserSupport.MAX_DOWNLOAD_BYTES) {
+            Toast.makeText(this, "Remote files over 64 MB are not downloaded by this browser.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val project = runCatching { projectRoot.canonicalFile }.getOrNull()
+        val root = runCatching { env.rootfs.canonicalFile }.getOrNull()
+        if (project == null || root == null || !project.path.startsWith(root.path + File.separator)) {
+            Toast.makeText(this, "Current project path is invalid.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val directory = runCatching { File(project, "remote-downloads").canonicalFile }.getOrNull()
+            ?: return
+        if (!directory.path.startsWith(project.path + File.separator)) {
+            Toast.makeText(this, "Download directory escapes the project.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!directory.exists() && !directory.mkdirs()) {
+            Toast.makeText(this, "Could not create the remote-downloads folder.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val fileName = System.currentTimeMillis().toString() + "-" +
+            RemoteFileBrowserSupport.safeDownloadName(entry.name)
+        val target = File(directory, fileName)
+        val created = runCatching {
+            target.canonicalPath.startsWith(directory.canonicalPath + File.separator) && target.createNewFile()
+        }.getOrDefault(false)
+        if (!created) {
+            Toast.makeText(this, "Could not reserve a safe download path.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val localLinuxPath = "/" + target.relativeTo(root).path
+        val command = runCatching {
+            RemoteFileBrowserSupport.downloadCommand(profile, relativePath, localLinuxPath)
+        }.getOrElse {
+            target.delete()
+            Toast.makeText(this, it.message ?: "Invalid remote file path.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val captured = StringBuilder()
+        status.text = "Downloading \${entry.name}…"
+        runner.run(command, object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) {
+                if (captured.length < 16_000) captured.append(text.take(16_000 - captured.length))
+            }
+
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (error != null || exitCode != 0 || !target.isFile || target.length() > RemoteFileBrowserSupport.MAX_DOWNLOAD_BYTES) {
+                    target.delete()
+                    output.text = DebugAssist.redact(captured.toString())
+                    status.text = error ?: "Remote download failed · exit code \${exitCode ?: "unknown"}"
+                } else {
+                    output.text = "Downloaded remote file to project: remote-downloads/$fileName"
+                    status.text = "Remote file downloaded · \${formatRemoteSize(target.length())}"
+                }
+            }
+        })
+    }
+
+    private fun formatRemoteSize(bytes: Long): String = when {
+        bytes < 1024L -> "$bytes B"
+        bytes < 1024L * 1024L -> "%.1f KB".format(java.util.Locale.US, bytes / 1024.0)
+        else -> "%.1f MB".format(java.util.Locale.US, bytes / (1024.0 * 1024.0))
     }
 
     private fun startRemoteTerminalCommand(
