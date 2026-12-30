@@ -51,6 +51,7 @@ object RootfsConfigurator {
         writeAsset(env, "usr/local/bin/clydevibe-profile", "scripts/clydevibe-profile.sh")
         writeAsset(env, "usr/local/bin/clydevibe-desktop", "scripts/clydevibe-desktop.sh")
         writeAsset(env, "usr/local/bin/clydevibe-migrate", "scripts/clydevibe-migrate.sh")
+        writeAsset(env, "usr/local/bin/clydevibe-opencode", "scripts/clydevibe-opencode.sh")
 
         // PRoot's unprivileged user translation breaks APT's _apt download sandbox,
         // and migrated workspaces may still lack universe or the service-start guard.
@@ -239,8 +240,7 @@ npm uninstall -g opencode-ai @opencode/cli 2>/dev/null || true
 retry npm install -g --no-audit --no-fund @openai/codex@latest
 retry npm install -g --no-audit --no-fund @anthropic-ai/claude-code@latest
 command -v claude >/dev/null 2>&1 || { echo "Claude Code verification failed" >&2; exit 1; }
-curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
-opencode --version | grep -Eq '(^|[[:space:]])v?2\.' || { echo "OpenCode 2 verification failed" >&2; exit 1; }
+clydevibe-opencode install
 mkdir -p /root/.clydevibe /root/.agents/skills /root/.config/opencode
 date > /root/.clydevibe/setup.done
 date > /root/.clydevibe/workspace-v4.done
@@ -276,7 +276,7 @@ else
 fi
 if command -v opencode >/dev/null 2>&1; then
     echo "Checking OpenCode for a newer release…"
-    opencode upgrade
+    clydevibe-opencode install
 else
     echo "OpenCode is not installed; skipping its update."
 fi

@@ -14,8 +14,7 @@ npm uninstall -g opencode-ai @opencode/cli 2>/dev/null || true
 npm install -g --no-audit --no-fund @openai/codex@latest
 npm install -g --no-audit --no-fund @anthropic-ai/claude-code@latest
 command -v claude >/dev/null 2>&1 || { echo "Claude Code verification failed; migration will retry next launch." >&2; exit 1; }
-curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
-opencode --version | grep -Eq '(^|[[:space:]])v?2\.' || { echo "OpenCode 2 verification failed; migration will retry next launch." >&2; exit 1; }
+clydevibe-opencode install || { echo "OpenCode 2 verification failed; migration will retry next launch." >&2; exit 1; }
 mkdir -p /root/.agents/skills /root/.config/opencode
 date > "$MARKER"
 echo "ClydeVibe developer workspace upgrade complete."
