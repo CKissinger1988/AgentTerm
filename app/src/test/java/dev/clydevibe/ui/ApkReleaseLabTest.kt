@@ -59,7 +59,7 @@ class ApkReleaseLabTest {
     @Test fun comparesSigningLineageFingerprintsWithoutTrustingUnknownCerts() {
         val a = "a".repeat(64)
         val b = "b".repeat(64)
-        val same = ApkReleaseLab.signingLineage(listOf(a, "malformed"), listOf(a))
+        val same = ApkReleaseLab.signingLineage(listOf(a), listOf(a, a))
         assertEquals(ApkReleaseLab.Match.SAME, same.match)
         assertEquals(setOf(a), same.reviewedCertificates)
         assertEquals(setOf(a), same.referenceCertificates)
@@ -67,7 +67,8 @@ class ApkReleaseLabTest {
 
         val different = ApkReleaseLab.signingLineage(listOf(a), listOf(b))
         assertEquals(ApkReleaseLab.Match.DIFFERENT, different.match)
-        assertTrue(different.explanation.contains("in-place update"))
+        assertTrue(different.explanation.contains("Do not treat this APK as same-signer"))
+        assertEquals(ApkReleaseLab.Match.UNAVAILABLE, ApkReleaseLab.signingLineage(listOf(a, "malformed"), listOf(a)).match)
 
         assertEquals(ApkReleaseLab.Match.UNAVAILABLE,
             ApkReleaseLab.signingLineage(listOf("not-a-fingerprint"), listOf(a)).match)

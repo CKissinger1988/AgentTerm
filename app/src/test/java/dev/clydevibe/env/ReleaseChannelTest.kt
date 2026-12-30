@@ -35,4 +35,24 @@ class ReleaseChannelTest {
         assertEquals(ReleaseChannel.Channel.AUTO, ReleaseChannel.Channel.parse("bogus"))
         assertEquals(ReleaseChannel.Channel.STABLE, ReleaseChannel.Channel.parse("STABLE"))
     }
+    @Test fun stablePinAllowsSameBaseUpgradeButNotAnOlderStable() {
+        val candidates = listOf(candidate("v1.0.3", false), candidate("v1.0.2", false))
+        assertEquals("1.0.3", ReleaseChannel.select("1.0.3-alpha.31000", 31000, candidates, ReleaseChannel.Channel.STABLE)?.version)
+        assertNull(ReleaseChannel.select("1.0.3", 31000, candidates, ReleaseChannel.Channel.STABLE))
+        assertNull(ReleaseChannel.select("1.0.3-alpha.31000", 31000, candidates, ReleaseChannel.Channel.AUTO))
+    }
+
+    @Test fun releaseAssetMetadataMustMatchTagAndAlphaCode() {
+        val prefix = "https://github.com/CKissinger1988/ClydeVibe/releases/download/"
+        val alpha = prefix + "test-v1.0.3-alpha.31001/ClydeVibe.apk"
+        val stable = prefix + "v1.0.3/ClydeVibe.apk"
+        assertTrue(ReleaseChannel.matchesDownload(alpha, "1.0.3-alpha.31001", 31001))
+        assertFalse(ReleaseChannel.matchesDownload(alpha, "1.0.3-alpha.31001", 31002))
+        assertFalse(ReleaseChannel.matchesDownload(alpha, "1.0.3", 31001))
+        assertTrue(ReleaseChannel.matchesDownload(stable, "1.0.3", 41000))
+        assertFalse(ReleaseChannel.matchesDownload(stable, "1.0.3-alpha.41000", 41000))
+        assertNull(ReleaseChannel.versionForDownloadUrl(prefix + "test-v1.0.3/ClydeVibe.apk"))
+        assertNull(ReleaseChannel.versionForDownloadUrl(prefix + "v1.0.3/../ClydeVibe.apk"))
+        assertNull(ReleaseChannel.versionForDownloadUrl("https://example.com/v1.0.3/ClydeVibe.apk"))
+    }
 }

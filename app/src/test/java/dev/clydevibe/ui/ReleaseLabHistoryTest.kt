@@ -35,16 +35,37 @@ class ReleaseLabHistoryTest {
     @Test fun preservesSignerFingerprintsForLineageComparison() {
         val first = "1".repeat(64)
         val second = "2".repeat(64)
-        val signed = record.copy(signers = listOf(first, "bad-signer", second, second))
-        val encoded = ReleaseLabHistory.encode(listOf(signed))
-        val decoded = ReleaseLabHistory.decode(encoded).single()
+        val signed = record.copy(signers = listOf(first, second, second))
+        val decoded = ReleaseLabHistory.decode(ReleaseLabHistory.encode(listOf(signed))).single()
         assertEquals(listOf(first, second), decoded.signers)
-        assertEquals(listOf(first, second),
+        assertEquals(listOf(decoded),
             ReleaseLabHistory.previousSigners(listOf(record, decoded), "dev.example"))
         assertTrue(ReleaseLabHistory.previousSigners(listOf(record, decoded), "dev.other").isEmpty())
+        assertTrue(ReleaseLabHistory.previousSigners(listOf(record, decoded), null).isEmpty())
         assertTrue(ReleaseLabHistory.previousSigners(listOf(record, signed), "dev.example", record.digest).isEmpty())
-        assertTrue(runCatching {
-            ReleaseLabHistory.add(emptyList(), signed.copy(signers = listOf("not-a-hex-fingerprint")))
-        }.isFailure)
+        val malformed = signed.copy(signers = listOf(first, "not-a-hex-fingerprint"))
+        assertTrue(runCatching { ReleaseLabHistory.add(emptyList(), malformed) }.isFailure)
+        assertTrue(ReleaseLabHistory.decode(ReleaseLabHistory.encode(listOf(malformed))).single().signers.isEmpty())
+        // Nine-field records from previous versions stay readable.
+        val legacy = ReleaseLabHistory.encode(listOf(record)).substringBeforeLast('\t')
+        assertEquals(record, ReleaseLabHistory.decode(legacy).single())
+    }
+
+    @Test fun comparesDistinctHistoricalApksWithoutUnioningSignerSets() {
+        val a = "1".repeat(64)
+        val b = "2".repeat(64)
+        val first = record.copy(signers = listOf(a))
+        val second = record.copy(atMs = 20, digest = "b".repeat(64), signers = listOf(b))
+        val duplicate = first.copy(atMs = 30, check = ReleaseLabHistory.Check.PHONE,
+            outcome = ReleaseLabHistory.Outcome.PASS)
+        val unrelated = second.copy(packageId = "dev.other", digest = "c".repeat(64))
+        val history = listOf(first, second, duplicate, unrelated)
+        val matches = ReleaseLabHistory.comparePrevious(history, "dev.example", "d".repeat(64), listOf(a))
+        assertEquals(2, matches.size)
+        assertEquals(ApkReleaseLab.Match.SAME, matches.first { it.record.digest == first.digest }.match)
+        assertEquals(ApkReleaseLab.Match.DIFFERENT, matches.first { it.record.digest == second.digest }.match)
+        assertTrue(ReleaseLabHistory.comparePrevious(history, "dev.example", "d".repeat(64), listOf(a, b))
+            .all { it.match == ApkReleaseLab.Match.DIFFERENT })
+        assertTrue(ReleaseLabHistory.comparePrevious(history, null, "d".repeat(64), listOf(a)).isEmpty())
     }
 }

@@ -117,8 +117,8 @@ internal object ApkReleaseLab {
      * evidence, not apksigner verification, signing-key trust or update approval.
      */
     fun signingLineage(reviewed: List<String>, reference: List<String>): SigningLineage {
-        val left = reviewed.filter(sha::matches).toSet()
-        val right = reference.filter(sha::matches).toSet()
+        val left = reviewed.takeIf { it.all(sha::matches) }.orEmpty().toSet()
+        val right = reference.takeIf { it.all(sha::matches) }.orEmpty().toSet()
         val match = when {
             left.isEmpty() || right.isEmpty() -> Match.UNAVAILABLE
             left == right -> Match.SAME
@@ -126,7 +126,7 @@ internal object ApkReleaseLab {
         }
         val explanation = when (match) {
             Match.SAME -> "Reviewed APK signer certificates match the reference fingerprints. Fingerprint comparison only; it does not establish signing-key lineage beyond the observed certificates, apksigner validity, or update compatibility."
-            Match.DIFFERENT -> "Reviewed APK signer certificates differ from the reference fingerprints. An in-place update is unlikely to install; do not treat this APK as same-signer."
+            Match.DIFFERENT -> "Reviewed APK signer certificates differ from the reference fingerprints. Do not treat this APK as same-signer; fingerprint comparison alone does not establish update compatibility."
             Match.UNAVAILABLE -> "Signer certificate fingerprints are unavailable for the reviewed APK or the reference. Signing lineage could not be compared."
         }
         return SigningLineage(match, left, right, explanation)

@@ -23,7 +23,7 @@ internal object ReleaseLabHistory {
     fun fromMetadata(item: ApkReleaseLab.Metadata, now: Long): Record = Record(
         now, item.relativePath.take(512), item.fingerprint.sha256, item.fingerprint.size,
         item.packageName?.filterNot { it.isISOControl() }?.take(200), item.versionName?.filterNot { it.isISOControl() }?.take(120),
-        item.versionCode, signers = item.signingCertificates.take(8).filter(sha::matches),
+        item.versionCode, signers = completeSigners(item.signingCertificates),
     )
 
     fun add(history: List<Record>, record: Record): List<Record> {
@@ -52,14 +52,17 @@ internal object ReleaseLabHistory {
     private fun decodeField(value: String): String? =
         value.takeIf { it.isNotEmpty() }?.let { String(Base64.getUrlDecoder().decode(it), Charsets.UTF_8) }
 
-    private fun normalize(item: Record): Record = item.copy(
-        signers = item.signers.filter(sha::matches).distinct().take(8)
-    )
+    // Never silently turn a partial or malformed signer set into a positive match.
+    private fun completeSigners(signers: List<String>): List<String> =
+        if (signers.any { !sha.matches(it) } || signers.distinct().size > 8) emptyList()
+        else signers.distinct().sorted()
+
+    private fun normalize(item: Record): Record = item.copy(signers = completeSigners(item.signers))
 
     fun encode(records: List<Record>): String = records.take(MAX_RECORDS).map(::normalize).filter(::valid).joinToString("\n") {
         listOf(it.atMs, field(it.path), it.digest, it.size, field(it.packageId), field(it.versionName),
             it.versionCode ?: "", it.check?.name.orEmpty(), it.outcome?.name.orEmpty(),
-            it.signers.filter(sha::matches).distinct().take(8).joinToString(",")).joinToString("\t")
+            it.signers.joinToString(",")).joinToString("\t")
     }
 
     fun decode(raw: String): List<Record> {
@@ -72,14 +75,23 @@ internal object ReleaseLabHistory {
                     decodeField(fields[4]), decodeField(fields[5]), fields[6].takeIf { it.isNotEmpty() }?.toLong(),
                     fields[7].takeIf { it.isNotEmpty() }?.let { Check.valueOf(it) },
                     fields[8].takeIf { it.isNotEmpty() }?.let { Outcome.valueOf(it) },
-                    fields.getOrNull(9).orEmpty().split(',').filter(sha::matches).take(8)).takeIf(::valid)
+                    completeSigners(fields.getOrNull(9)?.takeIf { it.isNotEmpty() }?.split(',').orEmpty())).takeIf(::valid)
             }.getOrNull()
         }.sortedByDescending { it.atMs }.toList()
     }
 
-    /** Prior signer fingerprints recorded for the same package, newest first, for lineage comparison. */
-    fun previousSigners(records: List<Record>, packageId: String?, excludeDigest: String? = null): List<String> =
-        records.asSequence()
-            .filter { (packageId == null || it.packageId == packageId) && it.digest != excludeDigest && it.signers.isNotEmpty() }
-            .flatMap { it.signers.asSequence() }.distinct().toList()
+    data class HistoricalSignerMatch(val record: Record, val match: ApkReleaseLab.Match)
+
+    /** Compare complete signer sets from distinct prior APKs of the same known package. */
+    fun previousSigners(records: List<Record>, packageId: String?, excludeDigest: String? = null): List<Record> {
+        if (packageId.isNullOrBlank()) return emptyList()
+        return records.asSequence().filter { it.packageId == packageId && it.digest != excludeDigest }
+            .sortedByDescending { it.atMs }.groupBy { it.digest }.values
+            .map { group -> group.firstOrNull { completeSigners(it.signers).isNotEmpty() } ?: group.first() }
+    }
+
+    fun comparePrevious(records: List<Record>, packageId: String?, digest: String, signers: List<String>): List<HistoricalSignerMatch> =
+        previousSigners(records, packageId, digest).map { record ->
+            HistoricalSignerMatch(record, ApkReleaseLab.signingLineage(signers, completeSigners(record.signers)).match)
+        }
 }

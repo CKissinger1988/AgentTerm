@@ -3930,7 +3930,7 @@ jobs:
         val descriptions = arrayOf(
             "AUTO — follow the currently installed Alpha/Stable build",
             "ALPHA — only prerelease test APKs with a higher Android version code",
-            "STABLE — only published Stable releases with a higher version",
+            "STABLE — newer Stable releases (including same-base Alpha upgrades); higher Android version code required",
         )
         AlertDialog.Builder(this)
             .setTitle("Update channel")
