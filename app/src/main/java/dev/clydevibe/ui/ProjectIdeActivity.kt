@@ -1666,7 +1666,22 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun showProjectIntelligence() {
-        val report = ProjectIntelligence.scan(projectRoot)
+        val root = projectRoot
+        val progress = AlertDialog.Builder(this).setTitle("Inspecting project")
+            .setMessage("Reading a bounded project inventory…").setNegativeButton("Cancel", null).show()
+        Thread {
+            val result = runCatching { ProjectIntelligence.scan(root) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || !progress.isShowing) return@runOnUiThread
+                progress.dismiss()
+                val report = result.getOrNull()
+                if (report == null) Toast.makeText(this, "Could not inspect this project.", Toast.LENGTH_LONG).show()
+                else showProjectIntelligenceReport(report)
+            }
+        }.start()
+    }
+
+    private fun showProjectIntelligenceReport(report: ProjectIntelligence.Report) {
         val details = buildString {
             appendLine("Project: ${report.name}")
             appendLine("Root: ${report.root}")
@@ -1691,14 +1706,63 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             appendLine(report.manifests.ifEmpty { listOf("None found") }.joinToString("\n") { "• $it" })
             appendLine()
             appendLine("Files inspected: ${report.filesInspected}")
-            appendLine("Read-only scan. Manifest reads are capped at 256 KB; generated/vendor folders are skipped.")
+            appendLine("Read-only scan. Manifest reads are capped at 256 KB; hidden, generated, vendor and symlinked entries are skipped.")
+            if (report.scanLimited) appendLine("Scan limit reached; this map is partial.")
         }
         AlertDialog.Builder(this)
             .setTitle("Project intelligence")
             .setMessage(details)
             .setPositiveButton("Close", null)
-            .setNeutralButton("Open terminal") { _, _ -> toggleTerminalDock() }
+            .setNeutralButton("Project map") { _, _ -> showSearchableProjectMap(report) }
             .show()
+    }
+
+    private fun showSearchableProjectMap(report: ProjectIntelligence.Report) {
+        val search = EditText(this).apply {
+            hint = "Search paths, languages or declared targets"
+            setSingleLine(true)
+            textSize = 14f
+        }
+        val count = TextView(this).apply { setPadding(dp(12), dp(4), dp(12), dp(4)) }
+        val list = android.widget.ListView(this)
+        val adapter = android.widget.ArrayAdapter<String>(this, android.R.layout.simple_list_item_1)
+        list.adapter = adapter
+        var visible = emptyList<ProjectIntelligence.MapEntry>()
+        fun refresh(query: String) {
+            val matches = ProjectIntelligence.searchMap(report.projectMap, query)
+            visible = matches.take(200)
+            adapter.clear()
+            adapter.addAll(visible.map { "${it.category} · ${it.label}" })
+            count.text = "${visible.size} shown / ${matches.size} matches" + if (report.scanLimited) " · partial scan" else ""
+        }
+        refresh("")
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = refresh(s.toString())
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(search)
+            addView(count)
+            addView(list, LinearLayout.LayoutParams(-1, minOf(dp(440), (resources.displayMetrics.heightPixels * 0.48f).toInt()).coerceAtLeast(dp(120))))
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Project map")
+            .setView(panel).setPositiveButton("Close", null)
+            .setNeutralButton("Rescan") { _, _ -> showProjectIntelligence() }.create()
+        list.setOnItemClickListener { _, _, position, _ ->
+            val entry = visible.getOrNull(position) ?: return@setOnItemClickListener
+            if (entry.path == null) {
+                AlertDialog.Builder(this).setTitle("Declared target (not executed)")
+                    .setMessage(entry.label).setPositiveButton("Close", null).show()
+            } else {
+                val file = ProjectIntelligence.resolveMapFile(projectRoot, entry)
+                if (file == null) Toast.makeText(this, "File changed or is no longer inside the project.", Toast.LENGTH_LONG).show()
+                else { dialog.dismiss(); openFile(file) }
+            }
+        }
+        dialog.show()
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
     }
 
     private fun sidebarActionPanel(
