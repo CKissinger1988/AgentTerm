@@ -47,7 +47,8 @@ internal object KeyboardShortcutBindings {
         val used = mutableSetOf<Pair<Int, Boolean>>()
         Action.values().forEach { action ->
             val parsed = read(action)?.let(::parse)
-            val candidate = parsed ?: result.getValue(action)
+            val candidate = parsed?.takeIf { validate(action, it, result) == null }
+                ?: result.getValue(action)
             val key = candidate.keyCode to candidate.shift
             if (used.add(key)) result[action] = candidate
         }
@@ -75,6 +76,9 @@ internal object KeyboardShortcutBindings {
     fun validate(action: Action, binding: Binding, current: Map<Action, Binding>): String? {
         if (binding.keyCode == KeyEvent.KEYCODE_TAB && action !in setOf(Action.NEXT_SESSION, Action.PREVIOUS_SESSION)) {
             return "Ctrl+Tab is reserved for switching sessions."
+        }
+        if (!binding.shift && binding.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9) {
+            return "Ctrl+1–9 is reserved for direct session switching."
         }
         val conflict = current.entries.firstOrNull { it.key != action && it.value == binding }
         return conflict?.let { "That shortcut is already assigned to " + it.key.label + "." }
