@@ -142,7 +142,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** literal remote filename search and five bounded pages of up to 120 regular files/directories each, responsive list and browse options, refresh/parent navigation, and return from text preview to the same search/page. Results are read-only, limited to the current folder, and may shift when the remote directory changes.
 
-**Remaining:** recursive search, remote editing, deeper task discovery and native remote build orchestration; live-network acceptance requires an authorized SSH host.
+- Bounded nested filename search (up to eight levels, no symlink traversal, generated directories pruned).
+
+**Remaining:** remote editing, deeper task discovery and native remote build orchestration; live-network acceptance requires an authorized SSH host.
 
 ### Phase 10 — Voice coding and “Hey Clyde”
 **Implemented foundation**

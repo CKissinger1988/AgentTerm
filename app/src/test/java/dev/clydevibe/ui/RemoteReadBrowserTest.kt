@@ -57,8 +57,8 @@ class RemoteReadBrowserTest {
             File(outside, "private.txt").writeText("outside")
             Files.createSymbolicLink(File(root, "escape").toPath(), outside.toPath())
             Files.createSymbolicLink(File(root, "link.txt").toPath(), File(outside, "private.txt").toPath())
-            fun run(segments: List<String>, file: Boolean, query: String = "", page: Int = 0): Pair<Int, String> {
-                val process = ProcessBuilder("bash", "-c", RemoteReadBrowser.script(remote, segments, file, query, page))
+            fun run(segments: List<String>, file: Boolean, query: String = "", page: Int = 0, recursive: Boolean = false): Pair<Int, String> {
+                val process = ProcessBuilder("bash", "-c", RemoteReadBrowser.script(remote, segments, file, query, page, recursive))
                     .redirectErrorStream(true).start()
                 val output = process.inputStream.bufferedReader().readText()
                 return process.waitFor() to output
@@ -92,6 +92,17 @@ class RemoteReadBrowserTest {
             assertEquals(listOf("literal[star]*.txt"), listing("[star]*").entries.map { it.name })
             assertTrue(listing("' \$(touch must-not-exist)").entries.isEmpty())
             assertFalse(File(root, "must-not-exist").exists())
+            File(root, "folder ' name/nested").mkdir()
+            File(root, "folder ' name/nested/match.txt").writeText("nested")
+            File(root, "node_modules").mkdir()
+            File(root, "node_modules/match.txt").writeText("excluded")
+            val (nestedCode, nestedOutput) = run(emptyList(), false, "match", recursive = true)
+            assertEquals(nestedOutput, 0, nestedCode)
+            assertEquals(listOf("folder ' name/nested/match.txt"),
+                RemoteReadBrowser.listing(nestedOutput, recursive = true).getOrThrow().entries.map { it.name })
+            assertTrue(RemoteReadBrowser.listing(frame("f\t../escape\u0000".toByteArray()), recursive = true)
+                .getOrThrow().entries.isEmpty())
+            assertTrue(runCatching { RemoteReadBrowser.command(profile, emptyList(), false, recursive = true) }.isFailure)
         } finally {
             root.deleteRecursively()
             outside.deleteRecursively()

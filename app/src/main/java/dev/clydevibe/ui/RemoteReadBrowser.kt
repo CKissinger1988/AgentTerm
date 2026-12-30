@@ -9,6 +9,8 @@ internal object RemoteReadBrowser {
     const val MAX_ENTRIES = 120
     const val MAX_PAGES = 5
     const val MAX_QUERY_CHARS = 80
+    const val MAX_SEARCH_DEPTH = 8
+    private const val MAX_RELATIVE_BYTES = 320
     const val MAX_PREVIEW_BYTES = 16_000
     const val MAX_OUTPUT_CHARS = 64_000
     private const val BEGIN = "CV_REMOTE_READ_BEGIN"
@@ -34,12 +36,13 @@ internal object RemoteReadBrowser {
 
     internal fun script(
         profile: RemoteSshProfile, segments: List<String>, file: Boolean,
-        query: String = "", page: Int = 0,
+        query: String = "", page: Int = 0, recursive: Boolean = false,
     ): String = buildString {
         require(page in 0 until MAX_PAGES && query.length <= MAX_QUERY_CHARS &&
             query.none { it.isISOControl() || it == '\uFFFD' || Character.getType(it) == Character.FORMAT.toInt() }) {
             "Invalid directory search or page."
         }
+        require(!recursive || (!file && query.isNotBlank() && segments.size < 32)) { "Recursive search needs a filename query and a searchable folder." }
         // GNU find -iname accepts glob syntax; escape user input so search is literal.
         val pattern = "*" + query.map { if (it in "\\*?[]") "\\$it" else it.toString() }.joinToString("") + "*"
         require(profile.validationError() == null) { "Invalid SSH profile." }
@@ -67,7 +70,13 @@ internal object RemoteReadBrowser {
             val filter = if (query.isEmpty()) "" else " -iname ${profile.shellQuote(pattern)}"
             val first = page * MAX_ENTRIES + 1
             // Bound the sorted candidate set, then page through it. The extra record indicates more matches.
-            appendLine("find -P . -mindepth 1 -maxdepth 1 \\( -type d -o -type f \\)$filter -printf '%y\\t%f\\0' | head -z -n ${MAX_ENTRIES * MAX_PAGES + 1} | sort -z | tail -z -n +$first | head -z -n ${MAX_ENTRIES + 1} | base64 -w0")
+            val find = if (recursive) {
+                val depth = minOf(MAX_SEARCH_DEPTH, 32 - segments.size)
+                "find -P . -regextype posix-extended -mindepth 1 -maxdepth $depth " +
+                    "\\( -type d \\( -name .git -o -name node_modules -o -name .gradle -o -name build -o -name .cxx \\) \\) -prune -o " +
+                    "\\( -type d -o -type f \\)$filter -regex './.{1,$MAX_RELATIVE_BYTES}' -printf '%y\\t%P\\0'"
+            } else "find -P . -mindepth 1 -maxdepth 1 \\( -type d -o -type f \\)$filter -printf '%y\\t%f\\0'"
+            appendLine("$find | head -z -n ${MAX_ENTRIES * MAX_PAGES + 1} | sort -z | tail -z -n +$first | head -z -n ${MAX_ENTRIES + 1} | base64 -w0")
             appendLine("codes=(\"\${PIPESTATUS[@]}\")")
             appendLine("set -e")
             appendLine("(( ( codes[0] == 0 || codes[0] == 141 ) && codes[1] == 0 && ( codes[2] == 0 || codes[2] == 141 ) && ( codes[3] == 0 || codes[3] == 141 ) && codes[4] == 0 && codes[5] == 0 )) || exit 1")
@@ -77,9 +86,9 @@ internal object RemoteReadBrowser {
 
     fun command(
         profile: RemoteSshProfile, segments: List<String>, file: Boolean,
-        query: String = "", page: Int = 0,
+        query: String = "", page: Int = 0, recursive: Boolean = false,
     ): String {
-        val remote = "bash -c " + profile.shellQuote(script(profile, segments, file, query, page))
+        val remote = "bash -c " + profile.shellQuote(script(profile, segments, file, query, page, recursive))
         return "timeout --kill-after=2s 25s ssh -T -p ${profile.port} " +
             "-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 -o ConnectionAttempts=1 " +
             "-o ServerAliveInterval=5 -o ServerAliveCountMax=2 -o ClearAllForwardings=yes -o ForwardAgent=no " +
@@ -99,14 +108,16 @@ internal object RemoteReadBrowser {
         Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
 
-    fun listing(output: String): Result<Listing> = runCatching {
+    fun listing(output: String, recursive: Boolean = false): Result<Listing> = runCatching {
         val raw = frame(output)
         val records = decode(raw).split('\u0000').filter { it.isNotEmpty() }
         require(records.size <= MAX_ENTRIES + 1) { "Remote listing exceeded the limit." }
         val entries = records.take(MAX_ENTRIES).mapNotNull { record ->
             val type = record.getOrNull(0)
             val name = record.drop(2)
-            if (record.getOrNull(1) == '\t' && type in setOf('d', 'f') && validComponent(name))
+            val validName = if (recursive) name.toByteArray(Charsets.UTF_8).size <= MAX_RELATIVE_BYTES &&
+                name.split('/').let { it.size <= MAX_SEARCH_DEPTH && it.all(::validComponent) } else validComponent(name)
+            if (record.getOrNull(1) == '\t' && type in setOf('d', 'f') && validName)
                 Entry(name, type == 'd') else null
         }.distinctBy { it.name }
         Listing(entries.sortedWith(compareByDescending<Entry> { it.directory }.thenBy { it.name.lowercase() }),
