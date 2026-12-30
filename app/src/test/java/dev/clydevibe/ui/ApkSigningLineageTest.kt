@@ -36,6 +36,33 @@ class ApkSigningLineageTest {
         return root to apk
     }
 
+    private fun withLeafChildAlgorithm(value: ByteArray): ByteArray {
+        val out = value.copyOf()
+        var position = 4 // lineage version
+        var lastNodeStart = -1
+        var lastSignedLength = 0
+        while (position < out.size) {
+            val nodeLength = (out[position].toInt() and 0xff) or
+                ((out[position + 1].toInt() and 0xff) shl 8) or
+                ((out[position + 2].toInt() and 0xff) shl 16) or
+                ((out[position + 3].toInt() and 0xff) shl 24)
+            position += 4
+            lastNodeStart = position
+            lastSignedLength = (out[position].toInt() and 0xff) or
+                ((out[position + 1].toInt() and 0xff) shl 8) or
+                ((out[position + 2].toInt() and 0xff) shl 16) or
+                ((out[position + 3].toInt() and 0xff) shl 24)
+            position += nodeLength
+        }
+        check(lastNodeStart >= 0 && position == out.size)
+        val childAlgorithmOffset = lastNodeStart + 4 + lastSignedLength + 4
+        out[childAlgorithmOffset] = 0x03 // 0x103 RSA-PKCS1-SHA256 little-endian
+        out[childAlgorithmOffset + 1] = 0x01
+        out[childAlgorithmOffset + 2] = 0
+        out[childAlgorithmOffset + 3] = 0
+        return out
+    }
+
     private fun proofAttributeRange(apk: ByteArray): IntRange {
         var found = -1
         for (i in 0..apk.size - attrId.size) {
@@ -99,6 +126,9 @@ class ApkSigningLineageTest {
         assertTrue(runCatching { ApkSigningLineage.verifyLineageForTest(tampered) }.isFailure)
         val truncated = value.copyOf(value.size - 1)
         assertTrue(runCatching { ApkSigningLineage.verifyLineageForTest(truncated) }.isFailure)
+        val badLeafAlgorithm = withLeafChildAlgorithm(value)
+        val leafError = runCatching { ApkSigningLineage.verifyLineageForTest(badLeafAlgorithm) }.exceptionOrNull()
+        assertTrue(leafError?.message?.contains("newest lineage node must not specify a child signing algorithm") == true)
     }
 
     @Test fun singleKeyApkHasNoProofOfRotationAndReportsItSeparately() {

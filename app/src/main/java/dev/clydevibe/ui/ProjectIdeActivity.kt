@@ -3932,14 +3932,15 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .setNegativeButton("Close", null)
         val otherApks = discoveredArtifacts.filter { it.extension.equals("apk", true) && it != files.first() }
         if (files.size == 1) dialog.setPositiveButton("Actions") { _, _ ->
-            val actions = listOf("Record test result", "Verify APK signature", "Signing lineage report") +
+            val actions = listOf("Record test result", "Verify APK signature", "Signing lineage report", "Combined signature + lineage report") +
                 if (otherApks.isNotEmpty()) listOf("Compare another APK") else emptyList()
             AlertDialog.Builder(this).setTitle("APK actions").setItems(actions.toTypedArray()) { _, index ->
                 when (index) {
                     0 -> recordReleaseResult(metadata.first())
                     1 -> verifyReleaseApk(files.first(), metadata.first())
                     2 -> showSigningLineageReport(files.first(), metadata.first())
-                    3 -> AlertDialog.Builder(this).setTitle("Select APK B")
+                    3 -> runCombinedSignatureReport(files.first(), metadata.first())
+                    4 -> AlertDialog.Builder(this).setTitle("Select APK B")
                         .setItems(otherApks.map { it.relativeTo(projectRoot).path }.toTypedArray()) { _, which ->
                             otherApks.getOrNull(which)?.let { inspectReleaseApks(listOf(files.first(), it)) }
                         }.setNegativeButton("Cancel", null).show()
@@ -4061,6 +4062,80 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe proof-of-rotation", report))
                 Toast.makeText(this, "Proof-of-rotation report copied.", Toast.LENGTH_SHORT).show()
+            }
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
+    private fun runCombinedSignatureReport(file: File, item: ApkReleaseLab.Metadata) {
+        val apk = runCatching { ApkReleaseLab.safeApk(projectRoot, file) }.getOrElse {
+            Toast.makeText(this, "APK is no longer available. Refresh Release Lab.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val path = apk.relativeTo(projectRoot.canonicalFile).path
+        AlertDialog.Builder(this).setTitle("Run combined signature review?")
+            .setMessage("$path\nSHA-256: ${item.fingerprint.sha256}\n\nRuns installed Android SDK apksigner on a digest-matched temporary copy, then checks the v3/v3.1 proof-of-rotation lineage and v2/v3/v3.1 signer bindings on the reviewed APK. " +
+                "No APK is installed, signed, or published. The combined report does not establish signer trust, update acceptance, or release approval.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Run review") { _, _ ->
+                val generation = ++releaseInspectionGeneration
+                var lineageWork: java.util.concurrent.Future<*>? = null
+                var progressDialog: AlertDialog? = null
+                progressDialog = AlertDialog.Builder(this)
+                    .setTitle("Checking signature and lineage")
+                    .setMessage("Running apksigner on a temporary copy, then verifying proof-of-rotation lineage…")
+                    .setCancelable(false)
+                    .setNegativeButton("Stop") { _, _ ->
+                        releaseInspectionGeneration++
+                        apkVerificationRunner.stop()
+                        lineageWork?.cancel(true)
+                        progressDialog?.dismiss()
+                    }.show()
+                val output = TaskLogTriage.Capture()
+                apkVerificationRunner.run(
+                    "clydevibe-android verify-apk ${shellQuote("./$path")} ${shellQuote(item.fingerprint.sha256)}",
+                    object : ProjectCommandRunner.Listener {
+                        override fun onOutput(text: String) { output.append(text) }
+                        override fun onFinished(exitCode: Int?, error: String?) {
+                            if (isFinishing || isDestroyed || generation != releaseInspectionGeneration) return
+                            lineageWork = releaseLabWorker.submit {
+                                val lineage = runCatching {
+                                    ApkSigningLineage.verify(projectRoot, apk, item.signingCertificates.toSet(), item.fingerprint.sha256)
+                                }.getOrElse {
+                                    ApkSigningLineage.Result(ApkSigningLineage.Status.UNAVAILABLE,
+                                        item.fingerprint.sha256, null, null,
+                                        it.message ?: "Could not verify proof-of-rotation lineage.")
+                                }
+                                runOnUiThread {
+                                    if (isFinishing || isDestroyed || generation != releaseInspectionGeneration) return@runOnUiThread
+                                    progressDialog?.dismiss()
+                                    val passed = exitCode == 0 && error == null
+                                    val assessment = ApkUpdateEvidence.assess(item.fingerprint.sha256, passed, lineage)
+                                    val base = ApkUpdateEvidence.format(assessment, lineage, exitCode, error, output.snapshot())
+                                    val report = base + "\n\nObserved reference comparison:\n" + signingReferenceSummary(item, detailed = true)
+                                    showCombinedSignatureReport(report)
+                                }
+                            }
+                        }
+                    })
+            }.show()
+    }
+
+    private fun showCombinedSignatureReport(report: String) {
+        val view = TextView(this).apply {
+            text = report
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("APK update evidence")
+            .setView(ScrollView(this).apply { addView(view, ViewGroup.LayoutParams(-1, -2)) })
+            .setNeutralButton("Copy report") { _, _ ->
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe update evidence", report))
+                Toast.makeText(this, "Update evidence report copied.", Toast.LENGTH_SHORT).show()
             }
             .setPositiveButton("Close", null)
             .show()

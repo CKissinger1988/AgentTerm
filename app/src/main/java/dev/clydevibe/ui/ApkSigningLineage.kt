@@ -187,7 +187,7 @@ internal object ApkSigningLineage {
                     "Proof-of-rotation lineage in the $label block could not be verified: ${error.message ?: error.javaClass.simpleName}")
             }
             val previous = verifiedLineage
-            if (previous != null && !sameLineage(previous, verified)) {
+            if (previous != null && previous != verified) {
                 return Result(Status.INVALID, before.sha256, primaryLabel, null,
                     "The v3 and v3.1 blocks carry different proof-of-rotation lineages. No single certificate history can be accepted.")
             }
@@ -324,6 +324,9 @@ internal object ApkSigningLineage {
             rawNodes += RawNode(certificate, fingerprint, signedData, parentAlgorithmId, childAlgorithmId, signature)
         }
         if (rawNodes.isEmpty()) throw BadLineage("Lineage contains no certificates.")
+        if (rawNodes.last().childSigAlgorithmId != 0) {
+            throw BadLineage("The newest lineage node must not specify a child signing algorithm.")
+        }
         rawNodes.forEachIndexed { index, node ->
             if (index == 0) {
                 if (node.parentSigAlgorithmId != 0 || node.signature.isNotEmpty()) {
@@ -393,19 +396,15 @@ internal object ApkSigningLineage {
         else -> null
     }
 
-    private fun sameLineage(left: Chain, right: Chain): Boolean =
-        left.currentSignerSha256 == right.currentSignerSha256 &&
-            left.nodes.map { it.sha256 } == right.nodes.map { it.sha256 }
-
     private fun readSigningBlocks(apk: File, fileSize: Long): ParsedBlocks {
         RandomAccessFile(apk, "r").use { input ->
             val cdOffset = findCentralDirectoryOffset(input, fileSize)
             val block = readSigningBlock(input, cdOffset) ?: return ParsedBlocks(null, null, null)
-            return ParsedBlocks(
-                block.v2?.let { parseV2SignerBlock(it) },
-                block.v3?.let { parseV3SignerBlock(it) },
-                block.v31?.let { parseV3SignerBlock(it) },
-            )
+            val v3 = block.v3?.let { parseV3SignerBlock(it) }
+            val v31 = block.v31?.let { parseV3SignerBlock(it) }
+            // A v2-only APK has no lineage conclusion; parse v2 only when a v3/v3.1 lineage exists.
+            val v2 = if (v3 != null || v31 != null) block.v2?.let { parseV2SignerBlock(it) } else null
+            return ParsedBlocks(v2, v3, v31)
         }
     }
 
