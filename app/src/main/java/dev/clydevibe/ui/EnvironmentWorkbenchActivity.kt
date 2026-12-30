@@ -1,6 +1,7 @@
 package dev.clydevibe.ui
 
 import android.app.Activity
+import dev.clydevibe.voice.WorkbenchWakeNavigation
 import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Context
@@ -23,6 +24,7 @@ import java.io.File
 
 /** In-app view of the Ubuntu toolchain with explicit, user-triggered installs. */
 class EnvironmentWorkbenchActivity : Activity() {
+    private val workbenchWake = WorkbenchWakeNavigation(this) { "/" + projectRoot.relativeTo(env.rootfs.canonicalFile).path }
     private lateinit var runner: ProjectCommandRunner
     private lateinit var browseRunner: ProjectCommandRunner
     private lateinit var remoteTaskRunner: ProjectCommandRunner
@@ -54,6 +56,8 @@ class EnvironmentWorkbenchActivity : Activity() {
         }
     }
 
+    override fun onPause() { workbenchWake.pause(); super.onPause() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         env = AppEnv(this)
@@ -73,6 +77,7 @@ class EnvironmentWorkbenchActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        workbenchWake.resume()
         if (::hostSummary.isInitialized) refreshHostSummary()
     }
 

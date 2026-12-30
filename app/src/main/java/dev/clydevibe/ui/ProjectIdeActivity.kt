@@ -61,6 +61,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         override fun onReceive(context: Context?, intent: Intent?) {
             val phrase = intent?.getStringExtra(HeyClydeWakeService.EXTRA_UTTERANCE).orEmpty()
             val tail = VoiceCommandRouter.wakeTail(phrase) ?: return
+            if (!HeyClydeWakeService.claim(this@ProjectIdeActivity, intent)) return
             if (tail.isBlank()) {
                 VoiceFeedback.speak(this@ProjectIdeActivity, "I'm listening.")
                 startVoiceDictation()
@@ -130,6 +131,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var activeRecipe: WorkflowRecipe.Cursor? = null
     private val reviewReminderHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var reviewRemindersVisible = false
+    private var awaitingExactAlarmAccess = false
     private val announcedReviewReminders = mutableSetOf<String>()
     private val reviewReminderPoll = object : Runnable {
         override fun run() {
@@ -307,6 +309,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val project = linuxPath(projectRoot)
         when (action) {
             VoiceCommandRouter.Action.OPEN_IDE -> Toast.makeText(this, "Project IDE is already open.", Toast.LENGTH_SHORT).show()
+            VoiceCommandRouter.Action.OPEN_API_WORKBENCH -> startActivity(Intent(this, ApiWorkbenchActivity::class.java).putExtra(ApiWorkbenchActivity.EXTRA_PROJECT, project))
             VoiceCommandRouter.Action.OPEN_DATABASE_WORKBENCH -> startActivity(Intent(this, DatabaseWorkbenchActivity::class.java)
                 .putExtra(DatabaseWorkbenchActivity.EXTRA_PROJECT, project))
             VoiceCommandRouter.Action.OPEN_ENVIRONMENT_WORKBENCH -> startActivity(Intent(this, EnvironmentWorkbenchActivity::class.java)
@@ -372,7 +375,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         startActivity(
             Intent(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra("dev.clydevibe.VOICE_ACTION", action),
+                .putExtra(ExternalLaunchReview.EXTRA_VOICE_ACTION, action)
+                .putExtra(ExternalLaunchReview.EXTRA_INTERNAL_VOICE_TOKEN,
+                    ExternalLaunchReview.voiceHandoffs.issue(action, android.os.SystemClock.elapsedRealtime())),
         )
     }
 
@@ -389,12 +394,19 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             terminalExtraKeys.visibility = visibility
             splitTerminalExtraKeys?.visibility = visibility
         }
-        val filter = IntentFilter(HeyClydeWakeService.ACTION_WAKE)
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(heyClydeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else registerReceiver(heyClydeReceiver, filter)
+        HeyClydeWakeService.register(this, heyClydeReceiver)
         reviewRemindersVisible = true
         reviewReminderHandler.removeCallbacks(reviewReminderPoll)
         reviewReminderHandler.post(reviewReminderPoll)
+        if (awaitingExactAlarmAccess && ::projectRoot.isInitialized) {
+            awaitingExactAlarmAccess = false
+            rescheduleReminderAlarms()
+            val allowed = WorkflowReminderScheduler.exactAlarmAllowed(this)
+            Toast.makeText(this,
+                if (allowed) "Exact-alarm access is allowed. Requested scheduled reminders will use exact timing."
+                else "Exact-alarm access is not allowed. Scheduled reminders stay inexact.",
+                Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onPause() {
@@ -437,6 +449,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         deviceRunner = ProjectCommandRunner(env, projectRoot)
         apkVerificationRunner = ProjectCommandRunner(env, projectRoot)
         loadTaskHistory()
+        runCatching { WorkflowReminderScheduler.syncProject(this, projectRoot.absolutePath, readWorkflowRecipes()) }
         wide = resources.configuration.screenWidthDp >= 720 ||
             (resources.configuration.screenWidthDp >= 600 && resources.configuration.orientation == 2)
         terminalHeightRatio = WorkspacePanelSizing.heightPreference(layoutPrefs.getFloat("terminal_height_${if (wide) "wide" else "phone"}", 0f))
@@ -1077,7 +1090,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Disconnect" to { runAndroidDeviceCommand("disconnect") },
         )
         actionRow(
-            "Install APK" to { runAndroidDeviceCommand("install", apk.text.toString().trim()) },
+            "Install APK" to { reviewAndroidInstall(apk.text.toString().trim(), serial.text.toString().trim()) },
             "Install → launch → screenshot" to { reviewAndroidSmoke(apk.text.toString().trim(), appId.text.toString().trim(), serial.text.toString().trim()) },
             "Launch" to { runAndroidDeviceCommand("launch", appId.text.toString().trim()) },
             "Logcat" to { runAndroidDeviceCommand("logcat") },
@@ -1118,6 +1131,40 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         minHeight = dp(38)
     }
 
+    private fun reviewAndroidInstall(apkPath: String, selectedSerial: String) {
+        if (!selectedSerial.matches(Regex("[A-Za-z0-9._:-]{1,128}")) || apkPath.isBlank()) {
+            Toast.makeText(this, "Enter an APK path and explicitly select its device serial first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val root = projectRoot
+        val source = if (apkPath.startsWith("/")) File(env.rootfs, apkPath.trimStart('/')) else File(root, apkPath)
+        val progress = AlertDialog.Builder(this).setTitle("Review Android install")
+            .setMessage("Inspecting APK identity and SHA-256…").setNegativeButton("Cancel", null).show()
+        Thread {
+            val inspected = runCatching { ApkReleaseLab.inspect(root, source, packageManager) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || !progress.isShowing) return@runOnUiThread
+                progress.dismiss()
+                val item = inspected.getOrNull()
+                if (item == null) {
+                    Toast.makeText(this, "APK identity or SHA-256 is unavailable. No install was started.", Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                AlertDialog.Builder(this).setTitle("Install reviewed APK?")
+                    .setMessage("Device: $selectedSerial\nAPK: ${item.relativePath}\nPackage: ${item.packageName ?: "unavailable"}\n" +
+                        "SHA-256: ${item.fingerprint.sha256}\n\n" +
+                        "Copies the exact reviewed APK to a temporary file, rechecks SHA-256, and runs adb install -r on the selected device. " +
+                        "No launch, screenshot or logcat is performed. The command exit is recorded in Release Lab history as automated install-command evidence; " +
+                        "it does not prove app launch, UI behavior, hardware acceptance, signing trust or release approval.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Install reviewed APK") { _, _ ->
+                        runAndroidDeviceCommand("install-reviewed", item.relativePath, selectedSerial, item.fingerprint.sha256,
+                            captureInstall = ReleaseLabHistory.fromMetadata(item, System.currentTimeMillis()))
+                    }.show()
+            }
+        }.start()
+    }
+
     private fun reviewAndroidSmoke(apkPath: String, requestedAppId: String, selectedSerial: String) {
         if (!selectedSerial.matches(Regex("[A-Za-z0-9._:-]{1,128}")) || apkPath.isBlank()) {
             Toast.makeText(this, "Enter an APK path and explicitly select its device serial first.", Toast.LENGTH_LONG).show()
@@ -1146,7 +1193,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                         "Existing app installation may be updated. No logcat is collected. Review the screenshot manually; this is not a release approval.")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Run smoke test") { _, _ ->
-                        runAndroidDeviceCommand("smoke", item.relativePath, pkg, selectedSerial, item.fingerprint.sha256)
+                        runAndroidDeviceCommand("smoke", item.relativePath, pkg, selectedSerial, item.fingerprint.sha256,
+                            captureSmoke = ReleaseLabHistory.fromMetadata(item, System.currentTimeMillis()))
                     }.show()
             }
         }.start()
@@ -1192,7 +1240,12 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         deviceOutput?.append("\n[logcat stream stopped by user]")
     }
 
-    private fun runAndroidDeviceCommand(action: String, vararg arguments: String) {
+    private fun runAndroidDeviceCommand(
+        action: String,
+        vararg arguments: String,
+        captureSmoke: ReleaseLabHistory.Record? = null,
+        captureInstall: ReleaseLabHistory.Record? = null,
+    ) {
         if (!::deviceRunner.isInitialized) return
         if (deviceLogcatStreaming) {
             deviceLogcatStreaming = false
@@ -1210,6 +1263,21 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
             override fun onFinished(exitCode: Int?, error: String?) {
                 if (!error.isNullOrBlank()) output.append("\n").append(error)
+                val captured = when (action) {
+                    "smoke" -> captureSmoke?.let {
+                        runCatching { ReleaseLabHistory.automatedSmokeResult(it, exitCode, error, System.currentTimeMillis()) }.getOrNull()
+                    }
+                    "install-reviewed" -> captureInstall?.let {
+                        runCatching { ReleaseLabHistory.automatedInstallResult(it, exitCode, error, System.currentTimeMillis()) }.getOrNull()
+                    }
+                    else -> null
+                }
+                if (captured != null && saveReleaseHistory(captured)) {
+                    output.append("\n[Release Lab: recorded automated ")
+                        .append(if (action == "smoke") "smoke" else "install")
+                        .append(" command result: ")
+                        .append(captured.outcome?.label ?: "unknown").append("]")
+                }
                 output.append("\n[exit code: ").append(exitCode ?: "unknown").append("]")
                 deviceOutput?.text = output.toString().take(50000)
                 if (exitCode == 0 && action in setOf("screenshot", "capture", "smoke")) {
@@ -1287,7 +1355,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     private fun showDeviceCaptureDetails(capture: DeviceTestHistory.Capture, captures: List<DeviceTestHistory.Capture>) {
         val others = captures.filter { it.screenshotFile != capture.screenshotFile }
-        val actions = mutableListOf("View screenshot", "View saved log")
+        val actions = mutableListOf("View screenshot", "View saved log", "Verify screenshot content")
         if (others.isNotEmpty()) actions.add("Compare screenshots")
         AlertDialog.Builder(this)
             .setTitle("${capture.timestamp} · ${capture.serial}")
@@ -1295,7 +1363,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 when (index) {
                     0 -> showDeviceScreenshot(capture.screenshotFile)
                     1 -> showDeviceLogcat(capture.logFile)
-                    2 -> chooseDeviceCapture("Choose comparison capture", others) { other ->
+                    2 -> verifyDeviceScreenshotContent(capture.screenshotFile)
+                    3 -> chooseDeviceCapture("Choose comparison capture", others) { other ->
                         showDeviceCaptureComparison(capture, other)
                     }
                 }
@@ -1304,6 +1373,44 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 chooseDeviceCapture("Device test history", captures) { showDeviceCaptureDetails(it, captures) }
             }
             .show()
+    }
+
+    private fun verifyDeviceScreenshotContent(screenshot: File) {
+        if (!DeviceTestHistory.isSafeCaptureFile(env.rootfs, projectRoot, screenshot, DeviceTestHistory.MAX_CAPTURE_SCREENSHOT_BYTES)) {
+            Toast.makeText(this, "Screenshot path is invalid or outside device history.", Toast.LENGTH_LONG).show()
+            return
+        }
+        Toast.makeText(this, "Verifying screenshot content…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val result = runCatching { ScreenshotContentVerifier.verify(screenshot) }.getOrElse { error ->
+                ScreenshotContentVerifier.Result(
+                    ScreenshotContentVerifier.Status.INVALID, null, null, null, null,
+                    detail = "Verification failed: ${error.message ?: error.javaClass.simpleName}",
+                )
+            }
+            val report = ScreenshotContentVerifier.format(result)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val text = TextView(this).apply {
+                    text = report
+                    textSize = 12f
+                    setTextColor(0xffdce6f2.toInt())
+                    typeface = android.graphics.Typeface.MONOSPACE
+                    setTextIsSelectable(true)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                }
+                AlertDialog.Builder(this)
+                    .setTitle("Screenshot content verification")
+                    .setView(ScrollView(this).apply { addView(text) })
+                    .setPositiveButton("Close", null)
+                    .setNeutralButton("Copy report") { _, _ ->
+                        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe screenshot verification", report))
+                        Toast.makeText(this, "Verification report copied.", Toast.LENGTH_SHORT).show()
+                    }
+                    .show()
+            }
+        }.start()
     }
 
     private fun showDeviceCaptureComparison(first: DeviceTestHistory.Capture, second: DeviceTestHistory.Capture) {
@@ -3035,37 +3142,14 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         return if (File(projectRoot, "index.html").isFile) "python3 -m http.server 8000 --bind 0.0.0.0" else ""
     }
 
-    private fun readWorkflowRecipes(): List<WorkflowRecipe.Recipe> = runCatching {
-        val raw = getSharedPreferences("workflow_recipes", MODE_PRIVATE).getString(projectRoot.absolutePath, "[]") ?: "[]"
-        val array = JSONArray(raw)
-        (0 until minOf(array.length(), WorkflowRecipe.MAX_RECIPES)).mapNotNull { index ->
-            runCatching step@{
-                val item = array.getJSONObject(index)
-                val steps = item.getJSONArray("steps")
-                if (steps.length() !in 1..WorkflowRecipe.MAX_STEPS) return@step null
-                WorkflowRecipe.validate(item.getString("id"), item.getString("name"),
-                    (0 until steps.length()).map { steps.getString(it) },
-                    item.optBoolean("reviewBetweenSteps", false))?.copy(
-                    trigger = WorkflowReviewTrigger.restore(item.optString("triggerKind"),
-                        if (item.isNull("triggerAt")) null else item.optLong("triggerAt", -1)))
-            }.getOrNull()
-        }.distinctBy { it.id }
-    }.getOrDefault(emptyList())
+    private fun readWorkflowRecipes(): List<WorkflowRecipe.Recipe> =
+        WorkflowRecipeStore.read(this, projectRoot.absolutePath)
 
     private fun writeWorkflowRecipes(recipes: List<WorkflowRecipe.Recipe>) {
-        val array = JSONArray()
-        recipes.take(WorkflowRecipe.MAX_RECIPES).forEach { recipe ->
-            array.put(JSONObject().apply {
-                put("id", recipe.id); put("name", recipe.name)
-                put("steps", JSONArray(recipe.steps))
-                put("reviewBetweenSteps", recipe.reviewBetweenSteps)
-                recipe.trigger?.let { trigger ->
-                    put("triggerKind", trigger.kind.name)
-                    put("triggerAt", trigger.dueAt ?: JSONObject.NULL)
-                }
-            })
-        }
-        getSharedPreferences("workflow_recipes", MODE_PRIVATE).edit().putString(projectRoot.absolutePath, array.toString()).apply()
+        val previous = readWorkflowRecipes()
+        val bounded = recipes.take(WorkflowRecipe.MAX_RECIPES)
+        WorkflowRecipeStore.write(this, projectRoot.absolutePath, bounded)
+        runCatching { WorkflowReminderScheduler.rescheduleProject(this, projectRoot.absolutePath, previous, bounded) }
     }
 
     private fun showWorkflowRecipes() {
@@ -3104,12 +3188,13 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val current = readWorkflowRecipes().firstOrNull { it.id == id } ?: return
         val options = WorkflowReviewTrigger.Kind.entries
         val date = current.trigger?.dueAt?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) }
-        AlertDialog.Builder(this).setTitle("In-app review reminder · ${current.trigger?.kind?.label ?: "Off"}")
+        AlertDialog.Builder(this).setTitle("Review reminder · ${current.trigger?.kind?.label ?: "Off"}")
             .setNeutralButton("About") { _, _ ->
                 AlertDialog.Builder(this).setTitle("Review reminders")
                     .setMessage("Current: ${current.trigger?.kind?.label ?: "Off"}${date?.let { " · $it" }.orEmpty()}\n" +
-                        "When this project is open, due recipes are highlighted. No background alarm, automatic build, or replay occurs.")
-                    .setPositiveButton("Back") { _, _ -> configureWorkflowReviewTrigger(id) }.show()
+                        "Scheduled reminders post a private Android notification at the due time, including when this project is not open. Delivery is inexact by default and can be delayed under Doze/battery optimization; you can request exact timing when Android allows it. Delivery requires notification permission and is cleared by Android force-stop; reminders are restored after reboot, clock or timezone changes. Event reminders are highlighted while this project is open. No automatic build, task start, or replay occurs.\n\nTiming: ${reminderTimingSummary()}")
+                    .setNegativeButton("Back") { _, _ -> configureWorkflowReviewTrigger(id) }
+                    .setPositiveButton("Timing") { _, _ -> showWorkflowReminderTiming(id) }.show()
             }.setItems((listOf("Off") + options.map { it.label }).toTypedArray()) { _, index ->
                 if (index == 0) saveWorkflowReviewTrigger(id, null)
                 else {
@@ -3122,7 +3207,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                             filters = arrayOf(android.text.InputFilter.LengthFilter(5))
                         }
                         val dialog = AlertDialog.Builder(this).setTitle("Schedule one review")
-                            .setView(minutes).setMessage("Choose 1 minute to 7 days. The reminder is shown when the project is open at or after that time.")
+                            .setView(minutes).setMessage("Choose 1 minute to 7 days. A private Android notification is scheduled for the due time. Delivery uses inexact timing by default, or exact timing only when requested and allowed by Android; the recipe is highlighted when open. No task starts automatically.")
                             .setNegativeButton("Cancel", null).setPositiveButton("Schedule", null).create()
                         dialog.setOnShowListener {
                             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -3135,6 +3220,58 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     } else saveWorkflowReviewTrigger(id, WorkflowReviewTrigger.Trigger(kind))
                 }
             }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun reminderTimingSummary(): String {
+        val requested = WorkflowReminderSettings.exactRequested(this)
+        val allowed = WorkflowReminderScheduler.exactAlarmAllowed(this)
+        return when {
+            !requested -> "Inexact alarms (default). Exact timing is not requested."
+            allowed -> "Exact alarms when supported (requested and allowed). Android can still delay delivery under Doze or battery rules."
+            else -> "Exact timing is requested but not allowed by Android; reminders fall back to inexact alarms."
+        }
+    }
+
+    private fun rescheduleReminderAlarms() {
+        runCatching { WorkflowReminderScheduler.syncProject(this, projectRoot.absolutePath, readWorkflowRecipes()) }
+    }
+
+    private fun showWorkflowReminderTiming(id: String) {
+        val requested = WorkflowReminderSettings.exactRequested(this)
+        val allowed = WorkflowReminderScheduler.exactAlarmAllowed(this)
+        val status = when {
+            !requested -> "Reminders currently use inexact alarms."
+            allowed -> "Reminders currently request exact alarms when supported. Android can still delay delivery under Doze or battery rules."
+            else -> "Exact timing is requested, but Android exact-alarm access is not allowed. Reminders currently fall back to inexact alarms."
+        }
+        AlertDialog.Builder(this).setTitle("Reminder timing")
+            .setMessage("$status\n\nExact alarms can deliver closer to the selected time. Android 12 and newer may require special exact-alarm access for ClydeVibe. If access is denied or unavailable, reminders stay inexact. Reminders never start tasks automatically.")
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Use inexact") { _, _ ->
+                WorkflowReminderSettings.setExactRequested(this, false)
+                rescheduleReminderAlarms()
+                Toast.makeText(this, "Scheduled reminders will use inexact alarms.", Toast.LENGTH_SHORT).show()
+                showWorkflowReminderTiming(id)
+            }
+            .setPositiveButton("Use exact") { _, _ ->
+                WorkflowReminderSettings.setExactRequested(this, true)
+                rescheduleReminderAlarms()
+                if (Build.VERSION.SDK_INT >= 31 && !allowed) {
+                    val opened = runCatching {
+                        startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
+                    }.isSuccess
+                    if (opened) {
+                        awaitingExactAlarmAccess = true
+                        Toast.makeText(this, "Allow exact alarms for ClydeVibe. Without access, reminders stay inexact.", Toast.LENGTH_LONG).show()
+                    } else {
+                        Toast.makeText(this, "Exact-alarm settings are unavailable. Reminders stay inexact.", Toast.LENGTH_LONG).show()
+                        showWorkflowReminderTiming(id)
+                    }
+                } else {
+                    Toast.makeText(this, "Exact timing is requested and allowed.", Toast.LENGTH_SHORT).show()
+                    showWorkflowReminderTiming(id)
+                }
+            }.show()
     }
 
     private fun saveWorkflowReviewTrigger(id: String, trigger: WorkflowReviewTrigger.Trigger?) {
@@ -3688,7 +3825,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         else {
             dialog.setItems(records.map { item ->
                 val date = android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", item.atMs)
-                val kind = item.check?.let { "${it.label} · ${item.outcome?.label} (reported)" } ?: "Inspected"
+                val origin = if (item.source == ReleaseLabHistory.Source.USER) "reported" else "command exit"
+                val kind = item.check?.let { "${it.label} · ${item.outcome?.label} ($origin)" } ?: "Inspected"
                 "$date · $kind\n${item.path} · ${item.digest.take(12)}"
             }.toTypedArray()) { _, index ->
                 records.getOrNull(index)?.let { item ->
@@ -3698,7 +3836,15 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                         appendLine("Size: ${item.size} bytes")
                         appendLine("Application ID: ${item.packageId ?: "unavailable"}")
                         appendLine("Version: ${item.versionName ?: "unavailable"} (${item.versionCode ?: "unavailable"})")
-                        if (item.check != null) {
+                        if (item.source == ReleaseLabHistory.Source.AUTOMATED_SMOKE_COMMAND) {
+                            appendLine("Automated smoke command (install, launch, screenshot): ${item.outcome?.label}")
+                            appendLine("Captured from the clydevibe-android smoke process exit status for the exact reviewed APK. " +
+                                "This records only command completion: a zero exit does not prove screenshot contents, UI behavior, hardware acceptance, signing trust or release approval.")
+                        } else if (item.source == ReleaseLabHistory.Source.AUTOMATED_INSTALL_COMMAND) {
+                            appendLine("Automated reviewed install command: ${item.outcome?.label}")
+                            appendLine("Captured from the clydevibe-android install-reviewed process exit status for the exact reviewed APK. " +
+                                "This records only install-command completion: a zero exit does not prove app launch, runtime behavior, hardware acceptance, signing trust or release approval.")
+                        } else if (item.check != null) {
                             appendLine("User-reported ${item.check.label}: ${item.outcome?.label}")
                             appendLine("This does not verify installation, hardware results, signing or release approval.")
                         } else appendLine("Historical inspection only; the file may have changed or been removed.")
@@ -3722,7 +3868,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun recordReleaseResult(item: ApkReleaseLab.Metadata) {
-        val checks = ReleaseLabHistory.Check.values()
+        val checks = ReleaseLabHistory.Check.values().filterNot {
+            it == ReleaseLabHistory.Check.SMOKE_COMMAND || it == ReleaseLabHistory.Check.INSTALL_COMMAND
+        }
         AlertDialog.Builder(this).setTitle("Record user-reported result")
             .setItems(checks.map { it.label }.toTypedArray()) { _, index ->
                 val check = checks.getOrNull(index) ?: return@setItems
@@ -3803,7 +3951,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 val item = metadata.first()
                 appendLine(signingReferenceSummary(item, detailed = false))
             }
-            appendLine("Signer metadata reported by Android is not full APK signature verification, proof of signing-key rotation, or a guarantee that an update can install.")
+            appendLine("Signer metadata reported by Android is not full APK signature verification, proof of signing-key rotation, or a guarantee that an update can install. Open Signing lineage report → Verify rotation proof for cryptographic v3/v3.1 proof-of-rotation verification across v2/v3/v3.1 signers.")
         }
         val preview = TextView(this).apply {
             text = report
@@ -3823,14 +3971,15 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .setNegativeButton("Close", null)
         val otherApks = discoveredArtifacts.filter { it.extension.equals("apk", true) && it != files.first() }
         if (files.size == 1) dialog.setPositiveButton("Actions") { _, _ ->
-            val actions = listOf("Record test result", "Verify APK signature", "Signing lineage report") +
+            val actions = listOf("Record test result", "Verify APK signature", "Signing lineage report", "Combined signature + lineage report") +
                 if (otherApks.isNotEmpty()) listOf("Compare another APK") else emptyList()
             AlertDialog.Builder(this).setTitle("APK actions").setItems(actions.toTypedArray()) { _, index ->
                 when (index) {
                     0 -> recordReleaseResult(metadata.first())
                     1 -> verifyReleaseApk(files.first(), metadata.first())
-                    2 -> showSigningLineageReport(metadata.first())
-                    3 -> AlertDialog.Builder(this).setTitle("Select APK B")
+                    2 -> showSigningLineageReport(files.first(), metadata.first())
+                    3 -> runCombinedSignatureReport(files.first(), metadata.first())
+                    4 -> AlertDialog.Builder(this).setTitle("Select APK B")
                         .setItems(otherApks.map { it.relativeTo(projectRoot).path }.toTypedArray()) { _, which ->
                             otherApks.getOrNull(which)?.let { inspectReleaseApks(listOf(files.first(), it)) }
                         }.setNegativeButton("Cancel", null).show()
@@ -3867,7 +4016,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         appendLine("Comparisons are evidence of observed current certificates only; they do not prove key rotation lineage, verify an APK signature, or authorize installation.")
     }
 
-    private fun showSigningLineageReport(item: ApkReleaseLab.Metadata) {
+    private fun showSigningLineageReport(file: File, item: ApkReleaseLab.Metadata) {
         val report = buildString {
             appendLine("Reviewed APK: ${item.relativePath}")
             appendLine("SHA-256: ${item.fingerprint.sha256}")
@@ -3877,6 +4026,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             else item.signingCertificates.forEach { appendLine("  $it") }
             appendLine()
             appendLine(signingReferenceSummary(item, detailed = true))
+            appendLine("Cryptographic proof-of-rotation lineage: not checked in this fingerprint report. " +
+                "Use Verify rotation proof to read the reviewed APK's v2/v3/v3.1 signers and check each parent signature and SDK-targeted signer binding in the lineage.")
             appendLine("Stable updates require the same signing key and a configured signing lineage. " +
                 "Inspecting certificates does not run apksigner, prove key continuity, or authorize publishing.")
         }
@@ -3894,6 +4045,136 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe signing lineage", report))
                 Toast.makeText(this, "Signing lineage report copied.", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Close", null)
+            .setPositiveButton("Verify rotation proof") { _, _ -> verifyApkRotationLineage(file, item) }
+            .show()
+    }
+
+    private fun verifyApkRotationLineage(file: File, item: ApkReleaseLab.Metadata) {
+        val apk = runCatching { ApkReleaseLab.safeApk(projectRoot, file) }.getOrElse {
+            Toast.makeText(this, "APK is no longer available. Refresh Release Lab.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val path = apk.relativeTo(projectRoot.canonicalFile).path
+        AlertDialog.Builder(this).setTitle("Verify proof of rotation?")
+            .setMessage("$path\nSHA-256: ${item.fingerprint.sha256}\n\nReads the APK Signing Block v2/v3/v3.1 signers and the v3/v3.1 proof-of-rotation certificates, checks each parent signature against the child certificate, and checks SDK-targeted signer consistency. " +
+                "The result is bound to the reviewed SHA-256 and Android-reported current signer fingerprints. " +
+                "This does not verify the APK content signature, approve installation, or establish signing trust.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Verify") { _, _ ->
+                val generation = ++releaseInspectionGeneration
+                var work: java.util.concurrent.Future<*>? = null
+                val progress = AlertDialog.Builder(this)
+                    .setTitle("Verifying proof of rotation")
+                    .setMessage("Checking proof-of-rotation lineage signatures on the reviewed APK…")
+                    .setCancelable(false)
+                    .setNegativeButton("Cancel") { _, _ ->
+                        releaseInspectionGeneration++
+                        work?.cancel(true)
+                    }.show()
+                work = releaseLabWorker.submit {
+                    val result = ApkSigningLineage.verify(projectRoot, apk,
+                        item.signingCertificates.toSet(), item.fingerprint.sha256)
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed || generation != releaseInspectionGeneration) return@runOnUiThread
+                        progress.dismiss()
+                        showRotationLineageResult(result)
+                    }
+                }
+            }.show()
+    }
+
+    private fun showRotationLineageResult(result: ApkSigningLineage.Result) {
+        val report = ApkSigningLineage.format(result)
+        val details = TextView(this).apply {
+            text = report
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("APK proof-of-rotation")
+            .setView(ScrollView(this).apply { addView(details, ViewGroup.LayoutParams(-1, -2)) })
+            .setNeutralButton("Copy report") { _, _ ->
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe proof-of-rotation", report))
+                Toast.makeText(this, "Proof-of-rotation report copied.", Toast.LENGTH_SHORT).show()
+            }
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
+    private fun runCombinedSignatureReport(file: File, item: ApkReleaseLab.Metadata) {
+        val apk = runCatching { ApkReleaseLab.safeApk(projectRoot, file) }.getOrElse {
+            Toast.makeText(this, "APK is no longer available. Refresh Release Lab.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val path = apk.relativeTo(projectRoot.canonicalFile).path
+        AlertDialog.Builder(this).setTitle("Run combined signature review?")
+            .setMessage("$path\nSHA-256: ${item.fingerprint.sha256}\n\nRuns installed Android SDK apksigner on a digest-matched temporary copy, then checks the v3/v3.1 proof-of-rotation lineage and v2/v3/v3.1 signer bindings on the reviewed APK. " +
+                "No APK is installed, signed, or published. The combined report does not establish signer trust, update acceptance, or release approval.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Run review") { _, _ ->
+                val generation = ++releaseInspectionGeneration
+                var lineageWork: java.util.concurrent.Future<*>? = null
+                var progressDialog: AlertDialog? = null
+                progressDialog = AlertDialog.Builder(this)
+                    .setTitle("Checking signature and lineage")
+                    .setMessage("Running apksigner on a temporary copy, then verifying proof-of-rotation lineage…")
+                    .setCancelable(false)
+                    .setNegativeButton("Stop") { _, _ ->
+                        releaseInspectionGeneration++
+                        apkVerificationRunner.stop()
+                        lineageWork?.cancel(true)
+                        progressDialog?.dismiss()
+                    }.show()
+                val output = TaskLogTriage.Capture()
+                apkVerificationRunner.run(
+                    "clydevibe-android verify-apk ${shellQuote("./$path")} ${shellQuote(item.fingerprint.sha256)}",
+                    object : ProjectCommandRunner.Listener {
+                        override fun onOutput(text: String) { output.append(text) }
+                        override fun onFinished(exitCode: Int?, error: String?) {
+                            if (isFinishing || isDestroyed || generation != releaseInspectionGeneration) return
+                            lineageWork = releaseLabWorker.submit {
+                                val lineage = runCatching {
+                                    ApkSigningLineage.verify(projectRoot, apk, item.signingCertificates.toSet(), item.fingerprint.sha256)
+                                }.getOrElse {
+                                    ApkSigningLineage.Result(ApkSigningLineage.Status.UNAVAILABLE,
+                                        item.fingerprint.sha256, null, null,
+                                        it.message ?: "Could not verify proof-of-rotation lineage.")
+                                }
+                                runOnUiThread {
+                                    if (isFinishing || isDestroyed || generation != releaseInspectionGeneration) return@runOnUiThread
+                                    progressDialog?.dismiss()
+                                    val passed = exitCode == 0 && error == null
+                                    val assessment = ApkUpdateEvidence.assess(item.fingerprint.sha256, passed, lineage)
+                                    val base = ApkUpdateEvidence.format(assessment, lineage, exitCode, error, output.snapshot())
+                                    val report = base + "\n\nObserved reference comparison:\n" + signingReferenceSummary(item, detailed = true)
+                                    showCombinedSignatureReport(report)
+                                }
+                            }
+                        }
+                    })
+            }.show()
+    }
+
+    private fun showCombinedSignatureReport(report: String) {
+        val view = TextView(this).apply {
+            text = report
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("APK update evidence")
+            .setView(ScrollView(this).apply { addView(view, ViewGroup.LayoutParams(-1, -2)) })
+            .setNeutralButton("Copy report") { _, _ ->
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe update evidence", report))
+                Toast.makeText(this, "Update evidence report copied.", Toast.LENGTH_SHORT).show()
             }
             .setPositiveButton("Close", null)
             .show()

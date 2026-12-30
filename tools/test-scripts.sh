@@ -425,6 +425,26 @@ before="$(wc -l < "$FAKE_ADB_LOG")"
 printf 'changed' > "$smoke_apk"
 if clydevibe-android device smoke "$smoke_apk" com.example.clydetest TESTSERIAL "$smoke_sha" >/dev/null 2>&1; then echo "accepted changed smoke APK" >&2; exit 1; fi
 if tail -n "+$((before + 1))" "$FAKE_ADB_LOG" | grep -F 'install -r' >/dev/null; then echo "installed a changed APK" >&2; exit 1; fi
+# Reviewed install-only workflow pins bytes and target, and never launches or captures.
+install_apk="$tmp/project/install.apk"
+printf 'install-only apk bytes' > "$install_apk"
+install_sha="$(sha256sum < "$install_apk")"; install_sha="${install_sha%% *}"
+before="$(wc -l < "$FAKE_ADB_LOG")"
+clydevibe-android device install-reviewed "$install_apk" TESTSERIAL "$install_sha" | grep -F 'Install accepted on TESTSERIAL' >/dev/null
+new_commands="$(tail -n "+$((before + 1))" "$FAKE_ADB_LOG")"
+printf '%s\n' "$new_commands" | grep -F -- '-s TESTSERIAL install -r' >/dev/null
+if printf '%s\n' "$new_commands" | grep -E 'shell am start|screencap|logcat' >/dev/null; then echo "install-only workflow launched or captured" >&2; exit 1; fi
+if clydevibe-android device install-reviewed "$install_apk" WRONG "$install_sha" >/dev/null 2>&1; then echo "accepted wrong approved install target" >&2; exit 1; fi
+before="$(wc -l < "$FAKE_ADB_LOG")"
+printf 'changed install bytes' > "$install_apk"
+if clydevibe-android device install-reviewed "$install_apk" TESTSERIAL "$install_sha" >/dev/null 2>&1; then echo "accepted changed install APK" >&2; exit 1; fi
+if tail -n "+$((before + 1))" "$FAKE_ADB_LOG" | grep -F 'install -r' >/dev/null; then echo "installed a changed APK in install-only workflow" >&2; exit 1; fi
+failed_apk="$tmp/project/install-fail.apk"
+printf 'reviewed failure apk bytes' > "$failed_apk"
+failed_sha="$(sha256sum < "$failed_apk")"; failed_sha="${failed_sha%% *}"
+before="$(wc -l < "$FAKE_ADB_LOG")"
+if FAKE_ADB_INSTALL_RESULT=Failure clydevibe-android device install-reviewed "$failed_apk" TESTSERIAL "$failed_sha" >/dev/null 2>&1; then echo "accepted failed reviewed install" >&2; exit 1; fi
+if tail -n "+$((before + 1))" "$FAKE_ADB_LOG" | grep -E 'shell am start|screencap' >/dev/null; then echo "launched or captured after failed reviewed install" >&2; exit 1; fi
 clydevibe-android device logcat
 clydevibe-android device logcat 'ClydeVibe:D'
 clydevibe-android device live-logcat 5 'ClydeVibe:D'

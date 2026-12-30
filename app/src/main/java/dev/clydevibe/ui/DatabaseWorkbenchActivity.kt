@@ -1,6 +1,7 @@
 package dev.clydevibe.ui
 
 import android.app.Activity
+import dev.clydevibe.voice.WorkbenchWakeNavigation
 import android.app.AlertDialog
 import android.os.Bundle
 import android.database.sqlite.SQLiteDatabase
@@ -14,6 +15,7 @@ import java.io.File
 import java.util.concurrent.Executors
 
 class DatabaseWorkbenchActivity : Activity() {
+    private val workbenchWake = WorkbenchWakeNavigation(this) { "/" + projectRoot.relativeTo(java.io.File(filesDir, "rootfs").canonicalFile).path }
     private val executor = Executors.newSingleThreadExecutor()
     private lateinit var projectRoot: File
     private lateinit var databasePath: EditText
@@ -22,6 +24,10 @@ class DatabaseWorkbenchActivity : Activity() {
     private lateinit var runButton: TextView
     private lateinit var writeEnabled: CheckBox
     private lateinit var writeButton: TextView
+
+    override fun onResume() { super.onResume(); workbenchWake.resume() }
+
+    override fun onPause() { workbenchWake.pause(); super.onPause() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
