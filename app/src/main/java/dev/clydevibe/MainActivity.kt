@@ -58,6 +58,7 @@ import dev.clydevibe.ui.LayoutPolicy
 import dev.clydevibe.ui.KeyboardShortcutBindings
 import dev.clydevibe.ui.TerminalContextMenu
 import dev.clydevibe.ui.TerminalView
+import dev.clydevibe.ui.TerminalTranscriptSnapshot
 import dev.clydevibe.ui.ProjectIdeActivity
 import dev.clydevibe.ui.ProjectCommandRunner
 import dev.clydevibe.ui.ApiWorkbenchActivity
@@ -205,6 +206,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingTranscriptExport = savedInstanceState?.getString("main.terminal_transcript_snapshot")
+        TerminalTranscriptSnapshot.prune(cacheDir, pendingTranscriptExport)
         try {
             env = AppEnv(this)
             agentProfiles = AgentProfileStore(this)
@@ -376,18 +379,22 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             return
         }
         if (requestCode == REQUEST_EXPORT_TRANSCRIPT) {
-            val transcript = pendingTranscriptExport
+            val snapshot = TerminalTranscriptSnapshot.resolve(cacheDir, pendingTranscriptExport)
             pendingTranscriptExport = null
-            if (resultCode == RESULT_OK && data?.data != null && transcript != null) {
+            if (resultCode == RESULT_OK) {
                 runCatching {
-                    contentResolver.openOutputStream(data.data!!)?.bufferedWriter()?.use { it.write(transcript) }
-                        ?: error("Could not open the selected document.")
+                    val destination = data?.data ?: error("No document selected.")
+                    val transcript = snapshot ?: error("The saved transcript is no longer available.")
+                    contentResolver.openOutputStream(destination)?.use { output ->
+                        transcript.inputStream().use { it.copyTo(output) }
+                    } ?: error("Could not open the selected document.")
                 }.onSuccess {
                     Toast.makeText(this, "Terminal transcript saved.", Toast.LENGTH_LONG).show()
                 }.onFailure {
                     Toast.makeText(this, "Transcript export failed: ${it.message}", Toast.LENGTH_LONG).show()
                 }
             }
+            snapshot?.delete()
             return
         }
         if (requestCode != REQUEST_APP_INSTALL_PERMISSION) return
@@ -601,6 +608,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     override fun onPause() {
         try { unregisterReceiver(heyClydeReceiver) } catch (_: IllegalArgumentException) {}
         super.onPause()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("main.terminal_transcript_snapshot", pendingTranscriptExport)
     }
 
     private fun openProjectIde(
@@ -920,6 +932,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         templateRunner?.close()
         templateRunner = null
         try { unbindService(connection) } catch (_: IllegalArgumentException) {}
+        if (isFinishing) {
+            TerminalTranscriptSnapshot.resolve(cacheDir, pendingTranscriptExport)?.delete()
+            pendingTranscriptExport = null
+        }
         super.onDestroy()
     }
 
@@ -4433,14 +4449,26 @@ jobs:
             Toast.makeText(this, "There is no terminal output to export.", Toast.LENGTH_SHORT).show()
             return
         }
-        pendingTranscriptExport = transcript
+        if (pendingTranscriptExport != null) {
+            Toast.makeText(this, "Finish the pending transcript export first.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val snapshot = runCatching { TerminalTranscriptSnapshot.create(cacheDir, transcript) }.getOrElse {
+            Toast.makeText(this, "Could not prepare transcript export.", Toast.LENGTH_LONG).show()
+            return
+        }
+        pendingTranscriptExport = snapshot.name
         val safeName = session.displayTitle.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifBlank { "terminal" }
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "text/plain"
             putExtra(Intent.EXTRA_TITLE, "clydevibe-$safeName-transcript.txt")
         }
-        startActivityForResult(intent, REQUEST_EXPORT_TRANSCRIPT)
+        runCatching { startActivityForResult(intent, REQUEST_EXPORT_TRANSCRIPT) }.onFailure {
+            pendingTranscriptExport = null
+            snapshot.delete()
+            Toast.makeText(this, "Could not open document picker.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun addTerminalBookmark(view: TerminalView = activeTerminalView()) {
