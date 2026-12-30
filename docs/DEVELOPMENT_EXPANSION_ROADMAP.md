@@ -146,7 +146,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Declared task suggestions from complete bounded npm, Makefile and Gradle manifest previews, with explicit folder/command review and no execution during discovery.
 
-**Remaining:** remote editing and native remote build orchestration; live-network acceptance requires an authorized SSH host.
+- Explicit bounded existing-file remote text replacement with before/after review, SHA-256 and identity revalidation, no-symlink child traversal, cooperative locking and same-directory atomic replacement. Requires a compatible Linux/Python host; no automatic retry on ambiguous connection failure.
+
+**Remaining:** native remote build orchestration and broader remote editor capabilities; live-network acceptance requires an authorized SSH host.
 
 ### Phase 10 — Voice coding and “Hey Clyde”
 **Implemented foundation**
