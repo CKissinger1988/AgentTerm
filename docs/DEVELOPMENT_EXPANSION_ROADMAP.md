@@ -109,6 +109,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** native HTTP/API request workbench with saved project collections and secret-header redaction; SQLite database browser with bounded read-only query defaults; Linux environment/toolchain doctor.
 
+- Preview source navigation offers explicit existing local file and directory index candidates, opening selected files through the guarded editor. Remote URLs, hidden paths, symlink aliases, traversal and unresolvable dynamic routes are excluded; users can open Project Intelligence to locate other sources. No JavaScript injection or source-map claims.
+
 **Implemented next slice:** named API environments are encrypted with an Android Keystore AES-GCM key and can be saved, loaded, and deleted independently of request collections.
 
 **Implemented next slice:** named encrypted API environments with AES-GCM profile-name authentication; request URL, header, and body templates can reference the loaded environment values.
