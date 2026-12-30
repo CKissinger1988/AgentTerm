@@ -9,13 +9,15 @@ internal object RemoteTaskHistory {
     const val MAX_RECORDS = 20
     enum class Outcome { PENDING, SUCCESS, FAILURE, UNKNOWN, STOPPED }
     data class Entry(val id: String, val profile: String, val started: Long, val duration: Long,
-                     val outcome: Outcome, val exitCode: Int?)
-    fun begin(profile: RemoteSshProfile, now: Long): Entry {
+                     val outcome: Outcome, val exitCode: Int?, val sequenceId: String? = null,
+                     val step: Int? = null, val total: Int? = null)
+    fun begin(profile: RemoteSshProfile, now: Long, sequence: RemoteTaskSequence? = null): Entry {
         val identity = listOf(profile.host, profile.username, profile.port.toString(), profile.remotePath)
             .joinToString("\u0000")
         val hash = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        return Entry(UUID.randomUUID().toString(), hash, now, 0, Outcome.PENDING, null)
+        return Entry(UUID.randomUUID().toString(), hash, now, 0, Outcome.PENDING, null,
+            sequence?.id, sequence?.step, sequence?.total)
     }
     fun finish(entry: Entry, now: Long, code: Int?, error: Boolean, stopped: Boolean = false): Entry {
         val result = when {
@@ -32,7 +34,9 @@ internal object RemoteTaskHistory {
     fun encode(entries: List<Entry>): String = JSONArray().apply {
         entries.take(MAX_RECORDS).forEach {
             put(JSONArray().put(it.id).put(it.profile).put(it.started).put(it.duration)
-                .put(it.outcome.name).put(it.exitCode ?: org.json.JSONObject.NULL))
+                .put(it.outcome.name).put(it.exitCode ?: org.json.JSONObject.NULL)
+                .put(it.sequenceId ?: org.json.JSONObject.NULL).put(it.step ?: org.json.JSONObject.NULL)
+                .put(it.total ?: org.json.JSONObject.NULL))
         }
     }.toString()
 
@@ -48,8 +52,14 @@ internal object RemoteTaskHistory {
                 val duration = item.getLong(3)
                 require(UUID.fromString(id).toString() == id && profile.matches(Regex("[0-9a-f]{64}")) &&
                     started > 0 && duration >= 0)
+                val sequence = if (item.isNull(6)) null else item.getString(6)
+                val step = if (item.isNull(7)) null else item.getInt(7)
+                val total = if (item.isNull(8)) null else item.getInt(8)
+                require(if (sequence == null) step == null && total == null else
+                    UUID.fromString(sequence).toString() == sequence && total != null && total in 2..5 &&
+                        step != null && step in 1..total)
                 Entry(id, profile, started, duration, Outcome.valueOf(item.getString(4)),
-                    if (item.isNull(5)) null else item.getInt(5))
+                    if (item.isNull(5)) null else item.getInt(5), sequence, step, total)
             }.getOrNull()
         }.distinctBy { it.id }
     }.getOrDefault(emptyList())

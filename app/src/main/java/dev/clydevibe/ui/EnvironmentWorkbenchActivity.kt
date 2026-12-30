@@ -174,7 +174,11 @@ class EnvironmentWorkbenchActivity : Activity() {
             addView(action("Run remote task") { runRemoteTask(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(38), 1f))
             addView(action("Browse remote") { browseRemote(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(38), 1f))
         })
-        remoteControls.addView(action("Remote task history") { showRemoteTaskHistory() }, LinearLayout.LayoutParams(-1, dp(34)))
+        remoteControls.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(action("Remote task history") { showRemoteTaskHistory() }, LinearLayout.LayoutParams(0, dp(34), 1f))
+            addView(action("Task sequence") { showRemoteSequence(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(34), 1f))
+        })
         val remoteActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         remoteActions.addView(action("Connect SSH") { connectRemote(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(38), 1f))
         remoteActions.addView(action("Save profile") { saveRemoteProfile(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(38), 1f))
@@ -650,6 +654,51 @@ class EnvironmentWorkbenchActivity : Activity() {
             .show()
     }
 
+    private fun showRemoteSequence(profile: RemoteSshProfile?) {
+        if (profile == null || activeRemoteTask != null) return
+        if (!File(env.rootfs, "usr/bin/ssh").isFile) { showRemoteInstallRequired(); return }
+        val input = EditText(this).apply {
+            hint = "One command per line, e.g.\nnpm run build\nnpm test"
+            minLines = 3
+            maxLines = 8
+            filters = arrayOf(android.text.InputFilter.LengthFilter(8192))
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Prepare remote task sequence")
+            .setMessage("Enter 2–5 commands for ${profile.displayName} · ${profile.remotePath}. Each next command requires approval after a successful result. Commands are not saved.")
+            .setView(input).setNegativeButton("Cancel", null).setPositiveButton("Review", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val sequence = RemoteTaskSequence.review(profile, input.text.toString())
+                if (sequence == null) input.error = "Enter 2–5 valid single-line commands."
+                else {
+                    dialog.dismiss()
+                    reviewRemoteSequenceStep(sequence, first = true)
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun reviewRemoteSequenceStep(sequence: RemoteTaskSequence, first: Boolean = false) {
+        if (activeRemoteTask != null || isFinishing || isDestroyed) return
+        val message = buildString {
+            appendLine("Host: ${sequence.profile.displayName}")
+            appendLine("Project: ${sequence.profile.remotePath}")
+            if (first) {
+                appendLine("\nReviewed order:")
+                sequence.commands.forEachIndexed { i, command -> appendLine("${i + 1}. $command") }
+            } else appendLine("\nCommand: ${sequence.command}")
+            appendLine("\nOnly step ${sequence.step} starts now using a trusted noninteractive SSH host. Dismissing this review stops the sequence.")
+        }
+        AlertDialog.Builder(this).setTitle("Approve remote step ${sequence.step}/${sequence.total}")
+            .setMessage(message).setNegativeButton("Stop sequence", null)
+            .setPositiveButton("Run step") { _, _ ->
+                if (activeRemoteTask == null && !isFinishing && !isDestroyed)
+                    runTrackedRemoteTask(sequence.profile, sequence.command, sequence)
+            }.show()
+    }
+
     private fun readRemoteTaskHistory(): List<RemoteTaskHistory.Entry> = RemoteTaskHistory.decode(
         getSharedPreferences("remote_task_history", MODE_PRIVATE).getString(projectRoot.path, "[]").orEmpty())
 
@@ -671,7 +720,8 @@ class EnvironmentWorkbenchActivity : Activity() {
             val date = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it.started))
             val outcome = if (it.outcome == RemoteTaskHistory.Outcome.PENDING && activeRemoteTask?.id != it.id)
                 "result unavailable (interrupted)" else it.outcome.name.lowercase()
-            "$date · ${it.profile.take(8)} · $outcome · ${it.duration / 1000}s · exit ${it.exitCode ?: "unknown"}"
+            val sequence = it.sequenceId?.let { id -> " · sequence ${id.take(8)} step ${it.step}/${it.total}" }.orEmpty()
+            "$date · ${it.profile.take(8)} · $outcome · ${it.duration / 1000}s · exit ${it.exitCode ?: "unknown"}$sequence"
         }
         AlertDialog.Builder(this).setTitle("Tracked remote runs")
             .setMessage(if (labels.isEmpty()) "No tracked runs yet." else labels.joinToString("\n") +
@@ -688,13 +738,13 @@ class EnvironmentWorkbenchActivity : Activity() {
             .setNegativeButton("Close", null).show()
     }
 
-    private fun runTrackedRemoteTask(profile: RemoteSshProfile, task: String) {
+    private fun runTrackedRemoteTask(profile: RemoteSshProfile, task: String, sequence: RemoteTaskSequence? = null) {
         if (activeRemoteTask != null) return
         val command = runCatching { profile.nativeTaskCommand(task) }.getOrElse {
             Toast.makeText(this, "Invalid remote task.", Toast.LENGTH_LONG).show()
             return
         }
-        val entry = RemoteTaskHistory.begin(profile, System.currentTimeMillis())
+        val entry = RemoteTaskHistory.begin(profile, System.currentTimeMillis(), sequence)
         activeRemoteTask = entry
         storeRemoteTask(entry)
         val capture = TaskLogTriage.Capture()
@@ -704,11 +754,16 @@ class EnvironmentWorkbenchActivity : Activity() {
             setTextIsSelectable(true)
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
-        val dialog = AlertDialog.Builder(this).setTitle("Tracked remote task")
+        val dialog = AlertDialog.Builder(this).setTitle(if (sequence == null) "Tracked remote task" else "Remote step ${sequence.step}/${sequence.total}")
             .setView(ScrollView(this).apply { addView(report) })
             .setCancelable(false)
-            .setNegativeButton("Stop connection", null).create()
+            .setNegativeButton("Stop connection", null)
+            .apply { if (sequence != null) setPositiveButton("Review next", null) }.create()
         dialog.setOnShowListener {
+            if (sequence != null) dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
+                visibility = android.view.View.GONE
+                isEnabled = false
+            }
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
                 if (activeRemoteTask?.id == entry.id) {
                     remoteTaskRunner.stop()
@@ -732,6 +787,17 @@ class EnvironmentWorkbenchActivity : Activity() {
                 report.text = "Result: ${result.outcome.name.lowercase()} · exit ${exitCode ?: "unknown"}\n\n" +
                     DebugAssist.safeHistoryOutput(capture.snapshot(), error)
                 dialog.getButton(AlertDialog.BUTTON_NEGATIVE).text = "Close"
+                val next = sequence?.next(result.outcome)
+                if (next != null && dialog.isShowing && !isFinishing && !isDestroyed) {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
+                        visibility = android.view.View.VISIBLE
+                        isEnabled = true
+                        setOnClickListener {
+                            dialog.dismiss()
+                            reviewRemoteSequenceStep(next)
+                        }
+                    }
+                }
             }
         })
     }

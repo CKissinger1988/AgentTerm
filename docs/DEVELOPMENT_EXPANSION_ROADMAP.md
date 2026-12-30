@@ -190,7 +190,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Optional native tracked remote task mode uses noninteractive authenticated SSH with strict known-host verification, bounded redacted live output, explicit local connection stop, and per-project metadata-only history. Interactive SSH task mode remains available for authentication prompts. Transport failures or interrupted runs remain unknown; disconnect is not proof that the remote process stopped.
 
-**Remaining:** multi-step remote build orchestration and broader remote editor capabilities; live-network acceptance requires an authorized SSH host.
+- Native tracked remote task sequences accept 2–5 explicitly reviewed commands on the same trusted SSH profile. Each succeeding step requires fresh foreground approval after an observed successful result; failed, stopped or unknown outcomes cannot advance. Metadata-only history correlates sequence ID and step; commands, endpoint details and output are not retained. A local disconnect does not guarantee remote process termination.
+
+**Remaining:** durable reusable remote recipes, artifact retrieval orchestration, and broader remote editor capabilities; live-network acceptance requires an authorized SSH host.
 
 ### Phase 10 — Voice coding and “Hey Clyde”
 **Implemented foundation**
