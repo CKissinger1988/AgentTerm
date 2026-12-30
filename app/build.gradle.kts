@@ -8,13 +8,26 @@ plugins {
 // ---- Branding knobs ---------------------------------------------------------
 // Change these (and app_name in res/values/strings.xml) to rebrand the app.
 val brandApplicationId = "dev.clydevibe"
-val clydevibeVersionName = providers.gradleProperty("clydevibeVersionName").orElse("1.0.3").get()
 val clydevibeVersionCode = providers.gradleProperty("clydevibeVersionCode").orElse("30400").get().toInt()
+val stableRelease = providers.gradleProperty("clydevibeStableRelease").orElse("false").get().toBooleanStrict()
+val requestedVersion = providers.gradleProperty("clydevibeVersionName").orElse("1.0.3").get()
+val clydevibeVersionName = if (stableRelease) {
+    require(requestedVersion.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+"))) { "Stable builds require a stable version name." }
+    requestedVersion
+} else {
+    "${requestedVersion.substringBefore('-')}-alpha.$clydevibeVersionCode"
+}
 // -----------------------------------------------------------------------------
 
 val keystoreProps = Properties().apply {
     val f = rootProject.file("keystore.properties")
     if (f.exists()) f.inputStream().use { load(it) }
+}
+
+if (stableRelease) {
+    require(listOf("storeFile", "storePassword", "keyAlias", "keyPassword").all {
+        !keystoreProps.getProperty(it).isNullOrBlank()
+    }) { "Stable builds require a configured signing keystore." }
 }
 
 android {
