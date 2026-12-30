@@ -241,7 +241,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Separate local App Bundle task and manually dispatched remote AAB workflow; normal debug APK path remains unchanged. Signing is controlled by each project, not generated or certified by ClydeVibe.
 
-**Remaining:** direct Android USB permission forwarding into Linux, guided signing configuration, and app-run/debug feedback loop.
+- Explicit Android smoke workflow reviews the APK package and SHA-256, pins the selected online device serial, installs a private digest-matched copy, verifies launcher acceptance and captures a PNG plus result report. It stops on changed device or failed step, captures no logcat, and does not imply UI or hardware acceptance. Results are available in device capture history.
+
+**Remaining:** direct Android USB permission forwarding into Linux, guided project signing configuration, and richer app-run/debug feedback and instrumentation.
 
 ## Next implementation priorities
 
