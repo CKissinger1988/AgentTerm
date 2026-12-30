@@ -2791,6 +2791,7 @@ jobs:
             service?.refreshWakeLock()
         }
         row("Show on-screen keyboard", "Open the Android keyboard for text entry.") { termView.showKeyboard() }
+        row("Configure hardware keyboard shortcuts", "Customize Ctrl-based IDE shortcuts for your keyboard and DeX workflow.") { showKeyboardShortcutEditor() }
         row("Clear terminal scrollback", "Remove scrollback history for the current session.") {
             current?.emulator?.clearScrollback()
             Toast.makeText(this, "Scrollback cleared", Toast.LENGTH_SHORT).show()
