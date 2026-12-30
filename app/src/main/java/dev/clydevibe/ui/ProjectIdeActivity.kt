@@ -2404,8 +2404,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun showCheckedRepairPatch(patch: ReviewedRepairPatch.Patch, head: String, failure: TaskHistoryEntry?) {
+        val identity = TaskReproductionPolicy.repairIdentity(head, patch.text) ?: return
+        val receipt = readRepairReview(identity)
         val preview = TextView(this).apply {
-            text = "Checked HEAD: $head\nFiles: ${patch.paths.joinToString(", ")}\n\n${patch.text}"
+            val review = receipt?.let { "${it.outcome.label} · ${it.reviewer.kind} session #${it.reviewer.id}" } ?: "No peer review recorded"
+            text = "Checked HEAD: $head\nPatch SHA-256: ${identity.digest}\n$review (advisory)\nFiles: ${patch.paths.joinToString(", ")}\n\n${patch.text}"
             textSize = 12f
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
@@ -2415,10 +2418,110 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .setTitle("Approve exact checked diff")
             .setView(ScrollView(this).apply { addView(preview, ViewGroup.LayoutParams(-1, -2)) })
             .setNegativeButton("Cancel", null)
-            .setPositiveButton("Apply patch") { _, _ ->
-                if (repairReady()) runRepairPatch(patch, head, failure)
+            .setNeutralButton("Peer review") { _, _ ->
+                if (receipt == null) requestRepairPeerReview(patch, identity, failure)
+                else showRepairReviewOutcome(patch, identity, failure, receipt)
             }
-            .show()
+            .setPositiveButton("Apply patch") { _, _ ->
+                if (receipt != null && receipt.outcome != RepairPeerReview.Outcome.APPROVED) {
+                    AlertDialog.Builder(this).setTitle("Apply without reviewer approval?")
+                        .setMessage("${receipt.outcome.label}. The review is advisory and does not replace your explicit approval.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Apply checked patch") { _, _ -> if (repairReady()) runRepairPatch(patch, head, failure) }.show()
+                } else if (repairReady()) runRepairPatch(patch, head, failure)
+            }.show()
+    }
+
+    private fun reviewAgent(session: TerminalSession) = RepairPeerReview.Agent(session.id, session.startedAtMs, session.kind.label)
+
+    private fun requestRepairPeerReview(patch: ReviewedRepairPatch.Patch, identity: TaskReproductionPolicy.RepairIdentity, failure: TaskHistoryEntry?) {
+        val prompt = RepairPeerReview.prompt(patch, identity)
+        if (prompt == null) {
+            AlertDialog.Builder(this).setTitle("Peer handoff unavailable")
+                .setMessage("The exact diff may contain credential-like content, unsupported characters or excessive encoded length. Review it manually; no diff was sent.")
+                .setPositiveButton("Back") { _, _ -> showCheckedRepairPatch(patch, identity.head, failure) }.show()
+            return
+        }
+        val agents = diagnosisAgentSessions()
+        if (agents.size < 2) {
+            AlertDialog.Builder(this).setTitle("Two running agents required")
+                .setMessage("Start a separate agent session and return to the checked patch. ClydeVibe will not label a self-review as independent.")
+                .setPositiveButton("Back") { _, _ -> showCheckedRepairPatch(patch, identity.head, failure) }.show()
+            return
+        }
+        fun labelAgent(agent: TerminalSession) = "${agent.kind.label} #${agent.id} · ${agent.displayTitle}"
+        AlertDialog.Builder(this).setTitle("Select the agent that supplied this diff")
+            .setItems(agents.map(::labelAgent).toTypedArray()) { _, index ->
+                val author = agents.getOrNull(index) ?: return@setItems
+                val reviewers = diagnosisAgentSessions().filter { RepairPeerReview.distinct(reviewAgent(author), reviewAgent(it)) }
+                    .sortedBy { it.kind == author.kind }
+                if (reviewers.isEmpty()) {
+                    showCheckedRepairPatch(patch, identity.head, failure)
+                    return@setItems
+                }
+                AlertDialog.Builder(this).setTitle("Select a separate reviewer")
+                    .setItems(reviewers.map(::labelAgent).toTypedArray()) { _, which ->
+                        val reviewer = reviewers.getOrNull(which) ?: return@setItems
+                        val report = TextView(this).apply {
+                            text = prompt
+                            textSize = 12f
+                            typeface = Typeface.MONOSPACE
+                            setTextIsSelectable(true)
+                            setPadding(dp(12), dp(10), dp(12), dp(10))
+                        }
+                        AlertDialog.Builder(this).setTitle("Review handoff · ${labelAgent(reviewer)}")
+                            .setMessage("The exact diff is included as a single-line escaped string. Review it before inserting into an empty agent prompt. No Enter is sent and no agent output is read. The reviewer is not sandboxed by this handoff; the result is advisory.")
+                            .setView(ScrollView(this).apply { addView(report) })
+                            .setNegativeButton("Cancel") { _, _ -> showCheckedRepairPatch(patch, identity.head, failure) }
+                            .setPositiveButton("Insert for review") { _, _ ->
+                                val stillRunning = terminalService?.sessions?.any { it === reviewer && it.isRunning && !it.userClosed } == true
+                                val authorRunning = terminalService?.sessions?.any { it === author && it.isRunning && !it.userClosed } == true
+                                if (!stillRunning || !authorRunning || !RepairPeerReview.distinct(reviewAgent(author), reviewAgent(reviewer))) {
+                                    Toast.makeText(this, "Agent sessions changed; select them again.", Toast.LENGTH_LONG).show()
+                                    return@setPositiveButton
+                                }
+                                writeRepairReview(RepairPeerReview.Receipt(identity, reviewAgent(author), reviewAgent(reviewer),
+                                    System.currentTimeMillis(), RepairPeerReview.Outcome.REQUESTED))
+                                terminalService?.setActiveSession(reviewer)
+                                reviewer.emulator.paste(prompt)
+                                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                                Toast.makeText(this, "Review prompt inserted. Press Enter to submit; then recheck the same patch to record the outcome.", Toast.LENGTH_LONG).show()
+                            }.show()
+                    }.setNegativeButton("Cancel") { _, _ -> showCheckedRepairPatch(patch, identity.head, failure) }.show()
+            }.setNegativeButton("Cancel") { _, _ -> showCheckedRepairPatch(patch, identity.head, failure) }.show()
+    }
+
+    private fun readRepairReview(identity: TaskReproductionPolicy.RepairIdentity): RepairPeerReview.Receipt? = runCatching {
+        val item = JSONObject(getSharedPreferences("repair_peer_review", MODE_PRIVATE).getString(projectRoot.absolutePath, null) ?: return@runCatching null)
+        if (item.optString("head") != identity.head || item.optString("digest") != identity.digest) return@runCatching null
+        fun agent(prefix: String) = RepairPeerReview.Agent(item.getInt(prefix + "Id"), item.getLong(prefix + "Start"), item.getString(prefix + "Kind"))
+        val author = agent("author")
+        val reviewer = agent("reviewer")
+        if (!RepairPeerReview.distinct(author, reviewer)) return@runCatching null
+        RepairPeerReview.Receipt(identity, author, reviewer, item.getLong("requestedAt"), RepairPeerReview.Outcome.valueOf(item.getString("outcome")))
+    }.getOrNull()
+
+    private fun writeRepairReview(receipt: RepairPeerReview.Receipt) {
+        val item = JSONObject().apply {
+            put("head", receipt.identity.head); put("digest", receipt.identity.digest)
+            put("requestedAt", receipt.requestedAt); put("outcome", receipt.outcome.name)
+            put("authorId", receipt.author.id); put("authorStart", receipt.author.startedAt); put("authorKind", receipt.author.kind)
+            put("reviewerId", receipt.reviewer.id); put("reviewerStart", receipt.reviewer.startedAt); put("reviewerKind", receipt.reviewer.kind)
+        }
+        getSharedPreferences("repair_peer_review", MODE_PRIVATE).edit().putString(projectRoot.absolutePath, item.toString()).apply()
+    }
+
+    private fun showRepairReviewOutcome(patch: ReviewedRepairPatch.Patch, identity: TaskReproductionPolicy.RepairIdentity,
+                                        failure: TaskHistoryEntry?, receipt: RepairPeerReview.Receipt) {
+        val outcomes = listOf(RepairPeerReview.Outcome.APPROVED, RepairPeerReview.Outcome.CHANGES, RepairPeerReview.Outcome.INCONCLUSIVE)
+        AlertDialog.Builder(this).setTitle("Record personally reviewed outcome (advisory)")
+            .setItems((outcomes.map { it.label } + "Request new peer review").toTypedArray()) { _, index ->
+                if (index == outcomes.size) requestRepairPeerReview(patch, identity, failure)
+                else {
+                    outcomes.getOrNull(index)?.let { writeRepairReview(receipt.copy(outcome = it)) }
+                    showCheckedRepairPatch(patch, identity.head, failure)
+                }
+            }.setNegativeButton("Back") { _, _ -> showCheckedRepairPatch(patch, identity.head, failure) }.show()
     }
 
     private fun confirmRepairVerification(failure: TaskHistoryEntry, patch: ReviewedRepairPatch.Patch, head: String) {

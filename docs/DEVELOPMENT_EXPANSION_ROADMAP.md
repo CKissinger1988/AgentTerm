@@ -28,7 +28,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** the metadata-only journal refreshes live while visible, supports agent-kind and event-type filters plus session number/profile ID prefix, and clearly confirms that clearing removes all stored records. No terminal contents or task text are captured.
 
-**Remaining:** deeper live activity signals and independent review.
+- Explicit peer review handoff for checked repair patches to a separate running agent selected by the user, with review receipt bound to HEAD and patch digest; advisory user-reported outcomes, no automatic submission or approval.
+
+**Remaining:** deeper live activity signals and independent review across other agent workflows.
 
 ### Phase 2 — Persistent terminal workspaces
 **Partially implemented**
@@ -75,7 +77,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Bounded first/tail task output capture and deterministic, redacted compiler/test/dependency/environment/exception triage with explicit agent diagnosis handoff. Pattern matches are clues, not verified root causes.
 
-**Remaining:** deeper execution-path analysis, broader repair support for file creation/deletion/renames, and independent review.
+**Remaining:** deeper execution-path analysis, broader repair support for file creation/deletion/renames, and independently verified review evidence beyond the user-reported patch review.
 
 
 ### Phase 5 — Android device bridge and visual debugging
