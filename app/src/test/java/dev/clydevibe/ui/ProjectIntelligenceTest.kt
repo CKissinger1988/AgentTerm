@@ -1,6 +1,7 @@
 package dev.clydevibe.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
@@ -110,6 +111,21 @@ class ProjectIntelligenceTest {
             assertTrue(report.runTargets.any { it.startsWith("./gradlew bundleRelease") })
             assertTrue(report.runTargets.any { it.startsWith("serve") })
             assertTrue(report.runTargets.any { it.startsWith("cargo xt") })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun discoversTargetsWithoutExecutingTheirCommands() {
+        val root = Files.createTempDirectory("clydevibe-run-target-no-exec").toFile()
+        val sentinel = root.resolve("must-not-exist")
+        try {
+            root.resolve("package.json").writeText(
+                """{"scripts":{"danger":"touch ${sentinel.absolutePath}"}}"""
+            )
+            val report = ProjectIntelligence.scan(root)
+            assertTrue(report.runTargets.any { it.startsWith("npm run danger") })
+            assertFalse("Project scanning must never execute declared commands", sentinel.exists())
         } finally {
             root.deleteRecursively()
         }
