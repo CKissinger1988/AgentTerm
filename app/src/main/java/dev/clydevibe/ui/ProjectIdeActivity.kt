@@ -1076,25 +1076,143 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             return
         }
         val captures = result.captures.asReversed()
-        val labels = captures.map { "${it.timestamp} · ${it.serial}" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Device test history (${captures.size})")
-            .setItems(labels) { _, index -> showDeviceCaptureDetails(captures[index]) }
-            .setNegativeButton("Close", null)
-            .show()
+        chooseDeviceCapture("Device test history", captures) { capture ->
+            showDeviceCaptureDetails(capture, captures)
+        }
     }
 
-    private fun showDeviceCaptureDetails(capture: DeviceTestHistory.Capture) {
+    private fun chooseDeviceCapture(
+        title: String,
+        captures: List<DeviceTestHistory.Capture>,
+        onSelected: (DeviceTestHistory.Capture) -> Unit,
+    ) {
+        val search = EditText(this).apply {
+            hint = "Filter by date, time or device serial"
+            setSingleLine(true)
+            textSize = 14f
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        val count = TextView(this).apply { setPadding(dp(12), dp(4), dp(12), dp(4)) }
+        val list = android.widget.ListView(this)
+        val adapter = android.widget.ArrayAdapter<String>(this, android.R.layout.simple_list_item_1)
+        list.adapter = adapter
+        var matches = captures
+        fun refresh(query: String) {
+            matches = DeviceTestHistory.search(captures, query)
+            adapter.clear()
+            adapter.addAll(matches.map { "${it.timestamp} · ${it.serial}" })
+            count.text = if (matches.isEmpty()) "No matching captures" else "${matches.size} of ${captures.size} captures"
+        }
+        refresh("")
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                refresh(s.toString())
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(search)
+            addView(count)
+            addView(list, LinearLayout.LayoutParams(-1, minOf(dp(420), (resources.displayMetrics.heightPixels * 0.45f).toInt()).coerceAtLeast(dp(120))))
+        }
+        val dialog = AlertDialog.Builder(this).setTitle(title).setView(content)
+            .setNegativeButton("Close", null).create()
+        list.setOnItemClickListener { _, _, position, _ ->
+            val selected = matches.getOrNull(position) ?: return@setOnItemClickListener
+            dialog.dismiss()
+            onSelected(selected)
+        }
+        dialog.show()
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+    }
+
+    private fun showDeviceCaptureDetails(capture: DeviceTestHistory.Capture, captures: List<DeviceTestHistory.Capture>) {
+        val others = captures.filter { it.screenshotFile != capture.screenshotFile }
+        val actions = mutableListOf("View screenshot", "View saved log")
+        if (others.isNotEmpty()) actions.add("Compare screenshots")
         AlertDialog.Builder(this)
             .setTitle("${capture.timestamp} · ${capture.serial}")
-            .setItems(arrayOf("View screenshot", "View logcat")) { _, index ->
+            .setItems(actions.toTypedArray()) { _, index ->
                 when (index) {
                     0 -> showDeviceScreenshot(capture.screenshotFile)
                     1 -> showDeviceLogcat(capture.logFile)
+                    2 -> chooseDeviceCapture("Choose comparison capture", others) { other ->
+                        showDeviceCaptureComparison(capture, other)
+                    }
                 }
             }
-            .setNegativeButton("Close", null)
+            .setNegativeButton("Back") { _, _ ->
+                chooseDeviceCapture("Device test history", captures) { showDeviceCaptureDetails(it, captures) }
+            }
             .show()
+    }
+
+    private fun showDeviceCaptureComparison(first: DeviceTestHistory.Capture, second: DeviceTestHistory.Capture) {
+        val root = env.rootfs
+        val project = projectRoot
+        // Comparison is read-only and only decodes bounded previews of project-confined captures.
+        fun decode(capture: DeviceTestHistory.Capture): Bitmap? {
+            val file = capture.screenshotFile
+            if (!DeviceTestHistory.isSafeCaptureFile(root, project, file, DeviceTestHistory.MAX_CAPTURE_SCREENSHOT_BYTES)) return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.path, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            while (bounds.outWidth / sample > 1024 || bounds.outHeight / sample > 1024) sample *= 2
+            if (!DeviceTestHistory.isSafeCaptureFile(root, project, file, DeviceTestHistory.MAX_CAPTURE_SCREENSHOT_BYTES)) return null
+            return BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
+        }
+        Thread {
+            val a = runCatching { decode(first) }.getOrNull()
+            val b = runCatching { decode(second) }.getOrNull()
+            runOnUiThread {
+                if (isFinishing || isDestroyed || a == null || b == null) {
+                    a?.recycle()
+                    b?.recycle()
+                    if (!isFinishing && !isDestroyed) Toast.makeText(this, "One or both screenshots are unavailable.", Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                val previews = LinearLayout(this).apply {
+                    orientation = if (resources.configuration.screenWidthDp >= 600) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+                }
+                fun preview(capture: DeviceTestHistory.Capture, bitmap: Bitmap, label: String): LinearLayout =
+                    LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(6), dp(4), dp(6), dp(4))
+                        addView(TextView(this@ProjectIdeActivity).apply {
+                            text = "$label · ${capture.timestamp}\n${capture.serial}"
+                        })
+                        addView(ImageView(this@ProjectIdeActivity).apply {
+                            setImageBitmap(bitmap)
+                            contentDescription = "$label screenshot"
+                            scaleType = ImageView.ScaleType.FIT_CENTER
+                            adjustViewBounds = true
+                        }, LinearLayout.LayoutParams(-1, -2))
+                    }
+                if (previews.orientation == LinearLayout.HORIZONTAL) {
+                    previews.addView(preview(first, a, "A"), LinearLayout.LayoutParams(0, -2, 1f))
+                    previews.addView(preview(second, b, "B"), LinearLayout.LayoutParams(0, -2, 1f))
+                } else {
+                    previews.addView(preview(first, a, "A"), LinearLayout.LayoutParams(-1, -2))
+                    previews.addView(preview(second, b, "B"), LinearLayout.LayoutParams(-1, -2))
+                }
+                val content = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    if (first.serial != second.serial) addView(TextView(this@ProjectIdeActivity).apply {
+                        text = "Different test devices; differences may reflect device or display configuration."
+                        setPadding(dp(12), dp(8), dp(12), dp(4))
+                    })
+                    addView(previews)
+                }
+                AlertDialog.Builder(this)
+                    .setTitle("Compare saved screenshots")
+                    .setView(ScrollView(this).apply { addView(content) })
+                    .setPositiveButton("Close", null)
+                    .show()
+            }
+        }.start()
     }
 
     private fun showDeviceLogcat(file: File) {
