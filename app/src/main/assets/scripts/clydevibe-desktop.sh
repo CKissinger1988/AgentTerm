@@ -59,7 +59,12 @@ start_session() {
   stop_desktop_group() {
     pgid="$1"
     case "$pgid" in ''|*[!0-9]*) return 0 ;; esac
-    # Signal the entire LXQt session process group, not only dbus-run-session.
+    [ "$pgid" -gt 1 ] || return 0
+    # Do not signal the supervisor's process group, even if startup raced setsid.
+    own_pgid="$(ps -o pgid= -p "$$" 2>/dev/null | tr -d '[:space:]')"
+    case "$own_pgid" in ''|*[!0-9]*) return 0 ;; esac
+    [ "$pgid" != "$own_pgid" ] || return 0
+    # Only a group confirmed as the dedicated LXQt session reaches this function.
     /bin/kill -TERM -- "-$pgid" 2>/dev/null || true
     n=0
     while [ "$n" -lt 5 ]; do
@@ -111,8 +116,23 @@ start_session() {
 
   setsid sh -c 'exec dbus-run-session -- startlxqt' &
   desktop_pid=$!
-  desktop_pgid="$(ps -o pgid= -p "$desktop_pid" 2>/dev/null | tr -d '[:space:]')"
-  case "$desktop_pgid" in ''|*[!0-9]*) desktop_pgid="$desktop_pid" ;; esac
+  # The child initially inherits our process group. Never use that group ID:
+  # setsid must complete and establish a new session/group whose ID is the child PID.
+  n=0
+  while [ "$n" -lt 30 ]; do
+    if ! kill -0 "$desktop_pid" 2>/dev/null; then break; fi
+    group_session="$(ps -o pgid=,sid= -p "$desktop_pid" 2>/dev/null | awk '{print $1 ":" $2}')"
+    if [ "$group_session" = "$desktop_pid:$desktop_pid" ]; then
+      desktop_pgid="$desktop_pid"
+      break
+    fi
+    n=$((n + 1))
+    sleep 0.1
+  done
+  if [ -z "$desktop_pgid" ]; then
+    echo 'LXQt could not establish an isolated process group; refusing unsafe group cleanup.'
+    return 1
+  fi
   echo "LXQt session supervisor PID $desktop_pid (process group $desktop_pgid)."
   sleep 2
   if ! kill -0 "$desktop_pid" 2>/dev/null; then

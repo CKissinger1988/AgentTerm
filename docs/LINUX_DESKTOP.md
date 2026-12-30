@@ -36,3 +36,5 @@ The first package installation requires a network connection and can take severa
 4. If SSH/RDP fails, verify the remote host, port, network reachability, and remote authentication separately from the local desktop.
 
 The CI suite installs the actual LXQt packages in an Ubuntu chroot, starts the real TigerVNC/LXQt/noVNC stack, verifies the viewer endpoint, and checks that desktop processes stop cleanly. Physical Galaxy/DeX validation remains a separate release-acceptance check.
+
+The LXQt supervisor waits until `setsid` establishes a dedicated process group and session before allowing group-wide cleanup. If isolation cannot be verified, startup fails closed and only individually tracked children are stopped; the parent terminal and CI runner are never selected for group cleanup.
