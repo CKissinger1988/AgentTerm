@@ -25,6 +25,8 @@ import java.io.File
 class EnvironmentWorkbenchActivity : Activity() {
     private lateinit var runner: ProjectCommandRunner
     private lateinit var browseRunner: ProjectCommandRunner
+    private lateinit var remoteTaskRunner: ProjectCommandRunner
+    private var activeRemoteTask: RemoteTaskHistory.Entry? = null
     private lateinit var env: AppEnv
     private lateinit var projectRoot: File
     private var lastPreviewFingerprint: String? = null
@@ -62,6 +64,7 @@ class EnvironmentWorkbenchActivity : Activity() {
             else File(root, "root")
         runner = ProjectCommandRunner(env, projectRoot)
         browseRunner = ProjectCommandRunner(env, projectRoot)
+        remoteTaskRunner = ProjectCommandRunner(env, projectRoot)
         buildUi()
         refreshHostSummary()
         runTool("doctor")
@@ -170,6 +173,7 @@ class EnvironmentWorkbenchActivity : Activity() {
             addView(action("Run remote task") { runRemoteTask(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(38), 1f))
             addView(action("Browse remote") { browseRemote(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(38), 1f))
         })
+        remoteControls.addView(action("Remote task history") { showRemoteTaskHistory() }, LinearLayout.LayoutParams(-1, dp(34)))
         val remoteActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         remoteActions.addView(action("Connect SSH") { connectRemote(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(38), 1f))
         remoteActions.addView(action("Save profile") { saveRemoteProfile(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(38), 1f))
@@ -628,10 +632,12 @@ class EnvironmentWorkbenchActivity : Activity() {
             .setTitle("Run remote build/test task?")
             .setMessage(
                 "Host: ${profile.displayName}\nProject: ${profile.remotePath}\nCommand: $task\n\n" +
-                    "This executes the command on the remote Linux host in the configured project directory."
+                    "This executes the command on the remote Linux host in the configured project directory. " +
+                    "Track in workbench requires an already trusted host and noninteractive authentication; use the terminal for SSH prompts."
             )
             .setNegativeButton("Cancel", null)
-            .setPositiveButton("Run task") { _, _ ->
+            .setNeutralButton("Track in workbench") { _, _ -> runTrackedRemoteTask(profile, task) }
+            .setPositiveButton("Run in terminal") { _, _ ->
                 startRemoteTerminalCommand(
                     profile,
                     "Remote task · ${profile.host}",
@@ -640,6 +646,92 @@ class EnvironmentWorkbenchActivity : Activity() {
                 )
             }
             .show()
+    }
+
+    private fun readRemoteTaskHistory(): List<RemoteTaskHistory.Entry> = RemoteTaskHistory.decode(
+        getSharedPreferences("remote_task_history", MODE_PRIVATE).getString(projectRoot.path, "[]").orEmpty())
+
+    private fun storeRemoteTask(entry: RemoteTaskHistory.Entry) {
+        val entries = RemoteTaskHistory.update(readRemoteTaskHistory(), entry)
+        getSharedPreferences("remote_task_history", MODE_PRIVATE).edit()
+            .putString(projectRoot.path, RemoteTaskHistory.encode(entries)).apply()
+    }
+
+    private fun finishTrackedRemoteTask(code: Int?, error: Boolean, stopped: Boolean = false): RemoteTaskHistory.Entry? {
+        val active = activeRemoteTask ?: return null
+        activeRemoteTask = null
+        return RemoteTaskHistory.finish(active, System.currentTimeMillis(), code, error, stopped).also(::storeRemoteTask)
+    }
+
+    private fun showRemoteTaskHistory() {
+        val records = readRemoteTaskHistory()
+        val labels = records.map {
+            val date = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it.started))
+            val outcome = if (it.outcome == RemoteTaskHistory.Outcome.PENDING && activeRemoteTask?.id != it.id)
+                "result unavailable (interrupted)" else it.outcome.name.lowercase()
+            "$date · ${it.profile.take(8)} · $outcome · ${it.duration / 1000}s · exit ${it.exitCode ?: "unknown"}"
+        }
+        AlertDialog.Builder(this).setTitle("Tracked remote runs")
+            .setMessage(if (labels.isEmpty()) "No tracked runs yet." else labels.joinToString("\n") +
+                "\n\nThe short profile identifier distinguishes endpoints without displaying their addresses. Commands and output are not retained.")
+            .setNeutralButton("Clear history") { _, _ ->
+                AlertDialog.Builder(this).setTitle("Clear tracked remote history?")
+                    .setMessage("Only saved result metadata for this project will be removed. No remote files or processes are affected.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Clear") { _, _ ->
+                        if (activeRemoteTask == null) getSharedPreferences("remote_task_history", MODE_PRIVATE)
+                            .edit().remove(projectRoot.path).apply()
+                    }.show()
+            }
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun runTrackedRemoteTask(profile: RemoteSshProfile, task: String) {
+        if (activeRemoteTask != null) return
+        val command = runCatching { profile.nativeTaskCommand(task) }.getOrElse {
+            Toast.makeText(this, "Invalid remote task.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val entry = RemoteTaskHistory.begin(profile, System.currentTimeMillis())
+        activeRemoteTask = entry
+        storeRemoteTask(entry)
+        val capture = TaskLogTriage.Capture()
+        val report = TextView(this).apply {
+            text = "Connecting to trusted SSH host…"
+            textSize = 12f
+            setTextIsSelectable(true)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Tracked remote task")
+            .setView(ScrollView(this).apply { addView(report) })
+            .setCancelable(false)
+            .setNegativeButton("Stop connection", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                if (activeRemoteTask?.id == entry.id) {
+                    remoteTaskRunner.stop()
+                    finishTrackedRemoteTask(null, false, stopped = true)
+                    report.text = "Connection stopped locally. The remote task may still be running.\n\n" +
+                        DebugAssist.safeHistoryOutput(capture.snapshot(), null)
+                    dialog.getButton(AlertDialog.BUTTON_NEGATIVE).text = "Close"
+                } else dialog.dismiss()
+            }
+        }
+        dialog.show()
+        remoteTaskRunner.run(command, object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) {
+                if (activeRemoteTask?.id != entry.id) return
+                capture.append(text)
+                report.text = DebugAssist.safeHistoryOutput(capture.snapshot(), null)
+            }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (activeRemoteTask?.id != entry.id) return
+                val result = finishTrackedRemoteTask(exitCode, error != null) ?: return
+                report.text = "Result: ${result.outcome.name.lowercase()} · exit ${exitCode ?: "unknown"}\n\n" +
+                    DebugAssist.safeHistoryOutput(capture.snapshot(), error)
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).text = "Close"
+            }
+        })
     }
 
     private fun runRemoteSync(profile: RemoteSshProfile?, direction: RemoteSyncDirection, preview: Boolean) {
@@ -914,6 +1006,8 @@ class EnvironmentWorkbenchActivity : Activity() {
     override fun onDestroy() {
         runner.close()
         browseRunner.close()
+        remoteTaskRunner.close()
+        finishTrackedRemoteTask(null, true)
         super.onDestroy()
     }
 

@@ -180,7 +180,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Remote replacement rejects extended attributes and refuses replacement if the remote host cannot inspect them, preventing silent loss of metadata.
 
-**Remaining:** native remote build orchestration and broader remote editor capabilities; live-network acceptance requires an authorized SSH host.
+- Optional native tracked remote task mode uses noninteractive authenticated SSH with strict known-host verification, bounded redacted live output, explicit local connection stop, and per-project metadata-only history. Interactive SSH task mode remains available for authentication prompts. Transport failures or interrupted runs remain unknown; disconnect is not proof that the remote process stopped.
+
+**Remaining:** multi-step remote build orchestration and broader remote editor capabilities; live-network acceptance requires an authorized SSH host.
 
 ### Phase 10 — Voice coding and “Hey Clyde”
 **Implemented foundation**
