@@ -67,7 +67,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** screenshot annotation, redacted labeling, bounded PNG export, and per-project capture review.
 
-**Remaining:** direct Android USB permission forwarding into the Linux environment, richer device metadata/selection UX, live logcat streaming, screenshot viewing, and richer device test history UI. Wireless debugging still requires the device owner's pairing approval; no Android authorization is bypassed.
+**Implemented next slice:** detailed Android device metadata, continuous bounded logcat streaming with explicit stop, screenshot viewing/annotation/export, and per-project capture history.
+
+**Remaining:** direct Android USB permission forwarding into the Linux environment and a richer searchable/comparable device test history UI. Wireless debugging still requires the device owner's pairing approval; no Android authorization is bypassed.
 
 ### Phase 6 — Development workbenches
 **Partially implemented**
