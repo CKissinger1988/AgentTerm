@@ -65,7 +65,7 @@ internal object KeyboardShortcutBindings {
             key.length == 1 && key[0] in '1'..'9' -> KeyEvent.KEYCODE_1 + (key[0] - '1')
             key == "0" -> KeyEvent.KEYCODE_0
             key == "TAB" -> KeyEvent.KEYCODE_TAB
-            key in setOf("=", "PLUS") -> KeyEvent.KEYCODE_EQUALS
+            key in setOf("=", "PLUS", "EQUALS") -> KeyEvent.KEYCODE_EQUALS
             key in setOf("-", "MINUS") -> KeyEvent.KEYCODE_MINUS
             else -> return null
         }
@@ -85,7 +85,7 @@ internal object KeyboardShortcutBindings {
         code in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> ('1' + (code - KeyEvent.KEYCODE_1)).toString()
         code == KeyEvent.KEYCODE_0 -> "0"
         code == KeyEvent.KEYCODE_TAB -> "Tab"
-        code == KeyEvent.KEYCODE_EQUALS -> "+"
+        code == KeyEvent.KEYCODE_EQUALS -> "Equals"
         code == KeyEvent.KEYCODE_MINUS -> "-"
         else -> "Key $code"
     }
