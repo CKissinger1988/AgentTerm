@@ -95,6 +95,23 @@ Primary repository: https://github.com/CKissinger1988/ClydeVibe
 - Added Release Lab history regression tests for automated install records and distinctness from user/smoke evidence.
 - Extended `tools/test-scripts.sh` with fake-ADB coverage for reviewed install success, wrong target, changed APK bytes, failed install and absence of launch/screenshot/logcat commands.
 
+### Optional exact-time workflow reminders
+
+- Added `use-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"` and the exact-alarm permission-change broadcast to the reminder lifecycle receiver.
+- Extended `WorkflowReminderPolicy` with `AlarmMode` and `alarmMode(exactRequested, exactAllowed)`: exact timing requires both explicit user opt-in and system permission; otherwise reminders stay inexact.
+- Extended `WorkflowReminderScheduler`:
+  - Added `exactAlarmAllowed(context)`: true below API 31; uses `AlarmManager.canScheduleExactAlarms()` on API 31+.
+  - Adds opt-in preference storage in `WorkflowReminderSettings` with separate SharedPreferences.
+  - Uses `setExactAndAllowWhileIdle` only when opted in and allowed, with runtime `SecurityException` fallback to `setAndAllowWhileIdle`; all other cases use inexact delivery.
+  - Exact-alarm permission-change broadcasts, boot, package replacement, clock and timezone changes reschedule persisted reminders.
+- Added reminder timing controls in the IDE:
+  - Reminder **About** dialog shows current timing status and a **Timing** action.
+  - **Timing → Use exact** records the opt-in and opens `Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM` on Android 12+ when access is missing; **Use inexact** turns exact timing off.
+  - Returning from the settings screen refreshes pending alarms and reports whether exact-alarm access is allowed.
+  - UI text states that exact alarms can still be delayed by Doze or battery policy and never start tasks automatically.
+- Added policy unit test coverage for all exact/inexact and requested/allowed combinations.
+- Limits: exact timing is optional and may be denied by Android or the device owner; force-stop clears alarms; no physical OEM delivery test was done.
+
 ## 3. Modified and added files
 
 Merged PR files (preserved from `#191` and `#192`):
@@ -136,9 +153,16 @@ Continuation changes in commit `1a492c1` (lineage verification and reviewed inst
 - Updated `README.md`, `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`
 - Updated this handoff document.
 
+Continuation changes in commit `c181a83` (optional exact-time reminders):
+
+- Extended `app/src/main/java/dev/clydevibe/ui/WorkflowReminderPolicy.kt`, `WorkflowReminderScheduler.kt`, `WorkflowReminderReceiver.kt`, `ProjectIdeActivity.kt`
+- Extended `app/src/test/java/dev/clydevibe/ui/WorkflowReminderPolicyTest.kt`
+- Updated `app/src/main/AndroidManifest.xml`, `README.md`, `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`
+- Updated this handoff document in commits `2fcd315`, `6e2b302` and the final handoff commit.
+
 Architectural decisions:
 
-- Keep reminder policy, release history and proof-of-rotation verification pure/JVM-testable where possible; keep Android alarm/notification and Activity UI code thin.
+- Keep reminder policy (including exact/inexact selection), release history and proof-of-rotation verification pure/JVM-testable where possible; keep Android alarm/notification and Activity UI code thin.
 - Store only recipe identifiers/paths in alarm extras, and always re-read persisted recipes before notifying so stale or tampered extras cannot trigger an action.
 - Keep automated command evidence separate by check/source fields rather than merging it into user-reported results.
 - Keep proof-of-rotation verification separate from fingerprint comparison and from `apksigner` content-signature verification; never present one as the other.
@@ -148,11 +172,11 @@ Architectural decisions:
 
 Environment provisioned outside the repository under `/workspace/chats/6bbd02223ad46e9f912fdc95/.toolchain`: Temurin JDK 17.0.21.1, Android SDK platform 35, build-tools 35.0.0, platform-tools. Builds use `-Pclydevibe.prebuiltNative=true` so checked-in native libraries are packaged.
 
-- `sh ./tools/test-scripts.sh` — **passed** after reminders/smoke, after lineage, and after reviewed-install changes. Includes embedded helper, fake ADB, reviewed install, reviewed smoke, desktop, OpenCode ELF/retry and smoke-flow checks.
+- `sh ./tools/test-scripts.sh` — **passed** after reminders/smoke, after lineage, after reviewed-install changes, and after optional exact-time reminder changes. Includes embedded helper, fake ADB, reviewed install, reviewed smoke, desktop, OpenCode ELF/retry and smoke-flow checks.
 - Focused Gradle tests after lineage: `ApkSigningLineageTest` — **passed** (5 tests).
 - Focused Gradle tests after install capture: `ReleaseLabHistoryTest` + `ApkSigningLineageTest` — **passed**.
 - Final full `./gradlew --no-daemon -Pclydevibe.prebuiltNative=true testDebugUnitTest assembleRelease` after all code/doc changes — **BUILD SUCCESSFUL**:
-  - 63 test classes, **306 tests**, 0 failures, 0 errors, 0 skipped.
+  - 63 test classes, **307 tests**, 0 failures, 0 errors, 0 skipped.
 - `apksigner verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk` — **Verifies** with APK Signature Scheme v2, one debug signer (`CN=Android Debug`). Built APK is not v3 signed, so it has no lineage; this is expected for the local debug signing config.
 - `apksigner verify --min-sdk-version 28 --verbose --print-certs app/src/test/resources/signing/rotation-v3.apk` — **Verifies** with v3 and v3.1; reports new cert for SDK 33+ and old cert for SDK 24–32.
 - `apksigner verify --min-sdk-version 28 --verbose --print-certs app/src/test/resources/signing/single-key-v3.apk` — **Verifies** with v3, one signer, no v3.1.
@@ -176,6 +200,9 @@ Local branch: `integration/roadmap-continue`, based on `main` at `9b461f2`.
 - `806837a` — Schedule review-only workflow reminders and capture smoke command results.
 - `2431fc8` — Document ClydeVibe continuation state and exact Codex handoff.
 - `1a492c1` — Verify APK rotation lineage and capture reviewed install results.
+- `2fcd315` — Update Codex handoff with lineage verification and install capture results.
+- `6e2b302` — Record GitHub app connection and remaining push credential step.
+- `c181a83` — Add opt-in exact alarm timing for workflow review reminders.
 - Final documentation-only commit adds this handoff update; see `git log -1`.
 
 GitHub PRs `#191` and `#192` remain open on GitHub. The connected GitHub app can read/write repository objects through integration tools, but it does not provide a terminal git credential and uploading the full changed tree through inline tool payloads is impractical. To push the exact local commits, save a repository-write GitHub token as the project secret `GITHUB_TOKEN` (Settings → Project settings → Secrets) and retry the terminal push in a later message.
@@ -183,9 +210,10 @@ GitHub PRs `#191` and `#192` remain open on GitHub. The connected GitHub app can
 ## 6. APK build and release information
 
 - Local artifact: `app/build/outputs/apk/release/app-release.apk`
-- Local size: 3,023,887 bytes (about 2.88 MiB).
-- Local SHA-256: `7d775b1ad53bce626c2719676675c50d4f366a9e86b03bcf0c56a4737c7b4035`.
-- Built from commit `1a492c1` after all application code changes; only this handoff document changed afterward.
+- Local size: 3,023,947 bytes (about 2.88 MiB).
+- Local SHA-256: `9c6281d91b75f943dbfdfe66bbbe4ab7197c162c4a6a0b16c2fd39b04856cf7d`.
+- Built from commit `c181a83` after all application code changes; only this handoff document changed afterward.
+- APK manifest includes `android.permission.SCHEDULE_EXACT_ALARM` (confirmed with `aapt2 dump permissions`).
 - `versionCode`: `30400`
 - `versionName`: `1.0.3-alpha.30400`
 - `package`: `dev.clydevibe`; minSdk 26; targetSdk 28; compileSdk 35.
@@ -197,7 +225,7 @@ GitHub PRs `#191` and `#192` remain open on GitHub. The connected GitHub app can
 
 The canonical list remains in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`. The completion claim is limited to implemented and tested slices above. Unfinished work includes:
 
-- Authorized automated trigger policy for workflows; optional exact-time notification flow if the owner wants stricter timing.
+- Authorized automated trigger policy for workflows.
 - Multi-signer proof-of-rotation support, combined `apksigner` plus lineage update-compatibility reporting, automatic capture for richer smoke/test workflows, and screenshot-content verification.
 - Broader dependency management and reviewed dependency mutations across package managers; richer preview-to-editor mapping.
 - Durable reusable remote recipes, artifact retrieval orchestration, broader remote editor capabilities, and live authorized SSH acceptance.
@@ -215,7 +243,7 @@ The canonical list remains in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`. The compl
 - **Test signing secrets are not configured** in this environment. CI Alpha publication requires the repository's persistent test-signing secrets; local builds use the debug signer.
 - **Physical hardware testing** remains owner-only. No hardware acceptance is claimed.
 - **PR #192 conflict** was resolved locally and tested, but GitHub will continue to show the PR as conflicted/open until the integration branch is pushed or a conflict-resolved branch is pushed and merged.
-- **Notification delivery** depends on Android permission, OEM battery settings and Doze; inexact delivery is expected. Force-stop clears pending alarms until relaunch.
+- **Notification delivery** depends on Android notification permission, OEM battery settings and Doze. Reminders default to inexact delivery; opt-in exact timing depends on Android exact-alarm access and can still be delayed by OEM policy. Force-stop clears pending alarms until relaunch. No physical exact-alarm permission flow or delivery test was done.
 - **Proof-of-rotation limits** are intentional and documented: single-signer APKs only; no APK content-signature verification inside the lineage parser; v3.1 preferred over v3; no proof attribute means no lineage conclusion; older Android-reported signers can produce `SIGNER_MISMATCH` even when the block lineage itself verifies.
 
 ## 9. Exact recommended next development steps
