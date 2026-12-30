@@ -26,7 +26,9 @@ class EnvironmentWorkbenchActivity : Activity() {
     private lateinit var runner: ProjectCommandRunner
     private lateinit var env: AppEnv
     private lateinit var projectRoot: File
-    private var lastPreviewDirection: RemoteSyncDirection? = null
+    private var lastPreviewFingerprint: String? = null
+    private var lastPreviewSessionId: Int? = null
+    private var lastPreviewStartedAtMs: Long? = null
     private lateinit var output: TextView
     private lateinit var status: TextView
     private lateinit var hostSummary: TextView
@@ -282,16 +284,16 @@ class EnvironmentWorkbenchActivity : Activity() {
         title: String,
         command: String,
         message: String,
-    ) {
+    ): dev.clydevibe.term.TerminalSession? {
         val service = terminalService
         if (service == null) {
             Toast.makeText(this, "Terminal service is still starting. Try again in a moment.", Toast.LENGTH_LONG).show()
-            return
+            return null
         }
         val session = service.createSession(SessionKind.SHELL, 100, 30, workingDirectory = "/root")
         if (session == null) {
             Toast.makeText(this, "Could not start the remote terminal session.", Toast.LENGTH_LONG).show()
-            return
+            return null
         }
         session.customName = title
         session.workspaceName = "Remote"
@@ -302,6 +304,7 @@ class EnvironmentWorkbenchActivity : Activity() {
         output.text = message
         status.text = "Remote command started in a separate terminal session."
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        return session
     }
 
     private fun runRemoteTask(profile: RemoteSshProfile?) {
@@ -340,23 +343,55 @@ class EnvironmentWorkbenchActivity : Activity() {
             return
         }
         val localPath = "/" + projectRoot.relativeTo(env.rootfs).path
-        val command = runCatching { profile.rsyncCommand(localPath, direction, dryRun = preview) }.getOrElse {
+        val applyCommand = runCatching {
+            profile.rsyncCommand(localPath, direction, dryRun = false)
+        }.getOrElse {
             Toast.makeText(this, it.message ?: "Could not prepare remote sync.", Toast.LENGTH_LONG).show()
             return
         }
+        val command = if (preview) {
+            runCatching { profile.rsyncCommand(localPath, direction, dryRun = true) }.getOrElse {
+                Toast.makeText(this, it.message ?: "Could not prepare remote preview.", Toast.LENGTH_LONG).show()
+                return
+            }
+        } else applyCommand
         val directionLabel = if (direction == RemoteSyncDirection.PUSH) "push" else "pull"
         if (preview) {
-            lastPreviewDirection = direction
-            startRemoteTerminalCommand(
+            lastPreviewFingerprint = null
+            lastPreviewSessionId = null
+            lastPreviewStartedAtMs = null
+            val session = startRemoteTerminalCommand(
                 profile,
                 "Sync preview · $directionLabel · ${profile.host}",
                 command,
-                "Rsync dry-run preview started. Review every listed file in the terminal. No files are changed by Preview.",
-            )
+                "Rsync dry-run preview started. Review every listed file in the terminal. Apply remains locked until this exact preview finishes successfully.",
+            ) ?: return
+            lastPreviewFingerprint = applyCommand
+            lastPreviewSessionId = session.id
+            lastPreviewStartedAtMs = session.startedAtMs
             return
         }
-        if (lastPreviewDirection != direction) {
-            Toast.makeText(this, "Run and review the matching Preview before applying this transfer.", Toast.LENGTH_LONG).show()
+        val previewSession = terminalService?.sessions?.firstOrNull {
+            it.id == lastPreviewSessionId && it.startedAtMs == lastPreviewStartedAtMs
+        }
+        val completedPreviewExitCode = if (previewSession == null) {
+            val id = lastPreviewSessionId
+            val startedAt = lastPreviewStartedAtMs
+            if (id != null && startedAt != null) terminalService?.completedSessionExitCode(id, startedAt) else null
+        } else null
+        val previewMatches = RemoteSyncPreviewGate.canApply(
+            lastPreviewFingerprint,
+            applyCommand,
+            lastPreviewSessionId,
+            previewSession?.id ?: lastPreviewSessionId?.takeIf { completedPreviewExitCode != null },
+            lastPreviewStartedAtMs,
+            previewSession?.startedAtMs ?: lastPreviewStartedAtMs?.takeIf { completedPreviewExitCode != null },
+            previewSession?.isRunning ?: (completedPreviewExitCode == null),
+            previewSession?.exitCode ?: completedPreviewExitCode,
+            System.currentTimeMillis(),
+        )
+        if (!previewMatches) {
+            Toast.makeText(this, "Run and review a successful, recent preview for this exact host, path, project, and direction before applying.", Toast.LENGTH_LONG).show()
             return
         }
         val approval = CheckBox(this).apply {
@@ -391,7 +426,9 @@ class EnvironmentWorkbenchActivity : Activity() {
             approval.setOnCheckedChangeListener { _, checked -> apply.isEnabled = checked }
             apply.setOnClickListener {
                 dialog.dismiss()
-                lastPreviewDirection = null
+                lastPreviewFingerprint = null
+                lastPreviewSessionId = null
+                lastPreviewStartedAtMs = null
                 startRemoteTerminalCommand(
                     profile,
                     "Sync $directionLabel · ${profile.host}",

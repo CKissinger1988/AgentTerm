@@ -2,6 +2,33 @@ package dev.clydevibe.ui
 
 enum class RemoteSyncDirection { PUSH, PULL }
 
+/** A write is allowed only after the exact dry-run session completed successfully. */
+internal object RemoteSyncPreviewGate {
+    const val MAX_PREVIEW_AGE_MS = 5 * 60 * 1000L
+
+    fun canApply(
+        expectedFingerprint: String?,
+        currentFingerprint: String,
+        expectedSessionId: Int?,
+        actualSessionId: Int?,
+        expectedStartedAtMs: Long?,
+        actualStartedAtMs: Long?,
+        isRunning: Boolean,
+        exitCode: Int?,
+        nowMs: Long,
+    ): Boolean =
+        expectedFingerprint == currentFingerprint &&
+            expectedSessionId != null &&
+            actualSessionId == expectedSessionId &&
+            expectedStartedAtMs != null &&
+            expectedStartedAtMs > 0L &&
+            actualStartedAtMs == expectedStartedAtMs &&
+            nowMs >= expectedStartedAtMs &&
+            nowMs - expectedStartedAtMs <= MAX_PREVIEW_AGE_MS &&
+            !isRunning &&
+            exitCode == 0
+}
+
 /** Non-secret SSH connection metadata. Passwords and private keys are never stored here. */
 internal data class RemoteSshProfile(
     val host: String,

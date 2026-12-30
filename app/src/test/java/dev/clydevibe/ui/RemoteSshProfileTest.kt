@@ -65,6 +65,19 @@ class RemoteSshProfileTest {
         assertFalse(pull.contains("--delete"))
     }
 
+    @Test fun remoteSyncApplyRequiresTheExactSuccessfulRecentPreviewSession() {
+        assertTrue(RemoteSyncPreviewGate.canApply("push-a", "push-a", 7, 7, 100L, 100L, false, 0, 200L))
+        assertFalse(RemoteSyncPreviewGate.canApply("push-a", "push-b", 7, 7, 100L, 100L, false, 0, 200L))
+        assertFalse(RemoteSyncPreviewGate.canApply("push-a", "push-a", 7, 8, 100L, 100L, false, 0, 200L))
+        assertFalse(RemoteSyncPreviewGate.canApply("push-a", "push-a", 7, 7, 100L, 101L, false, 0, 200L))
+        assertFalse(RemoteSyncPreviewGate.canApply("push-a", "push-a", 7, 7, 100L, 100L, true, null, 200L))
+        assertFalse(RemoteSyncPreviewGate.canApply("push-a", "push-a", 7, 7, 100L, 100L, false, 23, 200L))
+        assertFalse(RemoteSyncPreviewGate.canApply(null, "push-a", null, 7, null, 100L, false, 0, 200L))
+        assertFalse(RemoteSyncPreviewGate.canApply("push-a", "push-a", 7, 7, 100L, 100L, false, 0, 300_101L))
+        assertFalse(RemoteSyncPreviewGate.canApply("push-a", "push-a", 7, 7, 0L, 0L, false, 0, 200L))
+        assertFalse(RemoteSyncPreviewGate.canApply("push-a", "push-a", 7, 7, 300L, 300L, false, 0, 200L))
+    }
+
     @Test fun rejectsLocalProjectPathTraversalInSyncCommands() {
         val profile = RemoteSshProfile("dev.example.com", "builder")
         val rejected = runCatching {
