@@ -2341,7 +2341,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         AlertDialog.Builder(this)
             .setTitle("Review agent repair")
-            .setMessage("Paste a standard Git unified diff for existing tracked text files. Use a clean repository and pause other agents that are editing it. No changes are made by checking the patch." +
+            .setMessage("Paste a standard Git unified diff for tracked text edits, nonexecutable new files, text deletions, or exact renames. Use a clean repository and pause other agents that are editing it. No changes are made by checking the patch." +
                 (failure?.let { "\n\nLinked failure: ${it.task} · ${android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", it.startedAt)}" } ?: ""))
             .setView(input)
             .setNegativeButton("Cancel", null)
@@ -2408,7 +2408,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val receipt = readRepairReview(identity)
         val preview = TextView(this).apply {
             val review = receipt?.let { "${it.outcome.label} · ${it.reviewer.kind} session #${it.reviewer.id}" } ?: "No peer review recorded"
-            text = "Checked HEAD: $head\nPatch SHA-256: ${identity.digest}\n$review (advisory)\nFiles: ${patch.paths.joinToString(", ")}\n\n${patch.text}"
+            text = "Checked HEAD: $head\nPatch SHA-256: ${identity.digest}\n$review (advisory)\nOperations:\n${patch.changes.joinToString("\n") { it.description }}\n\n${patch.text}"
             textSize = 12f
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
@@ -2427,9 +2427,21 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     AlertDialog.Builder(this).setTitle("Apply without reviewer approval?")
                         .setMessage("${receipt.outcome.label}. The review is advisory and does not replace your explicit approval.")
                         .setNegativeButton("Cancel", null)
-                        .setPositiveButton("Apply checked patch") { _, _ -> if (repairReady()) runRepairPatch(patch, head, failure) }.show()
-                } else if (repairReady()) runRepairPatch(patch, head, failure)
+                        .setPositiveButton("Apply checked patch") { _, _ -> if (repairReady()) confirmRepairFileOperations(patch, head, failure) }.show()
+                } else if (repairReady()) confirmRepairFileOperations(patch, head, failure)
             }.show()
+    }
+
+    private fun confirmRepairFileOperations(patch: ReviewedRepairPatch.Patch, head: String, failure: TaskHistoryEntry?) {
+        if (!patch.destructive) {
+            runRepairPatch(patch, head, failure)
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Confirm file deletions or renames")
+            .setMessage(patch.changes.filter { it.operation in setOf(ReviewedRepairPatch.Operation.DELETE, ReviewedRepairPatch.Operation.RENAME) }
+                .joinToString("\n") { it.description } + "\n\nThe working tree will change. Git HEAD remains unchanged; nothing is committed or staged.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Confirm operations") { _, _ -> if (repairReady()) runRepairPatch(patch, head, failure) }.show()
     }
 
     private fun reviewAgent(session: TerminalSession) = RepairPeerReview.Agent(session.id, session.startedAtMs, session.kind.label)

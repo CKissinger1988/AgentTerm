@@ -10,7 +10,7 @@ class ReviewedRepairPatchTest {
     private fun diff(path: String = "a.txt", replacement: String = "new") =
         "diff --git a/$path b/$path\n--- a/$path\n+++ b/$path\n@@ -1 +1 @@\n-old\n+$replacement\n"
 
-    @Test fun acceptsOnlyBoundedExistingTextDiffs() {
+    @Test fun acceptsBoundedTextDiffsAndRejectsUnsupportedOperations() {
         assertEquals(listOf("a.txt"), ReviewedRepairPatch.parse(diff()).getOrThrow().paths)
         assertTrue(ReviewedRepairPatch.parse(diff("../escape")).isFailure)
         assertTrue(ReviewedRepairPatch.parse(diff(".git/config")).isFailure)
@@ -20,6 +20,57 @@ class ReviewedRepairPatchTest {
         assertTrue(ReviewedRepairPatch.parse(diff() + diff()).isFailure)
         assertTrue(ReviewedRepairPatch.parse("x".repeat(ReviewedRepairPatch.MAX_CHARS + 1)).isFailure)
         assertTrue(ReviewedRepairPatch.parse(diff(replacement = "bad\u001b")).isFailure)
+    }
+
+    @Test fun createDeleteRenameOperationsValidateAndApplyWithoutStaging() {
+        val create = "diff --git a/folder/new.txt b/folder/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/folder/new.txt\n@@ -0,0 +1 @@\n+new\n"
+        val delete = "diff --git a/delete.txt b/delete.txt\ndeleted file mode 100644\n--- a/delete.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-remove\n"
+        val rename = "diff --git a/old.txt b/renamed.txt\nsimilarity index 100%\nrename from old.txt\nrename to renamed.txt\n"
+        val patch = ReviewedRepairPatch.parse(create + delete + rename).getOrThrow()
+        assertEquals(listOf(ReviewedRepairPatch.Operation.CREATE, ReviewedRepairPatch.Operation.DELETE,
+            ReviewedRepairPatch.Operation.RENAME), patch.changes.map { it.operation })
+        assertTrue(patch.destructive)
+        assertTrue(ReviewedRepairPatch.parse(create.replace("100644", "100755")).isFailure)
+        assertTrue(ReviewedRepairPatch.parse(rename.replace("100%", "80%")).isFailure)
+        assertTrue(ReviewedRepairPatch.parse(create + create.replace("folder/new.txt", "folder/new.txt/child")).isFailure)
+        assumeTrue(runCatching { ProcessBuilder("git", "--version").start().waitFor() == 0 }.getOrDefault(false))
+        val root = Files.createTempDirectory("repair-file-operations").toFile()
+        try {
+            fun run(command: String): Pair<Int, String> {
+                val process = ProcessBuilder("bash", "-c", command).directory(root).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().readText()
+                return process.waitFor() to output
+            }
+            fun ok(command: String): String {
+                val (status, output) = run(command)
+                assertEquals(output, 0, status)
+                return output
+            }
+            ok("git init -q && git config user.name Test && git config user.email test@example.invalid && git config commit.gpgsign false")
+            File(root, "delete.txt").writeText("remove\n")
+            File(root, "old.txt").writeText("rename contents\n")
+            File(root, ".gitignore").writeText("folder/\n")
+            ok("git add . && git commit -qm initial")
+            val folder = File(root, "folder").apply { mkdir() }
+            val target = File(folder, "new.txt").apply { writeText("existing ignored file") }
+            assertNotEquals(0, run(ReviewedRepairPatch.command(patch)).first)
+            assertEquals("existing ignored file", target.readText())
+            target.delete()
+            folder.delete()
+            assertNotEquals(0, run(ReviewedRepairPatch.command(patch)).first)
+            File(root, ".gitignore").writeText("")
+            ok("git add .gitignore && git commit -qm unignore")
+            val head = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(patch)))!!
+            ok(ReviewedRepairPatch.command(patch, head))
+            assertEquals("new\n", target.readText())
+            assertFalse(File(root, "delete.txt").exists())
+            assertFalse(File(root, "old.txt").exists())
+            assertEquals("rename contents\n", File(root, "renamed.txt").readText())
+            assertTrue(ok("git diff --cached --name-only").isBlank())
+            ok(ReviewedRepairPatch.verificationPrefix(patch, head))
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     @Test fun checkAndApplyInRealGitRepository() {

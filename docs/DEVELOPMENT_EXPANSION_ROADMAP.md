@@ -77,7 +77,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Bounded first/tail task output capture and deterministic, redacted compiler/test/dependency/environment/exception triage with explicit agent diagnosis handoff. Pattern matches are clues, not verified root causes.
 
-**Remaining:** deeper execution-path analysis, broader repair support for file creation/deletion/renames, and independently verified review evidence beyond the user-reported patch review.
+- Reviewed text repair additionally supports nonexecutable file creation, text deletion and pure 100%-similarity renames, with explicit operation listing, destination collision and symlink checks, and additional approval for deletion/rename.
+
+**Remaining:** deeper execution-path analysis, mixed rename-and-edit and broader repair formats, and independently verified review evidence beyond the user-reported patch review.
 
 
 ### Phase 5 — Android device bridge and visual debugging
