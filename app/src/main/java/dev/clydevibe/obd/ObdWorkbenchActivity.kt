@@ -27,6 +27,7 @@ import android.widget.TextView
 import dev.clydevibe.MainActivity
 import dev.clydevibe.voice.HeyClydeWakeService
 import dev.clydevibe.voice.VoiceCommandRouter
+import dev.clydevibe.voice.VoiceRecognitionSettings
 import dev.clydevibe.voice.VoiceFeedback
 import dev.clydevibe.external.ExternalDeviceManager
 import dev.clydevibe.service.TerminalService
@@ -41,7 +42,7 @@ class ObdWorkbenchActivity : Activity() {
     private val heyClydeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val phrase = intent?.getStringExtra(HeyClydeWakeService.EXTRA_UTTERANCE).orEmpty()
-            val tail = phrase.replace(Regex("(?i).*?\\bhey\\s+clyde\\b"), "").trim()
+            val tail = VoiceCommandRouter.wakeTail(phrase) ?: return
             if (tail.isBlank()) { VoiceFeedback.speak(this@ObdWorkbenchActivity, "I'm listening."); startVoiceCommandInput() } else {
                 handleVoiceCommand(tail)
                 if (VoiceCommandRouter.parse(tail) != VoiceCommandRouter.Action.STOP_LISTENING) resumeHeyClyde()
@@ -330,7 +331,7 @@ class ObdWorkbenchActivity : Activity() {
         }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault().toLanguageTag())
+            VoiceRecognitionSettings.applyDictation(this@ObdWorkbenchActivity, this)
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak a vehicle workbench command")
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }

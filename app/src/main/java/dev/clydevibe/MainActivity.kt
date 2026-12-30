@@ -67,6 +67,7 @@ import dev.clydevibe.obd.ObdWorkbenchActivity
 import dev.clydevibe.obd.CalibrationWorkbenchActivity
 import dev.clydevibe.voice.HeyClydeWakeService
 import dev.clydevibe.voice.VoiceCommandRouter
+import dev.clydevibe.voice.VoiceRecognitionSettings
 import dev.clydevibe.voice.VoiceFeedback
 
 class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callbacks {
@@ -409,7 +410,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault().toLanguageTag())
+            VoiceRecognitionSettings.applyDictation(this@MainActivity, this)
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak a coding prompt or terminal command")
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
@@ -417,12 +418,75 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         try {
             if (intent.resolveActivity(packageManager) == null) {
                 Toast.makeText(this, "No speech-recognition service is available. Install or enable one in Android settings.", Toast.LENGTH_LONG).show()
+                resumeHeyClydeListener()
                 return
             }
             startActivityForResult(intent, REQUEST_VOICE_INPUT)
         } catch (_: Exception) {
             Toast.makeText(this, "Could not start speech recognition. Check the Android voice-input settings.", Toast.LENGTH_LONG).show()
+            resumeHeyClydeListener()
         }
+    }
+
+    private fun showVoiceRecognitionSettings() {
+        val current = VoiceRecognitionSettings.read(this)
+        val providers = VoiceRecognitionSettings.WakeProvider.values()
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+        }
+        fun label(text: String) = TextView(this).apply {
+            this.text = text
+            textSize = 12f
+            setPadding(0, (8 * dp).toInt(), 0, (4 * dp).toInt())
+        }
+        content.addView(label("Speech language (BCP 47; blank follows Android)"))
+        val language = EditText(this).apply {
+            setSingleLine(true)
+            hint = "System default or en-US"
+            setText(current.languageTag)
+        }
+        content.addView(language)
+        content.addView(label("Wake recognition provider"))
+        val provider = android.widget.Spinner(this).apply {
+            adapter = android.widget.ArrayAdapter(this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item, providers.map { it.label })
+            setSelection(current.wakeProvider.ordinal)
+        }
+        content.addView(provider)
+        val offline = android.widget.CheckBox(this).apply {
+            text = "Prefer offline for push-to-talk (Android provider may ignore)"
+            isChecked = current.preferOfflineDictation
+        }
+        content.addView(offline)
+        content.addView(label("Voice commands currently use English phrases. Other speech languages can be used for dictation. On-device-only applies to the wake listener; push-to-talk uses Android's selected recognition activity. Saving changes stops an active wake listener; enable it again when ready."))
+        VoiceRecognitionSettings.lastWakeError(this)?.let { content.addView(label("Last wake issue: $it")) }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Voice recognition settings")
+            .setView(android.widget.ScrollView(this).apply { addView(content) })
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val tag = VoiceRecognitionSettings.normalizeLanguageTag(language.text.toString())
+                if (tag == null) {
+                    language.error = "Enter a valid language tag, such as en-US."
+                    return@setOnClickListener
+                }
+                val updated = VoiceRecognitionSettings.Config(tag, providers[provider.selectedItemPosition], offline.isChecked)
+                val wasListening = HeyClydeWakeService.isEnabled(this)
+                VoiceRecognitionSettings.save(this, updated)
+                if (wasListening && updated != current) {
+                    startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_STOP))
+                }
+                Toast.makeText(this, if (wasListening && updated != current)
+                    "Settings saved. Enable Hey Clyde again to use the new provider."
+                    else "Voice recognition settings saved.", Toast.LENGTH_LONG).show()
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
     }
 
     private fun toggleHeyClydeListener() {
@@ -441,7 +505,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private fun confirmEnableHeyClyde() {
         AlertDialog.Builder(this)
             .setTitle("Enable “Hey Clyde”?")
-            .setMessage("ClydeVibe will keep the microphone active in a foreground service while the wake listener is enabled. A persistent notification and Stop action remain visible. Speech recognition is handled by the Android provider selected on this device; offline availability and provider data handling vary. You can stop listening at any time.")
+            .setMessage("ClydeVibe will keep the microphone active in a foreground service while the wake listener is enabled. A persistent notification and Stop action remain visible. The wake listener uses your selected voice recognition setting. On-device-only mode never falls back to a system provider; other modes may use a provider that processes speech remotely. You can stop listening at any time.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Enable") { _, _ -> startHeyClydeListener() }
             .show()
@@ -2856,6 +2920,7 @@ jobs:
         }
 
         section("AI agents", "Agent session behavior and voice feedback.")
+        row("Voice recognition settings", "Choose speech language, wake-recognition provider and offline dictation preference.") { showVoiceRecognitionSettings() }
         toggle("Speak when an agent finishes", "Use Android text-to-speech to announce agent session completion. Off by default.", env.speakAgentCompletions) {
             env.speakAgentCompletions = it
         }

@@ -40,6 +40,7 @@ import dev.clydevibe.MainActivity
 import dev.clydevibe.obd.ObdWorkbenchActivity
 import dev.clydevibe.voice.HeyClydeWakeService
 import dev.clydevibe.voice.VoiceCommandRouter
+import dev.clydevibe.voice.VoiceRecognitionSettings
 import dev.clydevibe.voice.VoiceFeedback
 import dev.clydevibe.env.AppEnv
 import dev.clydevibe.env.SessionKind
@@ -195,18 +196,20 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault().toLanguageTag())
+            VoiceRecognitionSettings.applyDictation(this@ProjectIdeActivity, this)
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Dictate code or text into the current file")
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
         try {
             if (intent.resolveActivity(packageManager) == null) {
                 Toast.makeText(this, "No speech-recognition service is available.", Toast.LENGTH_LONG).show()
+                resumeHeyClydeListener()
                 return
             }
             startActivityForResult(intent, voiceRequestCode)
         } catch (_: Exception) {
             Toast.makeText(this, "Could not start speech recognition. Check Android voice-input settings.", Toast.LENGTH_LONG).show()
+            resumeHeyClydeListener()
         }
     }
 
