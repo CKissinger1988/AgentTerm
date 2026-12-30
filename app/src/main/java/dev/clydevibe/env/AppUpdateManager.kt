@@ -19,38 +19,25 @@ object AppUpdateManager {
         Thread({
             try {
                 val base = "https://api.github.com/repos/CKissinger1988/ClydeVibe"
-                val testReleases = JSONArray(Downloader.fetchText("$base/releases?per_page=20"))
-                var selected: org.json.JSONObject? = null
-                for (i in 0 until testReleases.length()) {
-                    val release = testReleases.optJSONObject(i) ?: continue
-                    val releaseTag = release.optString("tag_name").removePrefix("v").trim()
-                    if (release.optBoolean("prerelease") && releaseTag.startsWith("test-v")) {
-                        selected = release
-                        break
+                val releases = JSONArray(Downloader.fetchText("$base/releases?per_page=50"))
+                val installed = context.packageManager.getPackageInfo(context.packageName, 0)
+                val installedCode = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(installed)
+                val candidates = (0 until releases.length()).mapNotNull { i ->
+                    val release = releases.optJSONObject(i) ?: return@mapNotNull null
+                    if (release.optBoolean("draft")) return@mapNotNull null
+                    val tag = release.optString("tag_name")
+                    val assets = release.optJSONArray("assets") ?: JSONArray()
+                    val apks = (0 until assets.length()).mapNotNull assetLoop@{ index ->
+                        val asset = assets.optJSONObject(index) ?: return@assetLoop null
+                        val url = asset.optString("browser_download_url")
+                        url.takeIf { asset.optString("name").endsWith(".apk", true) &&
+                            it.startsWith("https://github.com/CKissinger1988/ClydeVibe/releases/download/") }
                     }
+                    if (apks.size != 1) return@mapNotNull null
+                    ReleaseChannel.Candidate(tag, release.optBoolean("prerelease"), apks.single())
                 }
-
-                var candidate = selected
-                var tag = candidate?.optString("tag_name")?.removePrefix("test-v")?.trim().orEmpty()
-                if (tag.isEmpty() || VersionComparator.compare(tag, currentVersion) <= 0) {
-                    candidate = org.json.JSONObject(Downloader.fetchText("$base/releases/latest"))
-                    tag = candidate.optString("tag_name").removePrefix("v").trim()
-                }
-                if (tag.isEmpty() || VersionComparator.compare(tag, currentVersion) <= 0) {
-                    onResult(null, null)
-                    return@Thread
-                }
-
-                val assets = candidate?.optJSONArray("assets") ?: JSONArray()
-                var apkUrl: String? = null
-                for (i in 0 until assets.length()) {
-                    val asset = assets.getJSONObject(i)
-                    if (asset.optString("name").endsWith(".apk")) {
-                        apkUrl = asset.optString("browser_download_url")
-                        break
-                    }
-                }
-                onResult(tag + (if (apkUrl == null) "|no-apk" else "|$apkUrl"), null)
+                val selected = ReleaseChannel.select(currentVersion, installedCode, candidates)
+                onResult(selected?.let { "${it.version}|${it.url}" }, null)
             } catch (e: Exception) {
                 onResult(null, e)
             }
