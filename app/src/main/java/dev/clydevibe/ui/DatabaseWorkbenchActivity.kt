@@ -1,6 +1,7 @@
 package dev.clydevibe.ui
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.os.Bundle
 import android.database.sqlite.SQLiteDatabase
 import android.view.Gravity
