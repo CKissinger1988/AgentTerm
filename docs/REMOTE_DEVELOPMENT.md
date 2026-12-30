@@ -27,6 +27,12 @@ The SSH session appears as its own terminal tab named `SSH user@host` in the **R
 - A completed preview remains verifiable after its terminal tab closes, but a restarted/missing session, failed exit, or expired preview fails closed and cannot authorize a transfer.
 - Local Ubuntu/PRoot sessions continue to work without a network connection; remote sessions require network access.
 
+## Read-only remote browser
+
+Choose **Browse remote** in Ubuntu environment & toolchains. It uses a separate, time-bounded SSH read runner with `BatchMode=yes`, `StrictHostKeyChecking=yes`, and no agent forwarding. First verify the host key through interactive SSH; browsing requires noninteractive key authentication and never prompts for or stores credentials. A failed connection offers the interactive SSH route.
+
+The browser lists up to 120 regular files and directories at a time, navigates inside the configured project root, excludes symbolic links, and previews up to 16,000 bytes of UTF-8 text. It does not download into the local project or edit remote files. Manifest-based task suggestions populate the command field only; review the command before using Run remote task.
+
 ## Current boundary
 
-This feature provides a secure, independently managed remote SSH terminal and saved connection profiles. The project editor, local build/test runner, and local file browser still operate on the selected local PRoot project; remote file browsing, remote build orchestration, and bidirectional project synchronization are separate roadmap work and are not implied by an SSH shell connection.
+The remote workbench provides SSH sessions, reviewed rsync push/pull, explicit remote tasks, bounded read-only browsing and manifest-based task suggestions. The native project editor and local build/test runner continue to operate on the selected local PRoot project. Remote editing and richer remote task orchestration remain separate work.
