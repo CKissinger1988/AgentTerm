@@ -1801,6 +1801,44 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .show()
     }
 
+    private fun showGoChecksumInventory() {
+        val progress = AlertDialog.Builder(this).setTitle("Reading Go checksum records")
+            .setMessage("Inspecting bounded go.mod and go.sum files…").setNegativeButton("Cancel", null).show()
+        val root = projectRoot
+        Thread {
+            val report = GoChecksumInventory.inspect(root)
+            runOnUiThread {
+                if (isFinishing || isDestroyed || !progress.isShowing) return@runOnUiThread
+                progress.dismiss()
+                val details = TextView(this).apply {
+                    text = buildString {
+                        appendLine(report.explanation)
+                        if (report.available) {
+                            appendLine("\n${report.rows.size} requirements · ${report.rows.count { it.moduleRecord }} module records · " +
+                                "${report.rows.count { it.manifestRecord }} go.mod records.")
+                            report.rows.sortedBy { it.moduleRecord && it.manifestRecord }.take(200).forEach {
+                                appendLine("${it.module} ${it.version} · ${if (it.indirect) "indirect marker" else "require"}")
+                                appendLine("  module: ${if (it.moduleRecord) "recorded" else "not recorded"} · go.mod: ${if (it.manifestRecord) "recorded" else "not recorded"}")
+                            }
+                            if (report.rows.size > 200) appendLine("First 200 requirements shown.")
+                        }
+                    }
+                    setTextIsSelectable(true)
+                    setPadding(dp(16), dp(12), dp(16), dp(12))
+                }
+                AlertDialog.Builder(this).setTitle("Go checksum inventory")
+                    .setView(ScrollView(this).apply { addView(details) })
+                    .setNegativeButton("Close", null)
+                    .setNeutralButton("Refresh") { _, _ -> showGoChecksumInventory() }
+                    .setPositiveButton("Open go.mod") { _, _ ->
+                        val file = ProjectIntelligence.resolveMapFile(root, ProjectIntelligence.MapEntry("go.mod", "Manifest", "go.mod"))
+                        if (file != null) runEditorAction { openFile(file) }
+                        else Toast.makeText(this, "Manifest unavailable.", Toast.LENGTH_SHORT).show()
+                    }.show()
+            }
+        }.start()
+    }
+
     private fun showNpmDependencyAudit() {
         val progress = AlertDialog.Builder(this).setTitle("Comparing npm dependencies")
             .setMessage("Reading bounded manifest and lockfile declarations…").setNegativeButton("Cancel", null).show()
@@ -3864,6 +3902,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Run project tests" to { launchTask("test") },
             "Workflow recipes" to { showWorkflowRecipes() },
             "Compare npm dependency declarations" to { showNpmDependencyAudit() },
+            "Inspect Go dependency checksum records" to { showGoChecksumInventory() },
             "Review Git changes" to { showPanel(WorkspacePanel.CHANGES) },
             "Open project preview" to { showPanel(WorkspacePanel.PREVIEW); loadPreview() },
             "Find current preview source" to { showPreviewSourceCandidates() },
