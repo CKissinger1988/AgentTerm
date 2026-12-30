@@ -80,11 +80,13 @@ class ObdWorkbenchActivity : Activity() {
     private var loggingPids: List<String> = emptyList()
     private var pendingVoiceAction: String? = null
     private var connected = false
+    private lateinit var customPidStore: CustomPidStore
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = 0xFF10151D.toInt()
         window.navigationBarColor = 0xFF10151D.toInt()
+        customPidStore = CustomPidStore(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(12), dp(16), dp(16))
@@ -146,6 +148,10 @@ class ObdWorkbenchActivity : Activity() {
         advancedActions.addView(button("Supported PIDs") { readSupportedPids() }, weight())
         advancedActions.addView(button("Freeze-frame data") { readFreezeFrame() }, weight())
         root.addView(advancedActions)
+        val customActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        customActions.addView(button("Custom PIDs") { showCustomPidProfiles() }, weight())
+        customActions.addView(button("Add custom PID") { addCustomPidProfile() }, weight())
+        root.addView(customActions)
         val dtcActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         dtcActions.addView(button("Stored codes") { readTroubleCodes() }, weight())
         dtcActions.addView(button("Pending codes") { readTroubleCodes("07", "47", "Pending") }, weight())
@@ -593,6 +599,163 @@ class ObdWorkbenchActivity : Activity() {
                         "\n\nLive-data decoding is available for all listed sensor definitions."
                 }
                 status.text = "PID discovery complete · ${supported.size} supported"
+            }
+        }
+    }
+
+    private fun showCustomPidProfiles() {
+        val profiles = customPidStore.all()
+        if (profiles.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("Custom read-only PIDs")
+                .setMessage("No custom Mode 22 definitions are saved. Add a definition using the vehicle manufacturer's service documentation. Only read requests are sent; no ECU write service is available here.")
+                .setPositiveButton("Add custom PID") { _, _ -> addCustomPidProfile() }
+                .setNegativeButton("Close", null)
+                .show()
+            return
+        }
+        val labels = profiles.map { it.name + " · Mode 22 " + it.pid.uppercase() }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Custom read-only PIDs")
+            .setItems(labels) { _, index ->
+                val selected = profiles[index]
+                AlertDialog.Builder(this)
+                    .setTitle(selected.name)
+                    .setMessage("Mode 22 PID: ${selected.pid.uppercase()}\nData bytes: ${selected.byteCount}\nSigned: ${selected.signed}\nScale: ${selected.scale}\nOffset: ${selected.offset}\nRange: ${selected.minValue ?: "—"} to ${selected.maxValue ?: "—"}\nUnits: ${selected.units.ifBlank { "raw" }}")
+                    .setPositiveButton("Read now") { _, _ -> readCustomPid(selected) }
+                    .setNeutralButton("Delete") { _, _ ->
+                        AlertDialog.Builder(this)
+                            .setTitle("Delete ${selected.name}?")
+                            .setMessage("This removes the local PID definition. It does not change the vehicle.")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Delete") { _, _ ->
+                                customPidStore.delete(selected.name)
+                                readings.text = "Deleted custom PID definition: ${selected.name}"
+                            }
+                            .show()
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
+            }
+            .setNeutralButton("Add new") { _, _ -> addCustomPidProfile() }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun addCustomPidProfile() {
+        val name = android.widget.EditText(this).apply {
+            hint = "Name (e.g. Transmission temperature)"
+            setSingleLine(true)
+            setTextColor(0xffdce6f2.toInt())
+        }
+        val pid = android.widget.EditText(this).apply {
+            hint = "4-digit hex PID (e.g. F190)"
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+            setTextColor(0xffdce6f2.toInt())
+        }
+        val bytes = android.widget.EditText(this).apply {
+            hint = "Data bytes (1–4)"
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText("2")
+            setTextColor(0xffdce6f2.toInt())
+        }
+        val scale = android.widget.EditText(this).apply {
+            hint = "Scale"
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
+            setText("1.0")
+            setTextColor(0xffdce6f2.toInt())
+        }
+        val offset = android.widget.EditText(this).apply {
+            hint = "Offset"
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
+            setText("0.0")
+            setTextColor(0xffdce6f2.toInt())
+        }
+        val units = android.widget.EditText(this).apply {
+            hint = "Units (optional, e.g. °C, kPa)"
+            setSingleLine(true)
+            setTextColor(0xffdce6f2.toInt())
+        }
+        val minValue = android.widget.EditText(this).apply {
+            hint = "Minimum value (optional)"
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
+            setTextColor(0xffdce6f2.toInt())
+        }
+        val maxValue = android.widget.EditText(this).apply {
+            hint = "Maximum value (optional)"
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
+            setTextColor(0xffdce6f2.toInt())
+        }
+        val signed = android.widget.CheckBox(this).apply {
+            text = "Signed two's-complement response"
+            setTextColor(0xffdce6f2.toInt())
+        }
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            listOf(name, pid, bytes, scale, offset, units, minValue, maxValue, signed).forEach { addView(it, LinearLayout.LayoutParams(-1, dp(48))) }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Add manufacturer-specific read-only PID")
+            .setMessage("Use the exact Mode 22 PID, response length, signedness, scale, and offset from trusted service documentation. This creates a read-only request; it does not write or tune the ECU.")
+            .setView(ScrollView(this).apply { addView(form) })
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save definition") { _, _ ->
+                val definition = runCatching {
+                    CustomPidSupport.Definition(
+                        name = name.text.toString().trim(),
+                        pid = pid.text.toString().trim().uppercase(),
+                        byteCount = bytes.text.toString().toInt(),
+                        signed = signed.isChecked,
+                        scale = scale.text.toString().toDouble(),
+                        offset = offset.text.toString().toDouble(),
+                        units = units.text.toString().trim(),
+                        minValue = minValue.text.toString().trim().takeIf { it.isNotEmpty() }?.toDouble(),
+                        maxValue = maxValue.text.toString().trim().takeIf { it.isNotEmpty() }?.toDouble(),
+                    ).also(CustomPidSupport::validate)
+                }.getOrElse {
+                    readings.text = "Custom PID not saved: ${it.message ?: "invalid definition"}"
+                    return@setPositiveButton
+                }
+                runCatching { customPidStore.save(definition) }.onSuccess {
+                    readings.text = "Saved read-only Mode 22 PID: ${definition.name} · ${definition.pid.uppercase()}"
+                }.onFailure {
+                    readings.text = "Could not save custom PID: ${it.message ?: it.javaClass.simpleName}"
+                }
+            }
+            .show()
+    }
+
+    private fun readCustomPid(definition: CustomPidSupport.Definition) {
+        if (!connected) {
+            status.text = "Connect to a vehicle adapter before reading custom PIDs."
+            return
+        }
+        if (monitoring || logging || replaying) {
+            status.text = "Stop live monitoring, CSV logging, and replay before reading a custom PID."
+            return
+        }
+        status.text = "Reading custom Mode 22 PID ${definition.pid.uppercase()}…"
+        worker.execute {
+            val result = runCatching {
+                val response = command("22" + definition.pid.uppercase())
+                CustomPidSupport.decode(definition, response)
+                    ?: throw IllegalStateException("The ECU did not return a complete response for this custom PID.")
+            }
+            runOnUiThread {
+                result.onSuccess {
+                    readings.text = "${it.label}: ${it.value}\n\nRead-only Mode 22 response."
+                    status.text = "Custom PID read complete · ${definition.name}"
+                }.onFailure {
+                    readings.text = "Custom PID read failed: ${it.message ?: it.javaClass.simpleName}"
+                    status.text = "Custom PID unavailable · verify the vehicle-specific PID definition and adapter."
+                }
             }
         }
     }
