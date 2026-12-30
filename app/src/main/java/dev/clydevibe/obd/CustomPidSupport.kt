@@ -38,8 +38,11 @@ internal object CustomPidSupport {
         val pid = definition.pid.uppercase(Locale.US)
         val compact = response.uppercase(Locale.US).replace(Regex("[^0-9A-F]"), "")
         val marker = "62$pid"
-        val start = compact.indexOf(marker)
-        if (start < 0) return null
+        val matches = Regex(Regex.escape(marker)).findAll(compact).toList()
+        // Multiple ECUs may report the same manufacturer PID with different scaling.
+        // Refuse an ambiguous value rather than silently selecting the first ECU.
+        if (matches.size != 1) return null
+        val start = matches.single().range.first
         val dataStart = start + marker.length
         val byteLength = definition.byteCount * 2
         if (compact.length < dataStart + byteLength) return null
