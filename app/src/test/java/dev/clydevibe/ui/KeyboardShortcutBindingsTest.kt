@@ -92,4 +92,33 @@ class KeyboardShortcutBindingsTest {
             loaded.getValue(KeyboardShortcutBindings.Action.SETTINGS),
         )
     }
+    @Test fun restoresReassignedDefaultsRegardlessOfActionOrder() {
+        val edited = KeyboardShortcutBindings.defaults().toMutableMap()
+        val openIde = KeyboardShortcutBindings.Action.OPEN_IDE
+        val newSession = KeyboardShortcutBindings.Action.NEW_SESSION
+        edited[newSession] = KeyboardShortcutBindings.Binding(KeyEvent.KEYCODE_Q, true)
+        edited[openIde] = KeyboardShortcutBindings.Binding(KeyEvent.KEYCODE_N, true)
+        assertEquals(edited, KeyboardShortcutBindings.load { edited[it]?.display() })
+    }
+
+    @Test fun restoresSwappedBindingsAndRepairsCascadingCorruption() {
+        val defaults = KeyboardShortcutBindings.defaults()
+        val openIde = KeyboardShortcutBindings.Action.OPEN_IDE
+        val newSession = KeyboardShortcutBindings.Action.NEW_SESSION
+        val agentCenter = KeyboardShortcutBindings.Action.OPEN_AGENT_CENTER
+        val swapped = defaults.toMutableMap().apply {
+            this[openIde] = defaults.getValue(newSession)
+            this[newSession] = defaults.getValue(openIde)
+        }
+        assertEquals(swapped, KeyboardShortcutBindings.load { swapped[it]?.display() })
+        val repaired = KeyboardShortcutBindings.load { action ->
+            when (action) {
+                openIde -> defaults.getValue(newSession).display()
+                newSession -> defaults.getValue(agentCenter).display()
+                else -> null
+            }
+        }
+        assertEquals(defaults, repaired)
+        assertEquals(repaired.size, repaired.values.toSet().size)
+    }
 }
