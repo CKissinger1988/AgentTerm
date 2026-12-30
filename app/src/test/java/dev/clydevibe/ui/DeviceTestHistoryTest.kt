@@ -9,6 +9,18 @@ import java.io.File
 import java.nio.file.Files
 
 class DeviceTestHistoryTest {
+    @Test fun searchMatchesTimestampAndSerialWithoutInspectingFiles() {
+        val first = DeviceTestHistory.Capture("20261229-120000", "Galaxy-A", File("a.log"), File("a.png"))
+        val second = DeviceTestHistory.Capture("20261228-150000", "Galaxy-B", File("b.log"), File("b.png"))
+        val captures = listOf(first, second)
+        assertEquals(captures, DeviceTestHistory.search(captures, "  "))
+        assertEquals(captures, DeviceTestHistory.search(captures, "GALAXY"))
+        assertEquals(listOf(first), DeviceTestHistory.search(captures, "20261229 galaxy-a"))
+        assertEquals(listOf(second), DeviceTestHistory.search(captures, "150000"))
+        assertTrue(DeviceTestHistory.search(captures, "a.png").isEmpty())
+        assertTrue(DeviceTestHistory.search(captures, "20261229 galaxy-b").isEmpty())
+    }
+
     @Test fun loadsValidCapturesInHistoryOrder() {
         val root = Files.createTempDirectory("clyde-history").toFile()
         try {
@@ -60,6 +72,22 @@ class DeviceTestHistoryTest {
             val result = DeviceTestHistory.load(root, project)
             assertTrue(result.captures.isEmpty())
             assertNotNull(result.warning)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun rejectsCaptureDirectoryAliasToProjectRoot() {
+        val root = Files.createTempDirectory("clyde-history").toFile()
+        try {
+            val project = File(root, "root/projects/demo").apply { mkdirs() }
+            val metadata = File(project, ".clydevibe").apply { mkdirs() }
+            val log = File(project, "private.log").apply { writeText("private") }
+            val shot = File(project, "run.png").apply { writeBytes(byteArrayOf(1)) }
+            runCatching { Files.createSymbolicLink(File(metadata, "device-tests").toPath(), project.toPath()) }.getOrElse { return }
+            File(project, "history.tsv").writeText("20261229-120000-1\tDEVICE1\t/${log.relativeTo(root).path}\t/${shot.relativeTo(root).path}\n")
+            assertTrue(DeviceTestHistory.load(root, project).captures.isEmpty())
+            assertFalse(DeviceTestHistory.isSafeCaptureFile(root, project, log, 1024))
         } finally {
             root.deleteRecursively()
         }

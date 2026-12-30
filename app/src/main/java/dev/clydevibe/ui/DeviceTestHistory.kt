@@ -18,6 +18,17 @@ internal object DeviceTestHistory {
 
     data class LoadResult(val captures: List<Capture>, val warning: String? = null)
 
+    /** Match timestamp and device serial only; never inspect capture contents during search. */
+    fun search(captures: List<Capture>, query: String): List<Capture> {
+        val terms = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        return captures.filter { capture ->
+            terms.all { term ->
+                capture.timestamp.contains(term, ignoreCase = true) ||
+                    capture.serial.contains(term, ignoreCase = true)
+            }
+        }
+    }
+
     fun load(rootfs: File, projectRoot: File): LoadResult {
         val root = runCatching { rootfs.canonicalFile }.getOrNull()
             ?: return LoadResult(emptyList(), "Linux root filesystem is unavailable.")
@@ -29,7 +40,7 @@ internal object DeviceTestHistory {
         val historyDirectory = runCatching {
             File(project, ".clydevibe/device-tests").canonicalFile
         }.getOrNull() ?: return LoadResult(emptyList(), "Device history directory is invalid.")
-        if (!isWithin(project, historyDirectory)) {
+        if (historyDirectory != File(project, ".clydevibe/device-tests").absoluteFile) {
             return LoadResult(emptyList(), "Device history directory escapes the project.")
         }
         val history = runCatching { File(historyDirectory, "history.tsv").canonicalFile }.getOrNull()
@@ -78,7 +89,8 @@ internal object DeviceTestHistory {
         val directory = runCatching { File(project, ".clydevibe/device-tests").canonicalFile }.getOrNull()
             ?: return false
         val canonical = runCatching { file.canonicalFile }.getOrNull() ?: return false
-        return isWithin(root, project) && isWithin(project, directory) &&
+        return project != root && isWithin(root, project) &&
+            directory == File(project, ".clydevibe/device-tests").absoluteFile &&
             isWithin(directory, canonical) && canonical.isFile && canonical.canRead() &&
             canonical.length() in 1..maxBytes
     }
