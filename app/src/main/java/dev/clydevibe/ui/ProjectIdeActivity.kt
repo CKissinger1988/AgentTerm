@@ -128,6 +128,16 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var activeTaskReproductionOf: String? = null
     private var activeTaskRepair: TaskReproductionPolicy.RepairIdentity? = null
     private var activeRecipe: WorkflowRecipe.Cursor? = null
+    private val reviewReminderHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var reviewRemindersVisible = false
+    private val announcedReviewReminders = mutableSetOf<String>()
+    private val reviewReminderPoll = object : Runnable {
+        override fun run() {
+            if (!reviewRemindersVisible || isFinishing || isDestroyed) return
+            announceDueWorkflowReviews()
+            reviewReminderHandler.postDelayed(this, 30_000)
+        }
+    }
     private var taskLaunchEpoch = 0L
     private var activeTaskOutput = TaskLogTriage.Capture()
     private var gitStatusRows: LinearLayout? = null
@@ -382,9 +392,14 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val filter = IntentFilter(HeyClydeWakeService.ACTION_WAKE)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(heyClydeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(heyClydeReceiver, filter)
+        reviewRemindersVisible = true
+        reviewReminderHandler.removeCallbacks(reviewReminderPoll)
+        reviewReminderHandler.post(reviewReminderPoll)
     }
 
     override fun onPause() {
+        reviewRemindersVisible = false
+        reviewReminderHandler.removeCallbacks(reviewReminderPoll)
         localDictation.cancel()
         try { unregisterReceiver(heyClydeReceiver) } catch (_: IllegalArgumentException) {}
         super.onPause()
@@ -3030,7 +3045,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 if (steps.length() !in 1..WorkflowRecipe.MAX_STEPS) return@step null
                 WorkflowRecipe.validate(item.getString("id"), item.getString("name"),
                     (0 until steps.length()).map { steps.getString(it) },
-                    item.optBoolean("reviewBetweenSteps", false))
+                    item.optBoolean("reviewBetweenSteps", false))?.copy(
+                    trigger = WorkflowReviewTrigger.restore(item.optString("triggerKind"),
+                        if (item.isNull("triggerAt")) null else item.optLong("triggerAt", -1)))
             }.getOrNull()
         }.distinctBy { it.id }
     }.getOrDefault(emptyList())
@@ -3042,6 +3059,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 put("id", recipe.id); put("name", recipe.name)
                 put("steps", JSONArray(recipe.steps))
                 put("reviewBetweenSteps", recipe.reviewBetweenSteps)
+                recipe.trigger?.let { trigger ->
+                    put("triggerKind", trigger.kind.name)
+                    put("triggerAt", trigger.dueAt ?: JSONObject.NULL)
+                }
             })
         }
         getSharedPreferences("workflow_recipes", MODE_PRIVATE).edit().putString(projectRoot.absolutePath, array.toString()).apply()
@@ -3049,14 +3070,21 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     private fun showWorkflowRecipes() {
         val recipes = readWorkflowRecipes()
-        val actions = recipes.map { "${it.name}  ·  ${it.steps.joinToString(" → ") { task -> WorkflowRecipe.label(task) }}" + if (it.reviewBetweenSteps) " · Review gates" else "" } + "New recipe…"
-        AlertDialog.Builder(this).setTitle("Manual workflow recipes")
+        val now = System.currentTimeMillis()
+        val actions = recipes.map { recipe ->
+            "${recipe.name}  ·  ${recipe.steps.joinToString(" → ") { task -> WorkflowRecipe.label(task) }}" +
+                (if (recipe.reviewBetweenSteps) " · Review gates" else "") +
+                (recipe.trigger?.let { if (it.isDue(now)) " · Review due" else " · ${it.kind.label}" }.orEmpty())
+        } + "New recipe…"
+        AlertDialog.Builder(this).setTitle("Workflow recipes")
             .setItems(actions.toTypedArray()) { _, index ->
                 if (index == recipes.size) {
                     if (recipes.size >= WorkflowRecipe.MAX_RECIPES) Toast.makeText(this, "Remove a recipe before adding another.", Toast.LENGTH_SHORT).show()
                     else editWorkflowRecipe(null)
                 } else recipes.getOrNull(index)?.let { recipe ->
-                    AlertDialog.Builder(this).setTitle(recipe.name).setItems(arrayOf("Review and run", "Edit steps", "Delete recipe")) { _, option ->
+                    val choices = listOf("Review and run", "Edit steps", "Delete recipe", "Review trigger") +
+                        if (recipe.trigger?.isDue(System.currentTimeMillis()) == true) listOf("Dismiss due reminder") else emptyList()
+                    AlertDialog.Builder(this).setTitle(recipe.name).setItems(choices.toTypedArray()) { _, option ->
                         when (option) {
                             0 -> confirmWorkflowRecipe(recipe)
                             1 -> editWorkflowRecipe(recipe)
@@ -3064,10 +3092,88 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                                 .setMessage("Remove this saved sequence? No project files or task history will be deleted.")
                                 .setNegativeButton("Cancel", null)
                                 .setPositiveButton("Delete") { _, _ -> writeWorkflowRecipes(readWorkflowRecipes().filterNot { it.id == recipe.id }); showWorkflowRecipes() }.show()
+                            3 -> configureWorkflowReviewTrigger(recipe.id)
+                            4 -> { acknowledgeWorkflowReview(recipe.id); showWorkflowRecipes() }
                         }
                     }.setNegativeButton("Back") { _, _ -> showWorkflowRecipes() }.show()
                 }
             }.setNegativeButton("Close", null).show()
+    }
+
+    private fun configureWorkflowReviewTrigger(id: String) {
+        val current = readWorkflowRecipes().firstOrNull { it.id == id } ?: return
+        val options = WorkflowReviewTrigger.Kind.entries
+        val date = current.trigger?.dueAt?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) }
+        AlertDialog.Builder(this).setTitle("In-app review reminder · ${current.trigger?.kind?.label ?: "Off"}")
+            .setNeutralButton("About") { _, _ ->
+                AlertDialog.Builder(this).setTitle("Review reminders")
+                    .setMessage("Current: ${current.trigger?.kind?.label ?: "Off"}${date?.let { " · $it" }.orEmpty()}\n" +
+                        "When this project is open, due recipes are highlighted. No background alarm, automatic build, or replay occurs.")
+                    .setPositiveButton("Back") { _, _ -> configureWorkflowReviewTrigger(id) }.show()
+            }.setItems((listOf("Off") + options.map { it.label }).toTypedArray()) { _, index ->
+                if (index == 0) saveWorkflowReviewTrigger(id, null)
+                else {
+                    val kind = options.getOrNull(index - 1) ?: return@setItems
+                    if (kind == WorkflowReviewTrigger.Kind.SCHEDULED) {
+                        val minutes = EditText(this).apply {
+                            hint = "Minutes from now (1–10080)"
+                            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                            setText("60")
+                            filters = arrayOf(android.text.InputFilter.LengthFilter(5))
+                        }
+                        val dialog = AlertDialog.Builder(this).setTitle("Schedule one review")
+                            .setView(minutes).setMessage("Choose 1 minute to 7 days. The reminder is shown when the project is open at or after that time.")
+                            .setNegativeButton("Cancel", null).setPositiveButton("Schedule", null).create()
+                        dialog.setOnShowListener {
+                            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                                val trigger = minutes.text.toString().toIntOrNull()?.let { WorkflowReviewTrigger.schedule(System.currentTimeMillis(), it) }
+                                if (trigger == null) minutes.error = "Enter a number from 1 to 10080."
+                                else { dialog.dismiss(); saveWorkflowReviewTrigger(id, trigger) }
+                            }
+                        }
+                        dialog.show()
+                    } else saveWorkflowReviewTrigger(id, WorkflowReviewTrigger.Trigger(kind))
+                }
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun saveWorkflowReviewTrigger(id: String, trigger: WorkflowReviewTrigger.Trigger?) {
+        val recipes = readWorkflowRecipes()
+        if (recipes.none { it.id == id }) return
+        writeWorkflowRecipes(recipes.map { if (it.id == id) it.copy(trigger = trigger) else it })
+        announcedReviewReminders.removeAll { it.startsWith("$id:") }
+        announceDueWorkflowReviews()
+    }
+
+    private fun acknowledgeWorkflowReview(id: String) {
+        val recipes = readWorkflowRecipes()
+        val recipe = recipes.firstOrNull { it.id == id } ?: return
+        val trigger = recipe.trigger ?: return
+        if (!trigger.isDue(System.currentTimeMillis())) return
+        saveWorkflowReviewTrigger(id, trigger.acknowledge())
+    }
+
+    private fun announceDueWorkflowReviews() {
+        if (!reviewRemindersVisible || !::projectRoot.isInitialized || isFinishing || isDestroyed) return
+        val due = readWorkflowRecipes().filter { it.trigger?.isDue(System.currentTimeMillis()) == true }
+        val keys = due.map { "${it.id}:${it.trigger?.dueAt}" }.toSet()
+        announcedReviewReminders.retainAll(keys)
+        val new = keys - announcedReviewReminders
+        if (new.isNotEmpty()) {
+            announcedReviewReminders.addAll(new)
+            Toast.makeText(this, "${due.size} workflow review reminder(s) due. Open Workflow recipes to review; no task has started.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun recordWorkflowTaskEvent(task: String, exitCode: Int?, error: String?, standalone: Boolean) {
+        if (!standalone) return
+        val now = System.currentTimeMillis()
+        val before = readWorkflowRecipes()
+        val after = before.map { recipe -> recipe.copy(trigger = recipe.trigger?.afterTask(task, exitCode, error, standalone, now)) }
+        if (after != before) {
+            writeWorkflowRecipes(after)
+            announceDueWorkflowReviews()
+        }
     }
 
     private fun editWorkflowRecipe(existing: WorkflowRecipe.Recipe?) {
@@ -3116,7 +3222,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 if (recipe == null || others.size >= WorkflowRecipe.MAX_RECIPES || others.any { it.name.equals(recipe.name, ignoreCase = true) }) {
                     Toast.makeText(this, "Enter a unique name and one to six supported tasks.", Toast.LENGTH_LONG).show()
                 } else {
-                    writeWorkflowRecipes(others + recipe)
+                    val latestTrigger = readWorkflowRecipes().firstOrNull { it.id == id }?.trigger
+                    writeWorkflowRecipes(others + recipe.copy(trigger = latestTrigger))
                     dialog.dismiss()
                     showWorkflowRecipes()
                 }
@@ -3141,7 +3248,13 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 if (activeTaskName != null || (activeFile != null && editor.text.toString() != savedText)) {
                     Toast.makeText(this, "Project state changed; review the recipe again.", Toast.LENGTH_SHORT).show()
                 } else {
-                    val cursor = WorkflowRecipe.Cursor(java.util.UUID.randomUUID().toString(), recipe)
+                    val latest = readWorkflowRecipes().firstOrNull { it.id == recipe.id }
+                    if (latest == null || latest.name != recipe.name || latest.steps != recipe.steps || latest.reviewBetweenSteps != recipe.reviewBetweenSteps) {
+                        Toast.makeText(this, "Recipe changed. Review the updated plan.", Toast.LENGTH_LONG).show()
+                        return@setPositiveButton
+                    }
+                    acknowledgeWorkflowReview(recipe.id)
+                    val cursor = WorkflowRecipe.Cursor(java.util.UUID.randomUUID().toString(), latest)
                     launchProjectCommand(cursor.task, recipeCursor = cursor)
                 }
             }.show()
@@ -3224,6 +3337,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun finishActiveTask(exitCode: Int?, error: String?) {
         val task = activeTaskName ?: return
         val started = activeTaskStartedAt
+        val standalone = activeRecipe == null && activeTaskReproductionOf == null && activeTaskRepair == null
         val status = when {
             error == "Stopped" -> "stopped"
             error == "Cancelled" -> "cancelled"
@@ -3251,6 +3365,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         activeTaskOutput = TaskLogTriage.Capture()
         saveTaskHistory()
         renderTaskHistory()
+        recordWorkflowTaskEvent(task, exitCode, error, standalone)
     }
 
     private fun copyLatestFailureDiagnosis() {

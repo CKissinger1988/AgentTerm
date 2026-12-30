@@ -171,7 +171,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Persisted Auto/Alpha/Stable update-track selection. Explicit Stable selection can offer the same-base stable upgrade from an Alpha, but downloaded APK package ID, release version, Alpha code, strictly higher Android code and current signer set must all match the update policy. Concurrent downloads use separate private files.
 - Manual recipes optionally require an explicit foreground approval before every subsequent step. Existing recipes retain automatic advancement after confirmed success; gated recipes stop on dismissal, stale task state, or dirty editor. No pending step is persisted or replayed.
 
-**Remaining:** scheduled/event triggers, cryptographic signing-key rotation lineage verification in Release Lab, and automatic install/test result capture.
+- Optional per-recipe in-app review reminders support one-shot due times and definitive standalone build success, test failure or task failure events. A due reminder coalesces until acknowledged, and event triggers rearm after acknowledgment. Reminders persist across project reopening, highlight recipes and notify while the project is open; they never automatically start commands or trigger recursively from a recipe, reproduction or repair. No background alarm or scheduler is claimed.
+
+**Remaining:** background notification scheduling and authorized automated triggers, cryptographic signing-key rotation lineage verification in Release Lab, and automatic install/test result capture.
 
 ### Phase 9 — Remote development
 **Implemented foundation**
