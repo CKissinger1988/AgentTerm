@@ -274,7 +274,7 @@ Not performed in this environment:
 - No emulator/UI interaction or visual regression run.
 - Local environment lacks root/sudo, so chroot provisioning and LXQt smoke were not run locally; both ran in GitHub main CI run `52820141276` and passed.
 - Android CI run `52818965055` for PR head `931b7cb` **passed**, and main CI run `52820141276` for merged `48ce0d5` **passed**. Both uploaded `clydevibe-apk`; neither published a GitHub release. Main CI reported missing persistent test-signing secrets, so the publication step was skipped.
-- PR CI runs `52840235300` for `1540597` and `52841013124` for `bb18bdb` **passed** (`conclusion: success`). Main CI run `52841988375` for `b9acd24` **passed**; step 24 **Publish signed ClydeVibe Alpha update** was skipped, so no Alpha release is published by the reviewed Gradle signing slice. A final docs-only handoff commit follows and needs its own CI confirmation.
+- PR CI runs `52840235300` for `1540597` and `52841013124` for `bb18bdb` **passed** (`conclusion: success`). Main CI run `52841988375` for `b9acd24` **passed**; step 24 **Publish signed ClydeVibe Alpha update** was skipped, so no Alpha release is published by the reviewed Gradle signing slice. Main CI run `52843056406` for docs-only commit `1946765` also **passed** (`conclusion: success`). The final handoff commit after this line is docs-only.
 - No on-device or emulator UI check of the new screenshot-content verification dialog was run.
 - No automated test can prove that Android AlarmManager delivers at a desired wall-clock time under a specific OEM battery policy.
 - No full APK content-signature verification is performed by `ApkSigningLineage`; the existing `apksigner` action handles that separately.
