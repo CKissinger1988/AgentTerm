@@ -144,6 +144,40 @@ class ProjectIntelligenceTest {
         }
     }
 
+    @Test fun searchesTheBoundedMapAndNeverResolvesDeclaredCommandsAsFiles() {
+        val root = Files.createTempDirectory("clydevibe-map").toFile()
+        try {
+            root.resolve("main.py").writeText("print('test')")
+            root.resolve("package.json").writeText("""{"scripts":{"test":"echo test"}}""")
+            root.resolve(".env").writeText("PRIVATE=secret")
+            val report = ProjectIntelligence.scan(root)
+            val file = ProjectIntelligence.searchMap(report.projectMap, "entry main").single()
+            assertEquals("main.py", file.path)
+            assertEquals(root.resolve("main.py").canonicalFile, ProjectIntelligence.resolveMapFile(root, file))
+            val target = ProjectIntelligence.searchMap(report.projectMap, "declared npm").single()
+            assertEquals(null, ProjectIntelligence.resolveMapFile(root, target))
+            assertTrue(ProjectIntelligence.searchMap(report.projectMap, ".env").isEmpty())
+            assertTrue(ProjectIntelligence.scan(root, 1).scanLimited)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun rejectsSymlinkedManifestAndMapPathChangedAfterScan() {
+        val root = Files.createTempDirectory("clydevibe-map-root").toFile()
+        val outside = Files.createTempDirectory("clydevibe-map-outside").toFile()
+        try {
+            outside.resolve("package.json").writeText("""{"dependencies":{"private-dependency":"1"}}""")
+            Files.createSymbolicLink(root.resolve("package.json").toPath(), outside.resolve("package.json").toPath())
+            val file = root.resolve("main.py").apply { writeText("print(1)") }
+            val report = ProjectIntelligence.scan(root)
+            assertTrue(report.dependencies.isEmpty())
+            assertFalse(report.projectMap.any { it.path == "package.json" })
+            val entry = report.projectMap.single()
+            file.delete()
+            Files.createSymbolicLink(file.toPath(), outside.resolve("package.json").toPath())
+            assertEquals(null, ProjectIntelligence.resolveMapFile(root, entry))
+        } finally { root.deleteRecursively(); outside.deleteRecursively() }
+    }
+
     @Test fun ignoresOversizedManifest() {
         val root = Files.createTempDirectory("clydevibe-large").toFile()
         try {
