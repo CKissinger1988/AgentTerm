@@ -18,6 +18,17 @@ internal object DeviceTestHistory {
 
     data class LoadResult(val captures: List<Capture>, val warning: String? = null)
 
+    /** Match timestamp and device serial only; never inspect capture contents during search. */
+    fun search(captures: List<Capture>, query: String): List<Capture> {
+        val terms = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        return captures.filter { capture ->
+            terms.all { term ->
+                capture.timestamp.contains(term, ignoreCase = true) ||
+                    capture.serial.contains(term, ignoreCase = true)
+            }
+        }
+    }
+
     fun load(rootfs: File, projectRoot: File): LoadResult {
         val root = runCatching { rootfs.canonicalFile }.getOrNull()
             ?: return LoadResult(emptyList(), "Linux root filesystem is unavailable.")
