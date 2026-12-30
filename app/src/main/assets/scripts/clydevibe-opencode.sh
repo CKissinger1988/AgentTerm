@@ -23,30 +23,43 @@ expected_machine() {
 }
 
 machine() {
-    # ELF e_machine is a 16-bit little-endian field at byte offset 18.
-    od -An -tu1 -j18 -N2 "$BINARY" | awk '{ printf "%d", $1 + 256 * $2 }'
+    # Validate ELF64 little-endian magic/class/data and machine before execution.
+    od -An -v -tu1 -N20 "$BINARY" | awk '
+      { for (i=1; i<=NF; i++) b[++n]=$i }
+      END {
+        if (n != 20 || b[1] != 127 || b[2] != 69 || b[3] != 76 ||
+            b[4] != 70 || b[5] != 2 || b[6] != 1 || b[7] != 1) exit 1
+        printf "%d", b[19] + 256 * b[20]
+      }'
 }
 
 verify() {
     [ -f "$BINARY" ] || fail "OpenCode binary not found at $BINARY"
     [ -x "$BINARY" ] || fail "OpenCode binary is not executable at $BINARY"
     expected="$(expected_machine)"
-    actual="$(machine)"
+    actual="$(machine)" || fail "OpenCode is not a valid ELF64 little-endian executable."
     [ "$actual" = "$expected" ] || fail "OpenCode architecture mismatch: expected ELF machine $expected for $(uname -m), found $actual. Remove $BINARY and reinstall."
-    version="$("$BINARY" --version 2>/dev/null || true)"
-    printf '%s\n' "$version" | grep -Eq '(^|[[:space:]])v?2\.' ||
+    version="$(timeout 20 "$BINARY" --version 2>/dev/null)" || fail "OpenCode failed to execute its version check."
+    printf '%s\n' "$version" | grep -Eq '^v?2\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$' ||
         fail "OpenCode is not v2 (reported: ${version:-unknown}). Run clydevibe-opencode install."
+    resolved="$(command -v opencode || true)"
+    if [ -n "$resolved" ] && [ "$(readlink -f "$resolved")" != "$(readlink -f "$BINARY")" ]; then
+        fail "PATH resolves a different OpenCode ($resolved). Put $BIN_DIR first in PATH and verify again."
+    fi
     say "OpenCode ${version:-v2} verified for $(uname -m)."
 }
 
 install() {
+    case "$MAX_ATTEMPTS" in ''|*[!0-9]*|0*) fail "Invalid retry count" ;; esac
+    case "$RETRY_DELAY" in ''|*[!0-9]*) fail "Invalid retry delay" ;; esac
+    [ "$MAX_ATTEMPTS" -le 5 ] && [ "$RETRY_DELAY" -le 60 ] || fail "Retry settings are outside supported bounds"
     expected="$(expected_machine)"
     installer="$(mktemp "$TMP_DIR/clydevibe-opencode-installer.XXXXXX")"
     trap 'rm -f "$installer"' EXIT HUP INT TERM
 
     attempt=1
     while :; do
-        if curl -fsSL "$INSTALL_URL" -o "$installer" && [ -s "$installer" ]; then
+        if curl -fsSL --connect-timeout 15 --max-time 120 "$INSTALL_URL" -o "$installer" && [ -s "$installer" ]; then
             break
         fi
         if [ "$attempt" -ge "$MAX_ATTEMPTS" ]; then
@@ -59,7 +72,7 @@ install() {
 
     attempt=1
     while :; do
-        if bash "$installer" --no-modify-path; then
+        if timeout -k 10 600 bash "$installer" --no-modify-path; then
             break
         fi
         if [ "$attempt" -ge "$MAX_ATTEMPTS" ]; then

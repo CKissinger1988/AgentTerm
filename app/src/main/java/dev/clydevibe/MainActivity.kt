@@ -981,7 +981,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             val visible = if (shouldShowPhoneExtraKeys()) {
                 env.showExtraKeys
             } else {
-                env.showExtraKeys && env.showExtraKeysInDesktop
+                env.showExtraKeysInDesktop
             }
             extraKeys.visibility = if (visible) View.VISIBLE else View.GONE
         }
@@ -4594,6 +4594,16 @@ jobs:
     override fun onFontSizeChanged(sp: Float) {
         env.fontSizeSp = sp
         splitTerminalView?.fontSizeSp = sp
+    }
+
+    override fun contextActions(view: TerminalView): Set<TerminalContextMenu.Action> = buildSet {
+        add(TerminalContextMenu.Action.FIND_OUTPUT)
+        add(TerminalContextMenu.Action.EXPORT_TRANSCRIPT)
+        if (service != null) {
+            if (view.session?.emulator?.altScreen == false) add(TerminalContextMenu.Action.BOOKMARK)
+            add(TerminalContextMenu.Action.SPLIT_PANE)
+            add(TerminalContextMenu.Action.CLOSE_SESSION)
+        }
     }
 
     override fun onContextAction(action: TerminalContextMenu.Action, link: String?, view: TerminalView) {

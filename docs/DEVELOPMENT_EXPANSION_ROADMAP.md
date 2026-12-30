@@ -60,7 +60,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Terminal secondary-click dispatch deduplicates Android touch and generic mouse events, preserves the press-time clipboard/terminal routing, and releases forwarded buttons exactly once on release, cancellation or session change.
 
-**Remaining:** richer mouse context menus and systematic Galaxy DeX acceptance testing of panel resizing, pointer input and persistence.
+- Rich pointer context menus offer clipboard, URL opening, output search, bookmarks, transcript export, split and confirmed close. Capability-driven actions are wired in the terminal and project IDE, with a scrollable popup bounded to the visible window. Phone and desktop extra-key settings are independent; desktop keys default to hidden.
+
+**Remaining:** systematic Galaxy DeX acceptance testing of panel resizing, pointer input, context actions and persistence.
 
 ### Phase 4 — Project intelligence and autonomous debugging
 **Project intelligence baseline implemented**
@@ -162,6 +164,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Explicit bounded existing-file remote text replacement with before/after review, SHA-256 and identity revalidation, no-symlink child traversal, cooperative locking and same-directory atomic replacement. Requires a compatible Linux/Python host; no automatic retry on ambiguous connection failure.
 
+- Remote replacement rejects extended attributes and refuses replacement if the remote host cannot inspect them, preventing silent loss of metadata.
+
 **Remaining:** native remote build orchestration and broader remote editor capabilities; live-network acceptance requires an authorized SSH host.
 
 ### Phase 10 — Voice coding and “Hey Clyde”
@@ -246,5 +250,6 @@ A phase is not complete merely because its documentation or UI entry point exist
 - SSH and RDP launchers are installed in the Linux desktop.
 - CI installs the actual desktop packages in an Ubuntu chroot, verifies the real viewer endpoint, and checks process cleanup.
 - Framebuffer resolution follows the measured Android desktop window, preserves aspect ratio, and is bounded for phone, DeX, and resized external-display windows.
+- Per-session private runtime directory, removed after supervised shutdown, without changing the permissions of an inherited runtime directory. OpenCode provisioning uses bounded download and execution retries with ELF64 architecture, version execution and PATH-shadow checks.
 
 **Remaining acceptance:** user-run physical Galaxy DeX checks for keyboard/mouse input, resizing, multi-window behavior, and sustained desktop stability. CI does not replace hardware acceptance.

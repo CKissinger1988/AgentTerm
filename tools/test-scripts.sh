@@ -121,7 +121,8 @@ chmod +x "$desktop_bin/dbus-run-session" "$desktop_bin/xdpyinfo" "$desktop_bin/c
 if CLYDEVIBE_DESKTOP_GEOMETRY=500x400 PATH="$desktop_bin:$PATH" sh "$scripts/clydevibe-desktop.sh" start >/dev/null 2>&1; then
   echo "LXQt supervisor accepted an unsafe display geometry" >&2; exit 1
 fi
-CLYDEVIBE_DESKTOP_GEOMETRY=1280x720 PATH="$desktop_bin:$PATH" sh "$scripts/clydevibe-desktop.sh" start >"$tmp/desktop-start.log" 2>&1 &
+mkdir -m 755 "$tmp/inherited-runtime"
+XDG_RUNTIME_DIR="$tmp/inherited-runtime" CLYDEVIBE_DESKTOP_GEOMETRY=1280x720 PATH="$desktop_bin:$PATH" sh "$scripts/clydevibe-desktop.sh" start >"$tmp/desktop-start.log" 2>&1 &
 desktop_pid=$!
 ready=0
 i=0
@@ -146,6 +147,8 @@ wait "$desktop_pid" 2>/dev/null || true
 grep -F 'Xtigervnc stop' "$CLYDEVIBE_DESKTOP_TEST_LOG" >/dev/null
 grep -F 'startlxqt stop' "$CLYDEVIBE_DESKTOP_TEST_LOG" >/dev/null
 grep -F 'websockify stop' "$CLYDEVIBE_DESKTOP_TEST_LOG" >/dev/null
+check test "$(stat -c %a "$tmp/inherited-runtime")" = 755
+check test -z "$(ls -A "$tmp/inherited-runtime")"
 # An intentionally nonisolated child must fail startup without group-wide signals.
 if CLYDEVIBE_TEST_REFUSE_SETSID=1 CLYDEVIBE_DESKTOP_GEOMETRY=1280x720 PATH="$desktop_bin:$PATH" \
     sh "$scripts/clydevibe-desktop.sh" start >"$tmp/desktop-isolation.log" 2>&1; then
@@ -405,10 +408,12 @@ opencode_fake="$opencode_tmp/fake"
 mkdir -p "$opencode_bin" "$opencode_fake"
 cp "$scripts/clydevibe-opencode.sh" "$opencode_fake/clydevibe-opencode"
 chmod +x "$opencode_fake/clydevibe-opencode"
-case "$(uname -m)" in
-  aarch64|arm64) good_machine=183; bad_machine=62 ;;
-  *) good_machine=62; bad_machine=183 ;;
-esac
+cat > "$opencode_tmp/version.c" <<'EOF'
+#include <stdio.h>
+int main(void) { puts("v2.9.9"); return 0; }
+EOF
+check cc "$opencode_tmp/version.c" -o "$opencode_tmp/version"
+export CLYDEVIBE_TEST_BINARY="$opencode_tmp/version"
 cat > "$opencode_fake/curl" <<'EOF'
 #!/bin/sh
 attempt_file="${CLYDEVIBE_TEST_ATTEMPTS:?}"
@@ -425,22 +430,11 @@ cat > "$out" <<'INSTALLER'
 #!/bin/sh
 printf '%s\n' "$*" >> "$CLYDEVIBE_TEST_INSTALLER_LOG"
 mkdir -p "$CLYDEVIBE_OPENCODE_BIN_DIR"
-cat > "$CLYDEVIBE_OPENCODE_BIN_DIR/opencode" <<'BIN'
-#!/bin/sh
-echo "v2.9.9"
-BIN
+cp "$CLYDEVIBE_TEST_BINARY" "$CLYDEVIBE_OPENCODE_BIN_DIR/opencode"
 chmod +x "$CLYDEVIBE_OPENCODE_BIN_DIR/opencode"
 INSTALLER
 EOF
 chmod +x "$opencode_fake/curl"
-cat > "$opencode_fake/od" <<EOF
-#!/bin/sh
-machine="\${CLYDEVIBE_TEST_MACHINE:-$good_machine}"
-lo=\$(expr "\$machine" % 256)
-hi=\$(expr "\$machine" / 256)
-printf ' %d %d\n' "\$lo" "\$hi"
-EOF
-chmod +x "$opencode_fake/od"
 export CLYDEVIBE_TEST_ATTEMPTS="$opencode_tmp/attempts"
 export CLYDEVIBE_TEST_INSTALLER_LOG="$opencode_tmp/installer.log"
 export CLYDEVIBE_OPENCODE_RETRY_DELAY=0
@@ -453,11 +447,27 @@ check grep -Fx -- '--no-modify-path' "$CLYDEVIBE_TEST_INSTALLER_LOG" >/dev/null
 CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" \
   PATH="$opencode_fake:$PATH" \
   sh "$scripts/clydevibe-opencode.sh" verify | grep -F 'OpenCode v2.9.9 verified' >/dev/null
+# A shadowing CLI must not be reported as the verified default.
+printf '#!/bin/sh\necho v1.0.0\n' > "$opencode_fake/opencode"
+chmod +x "$opencode_fake/opencode"
+if CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" PATH="$opencode_fake:$PATH" sh "$scripts/clydevibe-opencode.sh" verify >/dev/null 2>&1; then
+  echo "accepted a shadowing OpenCode CLI" >&2; exit 1
+fi
+rm "$opencode_fake/opencode"
 # Wrong ELF architecture must be rejected rather than packaged or executed.
-if CLYDEVIBE_TEST_MACHINE="$bad_machine" CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" \
+printf '\000\000' | dd of="$opencode_bin/opencode" bs=1 seek=18 conv=notrunc 2>/dev/null
+if CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" \
     PATH="$opencode_fake:$PATH" \
     sh "$scripts/clydevibe-opencode.sh" verify >/dev/null 2>&1; then
   echo "accepted an OpenCode binary for the wrong architecture" >&2; exit 1
+fi
+# Non-ELF executable and malformed retry settings must also fail.
+printf '#!/bin/sh\necho v2.9.9\n' > "$opencode_bin/opencode"
+if CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" PATH="$opencode_fake:$PATH" sh "$scripts/clydevibe-opencode.sh" verify >/dev/null 2>&1; then
+  echo "accepted non-ELF OpenCode" >&2; exit 1
+fi
+if CLYDEVIBE_OPENCODE_ATTEMPTS=999 PATH="$opencode_fake:$PATH" sh "$scripts/clydevibe-opencode.sh" install >/dev/null 2>&1; then
+  echo "accepted unbounded retry count" >&2; exit 1
 fi
 # A permanently failing download must fail explicitly after the bounded retries.
 : > "$CLYDEVIBE_TEST_ATTEMPTS"
@@ -468,6 +478,6 @@ if CLYDEVIBE_TEST_DOWNLOAD_FAILURES=99 CLYDEVIBE_OPENCODE_ATTEMPTS=2 \
   echo "accepted a failed OpenCode installer download" >&2; exit 1
 fi
 unset CLYDEVIBE_TEST_ATTEMPTS CLYDEVIBE_TEST_INSTALLER_LOG CLYDEVIBE_OPENCODE_RETRY_DELAY \
-  CLYDEVIBE_TEST_DOWNLOAD_FAILURES CLYDEVIBE_OPENCODE_BIN_DIR CLYDEVIBE_TEST_MACHINE
+  CLYDEVIBE_TEST_DOWNLOAD_FAILURES CLYDEVIBE_OPENCODE_BIN_DIR CLYDEVIBE_TEST_BINARY
 
 echo "Shell helper tests passed."

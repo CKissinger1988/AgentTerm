@@ -15,6 +15,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.widget.LinearLayout
 import android.widget.PopupWindow
+import android.widget.ScrollView
 import android.widget.TextView
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
@@ -55,6 +56,7 @@ class TerminalView(context: Context) : View(context) {
         fun onUrlTapped(url: String)
         fun onModifiersChanged()
         fun onFontSizeChanged(sp: Float)
+        fun contextActions(view: TerminalView): Set<TerminalContextMenu.Action> = emptySet()
         fun onContextAction(action: TerminalContextMenu.Action, link: String?, view: TerminalView) = Unit
     }
 
@@ -486,6 +488,7 @@ class TerminalView(context: Context) : View(context) {
 
     private fun showMouseContextMenu(x: Float, y: Float, link: String?) {
         mouseContextPopup?.dismiss()
+        if (session == null) return
         val previous = actionMode
         actionMode = null
         suppressSelectionClear = true
@@ -496,9 +499,20 @@ class TerminalView(context: Context) : View(context) {
         val hasClipboardText = clipboard.hasPrimaryClip() &&
             (clipboard.primaryClipDescription?.hasMimeType("text/*") == true)
         val hasSelectedText = hasSelection && selectionText().isNotEmpty()
+        val supported = setOf(
+            TerminalContextMenu.Action.COPY, TerminalContextMenu.Action.PASTE,
+            TerminalContextMenu.Action.SELECT_ALL, TerminalContextMenu.Action.SHARE,
+        ) + (callbacks?.contextActions(this) ?: emptySet()) +
+            (if (callbacks != null) setOf(TerminalContextMenu.Action.OPEN_LINK) else emptySet())
         val actions = TerminalContextMenu.actions(
-            TerminalContextMenu.State(hasSelectedText, hasClipboardText, link)
+            TerminalContextMenu.State(hasSelectedText, hasClipboardText, link, supportedActions = supported)
         )
+        if (actions.isEmpty()) return
+        val visibleFrame = Rect()
+        getWindowVisibleDisplayFrame(visibleFrame)
+        if (visibleFrame.isEmpty) return
+        val width = (196 * density).roundToInt().coerceAtMost(visibleFrame.width())
+        val height = ((40 * actions.size + 12) * density).roundToInt().coerceAtMost(visibleFrame.height())
 
         val menu = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -523,6 +537,7 @@ class TerminalView(context: Context) : View(context) {
                     return
                 }
                 TerminalContextMenu.Action.SHARE -> shareSelection()
+                TerminalContextMenu.Action.OPEN_LINK -> link?.let { callbacks?.onUrlTapped(it) }
                 else -> callbacks?.onContextAction(action, link, this)
             }
         }
@@ -542,12 +557,15 @@ class TerminalView(context: Context) : View(context) {
                 setBackgroundResource(android.R.drawable.list_selector_background)
             }
             menu.addView(item, LinearLayout.LayoutParams(
-                (184 * density).roundToInt(), LinearLayout.LayoutParams.WRAP_CONTENT
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ))
         }
 
-        val width = (196 * density).roundToInt()
-        popup = PopupWindow(menu, width, LinearLayout.LayoutParams.WRAP_CONTENT, true).apply {
+        val scroll = ScrollView(context).apply {
+            isFillViewport = true
+            addView(menu, android.widget.FrameLayout.LayoutParams(-1, -2))
+        }
+        popup = PopupWindow(scroll, width, height, true).apply {
             isOutsideTouchable = true
             isFocusable = true
             setBackgroundDrawable(GradientDrawable().apply { setColor(Color.TRANSPARENT) })
@@ -559,12 +577,12 @@ class TerminalView(context: Context) : View(context) {
 
         val location = IntArray(2)
         getLocationOnScreen(location)
-        val screenX = (location[0] + x.roundToInt()).coerceIn(0,
-            (resources.displayMetrics.widthPixels - width).coerceAtLeast(0))
-        val maxHeight = (56 * actions.size * density).roundToInt() + resources.displayMetrics.heightPixels / 3
-        val screenY = (location[1] + y.roundToInt()).coerceIn(0,
-            (resources.displayMetrics.heightPixels - maxHeight).coerceAtLeast(0))
-        popup.showAtLocation(this, Gravity.TOP or Gravity.START, screenX, screenY)
+        val screenX = (location[0] + x.roundToInt()).coerceIn(visibleFrame.left, visibleFrame.right - width)
+        val screenY = (location[1] + y.roundToInt()).coerceIn(visibleFrame.top, visibleFrame.bottom - height)
+        // Convert screen coordinates into offsets anchored to this terminal's
+        // window, rather than assuming it fills the external display.
+        popup.showAsDropDown(this, screenX - location[0], screenY - location[1] - this.height,
+            Gravity.LEFT)
     }
 
     fun selectAll() {
