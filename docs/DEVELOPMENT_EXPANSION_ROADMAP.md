@@ -119,7 +119,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** all development APKs are Alpha, including merged-main and local builds; signed Alpha publication is prerelease-only, upgrade selection uses the Android version code encoded in Alpha versions, and a stable build requires explicit stable-signing configuration. CI verifies APK signatures before any publication. Stable publication still requires explicit owner approval and hardware acceptance.
 
-**Remaining:** visual workflow recipes and triggers, richer manual approval gates, independent APK signature/lineage verification in Release Lab, durable artifact history, install/test result capture, and user-managed release-channel controls.
+**Implemented next slice:** bounded per-project Release Lab inspection history plus explicitly user-reported install, phone, Samsung DeX and external-display outcomes, each linked to the inspected APK SHA-256, package/version and time. History remains viewable when artifacts disappear; clearing it does not delete APKs. Reports are not automated test evidence or stable release approval.
+
+**Remaining:** visual workflow recipes and triggers, richer manual approval gates, independent APK signature/lineage verification in Release Lab, automatic install/test result capture, and user-managed release-channel controls.
 
 ### Phase 9 — Remote development
 **Implemented foundation**

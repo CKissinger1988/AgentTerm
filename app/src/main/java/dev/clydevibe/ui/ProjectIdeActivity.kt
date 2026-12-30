@@ -2918,16 +2918,90 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .show()
     }
 
+    private fun releaseHistory(): List<ReleaseLabHistory.Record> =
+        ReleaseLabHistory.decode(getSharedPreferences("release_lab_history", MODE_PRIVATE)
+            .getString(projectRoot.absolutePath, "").orEmpty())
+
+    private fun saveReleaseHistory(record: ReleaseLabHistory.Record): Boolean {
+        // Invalid metadata should not prevent a read-only inspection report from opening.
+        val updated = runCatching { ReleaseLabHistory.add(releaseHistory(), record) }.getOrNull() ?: return false
+        getSharedPreferences("release_lab_history", MODE_PRIVATE).edit()
+            .putString(projectRoot.absolutePath, ReleaseLabHistory.encode(updated)).apply()
+        return true
+    }
+
     private fun showReleaseLab() {
         val apks = discoveredArtifacts.filter { it.extension.equals("apk", true) }
-        if (apks.isEmpty()) {
-            Toast.makeText(this, "Build or download an APK into this project first.", Toast.LENGTH_LONG).show()
-            return
+        val dialog = AlertDialog.Builder(this).setTitle("Release Lab · select APK")
+            .setNegativeButton("Close", null)
+            .setNeutralButton("History") { _, _ -> showReleaseHistory() }
+        if (apks.isEmpty()) dialog.setMessage("Build or download an APK into this project first. Previously inspected artifacts remain in History.")
+        else dialog.setItems(apks.map { it.relativeTo(projectRoot).path }.toTypedArray()) { _, index ->
+            apks.getOrNull(index)?.let { inspectReleaseApks(listOf(it)) }
         }
-        AlertDialog.Builder(this).setTitle("Release Lab · select APK")
-            .setItems(apks.map { it.relativeTo(projectRoot).path }.toTypedArray()) { _, index ->
-                apks.getOrNull(index)?.let { inspectReleaseApks(listOf(it)) }
-            }.setNegativeButton("Close", null).show()
+        dialog.show()
+    }
+
+    private fun showReleaseHistory() {
+        val records = releaseHistory()
+        val dialog = AlertDialog.Builder(this).setTitle("Release Lab history")
+            .setNegativeButton("Close", null)
+        if (records.isEmpty()) dialog.setMessage("No artifact inspections or user-reported results recorded.")
+        else {
+            dialog.setItems(records.map { item ->
+                val date = android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", item.atMs)
+                val kind = item.check?.let { "${it.label} · ${item.outcome?.label} (reported)" } ?: "Inspected"
+                "$date · $kind\n${item.path} · ${item.digest.take(12)}"
+            }.toTypedArray()) { _, index ->
+                records.getOrNull(index)?.let { item ->
+                    val text = buildString {
+                        appendLine(item.path)
+                        appendLine("SHA-256: ${item.digest}")
+                        appendLine("Size: ${item.size} bytes")
+                        appendLine("Application ID: ${item.packageId ?: "unavailable"}")
+                        appendLine("Version: ${item.versionName ?: "unavailable"} (${item.versionCode ?: "unavailable"})")
+                        if (item.check != null) {
+                            appendLine("User-reported ${item.check.label}: ${item.outcome?.label}")
+                            appendLine("This does not verify installation, hardware results, signing or release approval.")
+                        } else appendLine("Historical inspection only; the file may have changed or been removed.")
+                    }
+                    AlertDialog.Builder(this).setTitle("Historical artifact record").setMessage(text)
+                        .setNegativeButton("Close", null)
+                        .setPositiveButton("Back to history") { _, _ -> showReleaseHistory() }.show()
+                }
+            }
+            dialog.setNeutralButton("Clear history") { _, _ ->
+                AlertDialog.Builder(this).setTitle("Clear Release Lab history?")
+                    .setMessage("This removes saved metadata and user-reported results for this project only. APK files will not be deleted.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Clear") { _, _ ->
+                        getSharedPreferences("release_lab_history", MODE_PRIVATE).edit()
+                            .remove(projectRoot.absolutePath).apply()
+                    }.show()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun recordReleaseResult(item: ApkReleaseLab.Metadata) {
+        val checks = ReleaseLabHistory.Check.values()
+        AlertDialog.Builder(this).setTitle("Record user-reported result")
+            .setItems(checks.map { it.label }.toTypedArray()) { _, index ->
+                val check = checks.getOrNull(index) ?: return@setItems
+                val outcomes = ReleaseLabHistory.Outcome.values()
+                AlertDialog.Builder(this).setTitle(check.label)
+                    .setItems(outcomes.map { it.label }.toTypedArray()) outcomeChoice@{ _, outcomeIndex ->
+                        val outcome = outcomes.getOrNull(outcomeIndex) ?: return@outcomeChoice
+                        AlertDialog.Builder(this).setTitle("Save reported result?")
+                            .setMessage("${check.label}: ${outcome.label}\nAPK SHA-256: ${item.fingerprint.sha256}\n\nOnly report a result for the exact inspected APK. This is a user report, not automated verification or stable-release approval.")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Save report") { _, _ ->
+                                if (saveReleaseHistory(ReleaseLabHistory.fromMetadata(item, System.currentTimeMillis())
+                                        .copy(check = check, outcome = outcome))) showReleaseHistory()
+                                else Toast.makeText(this, "Artifact metadata could not be saved.", Toast.LENGTH_LONG).show()
+                            }.show()
+                    }.setNegativeButton("Cancel", null).show()
+            }.setNegativeButton("Cancel", null).show()
     }
 
     private fun inspectReleaseApks(files: List<File>) {
@@ -2951,7 +3025,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     AlertDialog.Builder(this).setTitle("APK inspection unavailable")
                         .setMessage(result.exceptionOrNull()?.message ?: "Could not inspect the APK.")
                         .setPositiveButton("Close", null).show()
-                } else showReleaseMetadata(files, metadata)
+                } else {
+                    metadata.forEach { saveReleaseHistory(ReleaseLabHistory.fromMetadata(it, System.currentTimeMillis())) }
+                    showReleaseMetadata(files, metadata)
+                }
             }
         }
     }
@@ -3000,11 +3077,16 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             }
             .setNegativeButton("Close", null)
         val otherApks = discoveredArtifacts.filter { it.extension.equals("apk", true) && it != files.first() }
-        if (files.size == 1 && otherApks.isNotEmpty()) dialog.setPositiveButton("Compare") { _, _ ->
-            AlertDialog.Builder(this).setTitle("Select APK B")
-                .setItems(otherApks.map { it.relativeTo(projectRoot).path }.toTypedArray()) { _, index ->
-                    otherApks.getOrNull(index)?.let { inspectReleaseApks(listOf(files.first(), it)) }
-                }.setNegativeButton("Cancel", null).show()
+        if (files.size == 1) dialog.setPositiveButton("Actions") { _, _ ->
+            val actions = if (otherApks.isNotEmpty()) arrayOf("Record test result", "Compare another APK")
+                else arrayOf("Record test result")
+            AlertDialog.Builder(this).setTitle("APK actions").setItems(actions) { _, index ->
+                if (index == 0) recordReleaseResult(metadata.first())
+                else AlertDialog.Builder(this).setTitle("Select APK B")
+                    .setItems(otherApks.map { it.relativeTo(projectRoot).path }.toTypedArray()) { _, which ->
+                        otherApks.getOrNull(which)?.let { inspectReleaseApks(listOf(files.first(), it)) }
+                    }.setNegativeButton("Cancel", null).show()
+            }.setNegativeButton("Cancel", null).show()
         }
         dialog.show()
     }
