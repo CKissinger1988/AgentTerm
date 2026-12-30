@@ -69,6 +69,15 @@ class TerminalService : Service(), TerminalSession.Listener {
     internal fun agentActivityEvents(): List<AgentActivityJournal.Event> =
         AgentActivityJournal.decode(activityPrefs.getString("events", "").orEmpty())
 
+    /** Listen only while the metadata timeline is visible. No terminal text is observed. */
+    internal fun observeAgentActivity(onChanged: () -> Unit): AutoCloseable {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "events" || key == null) onChanged()
+        }
+        activityPrefs.registerOnSharedPreferenceChangeListener(listener)
+        return AutoCloseable { activityPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
     internal fun clearAgentActivity() {
         activityPrefs.edit().remove("events").apply()
     }
