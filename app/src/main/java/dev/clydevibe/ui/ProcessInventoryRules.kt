@@ -50,7 +50,9 @@ internal object ProcessInventoryRules {
         return entry.pid <= 1 ||
             name in protectedNames ||
             name.startsWith("com.android.") ||
-            name.startsWith("android.")
+            name.startsWith("android.") ||
+            name.startsWith("dev.clydevibe") ||
+            name.startsWith("com.clydevibe")
     }
 
     fun stopCommand(entry: Entry): String {
