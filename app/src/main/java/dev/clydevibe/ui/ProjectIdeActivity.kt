@@ -58,52 +58,13 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private val heyClydeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val phrase = intent?.getStringExtra(HeyClydeWakeService.EXTRA_UTTERANCE).orEmpty()
-            val tail = phrase.replace(Regex("(?i).*?\\bhey\\s+clyde\\b"), "").trim()
+            val tail = VoiceCommandRouter.wakeTail(phrase) ?: return
             if (tail.isBlank()) {
                 VoiceFeedback.speak(this@ProjectIdeActivity, "I'm listening.")
                 startVoiceDictation()
                 return
             }
-            when (VoiceCommandRouter.parse(tail)) {
-                VoiceCommandRouter.Action.OPEN_OBD -> { VoiceFeedback.speak(this@ProjectIdeActivity, "Opening vehicle diagnostics."); startActivity(Intent(this@ProjectIdeActivity, ObdWorkbenchActivity::class.java)) }
-                VoiceCommandRouter.Action.OPEN_ANDROID_DEVICE -> { showPanel(WorkspacePanel.ANDROID); refreshAndroidDevices() }
-                VoiceCommandRouter.Action.START_ANDROID_LOGCAT_STREAM -> { showPanel(WorkspacePanel.ANDROID); startAndroidLogcatStream(deviceLogcatFilterInput?.text?.toString()?.trim().orEmpty()) }
-                VoiceCommandRouter.Action.STOP_ANDROID_LOGCAT_STREAM -> stopAndroidLogcatStream()
-                VoiceCommandRouter.Action.OPEN_AGENT_CENTER -> dispatchMainVoiceAction("agent_center")
-                VoiceCommandRouter.Action.OPEN_DATABASE_WORKBENCH -> dispatchMainVoiceAction("database_workbench")
-                VoiceCommandRouter.Action.OPEN_LINUX_DESKTOP -> dispatchMainVoiceAction("linux_desktop")
-                VoiceCommandRouter.Action.OPEN_SPLIT_TERMINAL -> { VoiceFeedback.speak(this@ProjectIdeActivity, "Opening an independent split terminal."); showSplitTerminalDock() }
-                VoiceCommandRouter.Action.OPEN_IDE -> { VoiceFeedback.speak(this@ProjectIdeActivity, "The project IDE is already open."); Toast.makeText(this@ProjectIdeActivity, "Project IDE is already open.", Toast.LENGTH_SHORT).show() }
-                VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> dispatchMainVoiceAction("external_devices")
-                VoiceCommandRouter.Action.OPEN_SETTINGS -> dispatchMainVoiceAction("settings")
-                VoiceCommandRouter.Action.OPEN_CALIBRATION -> dispatchMainVoiceAction("calibration")
-                VoiceCommandRouter.Action.SHOW_SHORTCUTS -> dispatchMainVoiceAction("shortcuts")
-                VoiceCommandRouter.Action.NEW_OPENCODE -> dispatchMainVoiceAction("new_opencode")
-                VoiceCommandRouter.Action.NEW_CODEX -> dispatchMainVoiceAction("new_codex")
-                VoiceCommandRouter.Action.NEW_CLAUDE -> dispatchMainVoiceAction("new_claude")
-                VoiceCommandRouter.Action.NEW_SHELL -> dispatchMainVoiceAction("new_shell")
-                VoiceCommandRouter.Action.READ_LIVE_DATA -> dispatchMainVoiceAction("obd_live")
-                VoiceCommandRouter.Action.READ_VIN -> dispatchMainVoiceAction("obd_vin")
-                VoiceCommandRouter.Action.READ_READINESS -> dispatchMainVoiceAction("obd_readiness")
-                VoiceCommandRouter.Action.READ_STORED_CODES -> dispatchMainVoiceAction("obd_stored")
-                VoiceCommandRouter.Action.READ_PENDING_CODES -> dispatchMainVoiceAction("obd_pending")
-                VoiceCommandRouter.Action.READ_PERMANENT_CODES -> dispatchMainVoiceAction("obd_permanent")
-                VoiceCommandRouter.Action.CLEAR_CODES -> dispatchMainVoiceAction("obd_clear")
-                VoiceCommandRouter.Action.START_DATA_LOG -> dispatchMainVoiceAction("obd_log")
-                VoiceCommandRouter.Action.STOP_DATA_LOG -> dispatchMainVoiceAction("obd_stoplog")
-                VoiceCommandRouter.Action.STOP_LISTENING -> startService(Intent(this@ProjectIdeActivity, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_STOP))
-                VoiceCommandRouter.Action.BUILD_HELP, VoiceCommandRouter.Action.TEST_HELP -> {
-                    VoiceFeedback.speak(this@ProjectIdeActivity, "Use the Build or Test task controls. Review before running.")
-                    Toast.makeText(this@ProjectIdeActivity, "Use the Build/Test task controls; voice-triggered execution requires review.", Toast.LENGTH_LONG).show()
-                }
-                else -> {
-                    VoiceFeedback.speak(this@ProjectIdeActivity, "Dictation inserted into the editor. Review and save when ready.")
-                    editor.requestFocus()
-                    editor.text.insert(editor.selectionStart.coerceAtLeast(0), tail)
-                    Toast.makeText(this@ProjectIdeActivity, "Voice text inserted into the editor. Review and save when ready.", Toast.LENGTH_LONG).show()
-                }
-            }
-            if (VoiceCommandRouter.parse(tail) != VoiceCommandRouter.Action.STOP_LISTENING) resumeHeyClydeListener()
+            if (!handleEditorVoiceText(tail)) resumeHeyClydeListener()
         }
     }
 
@@ -251,53 +212,86 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != voiceRequestCode) return
-        var stopped = false
-        if (resultCode == RESULT_OK) {
-            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                ?.firstOrNull()?.trim().orEmpty()
-            if (spoken.isNotBlank()) {
-                when (VoiceCommandRouter.parse(spoken)) {
-                    VoiceCommandRouter.Action.OPEN_OBD -> startActivity(Intent(this, ObdWorkbenchActivity::class.java))
-                    VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> dispatchMainVoiceAction("external_devices")
-                    VoiceCommandRouter.Action.OPEN_SETTINGS -> dispatchMainVoiceAction("settings")
-                    VoiceCommandRouter.Action.OPEN_CALIBRATION -> dispatchMainVoiceAction("calibration")
-                    VoiceCommandRouter.Action.SHOW_SHORTCUTS -> dispatchMainVoiceAction("shortcuts")
-                    VoiceCommandRouter.Action.NEW_OPENCODE -> dispatchMainVoiceAction("new_opencode")
-                    VoiceCommandRouter.Action.NEW_CODEX -> dispatchMainVoiceAction("new_codex")
-                    VoiceCommandRouter.Action.NEW_CLAUDE -> dispatchMainVoiceAction("new_claude")
-                    VoiceCommandRouter.Action.NEW_SHELL -> dispatchMainVoiceAction("new_shell")
-                VoiceCommandRouter.Action.READ_LIVE_DATA -> dispatchMainVoiceAction("obd_live")
-                VoiceCommandRouter.Action.READ_VIN -> dispatchMainVoiceAction("obd_vin")
-                VoiceCommandRouter.Action.READ_READINESS -> dispatchMainVoiceAction("obd_readiness")
-                VoiceCommandRouter.Action.READ_STORED_CODES -> dispatchMainVoiceAction("obd_stored")
-                VoiceCommandRouter.Action.READ_PENDING_CODES -> dispatchMainVoiceAction("obd_pending")
-                VoiceCommandRouter.Action.READ_PERMANENT_CODES -> dispatchMainVoiceAction("obd_permanent")
-                VoiceCommandRouter.Action.CLEAR_CODES -> dispatchMainVoiceAction("obd_clear")
-                VoiceCommandRouter.Action.START_DATA_LOG -> dispatchMainVoiceAction("obd_log")
-                    VoiceCommandRouter.Action.STOP_LISTENING -> {
-                        stopped = true
-                        startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_STOP))
-                    }
-                    VoiceCommandRouter.Action.BUILD_HELP, VoiceCommandRouter.Action.TEST_HELP ->
-                        Toast.makeText(this, "Use the Build/Test task controls; voice-triggered execution requires review.", Toast.LENGTH_LONG).show()
-                    else -> {
-                        val start = editor.selectionStart.coerceAtLeast(0)
-                        val end = editor.selectionEnd.coerceAtLeast(start)
-                        editor.text.replace(start, end, spoken)
-                        editor.setSelection((start + spoken.length).coerceAtMost(editor.length()))
+        val spoken = if (resultCode == RESULT_OK) data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            ?.firstOrNull()?.trim().orEmpty() else ""
+        if (spoken.isBlank() || !handleEditorVoiceText(spoken)) resumeHeyClydeListener()
+    }
+
+    /** Wake and push-to-talk share one router; recognized commands never become editor text. */
+    private fun handleEditorVoiceText(spoken: String): Boolean {
+        val action = VoiceCommandRouter.parse(spoken)
+        VoiceCommandRouter.ideRoute(action)?.let { route ->
+            runVoiceIdeAction(route, spoken)
+            return false
+        }
+        val project = linuxPath(projectRoot)
+        when (action) {
+            VoiceCommandRouter.Action.OPEN_IDE -> Toast.makeText(this, "Project IDE is already open.", Toast.LENGTH_SHORT).show()
+            VoiceCommandRouter.Action.OPEN_DATABASE_WORKBENCH -> startActivity(Intent(this, DatabaseWorkbenchActivity::class.java)
+                .putExtra(DatabaseWorkbenchActivity.EXTRA_PROJECT, project))
+            VoiceCommandRouter.Action.OPEN_ENVIRONMENT_WORKBENCH -> startActivity(Intent(this, EnvironmentWorkbenchActivity::class.java)
+                .putExtra(EnvironmentWorkbenchActivity.EXTRA_PROJECT, project))
+            VoiceCommandRouter.Action.OPEN_LINUX_DESKTOP -> startActivity(Intent(this, LinuxDesktopActivity::class.java))
+            VoiceCommandRouter.Action.OPEN_SPLIT_TERMINAL -> showSplitTerminalDock()
+            VoiceCommandRouter.Action.OPEN_OBD -> startActivity(Intent(this, ObdWorkbenchActivity::class.java))
+            VoiceCommandRouter.Action.OPEN_CALIBRATION -> startActivity(Intent(this, dev.clydevibe.obd.CalibrationWorkbenchActivity::class.java))
+            VoiceCommandRouter.Action.OPEN_AGENT_CENTER -> dispatchMainVoiceAction("agent_center")
+            VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> dispatchMainVoiceAction("external_devices")
+            VoiceCommandRouter.Action.OPEN_SETTINGS -> dispatchMainVoiceAction("settings")
+            VoiceCommandRouter.Action.SHOW_SHORTCUTS -> dispatchMainVoiceAction("shortcuts")
+            VoiceCommandRouter.Action.NEW_OPENCODE -> dispatchMainVoiceAction("new_opencode")
+            VoiceCommandRouter.Action.NEW_CODEX -> dispatchMainVoiceAction("new_codex")
+            VoiceCommandRouter.Action.NEW_CLAUDE -> dispatchMainVoiceAction("new_claude")
+            VoiceCommandRouter.Action.NEW_SHELL -> dispatchMainVoiceAction("new_shell")
+            VoiceCommandRouter.Action.DISCOVER_SUPPORTED_PIDS -> openObdFromVoice("pids")
+            VoiceCommandRouter.Action.READ_FREEZE_FRAME -> openObdFromVoice("freeze")
+            VoiceCommandRouter.Action.READ_LIVE_DATA -> openObdFromVoice("live")
+            VoiceCommandRouter.Action.READ_VIN -> openObdFromVoice("vin")
+            VoiceCommandRouter.Action.READ_READINESS -> openObdFromVoice("readiness")
+            VoiceCommandRouter.Action.READ_STORED_CODES -> openObdFromVoice("stored")
+            VoiceCommandRouter.Action.READ_PENDING_CODES -> openObdFromVoice("pending")
+            VoiceCommandRouter.Action.READ_PERMANENT_CODES -> openObdFromVoice("permanent")
+            VoiceCommandRouter.Action.CLEAR_CODES -> openObdFromVoice("clear")
+            VoiceCommandRouter.Action.START_DATA_LOG -> openObdFromVoice("log")
+            VoiceCommandRouter.Action.STOP_DATA_LOG -> openObdFromVoice("stoplog")
+            VoiceCommandRouter.Action.START_LIVE_MONITOR -> openObdFromVoice("monitor")
+            VoiceCommandRouter.Action.STOP_LIVE_MONITOR -> openObdFromVoice("stopmonitor")
+            VoiceCommandRouter.Action.STOP_LISTENING -> {
+                startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_STOP))
+                Toast.makeText(this, "Hey Clyde listener stopped.", Toast.LENGTH_SHORT).show()
+                return true
+            }
+            null -> {
+                val dictation = VoiceCommandRouter.dictationText(spoken)
+                if (dictation.isNotBlank()) runEditorAction {
+                    if (activeFile == null) {
+                        Toast.makeText(this, "Open a file before dictating text.", Toast.LENGTH_SHORT).show()
+                    } else {
+                        val first = editor.selectionStart.coerceIn(0, editor.length())
+                        val last = editor.selectionEnd.coerceIn(0, editor.length())
+                        val start = minOf(first, last)
+                        val end = maxOf(first, last)
+                        editor.text.replace(start, end, dictation)
+                        editor.setSelection((start + dictation.length).coerceAtMost(editor.length()))
                         editor.requestFocus()
-                        Toast.makeText(this, "Dictation inserted into the file. Review and save when ready.", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, "Dictation inserted. Review and save when ready.", Toast.LENGTH_LONG).show()
                     }
                 }
             }
+            else -> Toast.makeText(this, "Voice command is not available here.", Toast.LENGTH_SHORT).show()
         }
-        if (!stopped) resumeHeyClydeListener()
+        return false
+    }
+
+    private fun openObdFromVoice(action: String) {
+        startActivity(Intent(this, ObdWorkbenchActivity::class.java)
+            .putExtra("dev.clydevibe.obd.VOICE_ACTION", action))
     }
 
     private fun dispatchMainVoiceAction(action: String) {
         startActivity(
             Intent(this, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra("dev.clydevibe.VOICE_ACTION", action),
         )
     }
@@ -368,9 +362,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         refreshArtifacts()
         intent.getStringExtra(EXTRA_SEARCH_QUERY)?.takeIf { it.isNotBlank() }?.let { showProjectSearch(it) }
         if (activePanel == WorkspacePanel.CHANGES) refreshGitChanges()
-        intent.getStringExtra(EXTRA_VOICE_ACTION)?.takeIf { it.isNotBlank() }?.let { action ->
-            runVoiceIdeAction(action, intent.getStringExtra(EXTRA_VOICE_TEXT).orEmpty())
-        }
+        val voiceAction = intent.getStringExtra(EXTRA_VOICE_ACTION)
+        val voiceText = intent.getStringExtra(EXTRA_VOICE_TEXT).orEmpty()
+        intent.removeExtra(EXTRA_VOICE_ACTION)
+        intent.removeExtra(EXTRA_VOICE_TEXT)
+        if (savedInstanceState == null && !voiceAction.isNullOrBlank()) runVoiceIdeAction(voiceAction, voiceText)
     }
 
     private fun runVoiceIdeAction(action: String, spoken: String) {
@@ -381,12 +377,12 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "search" -> runEditorAction { showProjectSearch() }
             "find" -> runEditorAction { showFind() }
             "save" -> runEditorAction { saveCurrent() }
-            "build" -> launchTask("build")
-            "test" -> launchTask("test")
+            "build" -> reviewVoiceTask("build")
+            "test" -> reviewVoiceTask("test")
             "changes" -> showPanel(WorkspacePanel.CHANGES)
             "tasks" -> showPanel(WorkspacePanel.TASKS)
             "preview" -> { showPanel(WorkspacePanel.PREVIEW); loadPreview() }
-            "terminal" -> toggleTerminalDock()
+            "terminal" -> if (terminalDock.visibility != View.VISIBLE) toggleTerminalDock()
             "split" -> toggleSplitWorkspace()
             "refresh_git" -> showPanel(WorkspacePanel.CHANGES)
             "open_file" -> openFileByVoice(spoken)
@@ -395,16 +391,35 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "android_device" -> { showPanel(WorkspacePanel.ANDROID); refreshAndroidDevices() }
             "android_logcat_stream" -> { showPanel(WorkspacePanel.ANDROID); startAndroidLogcatStream(deviceLogcatFilterInput?.text?.toString()?.trim().orEmpty()) }
             "android_logcat_stop" -> stopAndroidLogcatStream()
+            "intelligence" -> showProjectIntelligence()
+            "device_history" -> { showPanel(WorkspacePanel.ANDROID); showDeviceTestHistory() }
+            "worktrees" -> { showPanel(WorkspacePanel.CHANGES); showAgentWorktrees() }
+            "review_patch" -> { showPanel(WorkspacePanel.CHANGES); showRepairPatchInput() }
+            "snapshots" -> { showPanel(WorkspacePanel.CHANGES); showProjectSnapshots() }
+            "checkpoint" -> { showPanel(WorkspacePanel.CHANGES); showCheckpointDialog() }
+            "branches" -> { showPanel(WorkspacePanel.CHANGES); showBranchDialog() }
+            "pull_requests" -> { showPanel(WorkspacePanel.CHANGES); showPullRequests() }
+            "conflicts" -> { showPanel(WorkspacePanel.CHANGES); showMergeConflicts() }
+            "commit" -> { showPanel(WorkspacePanel.CHANGES); showCommitDialog() }
+            "create_pr" -> { showPanel(WorkspacePanel.CHANGES); showCreatePullRequestDialog() }
+            "diagnosis" -> { showPanel(WorkspacePanel.TASKS); copyLatestFailureDiagnosis() }
+            "close_tab" -> runEditorAction { closeActiveTab() }
+            "next_tab" -> runEditorAction { cycleOpenTab(1) }
+            "previous_tab" -> runEditorAction { cycleOpenTab(-1) }
+            "new_file" -> runEditorAction { showNewFileDialog() }
         }
     }
 
-    private fun spokenArgument(spoken: String, marker: String): String {
-        val index = spoken.indexOf(marker, ignoreCase = true)
-        return if (index < 0) "" else spoken.substring(index + marker.length).trim()
+    private fun reviewVoiceTask(task: String) {
+        showPanel(WorkspacePanel.TASKS)
+        AlertDialog.Builder(this).setTitle("Run project $task?")
+            .setMessage("This executes the configured project task and may write build outputs. Review before running.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Run $task") { _, _ -> launchTask(task) }.show()
     }
 
     private fun openFileByVoice(spoken: String) {
-        val query = spokenArgument(spoken, "open file")
+        val query = VoiceCommandRouter.argument(spoken, VoiceCommandRouter.Action.OPEN_FILE_BY_NAME).orEmpty()
         if (query.isBlank()) {
             runEditorAction { showQuickOpen() }
             return
@@ -415,43 +430,21 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }.take(10)
         when (matches.size) {
             0 -> Toast.makeText(this, "No project file matched: $query", Toast.LENGTH_LONG).show()
-            1 -> openFile(matches.first())
+            1 -> runEditorAction { openFile(matches.first()) }
             else -> AlertDialog.Builder(this).setTitle("Choose file")
                 .setItems(matches.map { it.relativeTo(projectRoot).path }.toTypedArray()) { _, which ->
-                    openFile(matches[which])
+                    runEditorAction { openFile(matches[which]) }
                 }.setNegativeButton("Cancel", null).show()
         }
     }
 
     private fun searchProjectByVoice(spoken: String) {
-        val query = spokenArgument(spoken, "search project for")
-        if (query.isBlank()) {
-            runEditorAction { showProjectSearch() }
-            return
-        }
-        val matches = collectFiles(projectRoot, 5).asSequence()
-            .filter { it.length() <= MAX_EDIT_BYTES && isTextFile(it) }
-            .flatMap { file ->
-                runCatching {
-                    file.readLines().mapIndexedNotNull { index, line ->
-                        if (line.contains(query, true)) {
-                            "${file.relativeTo(projectRoot).path}: ${index + 1}" to file
-                        } else null
-                    }.asSequence()
-                }.getOrElse { emptySequence() }
-            }.take(50).toList()
-        if (matches.isEmpty()) {
-            Toast.makeText(this, "No matches for: $query", Toast.LENGTH_LONG).show()
-            return
-        }
-        val labels = matches.map { it.first }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("Matches for \"$query\"")
-            .setItems(labels) { _, which -> openFile(matches[which].second) }
-            .setNegativeButton("Close", null).show()
+        val query = VoiceCommandRouter.argument(spoken, VoiceCommandRouter.Action.SEARCH_PROJECT_FOR)
+        runEditorAction { showProjectSearch(query) }
     }
 
     private fun findInFileByVoice(spoken: String) {
-        val query = spokenArgument(spoken, "find ").removeSuffix(" in current file").trim()
+        val query = VoiceCommandRouter.argument(spoken, VoiceCommandRouter.Action.FIND_TEXT_IN_FILE).orEmpty()
         if (query.isBlank()) {
             runEditorAction { showFind() }
             return
@@ -3501,9 +3494,23 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun collectFiles(root: File, depth: Int): List<File> {
-        if (depth < 0) return emptyList()
-        return root.listFiles()?.filter { it.name !in setOf(".git", "node_modules", "build", ".gradle") }
-            ?.flatMap { if (it.isDirectory) collectFiles(it, depth - 1) else listOf(it) }.orEmpty()
+        val files = mutableListOf<File>()
+        var visited = 0
+        val boundary = root.canonicalFile
+        val excluded = setOf(".git", "node_modules", "build", ".gradle")
+        fun visit(directory: File, remaining: Int) {
+            if (remaining < 0 || visited >= 5_000) return
+            directory.listFiles()?.forEach { child ->
+                if (++visited > 5_000) return
+                if (child.name in excluded) return@forEach
+                val canonical = runCatching { child.canonicalFile }.getOrNull() ?: return@forEach
+                if (canonical != child.absoluteFile || !canonical.path.startsWith(boundary.path + File.separator)) return@forEach
+                if (canonical.isDirectory) visit(canonical, remaining - 1)
+                else if (canonical.isFile) files.add(canonical)
+            }
+        }
+        visit(boundary, depth)
+        return files
     }
 
     private fun isTextFile(file: File): Boolean {
