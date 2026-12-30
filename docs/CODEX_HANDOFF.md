@@ -3,15 +3,17 @@
 Date: 2026-12-30
 Application ID: `dev.clydevibe`
 Primary repository: https://github.com/CKissinger1988/ClydeVibe
+Latest slice: reviewed project-specific Gradle release signing configuration on branch `feat/gradle-signing-config` (commit `3b6680a`), based on `main` at `933fc66`.
 
 ## 1. Starting commit and repository state
 
 - Starting `origin/main`: `9b461f2` — `Add persisted workflow review schedules and standalone task event reminders (#190)`.
 - Open pull requests at handoff start: `#191` (`fix/external-launch-review`, head `c65809d`) and `#192` (`fix/foreground-wake-routing`, head `13ab70e`).
 - Open issues: `#167` (agent handoff directive) and `#171` (post-handoff regression review).
-- Current local branch: `main`, tracking `origin/main`; `integration/roadmap-continue` is also pushed at `931b7cb`.
-- GitHub state: PR `#193` (https://github.com/CKissinger1988/ClydeVibe/pull/193) **merged** into `main` as `48ce0d5` after PR CI passed on `931b7cb` (run `52818965055`, success). PRs `#191` and `#192` were closed as superseded with comments. `origin/main` is `48ce0d5` plus this handoff commit after push.
+- Current local branch: `feat/gradle-signing-config`; `main` tracks `origin/main` at `933fc66`; `integration/roadmap-continue` is pushed at `931b7cb`.
+- GitHub state: PR `#193` (https://github.com/CKissinger1988/ClydeVibe/pull/193) **merged** into `main` as `48ce0d5` after PR CI passed on `931b7cb` (run `52818965055`, success). PRs `#191` and `#192` were closed as superseded with comments. `origin/main` is `933fc66`. The reviewed Gradle signing slice is on `feat/gradle-signing-config` and awaits PR/CI/merge.
 - Main CI run `52820141276` for `48ce0d5` **passed** (`conclusion: success`), including shell tests, Ubuntu chroot smoke, LXQt smoke, APK build and ARM64/signature verification. It uploaded artifact `clydevibe-apk` (2,960,396 bytes, digest `sha256:c2003cbb6491bf69585783840a83a6d108dc7b4eb0c772690487bde1c88ce969`, expires 2027-01-13). **No Alpha release was published:** the persistent test-signing configuration step warned and **Publish signed ClydeVibe Alpha update** was skipped because CI test-signing secrets are not configured.
+- Main CI run `52821345814` for docs-only commit `933fc66` **completed with success** (`2026-12-30T19:15:23Z`). PR CI run `52818965055` for `931b7cb` passed. No new GitHub release exists; public releases remain `v1.0.2`, `v1.0.1`, `v1.0.0`, `v0.2.310` and historical `v0.1.0-debug`.
 - No legacy branding strings were found in repository text. An old `AgentTerm-debug*.apk` asset still exists on the historical `v0.1.0-debug` GitHub release and needs cleanup when GitHub access is available.
 - Audit confirmed that the static findings in `#171` are addressed in current source: OpenCode curl timeouts, ELF64 magic/class/endian checks, PATH-shadow rejection, private LXQt runtime directories, immutable extended-attribute fail-closed replacement, independent desktop extra-key visibility, scrollable popup bounded to window bounds, and capability-filtered terminal context actions. No new code was needed for those findings; `#171` still needs final PR/issue closure with GitHub access.
 - The user request remains to continue the roadmap, test and document every slice, push everything, and keep this handoff current. Do not claim the roadmap is complete while the remaining items and hardware/account blockers below exist.
@@ -145,6 +147,18 @@ Primary repository: https://github.com/CKissinger1988/ClydeVibe
 - Added `app/src/test/java/dev/clydevibe/ui/ScreenshotContentVerifierTest.kt` (6 tests): varied RGBA content/digest/report scope, uniform blank reporting, grayscale and Sub filter decoding, bad CRC/truncated/non-PNG/over-limit input, interlaced and oversized dimensions, and real-file digest stability.
 - Limits: not run on a device or emulator. Sampling can miss tiny anomalies and cannot confirm that the screenshot shows the expected screen, controls or text.
 
+### Reviewed project-specific Gradle release signing configuration
+
+- Added `app/src/main/java/dev/clydevibe/ui/GradleSigningConfig.kt`:
+  - Pure inspection of one `app/build.gradle` or `app/build.gradle.kts` module from a bounded (256 KiB) regular non-linked file. Refuses ambiguous Groovy + Kotlin build files, missing `app` module, symbolic links, non-regular or unreadable files, files without an `android { }` block, any existing `signingConfig`/`signingConfigs` identifier and any existing `clydevibe-signing.gradle` reference or file. Nothing existing is overwritten.
+  - Validates a key alias (1–64 letters, digits, dots, underscores, hyphens) and an absolute Linux keystore path ending in `.p12`, `.jks` or `.keystore`, with safe path characters only and no `.` or `..` segments.
+  - Generates a reviewed Groovy or Kotlin DSL script `app/clydevibe-signing.gradle(.kts)` that reads `CLYDEVIBE_SIGNING_STORE_PASSWORD` and `CLYDEVIBE_SIGNING_KEY_PASSWORD` only from environment variables, with the reviewed keystore path and alias as defaults overridable through `CLYDEVIBE_SIGNING_STORE_FILE` and `CLYDEVIBE_SIGNING_KEY_ALIAS`. The script configures the `release` signing config and release build type only when passwords are present and the keystore file exists, and throws a Gradle error when `assembleRelease` or `bundleRelease` is requested without ready signing.
+  - Generates one additive apply line (`apply from: 'clydevibe-signing.gradle'` or `apply(from = "clydevibe-signing.gradle.kts")`) appended to the build file.
+  - `applyPlan` re-runs inspection, compares the build-file SHA-256, script path and script content with the reviewed plan, creates the script with `CREATE_NEW` (no overwrite), rechecks the build-file digest before appending the single line, and deletes the newly created script if the build file changed or could not be updated. Build-file creation is byte-preserving except for the appended line.
+- Added `app/src/test/java/dev/clydevibe/ui/GradleSigningConfigTest.kt` (7 tests): Groovy plan/apply and no stored password, Kotlin DSL plan/apply, existing signing/script refusal, missing/ambiguous/non-Android build files, invalid alias and keystore paths, changed build file and tampered plan rejection, and symlinked build file/module refusal.
+- Added **IDE → ⋮ → Release signing config** and a command palette entry **Configure reviewed Android release signing**: asks for alias and keystore path, inspects off the UI thread, shows the exact script and apply line for review, then applies off the UI thread and reports the result. It states that no release build was run and that ClydeVibe release signing is unchanged.
+- Limits: not run on a device or emulator. The generated Gradle Groovy/Kotlin scripts are unit-tested for content and validation only; they were not compiled by a real Gradle release build in this environment. No password is stored; the user must export both password environment variables in the Linux environment before a release build. No signing lineage or key-trust check is added.
+
 ### Review fixes in `bf51d0b`
 
 - `ApkSigningLineage` now rejects a newest lineage node that specifies a child-signing algorithm; added a mutation test for this in the direct encoded-lineage test.
@@ -219,6 +233,12 @@ Screenshot-content verification slice (commit `Verify saved device screenshot co
 - Extended `ProjectIdeActivity.kt` device capture details with **Verify screenshot content** and a copyable report dialog.
 - Updated `docs/DEVELOPMENT_EXPANSION_ROADMAP.md` and this handoff document.
 
+Reviewed Gradle signing slice (commit `3b6680a`):
+
+- Added `app/src/main/java/dev/clydevibe/ui/GradleSigningConfig.kt` and `app/src/test/java/dev/clydevibe/ui/GradleSigningConfigTest.kt`.
+- Extended `ProjectIdeActivity.kt` with the **Release signing config** menu item, command palette entry and review/apply dialogs.
+- Updated `README.md`, `docs/DEVELOPMENT_EXPANSION_ROADMAP.md` and this handoff document.
+
 Architectural decisions:
 
 - Keep reminder policy (including exact/inexact selection), release history and proof-of-rotation verification pure/JVM-testable where possible; keep Android alarm/notification and Activity UI code thin.
@@ -238,8 +258,9 @@ Environment provisioned outside the repository under `/workspace/chats/6bbd02223
 - Focused `ApkSigningLineageTest` after multi-signer rotation changes — **passed** (8 tests).
 - Focused `ApkSigningLineageTest` + `ApkUpdateEvidenceTest` after review fixes and combined report — **passed** (14 tests).
 - Focused `ScreenshotContentVerifierTest` after the first digest expectation fix — **passed** (6 tests).
-- Final full `./gradlew --no-daemon -Pclydevibe.prebuiltNative=true testDebugUnitTest assembleRelease` after screenshot-verification code — **BUILD SUCCESSFUL**:
-  - 65 test classes, **322 tests**, 0 failures, 0 errors, 0 skipped.
+- Focused `GradleSigningConfigTest` first run — **1 failure** in `invalidAliasAndKeystorePathsAreRejected`: the keystore path pattern accepted a `..` segment. Added an explicit segment check; the full run below passed.
+- Full `./gradlew --no-daemon -Pclydevibe.prebuiltNative=true testDebugUnitTest assembleRelease` after the reviewed Gradle signing slice — **BUILD SUCCESSFUL**:
+  - 66 test classes, **329 tests**, 0 failures, 0 errors, 0 skipped.
 - `apksigner verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk` — **Verifies** with APK Signature Scheme v2, one debug signer (`CN=Android Debug`). Built APK is not v3 signed, so it has no lineage; this is expected for the local debug signing config.
 - `apksigner verify --min-sdk-version 28 --verbose --print-certs app/src/test/resources/signing/rotation-v3.apk` — **Verifies** with v3 and v3.1; reports new cert for SDK 33+ and old cert for SDK 24–32.
 - `apksigner verify --min-sdk-version 28 --verbose --print-certs app/src/test/resources/signing/single-key-v3.apk` — **Verifies** with v3, one signer, no v3.1.
@@ -258,7 +279,7 @@ Not performed in this environment:
 
 ## 5. Commits, branches and pull requests
 
-Local branch: `integration/roadmap-continue`, based on `main` at `9b461f2`.
+Current slice branch: `feat/gradle-signing-config`, based on `main` at `933fc66`. Earlier integration branch: `integration/roadmap-continue`, based on `main` at `9b461f2`.
 
 - `1ea1ad1` — Merge PR `#191` (`c65809d`) into the integration branch.
 - `ef1efcb` — Merge PR `#192` (`13ab70e`) after resolving the `ProjectIdeActivity.kt` and roadmap conflicts.
@@ -275,7 +296,9 @@ Local branch: `integration/roadmap-continue`, based on `main` at `9b461f2`.
 - `0d715d6` — Record combined signature report and review fixes in handoff.
 - `931b7cb` — Verify saved device screenshot content and record pushed branch/PR CI/APK state.
 - `48ce0d5` — Merge PR `#193` into `main`.
-- This handoff-update commit follows `48ce0d5` on `main`; see `git log -3`.
+- `933fc66` — Record merge, main CI and Alpha publication status (on `main`; main CI run `52821345814` passed).
+- `3b6680a` — Add reviewed Gradle project signing configuration (on `feat/gradle-signing-config`).
+- The handoff-update commit follows `3b6680a` on `feat/gradle-signing-config`; see `git log -3`.
 
 Both `main` and `integration/roadmap-continue` are pushed to `https://github.com/CKissinger1988/ClydeVibe.git`. PR `#193` is merged; PRs `#191` and `#192` are closed as superseded. Push authentication uses the project secret `GITHUB_TOKEN` through a repository-local credential helper; the secret value is never written to repository files.
 
@@ -283,8 +306,8 @@ Both `main` and `integration/roadmap-continue` are pushed to `https://github.com
 
 - Local artifact: `app/build/outputs/apk/release/app-release.apk`
 - Local size: 3,056,715 bytes (about 2.92 MiB).
-- Local SHA-256: `3fd7936a1645e46384a6e2cc14baf37060e7e1888c62c9e883dd3338c4fba684`.
-- Built from the workspace after the screenshot-verification code changes; only this handoff document changed afterward.
+- Local SHA-256: `b6c64632000d0c33dc035e1a6dba7f2f3c3f7c715838d79b48e52a49cbd6fcce`.
+- Built from the workspace after the reviewed Gradle signing code changes; only documentation/handoff changed afterward.
 - APK manifest includes `android.permission.SCHEDULE_EXACT_ALARM` (confirmed with `aapt2 dump permissions`).
 - `versionCode`: `30400`
 - `versionName`: `1.0.3-alpha.30400`
@@ -303,7 +326,6 @@ The canonical list remains in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`. The compl
 - Broader dependency management and reviewed dependency mutations across package managers; richer preview-to-editor mapping.
 - Durable reusable remote recipes, artifact retrieval orchestration, broader remote editor capabilities, and live authorized SSH acceptance.
 - Direct authorized Android USB permission forwarding into the Linux environment.
-- Reviewed project-specific Gradle signing configuration; project key bootstrap exists, but Gradle signing is not automatically configured.
 - Independent review evidence beyond local PTY delivery, deeper execution-path analysis, broader repair formats and richer process-level agent activity.
 - Dedicated wake-word model, validated offline model availability, deeper context-specific wake commands, and Galaxy battery acceptance.
 - OBD-II service/actuator tests, manufacturer-specific profiles, trusted calibration maps/scaling, validated vehicle-specific programming/recovery/stable-power interlocks. No safety-system or emissions defeat workflows.
@@ -316,6 +338,7 @@ The canonical list remains in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`. The compl
 - **CI test-signing secrets / Alpha publication:** local builds use the debug signer. Main CI run `52820141276` passed but skipped Alpha publication because repository secrets `CLYDEVIBE_TEST_KEYSTORE_BASE64`, `CLYDEVIBE_TEST_KEYSTORE_PASSWORD`, `CLYDEVIBE_TEST_KEY_ALIAS` and `CLYDEVIBE_TEST_KEY_PASSWORD` are not configured (the configure step emitted a warning). No Alpha release exists for this continuation.
 - **Physical hardware testing** remains owner-only. No hardware acceptance is claimed.
 - **Screenshot verification limits:** supports only non-interlaced 8-bit grayscale, grayscale-alpha, RGB and RGBA PNG within 8192 px per side, 16M pixels, 32 MiB files and 64 MiB raw pixels. Palette, 16-bit, interlaced, trailing-data and corrupt files are rejected or reported unsupported. Sampling uses at most a 128×128 grid, so tiny differences may be missed; uniform captures may be legitimate flat-color screens. No OCR, expected-screen matching, UI test or device/emulator run exists.
+- **Reviewed Gradle signing limits:** supports only an `app` module with one `app/build.gradle` or `app/build.gradle.kts` file and no existing `signingConfig`/`signingConfigs`; it does not modify existing signing blocks or merge into them. Generated Groovy/Kotlin scripts are unit-tested for content and validation but were not compiled by a real Gradle release build here. The user must set the two password environment variables in the Linux environment. The review/apply dialogs were not run on a device or emulator.
 - **Notification delivery** depends on Android notification permission, OEM battery settings and Doze. Reminders default to inexact delivery; opt-in exact timing depends on Android exact-alarm access and can still be delayed by OEM policy. Force-stop clears pending alarms until relaunch. No physical exact-alarm permission flow or delivery test was done.
 - **Proof-of-rotation limits** are intentional and documented: up to one signer per v2/v3/v3.1 block is bound, though multiple SDK-targeted blocks from one lineage are supported; no APK content-signature verification inside the lineage parser; multiple signers inside one block report `UNAVAILABLE`; no proof attribute means no lineage conclusion; an Android-reported signer outside the verified block signers still produces `SIGNER_MISMATCH`. Verification does not prove update eligibility.
 - **Combined report limits:** `apksigner` runs only inside the Linux environment with an installed Android SDK; failure leaves signature evidence unverified. The report combines checks and observed reference comparisons only. It does not install the APK, establish signer trust, guarantee Android update acceptance, or authorize release. No combined-report UI flow was run on a device or emulator.
@@ -326,6 +349,5 @@ The canonical list remains in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`. The compl
 2. Clean up the legacy `AgentTerm-debug*.apk` assets from the old `v0.1.0-debug` release, review/close issue `#171` with a note that its findings were verified, and confirm issue `#167` has no newer owner instructions.
 3. Continue the remaining roadmap with small, independently tested slices. Feasible next slices that need no hardware/credentials:
    - Add automatic capture for richer reviewed smoke/test workflows beyond install-only and smoke.
-   - Implement a reviewed project-specific Gradle signing configuration flow that does not store or expose key passwords and does not auto-overwrite project files.
    - Add an authorized automated trigger policy for workflows that preserves explicit foreground approval and never starts steps unexpectedly.
 4. Keep physical Galaxy/DeX, notification-delivery, SSH-host, vehicle/OBD and USB-permission acceptance clearly blocked until owner hardware/credentials are available. Never claim hardware acceptance from CI or unit tests.
