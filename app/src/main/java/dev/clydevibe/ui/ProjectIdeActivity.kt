@@ -139,6 +139,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private val panelViews = mutableMapOf<WorkspacePanel, View>()
     private val density get() = resources.displayMetrics.density
     private val voiceRequestCode = 91
+    private val transcriptRequestCode = 92
+    private var pendingTerminalTranscript: String? = null
     private fun dp(value: Int) = (value * density).toInt()
 
     private enum class WorkspacePanel { EDITOR, CHANGES, TASKS, PREVIEW, ANDROID }
@@ -226,6 +228,25 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     @Deprecated("Speech recognition returns its result through the activity callback.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == transcriptRequestCode) {
+            val snapshot = TerminalTranscriptSnapshot.resolve(cacheDir, pendingTerminalTranscript)
+            pendingTerminalTranscript = null
+            if (resultCode == RESULT_OK) {
+                runCatching {
+                    val destination = data?.data ?: error("No document selected")
+                    val transcript = snapshot ?: error("The saved transcript is no longer available")
+                    contentResolver.openOutputStream(destination)?.use { output ->
+                        transcript.inputStream().use { it.copyTo(output) }
+                    } ?: error("Could not open selected document")
+                }.onSuccess {
+                    Toast.makeText(this, "Terminal transcript saved.", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(this, "Transcript export failed: ${it.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+            snapshot?.delete()
+            return
+        }
         if (requestCode != voiceRequestCode) return
         val spoken = if (resultCode == RESULT_OK) data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
             ?.firstOrNull()?.trim().orEmpty() else ""
@@ -319,6 +340,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     override fun onResume() {
         super.onResume()
+        if (::terminalExtraKeys.isInitialized) {
+            val visibility = if (showDockExtraKeys()) View.VISIBLE else View.GONE
+            terminalExtraKeys.visibility = visibility
+            splitTerminalExtraKeys?.visibility = visibility
+        }
         val filter = IntentFilter(HeyClydeWakeService.ACTION_WAKE)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(heyClydeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(heyClydeReceiver, filter)
@@ -331,6 +357,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingTerminalTranscript = savedInstanceState?.getString(STATE_TERMINAL_TRANSCRIPT)
+        TerminalTranscriptSnapshot.prune(cacheDir, pendingTerminalTranscript)
         env = AppEnv(this)
         val requested = intent.getStringExtra(EXTRA_PROJECT).orEmpty().ifBlank { "/root" }
         val relative = requested.trimStart('/').ifBlank { "root" }
@@ -817,7 +845,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         primaryTerminalPane.addView(terminalView, LinearLayout.LayoutParams(-1, 0, 1f))
         terminalExtraKeys = ExtraKeysView(this, terminalView).apply {
-            visibility = if (wide) View.GONE else View.VISIBLE
+            visibility = if (showDockExtraKeys()) View.VISIBLE else View.GONE
         }
         primaryTerminalPane.addView(terminalExtraKeys, LinearLayout.LayoutParams(-1, -2))
         terminalPaneContainer.addView(primaryTerminalPane, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -4321,7 +4349,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         splitTerminalView = view
         pane.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
         val extraKeys = ExtraKeysView(this, view).apply {
-            visibility = if (wide) View.GONE else View.VISIBLE
+            visibility = if (showDockExtraKeys()) View.VISIBLE else View.GONE
         }
         splitTerminalExtraKeys = extraKeys
         pane.addView(extraKeys, LinearLayout.LayoutParams(-1, -2))
@@ -4473,6 +4501,89 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
     }
 
+    private fun showDockExtraKeys(): Boolean =
+        if (LayoutPolicy.showPhoneExtraKeys(wide, resources.configuration.smallestScreenWidthDp))
+            env.showExtraKeys else env.showExtraKeysInDesktop
+
+    override fun contextActions(view: TerminalView): Set<TerminalContextMenu.Action> = buildSet {
+        add(TerminalContextMenu.Action.FIND_OUTPUT)
+        add(TerminalContextMenu.Action.EXPORT_TRANSCRIPT)
+        if (terminalService != null) {
+            if (view.session?.emulator?.altScreen == false) add(TerminalContextMenu.Action.BOOKMARK)
+            add(TerminalContextMenu.Action.SPLIT_PANE)
+            add(TerminalContextMenu.Action.CLOSE_SESSION)
+        }
+    }
+
+    override fun onContextAction(action: TerminalContextMenu.Action, link: String?, view: TerminalView) {
+        val session = view.session ?: return
+        when (action) {
+            TerminalContextMenu.Action.FIND_OUTPUT -> {
+                val input = EditText(this).apply { hint = "Text to find"; setSingleLine(true) }
+                fun search(forward: Boolean) {
+                    val query = input.text.toString().trim()
+                    if (view.session === session && query.isNotEmpty() && !view.findInTerminal(query, forward)) {
+                        Toast.makeText(this, "No match found", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                AlertDialog.Builder(this).setTitle("Find in terminal").setView(input)
+                    .setPositiveButton("Next") { _, _ -> search(true) }
+                    .setNeutralButton("Previous") { _, _ -> search(false) }
+                    .setNegativeButton("Close", null).show()
+            }
+            TerminalContextMenu.Action.BOOKMARK -> {
+                if (session.emulator.altScreen) return
+                val position = view.visibleTopBookmarkPosition()
+                val input = EditText(this).apply { hint = "Bookmark label"; setSingleLine(true) }
+                AlertDialog.Builder(this).setTitle("Bookmark terminal position").setView(input)
+                    .setPositiveButton("Save") { _, _ ->
+                        val accepted = terminalService?.addTerminalBookmark(session, input.text.toString(), position.first, position.second) == true
+                        Toast.makeText(this, if (accepted) "Terminal bookmark saved." else "Bookmark unavailable or label invalid.", Toast.LENGTH_SHORT).show()
+                    }.setNegativeButton("Cancel", null).show()
+            }
+            TerminalContextMenu.Action.EXPORT_TRANSCRIPT -> {
+                val emulator = session.emulator
+                val transcript = synchronized(emulator.lock) {
+                    val end = (emulator.totalLines() - 1).coerceAtLeast(0)
+                    val start = (emulator.totalLines() - TerminalService.SCROLLBACK_LINES).coerceAtLeast(0)
+                    emulator.getText(start, 0, end, (emulator.cols - 1).coerceAtLeast(0)).take(1_000_000)
+                }
+                if (transcript.isBlank()) {
+                    Toast.makeText(this, "There is no terminal output to export.", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                if (pendingTerminalTranscript != null) {
+                    Toast.makeText(this, "Finish the pending transcript export first.", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                val snapshot = runCatching { TerminalTranscriptSnapshot.create(cacheDir, transcript) }.getOrElse {
+                    Toast.makeText(this, "Could not prepare transcript export.", Toast.LENGTH_LONG).show()
+                    return
+                }
+                pendingTerminalTranscript = snapshot.name
+                val safeName = session.displayTitle.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifBlank { "terminal" }
+                runCatching {
+                    startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TITLE, "clydevibe-$safeName-transcript.txt")
+                    }, transcriptRequestCode)
+                }.onFailure {
+                    pendingTerminalTranscript = null
+                    snapshot.delete()
+                    Toast.makeText(this, "Could not open document picker.", Toast.LENGTH_SHORT).show()
+                }
+            }
+            TerminalContextMenu.Action.SPLIT_PANE -> openSplitTerminalPane()
+            TerminalContextMenu.Action.CLOSE_SESSION -> AlertDialog.Builder(this)
+                .setTitle("Close ${session.displayTitle}?")
+                .setMessage("The terminal process in this pane will be stopped.")
+                .setPositiveButton("Close") { _, _ -> terminalService?.closeSession(session) }
+                .setNegativeButton("Cancel", null).show()
+            else -> Unit
+        }
+    }
+
     override fun onUrlTapped(url: String) {
         confirmTerminalUrl(url)
     }
@@ -4564,6 +4675,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putString(STATE_TERMINAL_TRANSCRIPT, pendingTerminalTranscript)
         outState.putString(STATE_ACTIVE_FILE, activeFile?.path)
         outState.putString(STATE_BUFFER, if (::editor.isInitialized) editor.text.toString() else null)
         outState.putString(STATE_SAVED_TEXT, savedText)
@@ -4589,6 +4701,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     override fun onDestroy() {
+        if (isFinishing) {
+            TerminalTranscriptSnapshot.resolve(cacheDir, pendingTerminalTranscript)?.delete()
+            pendingTerminalTranscript = null
+        }
         releaseInspectionGeneration++
         releaseLabWorker.shutdownNow()
         if (::taskRunner.isInitialized && activeTaskName != null) {
@@ -4621,6 +4737,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         const val EXTRA_VOICE_TEXT = "dev.clydevibe.ide.VOICE_TEXT"
         const val EXTRA_WORKING_DIRECTORY = "dev.clydevibe.ide.WORKING_DIRECTORY"
         private const val MAX_EDIT_BYTES = 2L * 1024 * 1024
+        private const val STATE_TERMINAL_TRANSCRIPT = "ide.terminal_transcript_snapshot"
         private const val STATE_ACTIVE_FILE = "ide.active_file"
         private const val STATE_BUFFER = "ide.buffer"
         private const val STATE_SAVED_TEXT = "ide.saved_text"
