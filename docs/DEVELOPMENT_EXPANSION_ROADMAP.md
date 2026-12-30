@@ -65,7 +65,10 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** searchable, bounded project map of source files, likely entry points, manifests and declared targets; selected files open through the normal guarded editor and targets remain read-only. Directory entries and file counts are bounded, symlink aliases and hidden paths are skipped, and manifest reads reject aliases. Scans run off the UI thread and report partial results.
 
-**Remaining:** deeper execution-path analysis, refreshable dated agent context, broader log triage, richer repair support for file creation/deletion/renames, linked post-repair verification, and independent review.
+**Implemented next slice:** select Repair from a failed build/test history entry, review and apply the exact checked text patch, then explicitly confirm verification of the original configured task. A HEAD and reverse-apply preflight blocks execution if the reviewed patch is no longer present. The retained run history links the failure and verification and records the reviewed HEAD and patch SHA-256, not the patch contents. Comparison reports the observed outcome without claiming the cause was fixed. Unsupported fallback tasks return failure rather than false success.
+
+**Remaining:** deeper execution-path analysis, refreshable dated agent context, broader log triage, richer repair support for file creation/deletion/renames, and independent review.
+
 
 ### Phase 5 — Android device bridge and visual debugging
 **Implemented foundation — CLI and native IDE ADB bridge**

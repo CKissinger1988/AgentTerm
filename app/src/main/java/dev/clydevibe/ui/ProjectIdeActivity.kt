@@ -122,6 +122,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var activeTaskName: String? = null
     private var activeTaskStartedAt = 0L
     private var activeTaskReproductionOf: String? = null
+    private var activeTaskRepair: TaskReproductionPolicy.RepairIdentity? = null
     private var activeTaskOutput = StringBuilder()
     private var gitStatusRows: LinearLayout? = null
     private var gitDiffText: TextView? = null
@@ -146,6 +147,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val output: String,
         val id: String = java.util.UUID.randomUUID().toString(),
         val reproductionOf: String? = null,
+        val repair: TaskReproductionPolicy.RepairIdentity? = null,
     )
 
     private val terminalConnection = object : ServiceConnection {
@@ -2264,7 +2266,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         return true
     }
 
-    private fun showRepairPatchInput() {
+    private fun showRepairPatchInput(failure: TaskHistoryEntry? = null) {
         if (!repairReady()) return
         val input = EditText(this).apply {
             hint = "diff --git a/file b/file"
@@ -2276,7 +2278,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         AlertDialog.Builder(this)
             .setTitle("Review agent repair")
-            .setMessage("Paste a standard Git unified diff for existing tracked text files. Use a clean repository and pause other agents that are editing it. No changes are made by checking the patch.")
+            .setMessage("Paste a standard Git unified diff for existing tracked text files. Use a clean repository and pause other agents that are editing it. No changes are made by checking the patch." +
+                (failure?.let { "\n\nLinked failure: ${it.task} · ${android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", it.startedAt)}" } ?: ""))
             .setView(input)
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Check patch") { _, _ ->
@@ -2287,13 +2290,13 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                         .setMessage(parsed.exceptionOrNull()?.message ?: "Invalid patch.")
                         .setPositiveButton("Close", null).show()
                 } else if (repairReady()) {
-                    runRepairPatch(patch, null)
+                    runRepairPatch(patch, null, failure)
                 }
             }
             .show()
     }
 
-    private fun runRepairPatch(patch: ReviewedRepairPatch.Patch, expectedHead: String?) {
+    private fun runRepairPatch(patch: ReviewedRepairPatch.Patch, expectedHead: String?, failure: TaskHistoryEntry?) {
         val applying = expectedHead != null
         val progress = AlertDialog.Builder(this)
             .setTitle(if (applying) "Applying reviewed repair" else "Checking repair patch")
@@ -2317,22 +2320,29 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     return
                 }
                 if (!applying && head != null) {
-                    showCheckedRepairPatch(patch, head)
+                    showCheckedRepairPatch(patch, head, failure)
                 } else {
                     refreshGitChanges()
-                    AlertDialog.Builder(this@ProjectIdeActivity)
+                    val result = AlertDialog.Builder(this@ProjectIdeActivity)
                         .setTitle("Repair applied")
-                        .setMessage("The reviewed patch is now in the working tree, unstaged and uncommitted. Review Git changes, then run the original build or test to verify the result.")
-                        .setNeutralButton("Build/test") { _, _ -> switchPanel(WorkspacePanel.TASKS) }
-                        .setPositiveButton("Review changes", null).show()
+                        .setMessage("The reviewed patch is now in the working tree, unstaged and uncommitted. Review Git changes, then verify the result.")
+                        .setPositiveButton("Review changes") { _, _ -> switchPanel(WorkspacePanel.CHANGES) }
+                    if (failure != null && expectedHead != null && TaskReproductionPolicy.canRerun(failure.task, failure.status)) {
+                        result.setNeutralButton("Verify ${failure.task}") { _, _ ->
+                            confirmRepairVerification(failure, patch, expectedHead)
+                        }
+                    } else {
+                        result.setNeutralButton("Build/test") { _, _ -> switchPanel(WorkspacePanel.TASKS) }
+                    }
+                    result.show()
                 }
             }
         })
     }
 
-    private fun showCheckedRepairPatch(patch: ReviewedRepairPatch.Patch, head: String) {
+    private fun showCheckedRepairPatch(patch: ReviewedRepairPatch.Patch, head: String, failure: TaskHistoryEntry?) {
         val preview = TextView(this).apply {
-            text = "Checked HEAD: $head\\nFiles: ${patch.paths.joinToString(", ")}\\n\\n${patch.text}"
+            text = "Checked HEAD: $head\nFiles: ${patch.paths.joinToString(", ")}\n\n${patch.text}"
             textSize = 12f
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
@@ -2343,9 +2353,25 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .setView(ScrollView(this).apply { addView(preview, ViewGroup.LayoutParams(-1, -2)) })
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Apply patch") { _, _ ->
-                if (repairReady()) runRepairPatch(patch, head)
+                if (repairReady()) runRepairPatch(patch, head, failure)
             }
             .show()
+    }
+
+    private fun confirmRepairVerification(failure: TaskHistoryEntry, patch: ReviewedRepairPatch.Patch, head: String) {
+        val identity = TaskReproductionPolicy.repairIdentity(head, patch.text) ?: return
+        AlertDialog.Builder(this)
+            .setTitle("Verify reviewed repair?")
+            .setMessage("Re-run the project's configured ${failure.task} after checking HEAD and the presence of the reviewed patch. The task may generate files. Other changes may affect the result; an exit code of zero does not prove the defect is fixed.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Verify") { _, _ ->
+                if (activeTaskName != null) {
+                    Toast.makeText(this, "Stop the current IDE task before verification.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                launchProjectCommand(failure.task, reproductionOf = failure.id, repair = identity,
+                    verificationPrefix = ReviewedRepairPatch.verificationPrefix(patch, head))
+            }.show()
     }
 
     private fun showCheckpointDialog() {
@@ -2603,12 +2629,16 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         return if (File(projectRoot, "index.html").isFile) "python3 -m http.server 8000 --bind 0.0.0.0" else ""
     }
 
-    private fun launchProjectCommand(task: String, reproductionOf: String? = null) {
+    private fun launchProjectCommand(
+        task: String, reproductionOf: String? = null,
+        repair: TaskReproductionPolicy.RepairIdentity? = null, verificationPrefix: String? = null,
+    ) {
         if (activeTaskName != null) finishActiveTask(null, "Cancelled")
-        val command = taskCommand(task)
+        val command = verificationPrefix?.let { "$it\n${taskCommand(task)}" } ?: taskCommand(task)
         switchPanel(WorkspacePanel.TASKS)
         activeTaskName = task
         activeTaskReproductionOf = reproductionOf
+        activeTaskRepair = repair
         activeTaskStartedAt = System.currentTimeMillis()
         activeTaskOutput = StringBuilder()
         taskStatus?.text = "Running ${task.replaceFirstChar { it.uppercase() }}…"
@@ -2647,10 +2677,12 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             status = status,
             output = DebugAssist.safeHistoryOutput(activeTaskOutput.toString(), error),
             reproductionOf = activeTaskReproductionOf,
+            repair = activeTaskRepair,
         ))
         while (taskHistory.size > 8) taskHistory.removeAt(taskHistory.lastIndex)
         activeTaskName = null
         activeTaskReproductionOf = null
+        activeTaskRepair = null
         activeTaskStartedAt = 0L
         activeTaskOutput = StringBuilder()
         saveTaskHistory()
@@ -2782,6 +2814,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     output = DebugAssist.safeHistoryOutput(item.optString("output"), null),
                     id = item.optString("id").takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString(),
                     reproductionOf = item.optString("reproductionOf").takeIf { it.isNotBlank() && !item.isNull("reproductionOf") },
+                    repair = TaskReproductionPolicy.restoreRepairIdentity(item.optString("repairHead"), item.optString("repairDigest")),
                 )
             }
         }
@@ -2794,6 +2827,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 put("task", entry.task)
                 put("id", entry.id)
                 entry.reproductionOf?.let { put("reproductionOf", it) }
+                entry.repair?.let { put("repairHead", it.head); put("repairDigest", it.digest) }
                 put("startedAt", entry.startedAt)
                 put("durationMs", entry.durationMs)
                 if (entry.exitCode == null) put("exitCode", JSONObject.NULL) else put("exitCode", entry.exitCode)
@@ -2825,7 +2859,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 orientation = LinearLayout.HORIZONTAL
                 gravity = android.view.Gravity.CENTER_VERTICAL
             }
-            val rerunMarker = if (entry.reproductionOf != null) " · rerun" else ""
+            val rerunMarker = if (entry.repair != null) " · verification" else if (entry.reproductionOf != null) " · rerun" else ""
             row.addView(actionItem("$marker ${entry.task.uppercase()} · ${android.text.format.DateFormat.format("HH:mm", entry.startedAt)}$rerunMarker") {
                 taskOutput?.text = entry.output
                 val elapsed = (entry.durationMs / 1000).coerceAtLeast(0)
@@ -2836,6 +2870,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 row.addView(actionItem("Diagnose") { copyTaskDiagnosis(entry) })
                 if (TaskReproductionPolicy.canRerun(entry.task, entry.status)) {
                     row.addView(actionItem("Re-run") { confirmTaskReproduction(entry) })
+                    row.addView(actionItem("Repair") { showRepairPatchInput(entry) })
                 }
             }
             if (entry.reproductionOf != null) {
@@ -2850,6 +2885,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val original = taskHistory.firstOrNull { it.id == rerun.reproductionOf && it.task == rerun.task && it.status == "failed" }
         val comparison = buildString {
             appendLine(TaskReproductionPolicy.rerunOutcome(rerun.status, rerun.exitCode))
+            rerun.repair?.let {
+                appendLine("Reviewed repair · HEAD ${it.head}")
+                appendLine("Patch SHA-256: ${it.digest}")
+                appendLine("Verification checks patch presence and HEAD before running the configured task. A preflight failure prevents execution.")
+            }
             appendLine("The configured task may have changed since the original run. A successful exit is not proof that a patch fixed the cause.")
             appendLine()
             if (original == null) {
@@ -2872,7 +2912,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
         AlertDialog.Builder(this)
-            .setTitle("Compare ${rerun.task} rerun")
+            .setTitle("Compare ${rerun.task} ${if (rerun.repair != null) "verification" else "rerun"}")
             .setView(ScrollView(this).apply { addView(preview, ViewGroup.LayoutParams(-1, -2)) })
             .setPositiveButton("Close", null)
             .show()
@@ -3061,8 +3101,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun taskCommand(task: String): String = when (task) {
-        "build" -> "if command -v clydevibe-test >/dev/null 2>&1; then clydevibe-test build; elif [ -x ./gradlew ]; then ./gradlew assembleDebug; elif [ -f package.json ]; then npm run build; elif [ -f Cargo.toml ]; then cargo build; elif [ -f go.mod ]; then go build ./...; elif [ -f CMakeLists.txt ]; then cmake -S . -B build && cmake --build build; else echo 'No supported build target detected'; fi"
-        else -> "if command -v clydevibe-test >/dev/null 2>&1; then clydevibe-test test; elif [ -x ./gradlew ]; then ./gradlew test; elif [ -f package.json ]; then npm test; elif [ -f pyproject.toml ] || [ -d tests ]; then python -m pytest; elif [ -f Cargo.toml ]; then cargo test; elif [ -f go.mod ]; then go test ./...; else echo 'No supported test target detected'; fi"
+        "build" -> "if command -v clydevibe-test >/dev/null 2>&1; then clydevibe-test build; elif [ -x ./gradlew ]; then ./gradlew assembleDebug; elif [ -f package.json ]; then npm run build; elif [ -f Cargo.toml ]; then cargo build; elif [ -f go.mod ]; then go build ./...; elif [ -f CMakeLists.txt ]; then cmake -S . -B build && cmake --build build; else echo 'No supported build target detected'; exit 2; fi"
+        else -> "if command -v clydevibe-test >/dev/null 2>&1; then clydevibe-test test; elif [ -x ./gradlew ]; then ./gradlew test; elif [ -f package.json ]; then npm test; elif [ -f pyproject.toml ] || [ -d tests ]; then python -m pytest; elif [ -f Cargo.toml ]; then cargo test; elif [ -f go.mod ]; then go test ./...; else echo 'No supported test target detected'; exit 2; fi"
     }
 
     private fun appendTo(view: TextView?, text: String) {
