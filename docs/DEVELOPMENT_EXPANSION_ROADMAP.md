@@ -67,7 +67,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** select Repair from a failed build/test history entry, review and apply the exact checked text patch, then explicitly confirm verification of the original configured task. A HEAD and reverse-apply preflight blocks execution if the reviewed patch is no longer present. The retained run history links the failure and verification and records the reviewed HEAD and patch SHA-256, not the patch contents. Comparison reports the observed outcome without claiming the cause was fixed. Unsupported fallback tasks return failure rather than false success.
 
-**Remaining:** deeper execution-path analysis, refreshable dated agent context, broader log triage, richer repair support for file creation/deletion/renames, and independent review.
+**Implemented next slice:** compact dated project-context inventory from Project Intelligence with review, refresh, copy and explicit insert into a selected running agent without submitting it. Context excludes absolute root, file contents, raw script bodies and dependency versions, and limits metadata length. The timestamp and partial-scan warning remain visible.
+
+**Remaining:** deeper execution-path analysis, broader log triage, richer repair support for file creation/deletion/renames, and independent review.
 
 
 ### Phase 5 — Android device bridge and visual debugging

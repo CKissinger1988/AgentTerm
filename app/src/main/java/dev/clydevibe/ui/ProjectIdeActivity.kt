@@ -1667,7 +1667,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .show()
     }
 
-    private fun showProjectIntelligence() {
+    private fun showProjectIntelligence(forContext: Boolean = false) {
         val root = projectRoot
         val progress = AlertDialog.Builder(this).setTitle("Inspecting project")
             .setMessage("Reading a bounded project inventory…").setNegativeButton("Cancel", null).show()
@@ -1678,12 +1678,13 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 progress.dismiss()
                 val report = result.getOrNull()
                 if (report == null) Toast.makeText(this, "Could not inspect this project.", Toast.LENGTH_LONG).show()
-                else showProjectIntelligenceReport(report)
+                else if (forContext) showProjectAgentContext(report, System.currentTimeMillis())
+                else showProjectIntelligenceReport(report, System.currentTimeMillis())
             }
         }.start()
     }
 
-    private fun showProjectIntelligenceReport(report: ProjectIntelligence.Report) {
+    private fun showProjectIntelligenceReport(report: ProjectIntelligence.Report, scannedAtMs: Long) {
         val details = buildString {
             appendLine("Project: ${report.name}")
             appendLine("Root: ${report.root}")
@@ -1714,9 +1715,33 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         AlertDialog.Builder(this)
             .setTitle("Project intelligence")
             .setMessage(details)
-            .setPositiveButton("Close", null)
+            .setNegativeButton("Close", null)
+            .setPositiveButton("Agent context") { _, _ -> showProjectAgentContext(report, scannedAtMs) }
             .setNeutralButton("Project map") { _, _ -> showSearchableProjectMap(report) }
             .show()
+    }
+
+    private fun showProjectAgentContext(report: ProjectIntelligence.Report, scannedAtMs: Long) {
+        val context = ProjectAgentContext.create(report, scannedAtMs)
+        val preview = TextView(this).apply {
+            text = context
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Review dated agent context")
+            .setView(ScrollView(this).apply { addView(preview, ViewGroup.LayoutParams(-1, -2)) })
+            .setNegativeButton("Refresh") { _, _ -> showProjectIntelligence(forContext = true) }
+            .setNeutralButton("Copy context") { _, _ ->
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe project context", context))
+                Toast.makeText(this, "Project context copied.", Toast.LENGTH_SHORT).show()
+            }
+        if (diagnosisAgentSessions().isNotEmpty()) dialog.setPositiveButton("Choose agent") { _, _ ->
+            chooseDiagnosisAgent(context, purpose = "project context")
+        } else dialog.setPositiveButton("Close", null)
+        dialog.show()
     }
 
     private fun showSearchableProjectMap(report: ProjectIntelligence.Report) {
@@ -2748,7 +2773,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .filter { it.kind != SessionKind.SHELL && it.isRunning && !it.userClosed }
             .sortedByDescending { it.lastOutputAtMs }
 
-    private fun chooseDiagnosisAgent(prompt: String) {
+    private fun chooseDiagnosisAgent(prompt: String, purpose: String = "diagnosis") {
         val agents = diagnosisAgentSessions()
         if (agents.isEmpty()) {
             Toast.makeText(this, "No running agent session is available. Copy the prompt or start an agent first.", Toast.LENGTH_LONG).show()
@@ -2760,9 +2785,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .setItems(labels) { _, which ->
                 val target = agents.getOrNull(which) ?: return@setItems
                 AlertDialog.Builder(this)
-                    .setTitle("Insert diagnosis into ${target.displayTitle}?")
+                    .setTitle("Insert $purpose into ${target.displayTitle}?")
                     .setMessage(
-                        "The prompt is bounded and secret-redacted. It asks for analysis and a proposed diff only. " +
+                        (if (purpose == "diagnosis") "The prompt is bounded and secret-redacted. It asks for analysis and a proposed diff only. "
+                        else "This is a bounded, dated project inventory for context only. No file content or raw script bodies are included. ") +
                             "ClydeVibe will insert it into the agent's terminal input without pressing Enter. " +
                             "Make sure the agent is at an empty prompt, review the text, then press Enter yourself."
                     )
@@ -2778,7 +2804,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                         terminalService?.setActiveSession(target)
                         target.emulator.paste(DebugAssist.toAgentInput(prompt))
                         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-                        Toast.makeText(this, "Diagnosis inserted. Review it in the agent terminal and press Enter to submit.", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, "Prompt inserted. Review it in the agent terminal and press Enter to submit.", Toast.LENGTH_LONG).show()
                     }
                     .show()
             }
