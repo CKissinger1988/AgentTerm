@@ -32,6 +32,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Agent Operations Center refreshes visible session rows every two seconds while open, showing recent PTY output, successful PTY write age and output byte volume. These in-memory transport observations do not establish agent processing, token usage or completion. Lists that change while open show a refresh action; polling stops on dismissal.
 
+- Peer-review handoff records whether the exact paste reached the local PTY write stream, with queued/confirmed/unconfirmed/legacy states. Transport evidence is independent of the user-reported review outcome, and stale callbacks cannot overwrite newer requests or outcomes. A successful local write does not demonstrate agent submission, response, or independent approval.
+
 **Remaining:** independent review across other agent workflows and richer process-level activity evidence.
 
 ### Phase 2 — Persistent terminal workspaces

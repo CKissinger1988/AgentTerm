@@ -33,4 +33,21 @@ class RepairPeerReviewTest {
         val secret = ReviewedRepairPatch.parse(diff.replace("new  value", "password=hidden")).getOrThrow()
         assertNull(RepairPeerReview.prompt(secret, TaskReproductionPolicy.repairIdentity(head, secret.text)!!))
     }
+    @Test fun transportAndUserOutcomeAreIndependentAndStaleCallbacksCannotOverwrite() {
+        val identity = TaskReproductionPolicy.repairIdentity(head, diff)!!
+        val a = RepairPeerReview.Agent(1, 100, "codex")
+        val b = RepairPeerReview.Agent(2, 200, "claude")
+        val receipt = RepairPeerReview.Receipt(identity, a, b, 300, RepairPeerReview.Outcome.REQUESTED, RepairPeerReview.Transport.QUEUED)
+        val userReported = RepairPeerReview.updateOutcome(receipt, receipt, RepairPeerReview.Outcome.CHANGES)!!
+        val confirmed = RepairPeerReview.updateTransport(userReported, receipt, true)!!
+        assertEquals(RepairPeerReview.Outcome.CHANGES, confirmed.outcome)
+        assertEquals(RepairPeerReview.Transport.CONFIRMED, confirmed.transport)
+        val laterOutcome = RepairPeerReview.updateOutcome(confirmed, receipt, RepairPeerReview.Outcome.INCONCLUSIVE)!!
+        assertEquals(RepairPeerReview.Transport.CONFIRMED, laterOutcome.transport)
+        assertNull(RepairPeerReview.updateTransport(laterOutcome, receipt, false))
+        assertNull(RepairPeerReview.updateTransport(receipt.copy(requestedAt = 301), receipt, true))
+        assertNull(RepairPeerReview.updateOutcome(receipt.copy(requestedAt = 301), receipt, RepairPeerReview.Outcome.APPROVED))
+        assertEquals(RepairPeerReview.Transport.UNCONFIRMED, RepairPeerReview.updateTransport(receipt, receipt, false)!!.transport)
+        assertNull(RepairPeerReview.updateTransport(receipt.copy(transport = RepairPeerReview.Transport.LEGACY), receipt, true))
+    }
 }

@@ -349,13 +349,12 @@ class TerminalEmulator(
         }
     }
 
-    fun paste(text: String) {
-        val clean = text.replace("\u001b", "")
-        if (bracketedPaste) {
-            reply("\u001b[200~" + clean.replace("\r\n", "\n").replace('\n', '\r') + "\u001b[201~")
-        } else {
-            reply(clean.replace("\r\n", "\n").replace('\n', '\r'))
-        }
+    fun paste(text: String) = host.write(pasteBytes(text))
+
+    /** Exact same encoding used by ordinary paste and a transport-confirmed handoff. */
+    internal fun pasteBytes(text: String): ByteArray {
+        val clean = text.replace("\u001b", "").replace("\r\n", "\n").replace('\n', '\r')
+        return (if (bracketedPaste) "\u001b[200~$clean\u001b[201~" else clean).toByteArray(Charsets.UTF_8)
     }
 
     fun reportFocus(focused: Boolean) {
