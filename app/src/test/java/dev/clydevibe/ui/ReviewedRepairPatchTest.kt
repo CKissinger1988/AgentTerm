@@ -60,11 +60,25 @@ class ReviewedRepairPatchTest {
             assertEquals("old\n", target.readText())
 
             val freshHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(patch)))!!
+            val verify = ReviewedRepairPatch.verificationPrefix(patch, freshHead)
+            val task = "\ntouch verification-ran"
+            assertNotEquals(0, run(verify + task).first)
+            assertFalse(File(root, "verification-ran").exists())
             ok(ReviewedRepairPatch.command(patch, freshHead))
             assertEquals("$literal\n", target.readText())
             assertFalse(File(root, "must-not-exist").exists())
             assertTrue(ok("git diff --cached --name-only").isBlank())
             assertEquals("a.txt", ok("git diff --name-only").trim())
+            ok(verify + task)
+            assertTrue(File(root, "verification-ran").delete())
+            assertFalse(File(root, "must-not-exist").exists())
+            assertEquals("$literal\n", target.readText())
+            val stale = ReviewedRepairPatch.verificationPrefix(patch, head)
+            assertNotEquals(0, run(stale + task).first)
+            assertFalse(File(root, "verification-ran").exists())
+            target.writeText("changed again\n")
+            assertNotEquals(0, run(verify + task).first)
+            assertFalse(File(root, "verification-ran").exists())
         } finally {
             root.deleteRecursively()
         }

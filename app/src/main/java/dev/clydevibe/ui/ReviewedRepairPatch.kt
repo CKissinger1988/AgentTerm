@@ -87,6 +87,17 @@ internal object ReviewedRepairPatch {
         else appendLine("$input | git apply -")
     }
 
+    /** Refuse verification if HEAD changed or the reviewed text cannot be reverse-checked. */
+    fun verificationPrefix(patch: Patch, head: String): String = buildString {
+        require(headPattern.matches(head))
+        appendLine("set -eu")
+        appendLine("export LC_ALL=C GIT_OPTIONAL_LOCKS=0")
+        appendLine("test \"\$(git rev-parse --show-prefix)\" = '' || { echo 'Verification requires the Git root.'; exit 2; }")
+        appendLine("test \"\$(git rev-parse --verify HEAD)\" = ${quote(head)} || { echo 'Verification blocked: HEAD changed.'; exit 2; }")
+        appendLine("printf '%s' ${quote(patch.text)} | git apply --reverse --check - || { echo 'Verification blocked: reviewed patch not present.'; exit 2; }")
+        appendLine("echo 'Reviewed repair preflight passed; starting configured task.'")
+    }
+
     fun checkedHead(output: String): String? = output.lineSequence()
         .mapNotNull { it.trim().takeIf { line -> line.startsWith("CV_PATCH_HEAD:") }?.substringAfter(':') }
         .filter { headPattern.matches(it) }.singleOrNull()
