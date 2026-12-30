@@ -30,6 +30,45 @@ internal object RemoteReadBrowser {
         if ("pyproject.toml" in files) add("python -m pytest")
     }
 
+    /** Read complete bounded manifests and suggest only literal task names, never script bodies. */
+    fun declaredTasks(name: String, preview: Preview): List<String> {
+        if (preview.truncated || preview.text.length > MAX_PREVIEW_BYTES) return emptyList()
+        val safeName = Regex("[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
+        val tasks = linkedSetOf<String>()
+        fun add(prefix: String, target: String) {
+            if (safeName.matches(target) && tasks.size < 40) tasks += "$prefix $target"
+        }
+        when (name) {
+            "package.json" -> {
+                val manifest = runCatching { org.json.JSONObject(preview.text) }.getOrNull() ?: return emptyList()
+                val scripts = manifest.optJSONObject("scripts") ?: return emptyList()
+                val manager = manifest.optString("packageManager").substringBefore('@')
+                    .takeIf { it in setOf("npm", "pnpm", "yarn", "bun") } ?: "npm"
+                scripts.keys().asSequence().filter { scripts.opt(it) is String }
+                    .forEach { add("$manager run", it) }
+            }
+            "Makefile", "makefile", "GNUmakefile" -> {
+                val target = Regex("""^([A-Za-z0-9][A-Za-z0-9_.-]{0,63}):(?:[ \t]|$)""")
+                preview.text.lineSequence().forEach { line ->
+                    target.find(line)?.groupValues?.get(1)?.let { add("make", it) }
+                }
+            }
+            "build.gradle", "build.gradle.kts" -> {
+                val registered = Regex("""tasks\.register(?:<[^>\n]+>)?\s*\(\s*["']([A-Za-z0-9][A-Za-z0-9_.-]{0,63})["']""")
+                val legacy = Regex("""(?m)^\s*task\s+([A-Za-z][A-Za-z0-9_.-]{0,63})\b""")
+                (registered.findAll(preview.text) + legacy.findAll(preview.text)).forEach { add("./gradlew", it.groupValues[1]) }
+            }
+        }
+        return tasks.toList().sorted()
+    }
+
+    /** The suggested task must target the folder containing the inspected manifest. */
+    fun taskFolder(profile: RemoteSshProfile, segments: List<String>): RemoteSshProfile {
+        require(segments.size <= 32 && segments.all(::validComponent))
+        return profile.copy(remotePath = profile.remotePath.trimEnd('/') + "/" + segments.joinToString("/"))
+            .also { require(it.validationError() == null) }
+    }
+
     private fun validComponent(value: String): Boolean =
         value.isNotEmpty() && value.length <= 255 && value !in setOf(".", "..") &&
             value.none { it == '/' || it.isISOControl() || it == '\uFFFD' || Character.getType(it) == Character.FORMAT.toInt() }

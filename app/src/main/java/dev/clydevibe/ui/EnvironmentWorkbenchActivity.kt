@@ -369,11 +369,17 @@ class EnvironmentWorkbenchActivity : Activity() {
                             setTextIsSelectable(true)
                             setPadding(dp(10), dp(10), dp(10), dp(10))
                         }
-                        AlertDialog.Builder(this@EnvironmentWorkbenchActivity)
+                        val builder = AlertDialog.Builder(this@EnvironmentWorkbenchActivity)
                             .setTitle(segments.last())
                             .setView(ScrollView(this@EnvironmentWorkbenchActivity).apply { addView(viewer) })
                             .setNegativeButton("Close", null)
-                            .setPositiveButton("Back to folder") { _, _ -> browseRemote(profile, returnSegments ?: segments.dropLast(1), query = query, page = page, recursive = recursive) }.show()
+                            .setPositiveButton("Back to folder") { _, _ -> browseRemote(profile, returnSegments ?: segments.dropLast(1), query = query, page = page, recursive = recursive) }
+                        val tasks = RemoteReadBrowser.declaredTasks(segments.last(), preview)
+                        val folder = runCatching { RemoteReadBrowser.taskFolder(profile, segments.dropLast(1)) }.getOrNull()
+                        if (tasks.isNotEmpty() && folder != null) builder.setNeutralButton("Declared tasks") { _, _ ->
+                            showRemoteTaskSuggestions(folder, tasks)
+                        }
+                        builder.show()
                     } else {
                         AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle("Preview unavailable")
                             .setMessage(result.exceptionOrNull()?.message ?: "Remote file is not supported text.")
@@ -471,20 +477,12 @@ class EnvironmentWorkbenchActivity : Activity() {
                 if (segments.isNotEmpty()) option("Parent folder") {
                     dialog.dismiss(); browseRemote(profile, segments.dropLast(1))
                 }
-                else {
-                    val tasks = if (recursive) emptyList() else RemoteReadBrowser.suggestedTasks(listing.entries)
-                    if (tasks.isNotEmpty()) option("Suggested tasks") {
-                        AlertDialog.Builder(this).setTitle("Manifest-based task suggestions")
-                            .setItems(tasks.toTypedArray()) { _, index ->
-                                val task = tasks.getOrNull(index) ?: return@setItems
-                                remoteHost.setText(profile.host)
-                                remoteUser.setText(profile.username)
-                                remotePort.setText(profile.port.toString())
-                                remotePath.setText(profile.remotePath)
-                                remoteTaskCommand.setText(task)
-                                dialog.dismiss()
-                                Toast.makeText(this, "Task suggested only. Review the command and select Run remote task.", Toast.LENGTH_LONG).show()
-                            }.setNegativeButton("Close", null).show()
+                if (!recursive && query.isEmpty()) {
+                    val tasks = RemoteReadBrowser.suggestedTasks(listing.entries)
+                    val folder = runCatching { RemoteReadBrowser.taskFolder(profile, segments) }.getOrNull()
+                    if (tasks.isNotEmpty() && folder != null) option("Suggested tasks") {
+                        dialog.dismiss()
+                        showRemoteTaskSuggestions(folder, tasks)
                     }
                 }
                 AlertDialog.Builder(this).setTitle("Remote browser")
@@ -493,6 +491,19 @@ class EnvironmentWorkbenchActivity : Activity() {
             }
         }
         dialog.show()
+    }
+
+    private fun showRemoteTaskSuggestions(profile: RemoteSshProfile, tasks: List<String>) {
+        AlertDialog.Builder(this).setTitle("Task suggestions · ${profile.remotePath}")
+            .setItems(tasks.toTypedArray()) { _, index ->
+                val task = tasks.getOrNull(index) ?: return@setItems
+                remoteHost.setText(profile.host)
+                remoteUser.setText(profile.username)
+                remotePort.setText(profile.port.toString())
+                remotePath.setText(profile.remotePath)
+                remoteTaskCommand.setText(task)
+                Toast.makeText(this, "Task suggested only. Review the folder and command before Run remote task.", Toast.LENGTH_LONG).show()
+            }.setNegativeButton("Close", null).show()
     }
 
     private fun runRemoteTask(profile: RemoteSshProfile?) {
