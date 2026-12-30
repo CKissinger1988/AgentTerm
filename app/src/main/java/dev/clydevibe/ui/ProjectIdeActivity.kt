@@ -154,6 +154,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private val taskHistory = mutableListOf<TaskHistoryEntry>()
     private var activeTaskName: String? = null
     private var activeTaskStartedAt = 0L
+    private var activeTaskReproductionOf: String? = null
     private var activeTaskOutput = StringBuilder()
     private var gitStatusRows: LinearLayout? = null
     private var gitDiffText: TextView? = null
@@ -176,6 +177,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val exitCode: Int?,
         val status: String,
         val output: String,
+        val id: String = java.util.UUID.randomUUID().toString(),
+        val reproductionOf: String? = null,
     )
 
     private val terminalConnection = object : ServiceConnection {
@@ -2246,11 +2249,12 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         return if (File(projectRoot, "index.html").isFile) "python3 -m http.server 8000 --bind 0.0.0.0" else ""
     }
 
-    private fun launchProjectCommand(task: String) {
+    private fun launchProjectCommand(task: String, reproductionOf: String? = null) {
         if (activeTaskName != null) finishActiveTask(null, "Cancelled")
         val command = taskCommand(task)
         switchPanel(WorkspacePanel.TASKS)
         activeTaskName = task
+        activeTaskReproductionOf = reproductionOf
         activeTaskStartedAt = System.currentTimeMillis()
         activeTaskOutput = StringBuilder()
         taskStatus?.text = "Running ${task.replaceFirstChar { it.uppercase() }}…"
@@ -2288,9 +2292,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             exitCode = exitCode,
             status = status,
             output = DebugAssist.safeHistoryOutput(activeTaskOutput.toString(), error),
+            reproductionOf = activeTaskReproductionOf,
         ))
         while (taskHistory.size > 8) taskHistory.removeAt(taskHistory.lastIndex)
         activeTaskName = null
+        activeTaskReproductionOf = null
         activeTaskStartedAt = 0L
         activeTaskOutput = StringBuilder()
         saveTaskHistory()
@@ -2401,7 +2407,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .setTitle("Re-run failed ${entry.task}?")
             .setMessage("This will execute the project's configured ${entry.task} task again. Build scripts may write generated outputs. Any currently running IDE task will be cancelled first.")
             .setNegativeButton("Cancel", null)
-            .setPositiveButton("Re-run") { _, _ -> launchProjectCommand(entry.task) }
+            .setPositiveButton("Re-run") { _, _ -> launchProjectCommand(entry.task, reproductionOf = entry.id) }
             .show()
     }
 
@@ -2419,7 +2425,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     durationMs = item.optLong("durationMs"),
                     exitCode = if (item.isNull("exitCode")) null else item.optInt("exitCode"),
                     status = item.optString("status", "failed"),
-                    output = item.optString("output"),
+                    output = DebugAssist.safeHistoryOutput(item.optString("output"), null),
+                    id = item.optString("id").takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString(),
+                    reproductionOf = item.optString("reproductionOf").takeIf { it.isNotBlank() && !item.isNull("reproductionOf") },
                 )
             }
         }
@@ -2430,6 +2438,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         taskHistory.take(8).forEach { entry ->
             items.put(JSONObject().apply {
                 put("task", entry.task)
+                put("id", entry.id)
+                entry.reproductionOf?.let { put("reproductionOf", it) }
                 put("startedAt", entry.startedAt)
                 put("durationMs", entry.durationMs)
                 if (entry.exitCode == null) put("exitCode", JSONObject.NULL) else put("exitCode", entry.exitCode)
@@ -2461,7 +2471,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 orientation = LinearLayout.HORIZONTAL
                 gravity = android.view.Gravity.CENTER_VERTICAL
             }
-            row.addView(actionItem("$marker ${entry.task.uppercase()} · ${android.text.format.DateFormat.format("HH:mm", entry.startedAt)}") {
+            val rerunMarker = if (entry.reproductionOf != null) " · rerun" else ""
+            row.addView(actionItem("$marker ${entry.task.uppercase()} · ${android.text.format.DateFormat.format("HH:mm", entry.startedAt)}$rerunMarker") {
                 taskOutput?.text = entry.output
                 val elapsed = (entry.durationMs / 1000).coerceAtLeast(0)
                 taskStatus?.text = "${entry.task.replaceFirstChar { it.uppercase() }} · ${entry.status} · ${elapsed}s" +
@@ -2469,10 +2480,48 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             }, LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             if (entry.status == "failed") {
                 row.addView(actionItem("Diagnose") { copyTaskDiagnosis(entry) })
-                row.addView(actionItem("Re-run") { confirmTaskReproduction(entry) })
+                if (TaskReproductionPolicy.canRerun(entry.task, entry.status)) {
+                    row.addView(actionItem("Re-run") { confirmTaskReproduction(entry) })
+                }
+            }
+            if (entry.reproductionOf != null) {
+                row.addView(actionItem("Compare") { showReproductionComparison(entry) })
             }
             container.addView(row)
         }
+    }
+
+    /** Comparison is read-only and uses only retained, redacted task history. */
+    private fun showReproductionComparison(rerun: TaskHistoryEntry) {
+        val original = taskHistory.firstOrNull { it.id == rerun.reproductionOf && it.task == rerun.task && it.status == "failed" }
+        val comparison = buildString {
+            appendLine(TaskReproductionPolicy.rerunOutcome(rerun.status, rerun.exitCode))
+            appendLine("The configured task may have changed since the original run. A successful exit is not proof that a patch fixed the cause.")
+            appendLine()
+            if (original == null) {
+                appendLine("Original failure is no longer in the retained history.")
+            } else {
+                appendLine("Original failure · ${android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", original.startedAt)}")
+                appendLine("Exit: ${original.exitCode?.toString() ?: "unavailable"}")
+                appendLine(DebugAssist.safeHistoryOutput(original.output, null).takeLast(12_000).ifBlank { "(no output captured)" })
+            }
+            appendLine()
+            appendLine("Rerun · ${android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", rerun.startedAt)}")
+            appendLine("Exit: ${rerun.exitCode?.toString() ?: "unavailable"}")
+            appendLine(DebugAssist.safeHistoryOutput(rerun.output, null).takeLast(12_000).ifBlank { "(no output captured)" })
+        }
+        val preview = TextView(this).apply {
+            text = comparison
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Compare ${rerun.task} rerun")
+            .setView(ScrollView(this).apply { addView(preview, ViewGroup.LayoutParams(-1, -2)) })
+            .setPositiveButton("Close", null)
+            .show()
     }
 
     private fun refreshArtifacts() {
