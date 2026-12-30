@@ -198,7 +198,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** streaming wake-recognition status in the existing microphone notification, indicating the wake phrase, possible allow-listed action, waiting for final recognition, and dictation pause. Partial speech never triggers a command, never displays raw dictated arguments, and is not stored. Providers that do not issue partial results retain the final-recognition flow.
 
-**Remaining:** fully offline push-to-talk and dedicated wake-word model with hardware validation, wake receiver coverage in every screen, and Galaxy battery/DeX acceptance testing.
+- Explicit on-device-only push-to-talk for the terminal and editor uses Android 12+ on-device speech recognizer where installed, with no system fallback on errors or unavailable models. Existing recognition activity remains the default. Foreground cancel, timeout, microphone permission and wake-listener resume are handled; no partial speech is executed or persisted.
+
+**Remaining:** validated offline model availability for supported devices/languages, dedicated wake-word model, wake receiver coverage in every screen, and Galaxy battery/DeX acceptance testing.
 
 ### Phase 12 — OBD / OBD-II vehicle workbench
 **Implemented foundation**

@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VoiceRecognitionSettingsTest {
+    @Test fun strictDictationNeverSelectsSystemFallback() {
+        val policy = VoiceRecognitionSettings
+        assertEquals(VoiceRecognitionSettings.DictationRoute.ON_DEVICE, policy.dictationRoute(true, true))
+        assertEquals(VoiceRecognitionSettings.DictationRoute.UNAVAILABLE, policy.dictationRoute(true, false))
+        assertEquals(VoiceRecognitionSettings.DictationRoute.SYSTEM_ACTIVITY, policy.dictationRoute(false, false))
+        assertFalse(VoiceRecognitionSettings.Config().onDeviceOnlyDictation)
+    }
+
     @Test fun strictOnDeviceModeNeverProvidesSystemFallback() {
         val policy = VoiceRecognitionSettings
         val strict = VoiceRecognitionSettings.WakeProvider.ON_DEVICE_ONLY

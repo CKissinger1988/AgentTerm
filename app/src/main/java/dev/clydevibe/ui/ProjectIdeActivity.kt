@@ -41,6 +41,7 @@ import dev.clydevibe.obd.ObdWorkbenchActivity
 import dev.clydevibe.voice.HeyClydeWakeService
 import dev.clydevibe.voice.VoiceCommandRouter
 import dev.clydevibe.voice.VoiceRecognitionSettings
+import dev.clydevibe.voice.OnDeviceDictation
 import dev.clydevibe.voice.VoiceFeedback
 import dev.clydevibe.env.AppEnv
 import dev.clydevibe.env.SessionKind
@@ -139,6 +140,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private val panelViews = mutableMapOf<WorkspacePanel, View>()
     private val density get() = resources.displayMetrics.density
     private val voiceRequestCode = 91
+    private val dictationPermissionCode = 93
+    private val localDictation = OnDeviceDictation(this)
     private val transcriptRequestCode = 92
     private var pendingTerminalTranscript: String? = null
     private fun dp(value: Int) = (value * density).toInt()
@@ -203,8 +206,28 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun startVoiceDictation() {
+        if (localDictation.isActive) return
+        val strict = VoiceRecognitionSettings.read(this).onDeviceOnlyDictation
+        if (strict) {
+            if (VoiceRecognitionSettings.dictationRoute(true, OnDeviceDictation.isAvailable(this)) == VoiceRecognitionSettings.DictationRoute.UNAVAILABLE) {
+                Toast.makeText(this, "On-device recognition is unavailable; no system fallback was used.", Toast.LENGTH_LONG).show()
+                resumeHeyClydeListener()
+                return
+            }
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), dictationPermissionCode)
+                return
+            }
+        }
         if (HeyClydeWakeService.isEnabled(this)) {
             startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_PAUSE))
+        }
+        if (strict) {
+            localDictation.start { text, error ->
+                error?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
+                if (text == null || !handleEditorVoiceText(text)) resumeHeyClydeListener()
+            }
+            return
         }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -221,6 +244,17 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             startActivityForResult(intent, voiceRequestCode)
         } catch (_: Exception) {
             Toast.makeText(this, "Could not start speech recognition. Check Android voice-input settings.", Toast.LENGTH_LONG).show()
+            resumeHeyClydeListener()
+        }
+    }
+
+    @Deprecated("Android permission result callback")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != dictationPermissionCode) return
+        if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) startVoiceDictation()
+        else {
+            Toast.makeText(this, "Microphone permission is required for on-device voice input.", Toast.LENGTH_LONG).show()
             resumeHeyClydeListener()
         }
     }
@@ -351,6 +385,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     override fun onPause() {
+        localDictation.cancel()
         try { unregisterReceiver(heyClydeReceiver) } catch (_: IllegalArgumentException) {}
         super.onPause()
     }
@@ -4761,6 +4796,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     override fun onDestroy() {
+        localDictation.cancel()
         if (isFinishing) {
             TerminalTranscriptSnapshot.resolve(cacheDir, pendingTerminalTranscript)?.delete()
             pendingTerminalTranscript = null
