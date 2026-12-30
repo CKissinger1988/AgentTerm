@@ -2119,6 +2119,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun createProjectSnapshot() {
+        if (snapshotBusy) {
+            Toast.makeText(this, "A snapshot operation is already running.", Toast.LENGTH_SHORT).show()
+            return
+        }
         val root = env.rootfs.canonicalFile
         val project = projectRoot.canonicalFile
         val home = File(env.rootfs, "root").canonicalFile
@@ -2129,17 +2133,19 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             Toast.makeText(this, "Choose a project folder rather than the Ubuntu root, home folder, or snapshot storage.", Toast.LENGTH_LONG).show()
             return
         }
-        val archive = File(projectSnapshotDirectory(), "${project.name}-${System.currentTimeMillis()}.tar.gz")
+        val archive = File(projectSnapshotDirectory(), "${project.name}-${System.currentTimeMillis()}-${java.util.UUID.randomUUID()}.tar.gz")
         val projectLinux = linuxPath(project)
         val archiveLinux = linuxPath(archive)
-        val command = "mkdir -p ${shellQuote(linuxPath(projectSnapshotDirectory()))} && " +
-            "tar --exclude='.git' --exclude='node_modules' --exclude='build' --exclude='.gradle' " +
-            "--exclude='.cxx' --exclude='.clydevibe/snapshots' -czf ${shellQuote(archiveLinux)} " +
-            "-C ${shellQuote(projectLinux)} ."
+        val task = activeTaskName?.let { "Running: $it" }
+            ?: taskHistory.firstOrNull()?.let { "Latest recorded task: ${it.task} (${it.status}, ${it.id})" }.orEmpty()
+        val command = SnapshotRestorePreview.createCommand(projectLinux, archiveLinux, task)
+        snapshotBusy = true
         gitDiffText?.text = "Creating project snapshot…"
-        gitRunner.run(command, object : ProjectCommandRunner.Listener {
+        snapshotRunner.run(command, object : ProjectCommandRunner.Listener {
             override fun onOutput(text: String) { appendTo(gitDiffText, text) }
             override fun onFinished(exitCode: Int?, error: String?) {
+                snapshotBusy = false
+                if (isFinishing || isDestroyed) return
                 if (error != null || exitCode != 0) {
                     appendTo(gitDiffText, "\nSnapshot failed: ${error ?: "exit $exitCode"}\n")
                     return
