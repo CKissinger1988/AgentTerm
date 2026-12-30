@@ -133,6 +133,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var activeRecipe: WorkflowRecipe.Cursor? = null
     private val reviewReminderHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var reviewRemindersVisible = false
+    private var armedWorkflowRun: WorkflowForegroundArmPolicy.Arm? = null
+    private val foregroundWorkflowEventDueAt = mutableMapOf<String, Long>()
     private var awaitingExactAlarmAccess = false
     private val announcedReviewReminders = mutableSetOf<String>()
     private val reviewReminderPoll = object : Runnable {
@@ -414,6 +416,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     override fun onPause() {
         reviewRemindersVisible = false
         reviewReminderHandler.removeCallbacks(reviewReminderPoll)
+        armedWorkflowRun = null
+        foregroundWorkflowEventDueAt.clear()
         localDictation.cancel()
         try { unregisterReceiver(heyClydeReceiver) } catch (_: IllegalArgumentException) {}
         super.onPause()
@@ -763,6 +767,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     updateStatus()
                     updateLineNumbers()
                     refreshTabs()
+                    if (armedWorkflowRun != null && activeFile != null && s.toString() != savedText) {
+                        disarmWorkflowRun("The editor changed; the armed run was cleared.")
+                    }
                 }
                 override fun afterTextChanged(s: android.text.Editable?) { applySyntaxHighlighting(s) }
             })
@@ -2095,9 +2102,51 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun previewGoDependencyMutation(request: GoDependencyMutation.Request) =
         previewDependencyManifestPatch("go.mod", GoDependencyMutation.previewCommand(request), "local Go and Python")
 
-    /** Both dependency flows pass the same single-file, bounded Git patch and explicit review gate. */
+    private fun showPythonRequirementMutation() {
+        if (!repairReady()) return
+        AlertDialog.Builder(this).setTitle("Review Python pin change")
+            .setItems(arrayOf("Add or change exact version", "Remove pinned requirement")) { _, index ->
+                val action = if (index == 0) PythonRequirementMutation.Action.SET else PythonRequirementMutation.Action.REMOVE
+                val name = EditText(this).apply {
+                    hint = "Package name (e.g. requests)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(214))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact PEP 440 version (e.g. 2.32.3)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(128))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(name)
+                    if (action == PythonRequirementMutation.Action.SET) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare requirements.txt change")
+                    .setMessage("Prepare a bounded private snapshot and Git patch. Only simple exact NAME==VERSION pins can be changed. Matching markers, extras, URLs and hashes are unsupported; ambiguous unnamed requirements, options and continuations block the preview. No pip command or installation runs.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = PythonRequirementMutation.validate(name.text.toString().trim(), action,
+                            if (action == PythonRequirementMutation.Action.SET) version.text.toString().trim() else null)
+                        if (request == null) name.error = "Enter a valid package name and, for changes, an exact PEP 440 version."
+                        else if (repairReady()) {
+                            dialog.dismiss()
+                            previewPythonRequirementMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewPythonRequirementMutation(request: PythonRequirementMutation.Request) =
+        previewDependencyManifestPatch("requirements.txt", PythonRequirementMutation.previewCommand(request), "Python and Git")
+
+    /** Dependency flows pass the same single-file, bounded Git patch and explicit review gate. */
     private fun previewDependencyManifestPatch(manifest: String, command: String, toolLabel: String) {
-        require(manifest in setOf("package.json", "go.mod"))
+        require(manifest in setOf("package.json", "go.mod", "requirements.txt"))
         val dialog = AlertDialog.Builder(this).setTitle("Preparing private manifest diff")
             .setMessage("Preparing a private $manifest snapshot. No packages are installed or downloaded.")
             .setCancelable(false).show()
@@ -3309,6 +3358,15 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val bounded = recipes.take(WorkflowRecipe.MAX_RECIPES)
         WorkflowRecipeStore.write(this, projectRoot.absolutePath, bounded)
         runCatching { WorkflowReminderScheduler.rescheduleProject(this, projectRoot.absolutePath, previous, bounded) }
+        armedWorkflowRun?.let { arm ->
+            if (!WorkflowForegroundArmPolicy.configurationMatches(arm, projectRoot.absolutePath,
+                    bounded.firstOrNull { it.id == arm.recipeId })) armedWorkflowRun = null
+        }
+        foregroundWorkflowEventDueAt.entries.removeAll { (key, dueAt) ->
+            val recipeId = key.substringAfter('\u0000', "")
+            bounded.none { it.id == recipeId && it.trigger?.kind != WorkflowReviewTrigger.Kind.SCHEDULED &&
+                it.trigger?.dueAt == dueAt }
+        }
     }
 
     private fun showWorkflowRecipes() {
@@ -3325,18 +3383,22 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     if (recipes.size >= WorkflowRecipe.MAX_RECIPES) Toast.makeText(this, "Remove a recipe before adding another.", Toast.LENGTH_SHORT).show()
                     else editWorkflowRecipe(null)
                 } else recipes.getOrNull(index)?.let { recipe ->
-                    val choices = listOf("Review and run", "Edit steps", "Delete recipe", "Review trigger") +
-                        if (recipe.trigger?.isDue(System.currentTimeMillis()) == true) listOf("Dismiss due reminder") else emptyList()
+                    val choices = mutableListOf("Review and run", "Edit steps", "Delete recipe", "Review trigger")
+                    if (recipe.trigger != null) choices += "Arm one foreground run"
+                    if (armedWorkflowRun?.recipeId == recipe.id) choices += "Disarm pending run"
+                    if (recipe.trigger?.isDue(System.currentTimeMillis()) == true) choices += "Dismiss due reminder"
                     AlertDialog.Builder(this).setTitle(recipe.name).setItems(choices.toTypedArray()) { _, option ->
-                        when (option) {
-                            0 -> confirmWorkflowRecipe(recipe)
-                            1 -> editWorkflowRecipe(recipe)
-                            2 -> AlertDialog.Builder(this).setTitle("Delete recipe?")
+                        when (choices.getOrNull(option)) {
+                            "Review and run" -> confirmWorkflowRecipe(recipe)
+                            "Edit steps" -> editWorkflowRecipe(recipe)
+                            "Delete recipe" -> AlertDialog.Builder(this).setTitle("Delete recipe?")
                                 .setMessage("Remove this saved sequence? No project files or task history will be deleted.")
                                 .setNegativeButton("Cancel", null)
                                 .setPositiveButton("Delete") { _, _ -> writeWorkflowRecipes(readWorkflowRecipes().filterNot { it.id == recipe.id }); showWorkflowRecipes() }.show()
-                            3 -> configureWorkflowReviewTrigger(recipe.id)
-                            4 -> { acknowledgeWorkflowReview(recipe.id); showWorkflowRecipes() }
+                            "Review trigger" -> configureWorkflowReviewTrigger(recipe.id)
+                            "Arm one foreground run" -> armWorkflowRecipe(recipe)
+                            "Disarm pending run" -> { disarmWorkflowRun("The armed run was cleared."); showWorkflowRecipes() }
+                            "Dismiss due reminder" -> { acknowledgeWorkflowReview(recipe.id); showWorkflowRecipes() }
                         }
                     }.setNegativeButton("Back") { _, _ -> showWorkflowRecipes() }.show()
                 }
@@ -3436,6 +3498,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun saveWorkflowReviewTrigger(id: String, trigger: WorkflowReviewTrigger.Trigger?) {
         val recipes = readWorkflowRecipes()
         if (recipes.none { it.id == id }) return
+        if (armedWorkflowRun?.recipeId == id) armedWorkflowRun = null
+        foregroundWorkflowEventDueAt.remove(workflowEventKey(id))
         writeWorkflowRecipes(recipes.map { if (it.id == id) it.copy(trigger = trigger) else it })
         announcedReviewReminders.removeAll { it.startsWith("$id:") }
         announceDueWorkflowReviews()
@@ -3446,8 +3510,12 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val recipe = recipes.firstOrNull { it.id == id } ?: return
         val trigger = recipe.trigger ?: return
         if (!trigger.isDue(System.currentTimeMillis())) return
+        if (armedWorkflowRun?.recipeId == id) armedWorkflowRun = null
+        foregroundWorkflowEventDueAt.remove(workflowEventKey(id))
         saveWorkflowReviewTrigger(id, trigger.acknowledge())
     }
+
+    private fun workflowEventKey(recipeId: String): String = "${projectRoot.absolutePath}\u0000$recipeId"
 
     private fun announceDueWorkflowReviews() {
         if (!reviewRemindersVisible || !::projectRoot.isInitialized || isFinishing || isDestroyed) return
@@ -3459,6 +3527,105 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             announcedReviewReminders.addAll(new)
             Toast.makeText(this, "${due.size} workflow review reminder(s) due. Open Workflow recipes to review; no task has started.", Toast.LENGTH_LONG).show()
         }
+        reviewReminderHandler.post { advanceArmedWorkflowRun() }
+    }
+
+    private fun workflowEditorIsDirty(): Boolean = ::editor.isInitialized && activeFile != null && editor.text.toString() != savedText
+
+    private fun disarmWorkflowRun(message: String? = null) {
+        if (armedWorkflowRun == null) return
+        armedWorkflowRun = null
+        if (!message.isNullOrBlank() && !isFinishing && !isDestroyed) {
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun armWorkflowRecipe(reviewed: WorkflowRecipe.Recipe) {
+        if (!reviewRemindersVisible || isFinishing || isDestroyed) {
+            Toast.makeText(this, "Bring this project to the foreground before arming a run.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (activeTaskName != null || workflowEditorIsDirty()) {
+            Toast.makeText(this, "Save editor changes and finish the current task before arming a run.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val project = projectRoot.absolutePath
+        val candidate = WorkflowForegroundArmPolicy.create(
+            project, reviewed, System.currentTimeMillis(), android.os.SystemClock.elapsedRealtime(),
+        ) ?: run {
+            Toast.makeText(this, "Configure a trigger first, or wait for the foreground task event to become due.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val trigger = reviewed.trigger ?: return
+        if (trigger.kind != WorkflowReviewTrigger.Kind.SCHEDULED && trigger.dueAt != null &&
+            foregroundWorkflowEventDueAt[workflowEventKey(reviewed.id)] != trigger.dueAt) {
+            Toast.makeText(this, "This event became due while the project was not foreground. Review or reconfigure the trigger first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val triggerText = if (trigger.kind == WorkflowReviewTrigger.Kind.SCHEDULED) {
+            val whenText = trigger.dueAt?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) } ?: "invalid time"
+            "${trigger.kind.label} · $whenText"
+        } else {
+            "${trigger.kind.label} · due from a foreground standalone task event"
+        }
+        val steps = reviewed.steps.mapIndexed { index, task ->
+            "${index + 1}. ${WorkflowRecipe.label(task)}" + if (index > 0 && reviewed.reviewBetweenSteps) " (approval required)" else ""
+        }.joinToString("\n")
+        AlertDialog.Builder(this).setTitle("Arm one foreground run?")
+            .setMessage("Recipe: ${reviewed.name}\nTrigger: $triggerText\n\n$steps\n\n" +
+                "Explicitly arm this exact plan for one run, expiring in five minutes. It starts only when the trigger is due while this project stays foreground and the editor is clean and idle. Backgrounding, edits, timeout or another task clears the arm. The first task starts only after this approval; later steps keep their existing approval gates.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Arm once") { _, _ ->
+                val latest = readWorkflowRecipes().firstOrNull { it.id == reviewed.id }
+                if (!reviewRemindersVisible || isFinishing || isDestroyed || activeTaskName != null || workflowEditorIsDirty() ||
+                    !WorkflowForegroundArmPolicy.configurationMatches(candidate, projectRoot.absolutePath, latest)) {
+                    Toast.makeText(this, "Project or recipe changed; review the current plan again.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val currentTrigger = latest?.trigger
+                if (currentTrigger?.kind != WorkflowReviewTrigger.Kind.SCHEDULED && currentTrigger?.dueAt != null &&
+                    foregroundWorkflowEventDueAt[workflowEventKey(reviewed.id)] != currentTrigger.dueAt) {
+                    Toast.makeText(this, "The event was not observed while this project was foreground.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                if (armedWorkflowRun != null) {
+                    Toast.makeText(this, "Another recipe already has a one-shot arm. Disarm it first.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                armedWorkflowRun = latest?.let {
+                    WorkflowForegroundArmPolicy.create(projectRoot.absolutePath, it, System.currentTimeMillis(),
+                        android.os.SystemClock.elapsedRealtime())
+                }
+                taskStatus?.text = "Armed once · ${reviewed.name} · ${trigger.kind.label}"
+                advanceArmedWorkflowRun()
+            }.show()
+    }
+
+    private fun advanceArmedWorkflowRun() {
+        val arm = armedWorkflowRun ?: return
+        val recipe = readWorkflowRecipes().firstOrNull { it.id == arm.recipeId }
+        val trigger = recipe?.trigger
+        val eventDueAt = if (trigger != null && trigger.kind != WorkflowReviewTrigger.Kind.SCHEDULED) {
+            foregroundWorkflowEventDueAt[workflowEventKey(arm.recipeId)]
+        } else null
+        when (WorkflowForegroundArmPolicy.decide(
+            arm, projectRoot.absolutePath, recipe, System.currentTimeMillis(),
+            android.os.SystemClock.elapsedRealtime(), reviewRemindersVisible, workflowEditorIsDirty(),
+            activeTaskName != null, eventDueAt,
+        )) {
+            WorkflowForegroundArmPolicy.Decision.WAIT -> return
+            WorkflowForegroundArmPolicy.Decision.DISARM -> {
+                disarmWorkflowRun("The one-shot arm expired or its foreground plan changed.")
+            }
+            WorkflowForegroundArmPolicy.Decision.RUN -> {
+                val current = recipe ?: return disarmWorkflowRun()
+                armedWorkflowRun = null // consume before starting any task
+                foregroundWorkflowEventDueAt.remove(workflowEventKey(current.id))
+                acknowledgeWorkflowReview(current.id)
+                val cursor = WorkflowRecipe.Cursor(java.util.UUID.randomUUID().toString(), current)
+                launchProjectCommand(cursor.task, recipeCursor = cursor)
+            }
+        }
     }
 
     private fun recordWorkflowTaskEvent(task: String, exitCode: Int?, error: String?, standalone: Boolean) {
@@ -3466,6 +3633,14 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val now = System.currentTimeMillis()
         val before = readWorkflowRecipes()
         val after = before.map { recipe -> recipe.copy(trigger = recipe.trigger?.afterTask(task, exitCode, error, standalone, now)) }
+        if (reviewRemindersVisible) after.forEach { recipe ->
+            val old = before.firstOrNull { it.id == recipe.id }?.trigger
+            val trigger = recipe.trigger
+            if (old?.kind != null && old.kind != WorkflowReviewTrigger.Kind.SCHEDULED && old.dueAt == null &&
+                trigger?.kind == old.kind && trigger.dueAt != null) {
+                foregroundWorkflowEventDueAt[workflowEventKey(recipe.id)] = trigger.dueAt
+            }
+        }
         if (after != before) {
             writeWorkflowRecipes(after)
             announceDueWorkflowReviews()
@@ -3561,6 +3736,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         repair: TaskReproductionPolicy.RepairIdentity? = null, verificationPrefix: String? = null,
         recipeCursor: WorkflowRecipe.Cursor? = null,
     ) {
+        armedWorkflowRun = null
         taskLaunchEpoch++
         if (activeTaskName != null) finishActiveTask(null, "Cancelled")
         val command = verificationPrefix?.let { "$it\n${taskCommand(task)}" } ?: taskCommand(task)
@@ -4621,6 +4797,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Workflow recipes" to { showWorkflowRecipes() },
             "Compare npm dependency declarations" to { showNpmDependencyAudit() },
             "Review npm dependency declaration change" to { showNpmDependencyMutation() },
+            "Review Python requirements pin change" to { showPythonRequirementMutation() },
             "Review Go dependency declaration change" to { showGoDependencyMutation() },
             "Inspect Go dependency checksum records" to { showGoChecksumInventory() },
             "Review Git changes" to { showPanel(WorkspacePanel.CHANGES) },
@@ -5592,6 +5769,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     override fun onDestroy() {
+        armedWorkflowRun = null
+        foregroundWorkflowEventDueAt.clear()
         localDictation.cancel()
         if (isFinishing) {
             TerminalTranscriptSnapshot.resolve(cacheDir, pendingTerminalTranscript)?.delete()

@@ -183,6 +183,7 @@ class EnvironmentWorkbenchActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             addView(action("Remote task history") { showRemoteTaskHistory() }, LinearLayout.LayoutParams(0, dp(34), 1f))
             addView(action("Task sequence") { showRemoteSequence(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(34), 1f))
+            addView(action("Saved recipes") { showSavedRemoteRecipes() }, LinearLayout.LayoutParams(0, dp(34), 1f))
         })
         val remoteActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         remoteActions.addView(action("Connect SSH") { connectRemote(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(38), 1f))
@@ -670,10 +671,13 @@ class EnvironmentWorkbenchActivity : Activity() {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
         }
         val dialog = AlertDialog.Builder(this).setTitle("Prepare remote task sequence")
-            .setMessage("Enter 2–5 commands for ${profile.displayName} · ${profile.remotePath}. Each next command requires approval after a successful result. Commands are not saved.")
-            .setView(input).setNegativeButton("Cancel", null).setPositiveButton("Review", null).create()
+            .setMessage("Enter 2–5 commands for ${profile.displayName} · ${profile.remotePath}. Each next command requires fresh approval after a successful result. Nothing is stored unless you explicitly save an encrypted recipe.")
+            .setView(input).setNegativeButton("Cancel", null).setNeutralButton("Save encrypted", null)
+            .setPositiveButton("Review", null).create()
+        input.isSaveEnabled = false
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                // Preserve the existing unsaved sequence parser and behavior exactly.
                 val sequence = RemoteTaskSequence.review(profile, input.text.toString())
                 if (sequence == null) input.error = "Enter 2–5 valid single-line commands."
                 else {
@@ -681,12 +685,151 @@ class EnvironmentWorkbenchActivity : Activity() {
                     reviewRemoteSequenceStep(sequence, first = true)
                 }
             }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                val commands = RemoteTaskRecipePolicy.parseCommands(profile, input.text.toString())
+                if (commands == null) {
+                    input.error = "Enter 2–5 valid single-line commands."
+                } else {
+                    dialog.dismiss()
+                    promptRemoteRecipeName(profile, commands)
+                }
+            }
         }
         dialog.show()
     }
 
+    private fun promptRemoteRecipeName(profile: RemoteSshProfile, commands: List<String>) {
+        val name = EditText(this).apply {
+            hint = "Recipe name"
+            filters = arrayOf(android.text.InputFilter.LengthFilter(RemoteTaskRecipePolicy.MAX_NAME_LENGTH))
+            setSingleLine(true)
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Save encrypted SSH recipe")
+            .setMessage("Commands will be encrypted with Android Keystore and bound to this project and the exact SSH profile identity. Saving does not run them.")
+            .setView(name).setNegativeButton("Cancel", null).setPositiveButton("Save", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val normalized = RemoteTaskRecipePolicy.normalizeName(name.text.toString())
+                if (normalized == null) {
+                    name.error = "Use a name of 1–48 characters without control or formatting characters."
+                    return@setOnClickListener
+                }
+                val existing = readRemoteRecipes()
+                if (existing == null) {
+                    Toast.makeText(this, "Saved recipe data could not be read safely. Nothing was overwritten.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                val saved = runCatching {
+                    RemoteTaskRecipePolicy.save(existing, normalized,
+                        RemoteTaskRecipePolicy.projectBinding(projectRoot.canonicalPath), profile, commands,
+                        System.currentTimeMillis(), RemoteTaskRecipeKey.get())
+                }.getOrNull()
+                if (saved == null) {
+                    name.error = if (existing.size >= RemoteTaskRecipePolicy.MAX_RECIPES)
+                        "The project already has the maximum number of saved recipes. Delete one first."
+                    else "That name is already used, or the recipe could not be encrypted."
+                    return@setOnClickListener
+                }
+                if (!writeRemoteRecipes(saved)) {
+                    Toast.makeText(this, "Recipe could not be saved durably. No success was reported.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                Toast.makeText(this, "Encrypted recipe saved. No remote command was run.", Toast.LENGTH_LONG).show()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun readRemoteRecipes(): List<RemoteTaskRecipePolicy.Record>? = runCatching {
+        RemoteTaskRecipePolicy.decodeStrict(getSharedPreferences("remote_task_recipes", MODE_PRIVATE)
+            .getString(projectRoot.canonicalPath, "").orEmpty())
+    }.getOrNull()
+
+    private fun writeRemoteRecipes(records: List<RemoteTaskRecipePolicy.Record>): Boolean {
+        val encoded = RemoteTaskRecipePolicy.encode(records)
+        if (records.isNotEmpty() && encoded.isEmpty()) return false
+        return runCatching {
+            getSharedPreferences("remote_task_recipes", MODE_PRIVATE).edit()
+                .putString(projectRoot.canonicalPath, encoded).commit()
+        }.getOrDefault(false)
+    }
+
+    private fun showSavedRemoteRecipes() {
+        val recipes = readRemoteRecipes() ?: run {
+            Toast.makeText(this, "Saved recipe data is malformed or unreadable. No changes were made.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (recipes.isEmpty()) {
+            Toast.makeText(this, "No encrypted recipes are saved for this project.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val currentProfile = readRemoteProfile()
+        val currentBinding = currentProfile?.let(RemoteTaskRecipePolicy::profileBinding)
+        val labels = recipes.map { recipe ->
+            val profileState = if (recipe.profileBinding == currentBinding) "current SSH profile"
+                else "different SSH profile · ${recipe.profileBinding.take(8)}"
+            "${recipe.name} · $profileState"
+        }
+        AlertDialog.Builder(this).setTitle("Saved encrypted SSH recipes")
+            .setItems(labels.toTypedArray()) { _, index ->
+                val recipe = recipes.getOrNull(index) ?: return@setItems
+                val profile = readRemoteProfile()
+                if (profile == null || recipe.profileBinding != RemoteTaskRecipePolicy.profileBinding(profile)) {
+                    AlertDialog.Builder(this).setTitle("SSH profile identity changed")
+                        .setMessage("This recipe is bound to a different nonsecret SSH profile identity. Restore the exact host, user, port and remote path to load it, or delete the stale recipe.")
+                        .setNegativeButton("Close", null)
+                        .setPositiveButton("Delete recipe") { _, _ -> deleteRemoteRecipe(recipe) }
+                        .show()
+                    return@setItems
+                }
+                AlertDialog.Builder(this).setTitle(recipe.name)
+                    .setMessage("Host: ${profile.displayName}\nProject: ${profile.remotePath}\n\nLoading decrypts the command list for review. Only step 1 can be approved now; each following step needs fresh approval after a successful result.")
+                    .setNegativeButton("Close", null)
+                    .setNeutralButton("Delete recipe") { _, _ -> deleteRemoteRecipe(recipe) }
+                    .setPositiveButton("Load and review") { _, _ ->
+                        val latestProfile = readRemoteProfile()
+                        val projectBinding = runCatching {
+                            RemoteTaskRecipePolicy.projectBinding(projectRoot.canonicalPath)
+                        }.getOrNull()
+                        if (projectBinding == null || latestProfile == null || recipe.profileBinding != RemoteTaskRecipePolicy.profileBinding(latestProfile) ||
+                            recipe.projectBinding != projectBinding) {
+                            Toast.makeText(this, "Project or SSH profile changed. No command was loaded.", Toast.LENGTH_LONG).show()
+                            return@setPositiveButton
+                        }
+                        val commands = runCatching { RemoteTaskRecipePolicy.decrypt(recipe, projectBinding,
+                            latestProfile, RemoteTaskRecipeKey.get()) }.getOrNull()
+                        val sequence = commands?.let { RemoteTaskSequence.review(latestProfile, it.joinToString("\n")) }
+                            ?.bindTo(projectBinding, recipe.profileBinding)
+                        if (sequence == null) {
+                            Toast.makeText(this, "Recipe authentication failed or stored commands are invalid. No command was run.", Toast.LENGTH_LONG).show()
+                        } else reviewRemoteSequenceStep(sequence, first = true)
+                    }.show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun deleteRemoteRecipe(recipe: RemoteTaskRecipePolicy.Record) {
+        AlertDialog.Builder(this).setTitle("Delete encrypted recipe?")
+            .setMessage("Delete ${recipe.name} from this project? No remote files or processes are affected.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Delete") { _, _ ->
+                val records = readRemoteRecipes()
+                if (records == null) {
+                    Toast.makeText(this, "Saved recipe data could not be read safely. Nothing was deleted.", Toast.LENGTH_LONG).show()
+                } else if (writeRemoteRecipes(RemoteTaskRecipePolicy.delete(records, recipe.id))) {
+                    Toast.makeText(this, "Recipe deleted.", Toast.LENGTH_SHORT).show()
+                } else Toast.makeText(this, "Recipe deletion could not be saved.", Toast.LENGTH_LONG).show()
+            }.show()
+    }
+
     private fun reviewRemoteSequenceStep(sequence: RemoteTaskSequence, first: Boolean = false) {
         if (activeRemoteTask != null || isFinishing || isDestroyed) return
+        if (!sequenceBindingsCurrent(sequence)) {
+            Toast.makeText(this, "Project or SSH profile changed. No remote command was started.", Toast.LENGTH_LONG).show()
+            return
+        }
         val message = buildString {
             appendLine("Host: ${sequence.profile.displayName}")
             appendLine("Project: ${sequence.profile.remotePath}")
@@ -700,8 +843,20 @@ class EnvironmentWorkbenchActivity : Activity() {
             .setMessage(message).setNegativeButton("Stop sequence", null)
             .setPositiveButton("Run step") { _, _ ->
                 if (activeRemoteTask == null && !isFinishing && !isDestroyed)
-                    runTrackedRemoteTask(sequence.profile, sequence.command, sequence)
+                    if (sequenceBindingsCurrent(sequence)) runTrackedRemoteTask(sequence.profile, sequence.command, sequence)
+                    else Toast.makeText(this, "Project or SSH profile changed. No remote command was started.", Toast.LENGTH_LONG).show()
             }.show()
+    }
+
+    private fun sequenceBindingsCurrent(sequence: RemoteTaskSequence): Boolean {
+        val expectedProject = sequence.requiredProjectBinding ?: return true
+        val expectedProfile = sequence.requiredProfileBinding ?: return false
+        val current = readRemoteProfile() ?: return false
+        return runCatching {
+            expectedProject == RemoteTaskRecipePolicy.projectBinding(projectRoot.canonicalPath) &&
+                expectedProfile == RemoteTaskRecipePolicy.profileBinding(current) &&
+                expectedProfile == RemoteTaskRecipePolicy.profileBinding(sequence.profile)
+        }.getOrDefault(false)
     }
 
     private fun readRemoteTaskHistory(): List<RemoteTaskHistory.Entry> = RemoteTaskHistory.decode(
@@ -745,6 +900,10 @@ class EnvironmentWorkbenchActivity : Activity() {
 
     private fun runTrackedRemoteTask(profile: RemoteSshProfile, task: String, sequence: RemoteTaskSequence? = null) {
         if (activeRemoteTask != null) return
+        if (sequence != null && !sequenceBindingsCurrent(sequence)) {
+            Toast.makeText(this, "Project or SSH profile changed. No remote command was started.", Toast.LENGTH_LONG).show()
+            return
+        }
         val command = runCatching { profile.nativeTaskCommand(task) }.getOrElse {
             Toast.makeText(this, "Invalid remote task.", Toast.LENGTH_LONG).show()
             return

@@ -3,7 +3,7 @@
 Date: 2026-12-30
 Application ID: `dev.clydevibe`
 Primary repository: https://github.com/CKissinger1988/ClydeVibe
-Latest slice: reviewed project-specific Gradle release signing configuration merged to `main` as `ddb1328` through PR `#194` (code commit `3b6680a`, handoff commits `1540597` and `bb18bdb`). Roadmap items are never removed; completed items stay listed and marked for Codex review.
+Latest verified merge: PR #196, `fe45861` (session launches, signing, capture evidence, reviewed Go dependency edits). See the most recent continuation sections below; earlier sections preserve historical state. Roadmap items are never removed; completed slices remain listed.
 
 ## 1. Starting commit and repository state
 
@@ -389,3 +389,11 @@ The canonical list remains in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`. Roadmap i
 - Delegated focused work to a lower-cost model where suitable, reviewed its changes personally, corrected missing smoke digest integration and Go empty/indirect requirement edge cases before integration. All existing features and roadmap items remain intact.
 - Reviewed OpenCode timeout/ELF/PATH, LXQt runtime isolation, remote xattr and DeX menu fixes from issue #171 against current source; physical DeX interaction acceptance remains open. Issue #167 is current.
 - Combined follow-up local tests: 28 focused signing/PNG/history/session tests against the actual SDK classes passed; Go/npm suites passed (6 tests) using SHA-256-verified official Go 1.23.12 including no-dependency, indirect, last-require removal and no-op rejection. Smoke shell tests include real emitted capture-digest evidence and verified fake-ADB capture. No actual phone, external display, SSH host or vehicle testing occurred.
+
+## 12. Lead-agent review and usage policy
+
+- PR #196 merged as `fe45861` after PR CI run `52848843649` completed successfully; main CI run `52849637281` then passed unit tests, single APK build, ARM64 runtime and signature checks. Alpha publication was skipped because persistent test signing was unavailable. PR #195 is also merged and its main CI succeeded; the earlier signing acceptance limitation is superseded by the real fixture tests in section 11.
+- Standing owner instruction: use the least costly capable model for suitable ClydeVibe work, minimize repetitive context and usage, and retain lead-agent review and testing before integration. Root `AGENTS.md` carries this instruction forward.
+
+- Next integrated slice: explicit one-shot foreground workflow authorization (scheduled due time or an already foreground-observed event), encrypted reusable SSH sequences bound to project/profile, and reviewed root Python exact-pin declaration edits. All three were implemented on isolated worktrees by lower-cost models, reviewed and corrected before integration. Combined Kotlin/JUnit validation of the workflow, remote recipe, Go/npm/Python suites passed (19 tests). Android Keystore APIs compiled against SDK 35; actual keystore persistence and SSH transport require hardware/host acceptance. Full application build is a PR CI gate, because local AGP/Kotlin plugin resolution was unavailable. Existing workflow review gates and unsaved remote sequence behavior remain.
+- Remaining work still includes richer authorized automation, dependency/resolution support, remote artifact/editor capabilities, Android USB forwarding, independent debug/review evidence, voice model/system integration, validated vehicle-specific adapters, and actual Samsung Galaxy/DeX acceptance. No roadmap-complete or stable-release claim.
