@@ -61,6 +61,8 @@ class TerminalView(context: Context) : View(context) {
 
     var session: TerminalSession? = null
         set(value) {
+            cancelSecondaryGesture()
+            mouseContextPopup?.dismiss()
             field = value
             scrollOffset = 0
             scrollAccum = 0f
@@ -389,7 +391,10 @@ class TerminalView(context: Context) : View(context) {
     private var mouseSelecting = false
     // Some Android mouse drivers deliver secondary clicks through touch DOWN/UP
     // instead of ACTION_BUTTON_PRESS; deduplicate the two dispatch paths.
-    private var secondaryMouseDownHandled = false
+    private val secondaryMouseGesture = SecondaryMouseGesture()
+    private var secondaryReportTarget: TerminalEmulator? = null
+    private var secondaryReportCol = 1
+    private var secondaryReportRow = 1
 
     private fun startMouseSelection(x: Float, y: Float) {
         val emu = session?.emulator ?: return
@@ -480,8 +485,11 @@ class TerminalView(context: Context) : View(context) {
 
     private fun showMouseContextMenu(x: Float, y: Float) {
         mouseContextPopup?.dismiss()
-        actionMode?.finish()
+        val previous = actionMode
         actionMode = null
+        suppressSelectionClear = true
+        previous?.finish()
+        suppressSelectionClear = false
 
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val hasClipboardText = clipboard.hasPrimaryClip() &&
@@ -773,35 +781,57 @@ class TerminalView(context: Context) : View(context) {
         }
     })
 
+    private fun handleSecondaryPress(ev: MotionEvent, touch: Boolean) {
+        val emu = session?.emulator
+        val press = secondaryMouseGesture.press(touch,
+            shift = (ev.metaState and KeyEvent.META_SHIFT_ON) != 0,
+            reporting = emu != null && emu.mouseMode != 0)
+        if (press.releasePrevious) reportSecondaryRelease()
+        when (press.route) {
+            SecondaryMouseGesture.Route.MENU -> showMouseContextMenu(ev.x, ev.y)
+            SecondaryMouseGesture.Route.TERMINAL -> {
+                if (emu == null) return
+                locate(ev.x, ev.y)
+                secondaryReportTarget = emu
+                secondaryReportCol = hitCol + 1
+                secondaryReportRow = hitRow + 1
+                emu.sendMouse(2, secondaryReportCol, secondaryReportRow, release = false, motion = false)
+            }
+            else -> Unit
+        }
+    }
+
+    private fun reportSecondaryRelease(ev: MotionEvent? = null) {
+        val target = secondaryReportTarget ?: return
+        secondaryReportTarget = null
+        if (ev != null && target === session?.emulator) {
+            locate(ev.x, ev.y)
+            secondaryReportCol = hitCol + 1
+            secondaryReportRow = hitRow + 1
+        }
+        target.sendMouse(2, secondaryReportCol, secondaryReportRow, release = true, motion = false)
+    }
+
+    private fun cancelSecondaryGesture() {
+        if (secondaryMouseGesture.cancel()) reportSecondaryRelease()
+    }
+
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         if (ev.isFromSource(android.view.InputDevice.SOURCE_MOUSE)) {
             when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> if (ev.buttonState and MotionEvent.BUTTON_SECONDARY != 0) {
-                    secondaryMouseDownHandled = true
-                    val shiftHeld = (ev.metaState and KeyEvent.META_SHIFT_ON) != 0
-                    if (!shiftHeld) {
-                        showMouseContextMenu(ev.x, ev.y)
-                    } else {
-                        val emu = session?.emulator
-                        if (emu != null && emu.mouseMode != 0) {
-                            locate(ev.x, ev.y)
-                            emu.sendMouse(2, hitCol + 1, hitRow + 1, release = false, motion = false)
-                        }
+                MotionEvent.ACTION_DOWN -> {
+                    if (ev.buttonState and MotionEvent.BUTTON_SECONDARY != 0) {
+                        handleSecondaryPress(ev, touch = true)
+                        return true
                     }
-                    return true
+                    cancelSecondaryGesture()
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (secondaryMouseDownHandled) {
-                    secondaryMouseDownHandled = false
-                    if (ev.actionMasked == MotionEvent.ACTION_UP &&
-                        (ev.metaState and KeyEvent.META_SHIFT_ON) != 0
-                    ) {
-                        val emu = session?.emulator
-                        if (emu != null && emu.mouseMode != 0) {
-                            locate(ev.x, ev.y)
-                            emu.sendMouse(2, hitCol + 1, hitRow + 1, release = true, motion = false)
-                        }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val release = secondaryMouseGesture.release(touch = true)
+                    if (release.consumed) {
+                        if (release.report) reportSecondaryRelease(ev)
+                        return true
                     }
-                    return true
                 }
             }
         }
@@ -878,19 +908,9 @@ class TerminalView(context: Context) : View(context) {
                     // passed through to terminal applications that use mouse reporting.
                     if (button == 2) {
                         if (release) {
-                            if (secondaryMouseDownHandled) {
-                                secondaryMouseDownHandled = false
-                                return true
-                            }
-                        } else {
-                            val alreadyHandled = secondaryMouseDownHandled
-                            secondaryMouseDownHandled = true
-                            if (alreadyHandled) return true
-                            if ((ev.metaState and KeyEvent.META_SHIFT_ON) == 0) {
-                                showMouseContextMenu(ev.x, ev.y)
-                                return true
-                            }
-                        }
+                            if (secondaryMouseGesture.release(touch = false).report) reportSecondaryRelease(ev)
+                        } else handleSecondaryPress(ev, touch = false)
+                        return true
                     }
                     if (emu != null && emu.mouseMode != 0 && button >= 0) {
                         locate(ev.x, ev.y)
@@ -1116,6 +1136,8 @@ class TerminalView(context: Context) : View(context) {
     fun cycleAlt() { altState = (altState + 1) % 3; callbacks?.onModifiersChanged() }
 
     override fun onDetachedFromWindow() {
+        cancelSecondaryGesture()
+        mouseContextPopup?.dismiss()
         removeCallbacks(flingTask)
         super.onDetachedFromWindow()
     }
