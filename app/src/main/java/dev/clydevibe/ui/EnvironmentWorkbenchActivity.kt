@@ -41,6 +41,7 @@ class EnvironmentWorkbenchActivity : Activity() {
     private var terminalService: TerminalService? = null
     private var terminalBound = false
     private var processInventory: List<ProcessInventoryRules.Entry> = emptyList()
+    private var remoteExpanded = false
 
     private val terminalConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -93,12 +94,17 @@ class EnvironmentWorkbenchActivity : Activity() {
             setPadding(dp(12), dp(8), dp(12), dp(10))
             setBackgroundColor(0xff0b0f14.toInt())
         }
-        root.addView(TextView(this).apply {
-            text = "Ubuntu environment & toolchains"
-            textSize = 17f
-            setTextColor(0xff83cfff.toInt())
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-        }, LinearLayout.LayoutParams(-1, dp(44)))
+            addView(action("‹ Back") { finish() }, LinearLayout.LayoutParams(dp(66), dp(36)))
+            addView(TextView(this@EnvironmentWorkbenchActivity).apply {
+                text = "Ubuntu environment & toolchains"
+                textSize = 17f
+                setTextColor(0xff83cfff.toInt())
+                gravity = Gravity.CENTER_VERTICAL
+            }, LinearLayout.LayoutParams(0, dp(40), 1f))
+        })
         val hostRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -125,39 +131,25 @@ class EnvironmentWorkbenchActivity : Activity() {
         actions.addView(action("Processes") { showProcessInventory() }, LinearLayout.LayoutParams(0, dp(38), 1f))
         actions.addView(action("Stop") { runner.stop(); status.text = "Stopping command…" }, LinearLayout.LayoutParams(0, dp(38), 1f))
         root.addView(actions)
+        val remoteToggle = action("SSH ▸") { }
         root.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(action("Stop listed process…") { showStopProcessDialog() }, LinearLayout.LayoutParams(0, dp(36), 1f))
+            addView(action("Toolchains…") { showToolchainPacks() }, LinearLayout.LayoutParams(0, dp(34), 1f))
+            addView(action("Stop process…") { showStopProcessDialog() }, LinearLayout.LayoutParams(0, dp(34), 1f))
+            addView(remoteToggle, LinearLayout.LayoutParams(0, dp(34), 1f))
         })
-        root.addView(TextView(this).apply {
-            text = "Install toolchains"
-            textSize = 13f
-            setTextColor(0xff83cfff.toInt())
-            setPadding(0, dp(12), 0, dp(4))
-        })
-        val profiles = listOf(
-            "Core CLI" to "core", "Web / Node" to "web", "Python" to "python",
-            "Native / C++" to "native", "Go" to "go", "Rust" to "rust",
-            "Java / Gradle" to "java", "Databases" to "database",
-            "MCP / agent tools" to "mcp", "Local LLM (llama.cpp)" to "llama",
-            "Cloud tools" to "cloud", "Remote SSH" to "remote",
-        )
-        profiles.chunked(2).forEach { pair ->
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            pair.forEach { (label, profile) ->
-                row.addView(action("Install $label") { runTool("install $profile") },
-                    LinearLayout.LayoutParams(0, dp(38), 1f))
-            }
-            if (pair.size == 1) row.addView(TextView(this), LinearLayout.LayoutParams(0, dp(38), 1f))
-            root.addView(row)
+        val remoteControls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val remoteScroll = ScrollView(this).apply {
+            addView(remoteControls)
+            visibility = android.view.View.GONE
         }
-        root.addView(TextView(this).apply {
-            text = "Remote development (SSH)"
-            textSize = 13f
-            setTextColor(0xff83cfff.toInt())
-            setPadding(0, dp(12), 0, dp(4))
-        })
-        root.addView(TextView(this).apply {
+        root.addView(remoteScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        remoteToggle.setOnClickListener {
+            remoteExpanded = !remoteExpanded
+            remoteScroll.visibility = if (remoteExpanded) android.view.View.VISIBLE else android.view.View.GONE
+            remoteToggle.text = if (remoteExpanded) "SSH ▾" else "SSH ▸"
+        }
+        remoteControls.addView(TextView(this).apply {
             text = "Profiles store only host, user, port, and remote path. Passwords and private keys are never saved. SSH host-key approval and key passphrase prompts stay interactive in the terminal."
             textSize = 11f
             setTextColor(0xff9eafbf.toInt())
@@ -168,12 +160,12 @@ class EnvironmentWorkbenchActivity : Activity() {
         remotePort = remoteInput("Port").apply { setText("22"); inputType = android.text.InputType.TYPE_CLASS_NUMBER }
         remotePath = remoteInput("Remote project path").apply { setText("/root") }
         remoteTaskCommand = remoteInput("Remote build/test command").apply { setText("npm test") }
-        addRemoteField(root, "Host", remoteHost)
-        addRemoteField(root, "User", remoteUser)
-        addRemoteField(root, "Port", remotePort)
-        addRemoteField(root, "Path", remotePath)
-        addRemoteField(root, "Task", remoteTaskCommand)
-        root.addView(LinearLayout(this).apply {
+        addRemoteField(remoteControls, "Host", remoteHost)
+        addRemoteField(remoteControls, "User", remoteUser)
+        addRemoteField(remoteControls, "Port", remotePort)
+        addRemoteField(remoteControls, "Path", remotePath)
+        addRemoteField(remoteControls, "Task", remoteTaskCommand)
+        remoteControls.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(action("Run remote task") { runRemoteTask(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(38), 1f))
             addView(action("Browse remote") { browseRemote(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(38), 1f))
@@ -183,21 +175,21 @@ class EnvironmentWorkbenchActivity : Activity() {
         remoteActions.addView(action("Save profile") { saveRemoteProfile(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(38), 1f))
         remoteActions.addView(action("Saved profiles") { showSavedRemoteProfiles() }, LinearLayout.LayoutParams(0, dp(38), 1f))
         remoteActions.addView(action("SSH key help") { showRemoteKeyHelp() }, LinearLayout.LayoutParams(0, dp(38), 1f))
-        root.addView(remoteActions)
+        remoteControls.addView(remoteActions)
         val pushActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         pushActions.addView(action("Preview push") { runRemoteSync(readRemoteProfile(), RemoteSyncDirection.PUSH, preview = true) },
             LinearLayout.LayoutParams(0, dp(38), 1f))
         pushActions.addView(action("Apply push") { runRemoteSync(readRemoteProfile(), RemoteSyncDirection.PUSH, preview = false) },
             LinearLayout.LayoutParams(0, dp(38), 1f))
-        root.addView(pushActions)
+        remoteControls.addView(pushActions)
         val pullActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         pullActions.addView(action("Preview pull") { runRemoteSync(readRemoteProfile(), RemoteSyncDirection.PULL, preview = true) },
             LinearLayout.LayoutParams(0, dp(38), 1f))
         pullActions.addView(action("Apply pull") { runRemoteSync(readRemoteProfile(), RemoteSyncDirection.PULL, preview = false) },
             LinearLayout.LayoutParams(0, dp(38), 1f))
-        root.addView(pullActions)
+        remoteControls.addView(pullActions)
         output = TextView(this).apply {
-            text = "Choose a toolchain to install. Package installation runs inside Ubuntu PRoot."
+            text = "Inspect installed tools or choose a toolchain pack. Installs use a separate persistent Linux terminal."
             textSize = 12f
             typeface = android.graphics.Typeface.MONOSPACE
             setTextColor(0xffd5e0eb.toInt())
@@ -208,6 +200,43 @@ class EnvironmentWorkbenchActivity : Activity() {
         root.addView(ScrollView(this).apply { addView(output) },
             LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
+    }
+
+    private fun showToolchainPacks() {
+        val packs = ToolchainPacks.all
+        AlertDialog.Builder(this)
+            .setTitle("Ubuntu toolchain packs")
+            .setItems(packs.map { "${it.label} — ${it.description}" }.toTypedArray()) { _, index ->
+                val pack = packs.getOrNull(index) ?: return@setItems
+                AlertDialog.Builder(this)
+                    .setTitle("Install ${pack.label}?")
+                    .setMessage("${pack.description}\n\nDownloads and package changes happen inside the shared Ubuntu PRoot environment, not Android. A separate Linux terminal shows progress and remains available when this workbench closes. Avoid running concurrent package installers.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Install") { _, _ -> startToolchainInstall(pack.id) }
+                    .show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun startToolchainInstall(id: String) {
+        val command = ToolchainPacks.installCommand(id) ?: return
+        val service = terminalService
+        if (service == null) {
+            Toast.makeText(this, "Terminal service is starting. Try again.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val session = service.createSession(SessionKind.SHELL, 100, 30, workingDirectory = "/root")
+        if (session == null) {
+            Toast.makeText(this, "Could not open a toolchain installation terminal.", Toast.LENGTH_LONG).show()
+            return
+        }
+        session.customName = "Install $id"
+        service.saveSessionProfile(session)
+        service.setActiveSession(session)
+        session.write(command + "\r")
+        status.text = "Installation started in its own terminal; return here to run doctor after it finishes."
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
     }
 
     private fun refreshHostSummary() {
@@ -286,7 +315,7 @@ class EnvironmentWorkbenchActivity : Activity() {
             .setTitle("Remote tools are not installed")
             .setMessage("Install the Remote SSH toolchain to add OpenSSH and rsync locally. The remote Linux host must also have rsync installed. This does not create or store a private key.")
             .setNegativeButton("Cancel", null)
-            .setPositiveButton("Install") { _, _ -> runTool("install remote") }
+            .setPositiveButton("Install") { _, _ -> startToolchainInstall("remote") }
             .show()
     }
 
@@ -846,7 +875,7 @@ class EnvironmentWorkbenchActivity : Activity() {
         status.text = "Requesting graceful stop for PID ${entry.pid}…"
         output.text = ""
         runner.run(ProcessInventoryRules.stopCommand(entry), object : ProjectCommandRunner.Listener {
-            override fun onOutput(text: String) { output.append(text) }
+            override fun onOutput(text: String) { output.text = (output.text.toString() + text).takeLast(120_000) }
             override fun onFinished(exitCode: Int?, error: String?) {
                 status.text = error ?: if (exitCode == 0) {
                     "SIGTERM request sent to PID ${entry.pid}. Refresh the inventory to confirm it exited."
@@ -861,7 +890,7 @@ class EnvironmentWorkbenchActivity : Activity() {
         status.text = "Running clydevibe-tools $arguments…"
         output.text = ""
         runner.run("clydevibe-tools $arguments", object : ProjectCommandRunner.Listener {
-            override fun onOutput(text: String) { output.append(text) }
+            override fun onOutput(text: String) { output.text = (output.text.toString() + text).takeLast(120_000) }
             override fun onFinished(exitCode: Int?, error: String?) {
                 status.text = error ?: "Finished with exit code ${exitCode ?: "unknown"}"
             }

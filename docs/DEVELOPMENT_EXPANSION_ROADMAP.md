@@ -109,7 +109,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** named encrypted API environments with AES-GCM profile-name authentication; request URL, header, and body templates can reference the loaded environment values.
 
-**Remaining:** dependency/toolchain manager UX and richer preview-to-editor workflow. SQLite editing is now explicit, validated, and transactional.
+- Compact toolchain catalog with fixed supported packs, explicit install confirmation, and dedicated persistent shell terminals for installation progress. SSH controls collapse into a separately scrollable pane so diagnostic output stays available on phones and resized DeX windows.
+
+**Remaining:** deeper dependency management and richer preview-to-editor workflow. SQLite editing is now explicit, validated, and transactional.
 
 ### Phase 7 — Checkpoints and isolated agent work
 **Partially implemented**
