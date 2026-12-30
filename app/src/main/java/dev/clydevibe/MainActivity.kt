@@ -776,7 +776,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         val message = buildString {
             appendLine("Ctrl + 1–9     Switch to session")
             KeyboardShortcutBindings.Action.values().forEach { action ->
-                appendLine("\${action.label.padEnd(28)} \${bindings.getValue(action).display()}")
+                appendLine(action.label.padEnd(28) + " " + bindings.getValue(action).display())
             }
         }
         AlertDialog.Builder(this)
@@ -792,7 +792,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         val actions = KeyboardShortcutBindings.Action.values()
         AlertDialog.Builder(this)
             .setTitle("Customize keyboard shortcuts")
-            .setItems(actions.map { "\${it.label} · \${bindings.getValue(it).display()}" }.toTypedArray()) { _, index ->
+            .setItems(actions.map { it.label + " · " + bindings.getValue(it).display() }.toTypedArray()) { _, index ->
                 val action = actions.getOrNull(index) ?: return@setItems
                 val input = EditText(this).apply {
                     setSingleLine(true)
