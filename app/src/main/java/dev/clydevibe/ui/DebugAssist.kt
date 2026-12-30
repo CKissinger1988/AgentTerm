@@ -3,6 +3,7 @@ package dev.clydevibe.ui
 /** Builds a bounded, secret-redacted prompt for a user-reviewed agent diagnosis handoff. */
 internal object DebugAssist {
     private const val MAX_OUTPUT_CHARS = 12_000
+    private const val MAX_HISTORY_OUTPUT_CHARS = 60_000
 
     fun createPrompt(
         projectName: String,
@@ -36,6 +37,12 @@ internal object DebugAssist {
             appendLine("4. Do not edit files, run commands, install packages, change configuration, or alter Git state.")
             appendLine("5. Wait for explicit user approval before making any change.")
         }
+    }
+
+    /** Persist only bounded, redacted task output; raw logs may contain credentials. */
+    fun safeHistoryOutput(output: String, error: String?): String {
+        val combined = output + (error?.let { "\n\nRunner error: $it\n" } ?: "")
+        return redact(combined).takeLast(MAX_HISTORY_OUTPUT_CHARS)
     }
 
     /** Keep a diagnosis handoff on one terminal input line; the user presses Enter to submit. */
