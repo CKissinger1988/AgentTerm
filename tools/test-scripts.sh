@@ -105,6 +105,15 @@ cat > "$desktop_bin/curl" <<'EOF'
 #!/bin/sh
 exit 0
 EOF
+# Force the child to retain its inherited process group briefly before setsid.
+# Starting/cleaning a desktop must never signal the test runner's process group.
+cat > "$desktop_bin/setsid" <<'EOF'
+#!/bin/sh
+/bin/sleep 0.4
+if [ "${CLYDEVIBE_TEST_REFUSE_SETSID:-0}" = 1 ]; then exec "$@"; fi
+exec /usr/bin/setsid "$@"
+EOF
+chmod +x "$desktop_bin/setsid"
 chmod +x "$desktop_bin/dbus-run-session" "$desktop_bin/xdpyinfo" "$desktop_bin/curl"
 if CLYDEVIBE_DESKTOP_GEOMETRY=500x400 PATH="$desktop_bin:$PATH" sh "$scripts/clydevibe-desktop.sh" start >/dev/null 2>&1; then
   echo "LXQt supervisor accepted an unsafe display geometry" >&2; exit 1
@@ -124,11 +133,22 @@ if [ "$ready" -ne 1 ]; then
   cat "$tmp/desktop-start.log" >&2
   exit 1
 fi
+# Assert the recorded group is the actual dedicated session leader, not our own.
+awk '/LXQt session supervisor PID/ {
+    pid=$5; group=$8; sub(/\)\.$/, "", group);
+    if (pid == group) ok=1
+} END { exit !ok }' "$tmp/desktop-start.log"
 kill -TERM "$desktop_pid"
 wait "$desktop_pid" 2>/dev/null || true
 grep -F 'Xtigervnc stop' "$CLYDEVIBE_DESKTOP_TEST_LOG" >/dev/null
 grep -F 'startlxqt stop' "$CLYDEVIBE_DESKTOP_TEST_LOG" >/dev/null
 grep -F 'websockify stop' "$CLYDEVIBE_DESKTOP_TEST_LOG" >/dev/null
+# An intentionally nonisolated child must fail startup without group-wide signals.
+if CLYDEVIBE_TEST_REFUSE_SETSID=1 CLYDEVIBE_DESKTOP_GEOMETRY=1280x720 PATH="$desktop_bin:$PATH" \
+    sh "$scripts/clydevibe-desktop.sh" start >"$tmp/desktop-isolation.log" 2>&1; then
+  echo "LXQt supervisor accepted an inherited process group" >&2; exit 1
+fi
+grep -F 'refusing unsafe group cleanup' "$tmp/desktop-isolation.log" >/dev/null
 unset CLYDEVIBE_DESKTOP_ROOT CLYDEVIBE_DESKTOP_TEST_LOG
 
 grep -F "doctor)" "$scripts/clydevibe-tools.sh" >/dev/null
