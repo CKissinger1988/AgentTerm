@@ -1,6 +1,7 @@
 package dev.clydevibe.obd
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.database.Cursor
 import android.net.Uri
@@ -8,6 +9,10 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
+import android.widget.Spinner
+import android.widget.ArrayAdapter
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -32,6 +37,7 @@ class CalibrationWorkbenchActivity : Activity() {
     private lateinit var details: TextView
     private lateinit var compareButton: Button
     private lateinit var reportButton: Button
+    private lateinit var tableButton: Button
     private var pickingSlot = "original"
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -68,6 +74,8 @@ class CalibrationWorkbenchActivity : Activity() {
         root.addView(button("Load modified calibration…") { chooseFile("modified") })
         compareButton = button("Compare images") { compareImages() }.apply { isEnabled = false }
         root.addView(compareButton)
+        tableButton = button("Inspect raw numeric table…") { selectTableFile() }.apply { isEnabled = false }
+        root.addView(tableButton)
         reportButton = button("Export inspection report…") { exportReport() }.apply { isEnabled = false }
         root.addView(reportButton)
         details = TextView(this).apply {
@@ -138,6 +146,7 @@ class CalibrationWorkbenchActivity : Activity() {
                     renderFileDetails()
                     compareButton.isEnabled = original != null && modified != null
                     reportButton.isEnabled = true
+                    tableButton.isEnabled = true
                 }
             } catch (e: Exception) {
                 runOnUiThread { status.text = "Import failed: ${e.message ?: e.javaClass.simpleName}" }
@@ -180,6 +189,89 @@ class CalibrationWorkbenchActivity : Activity() {
             record.entryPoint?.let { appendLine("Entry point: 0x${it.toString(16).uppercase()}") }
             if (record.overlapBytes > 0) appendLine("Overlapping data: ${record.overlapBytes} bytes")
             record.error?.let { appendLine("Parser warning: $it") }
+        }
+    }
+
+    private fun selectTableFile() {
+        val files = listOfNotNull(original?.let { "Original" to it }, modified?.let { "Modified" to it })
+        AlertDialog.Builder(this).setTitle("Select imported image")
+            .setItems(files.map { "${it.first} · ${it.second.displayName}" }.toTypedArray()) { _, index ->
+                files.getOrNull(index)?.second?.let(::configureRawTable)
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun configureRawTable(selected: SelectedFile) {
+        if (selected.info.firmwareRecord != null) {
+            status.text = "Raw numeric tables require a binary image, not an Intel HEX or S-record container."
+            return
+        }
+        val options = CalibrationRawTable.Encoding.entries
+        fun field(hintText: String, initial: String) = EditText(this).apply {
+            hint = hintText
+            setSingleLine(true)
+            setText(initial)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(20))
+        }
+        val offset = field("File byte offset (decimal or 0x…)", "")
+        val rows = field("Rows (1–32)", "4")
+        val columns = field("Columns (1–16)", "4")
+        val encoding = Spinner(this).apply {
+            adapter = ArrayAdapter(this@CalibrationWorkbenchActivity, android.R.layout.simple_spinner_dropdown_item,
+                options.map { it.title })
+        }
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), 0, dp(14), 0)
+            addView(offset); addView(rows); addView(columns); addView(encoding)
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Define raw table")
+            .setMessage("Supply the exact byte offset and layout from your own verified definition. This is an unscaled read-only byte interpretation, not an identified ECU map or programming address.")
+            .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Inspect", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val spec = CalibrationRawTable.spec(offset.text.toString(), rows.text.toString(), columns.text.toString(),
+                    options[encoding.selectedItemPosition])
+                if (spec == null) {
+                    offset.error = "Enter valid bounds and dimensions."
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                inspectRawTable(selected, spec)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun inspectRawTable(selected: SelectedFile, spec: CalibrationRawTable.Spec) {
+        status.text = "Checking image digest and reading raw table…"
+        worker.execute {
+            val result = runCatching { CalibrationRawTable.inspect(selected.file, selected.info.sha256, spec) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { table ->
+                    val report = buildString {
+                        appendLine("RAW NUMERIC TABLE · unscaled")
+                        appendLine("Image SHA-256: ${table.sha256}")
+                        appendLine("File offset: 0x${spec.offset.toString(16).uppercase()} · ${spec.encoding.title} · ${spec.rows} × ${spec.columns}")
+                        appendLine("Not an identified map, ECU address, or verified calibration definition.")
+                        table.values.forEachIndexed { index, row ->
+                            appendLine("0x%08X  ".format(spec.offset + index.toLong() * spec.columns * spec.encoding.bytes) +
+                                row.joinToString(" ") { "%11d".format(it) })
+                        }
+                    }
+                    val view = TextView(this).apply {
+                        text = report; textSize = 11f; typeface = android.graphics.Typeface.MONOSPACE
+                        setTextIsSelectable(true); setPadding(dp(12), dp(10), dp(12), dp(10))
+                    }
+                    AlertDialog.Builder(this).setTitle("Raw table · read-only")
+                        .setView(ScrollView(this).apply { addView(HorizontalScrollView(this@CalibrationWorkbenchActivity).apply { addView(view) }) })
+                        .setNegativeButton("Close", null)
+                        .setPositiveButton("Add to report") { _, _ ->
+                            details.text = details.text.toString() + "\n\n" + report
+                        }.show()
+                    status.text = "Table decoded from digest-matched image."
+                }.onFailure { status.text = "Raw table unavailable: ${it.message ?: "invalid image or layout"}" }
+            }
         }
     }
 
