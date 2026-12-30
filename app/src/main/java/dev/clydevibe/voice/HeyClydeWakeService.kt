@@ -41,6 +41,24 @@ class HeyClydeWakeService : Service() {
     private var recognizer: SpeechRecognizer? = null
     private var waitingForCommand = false
     private var destroyed = false
+    private lateinit var openNotification: PendingIntent
+    private lateinit var stopNotification: PendingIntent
+    private var listeningMessage = "Listening for Hey Clyde · Microphone active"
+    private var shownMessage = ""
+    private var partialWakeDetected = false
+
+    /** Feedback may change as recognition revises a phrase; it never dispatches an action. */
+    private fun updateFeedback(message: String) {
+        if (destroyed || message == shownMessage || !::openNotification.isInitialized || !::stopNotification.isInitialized) return
+        shownMessage = message
+        getSystemService(NotificationManager::class.java).notify(
+            NOTIFICATION_ID, notification(message, openNotification, stopNotification))
+    }
+
+    private fun resetFeedback() {
+        partialWakeDetected = false
+        updateFeedback(listeningMessage)
+    }
 
     private val restart = Runnable { if (!waitingForCommand && !destroyed) startListening() }
     // If no foreground activity handles a wake broadcast, resume without remaining stuck.
@@ -55,15 +73,15 @@ class HeyClydeWakeService : Service() {
         super.onCreate()
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(PREF_ENABLED, true).apply()
         createChannel()
-        val open = PendingIntent.getActivity(
+        openNotification = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val stop = PendingIntent.getService(
+        stopNotification = PendingIntent.getService(
             this, 1, Intent(this, HeyClydeWakeService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        startForeground(NOTIFICATION_ID, notification("Listening for “Hey Clyde” · Microphone active", open, stop))
+        startForeground(NOTIFICATION_ID, notification(listeningMessage, openNotification, stopNotification))
         val config = VoiceRecognitionSettings.read(this)
         val onDeviceAvailable = Build.VERSION.SDK_INT >= 31 &&
             runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(this) }.getOrDefault(false)
@@ -95,10 +113,10 @@ class HeyClydeWakeService : Service() {
             return
         }
         VoiceRecognitionSettings.reportWakeError(this, null)
-        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID,
-            notification(if (selected == VoiceRecognitionSettings.Engine.ON_DEVICE)
-                "Listening for Hey Clyde · on-device recognition"
-            else "Listening for Hey Clyde · Android system provider", open, stop))
+        listeningMessage = if (selected == VoiceRecognitionSettings.Engine.ON_DEVICE)
+            "Listening for Hey Clyde · on-device recognition"
+        else "Listening for Hey Clyde · Android system provider"
+        resetFeedback()
         engine.setRecognitionListener(listener)
         startListening()
     }
@@ -108,6 +126,8 @@ class HeyClydeWakeService : Service() {
             ACTION_STOP -> stopSelf()
             ACTION_PAUSE -> {
                 waitingForCommand = true
+                partialWakeDetected = false
+                updateFeedback("Paused for dictation")
                 handler.removeCallbacks(unclaimedWake)
                 handler.removeCallbacks(restart)
                 try { recognizer?.cancel() } catch (_: Exception) {}
@@ -124,22 +144,35 @@ class HeyClydeWakeService : Service() {
 
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) = Unit
-        override fun onBeginningOfSpeech() = Unit
+        override fun onBeginningOfSpeech() { if (!waitingForCommand) resetFeedback() }
         override fun onRmsChanged(rmsdB: Float) = Unit
         override fun onBufferReceived(buffer: ByteArray?) = Unit
-        override fun onEndOfSpeech() = Unit
+        override fun onEndOfSpeech() {
+            if (!waitingForCommand && partialWakeDetected) updateFeedback("Waiting for final recognition")
+        }
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
         // Partial transcripts may contain only "Hey Clyde" or half a command. Never act on them.
-        override fun onPartialResults(partialResults: Bundle?) = Unit
+        override fun onPartialResults(partialResults: Bundle?) {
+            if (destroyed || waitingForCommand) return
+            val phrase = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            val feedback = VoiceCommandRouter.partialFeedback(phrase)
+            partialWakeDetected = feedback != null
+            updateFeedback(feedback ?: listeningMessage)
+        }
 
         override fun onResults(results: Bundle?) {
+            if (destroyed || waitingForCommand) return
             val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-            if (!detectWake(phrase)) scheduleRestart(900)
+            if (!detectWake(phrase)) {
+                resetFeedback()
+                scheduleRestart(900)
+            }
         }
 
         override fun onError(error: Int) {
-            if (waitingForCommand) return
+            if (waitingForCommand || destroyed) return
+            resetFeedback()
             if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ||
                 error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
                 error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
@@ -153,8 +186,10 @@ class HeyClydeWakeService : Service() {
 
     private fun detectWake(utterance: String): Boolean {
         if (VoiceCommandRouter.wakeTail(utterance) == null) return false
-        if (waitingForCommand) return true
+        if (waitingForCommand || destroyed) return true
         waitingForCommand = true
+        partialWakeDetected = false
+        updateFeedback("Final wake phrase recognized · waiting for response")
         handler.removeCallbacks(restart)
         try { recognizer?.cancel() } catch (_: Exception) {}
         handler.removeCallbacks(unclaimedWake)
@@ -171,11 +206,12 @@ class HeyClydeWakeService : Service() {
     private fun startListening() {
         if (destroyed || waitingForCommand) return
         val engine = recognizer ?: return
+        resetFeedback()
         try {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, VoiceRecognitionSettings.effectiveLanguage(VoiceRecognitionSettings.read(this@HeyClydeWakeService)))
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 putExtra(RecognizerIntent.EXTRA_PROMPT, "Say Hey Clyde")
@@ -206,8 +242,11 @@ class HeyClydeWakeService : Service() {
         builder.setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("ClydeVibe voice control")
             .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(open)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
         if (stop != null) builder.addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, R.mipmap.ic_launcher), "Stop listening", stop).build())
         return builder.build()
     }

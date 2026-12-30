@@ -63,6 +63,15 @@ object VoiceCommandRouter {
         return utterance.substring(match.range.last + 1).trim()
     }
 
+    /** Partial recognition is display-only: never expose raw speech or argument values. */
+    internal fun partialFeedback(utterance: String): String? {
+        val tail = wakeTail(utterance.take(1024)) ?: return null
+        if (tail.isBlank()) return "Wake phrase heard · listening for command"
+        val action = parse(tail)
+        return if (action == null) "Command or dictation in progress · awaiting final recognition"
+        else "Possible command: ${action.name.lowercase(java.util.Locale.ROOT).replace('_', ' ')} · awaiting final recognition"
+    }
+
     /** Preserve filename case/punctuation and search text; never normalize the payload into a command. */
     fun argument(spoken: String, action: Action): String? {
         val pattern = when (action) {
