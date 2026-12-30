@@ -135,7 +135,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private val heyClydeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val phrase = intent?.getStringExtra(HeyClydeWakeService.EXTRA_UTTERANCE).orEmpty()
-            val tail = phrase.replace(Regex("(?i).*?\\bhey\\s+clyde\\b"), "").trim()
+            val tail = VoiceCommandRouter.wakeTail(phrase) ?: return
             if (tail.isNotBlank()) {
                 val stopped = handleVoiceText(tail)
                 if (!stopped) resumeHeyClydeListener()
@@ -211,7 +211,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             pendingKind = kindFrom(intent)
             pendingWorkingDirectory = intent.getStringExtra(ProjectIdeActivity.EXTRA_WORKING_DIRECTORY)
             pendingCommandCenter = intent.getBooleanExtra(ProjectIdeActivity.EXTRA_OPEN_COMMAND_CENTER, false)
-            pendingVoiceAction = intent.getStringExtra("dev.clydevibe.VOICE_ACTION")
+            pendingVoiceAction = if (savedInstanceState == null) intent.getStringExtra("dev.clydevibe.VOICE_ACTION") else null
+            intent.removeExtra("dev.clydevibe.VOICE_ACTION")
             handlePendingSendIntent(intent)
             if (env.autoUpdate) maybeCheckAppUpdate()
 
@@ -308,6 +309,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             if (service == null) pendingCommandCenter = true else showVibeCodingCommandCenter()
         }
         intent.getStringExtra("dev.clydevibe.VOICE_ACTION")?.let { action ->
+            intent.removeExtra("dev.clydevibe.VOICE_ACTION")
             if (service != null) dispatchMainVoiceAction(action) else pendingVoiceAction = action
         }
         handlePendingSendIntent(intent)
@@ -316,7 +318,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private fun dispatchMainVoiceAction(action: String) {
         when (action) {
             "open_ide" -> openProjectIde()
-            "agent_center" -> showVibeCodingCommandCenter()
+            "agent_center" -> showAgentOperationsCenter()
             "linux_desktop" -> {
                 startActivity(Intent(this, LinuxDesktopActivity::class.java))
             }
@@ -343,6 +345,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             "obd_clear" -> openObdVoiceAction("clear")
             "obd_log" -> openObdVoiceAction("log")
             "obd_stoplog" -> openObdVoiceAction("stoplog")
+            "obd_pids" -> openObdVoiceAction("pids")
+            "obd_freeze" -> openObdVoiceAction("freeze")
+            "obd_monitor" -> openObdVoiceAction("monitor")
+            "obd_stopmonitor" -> openObdVoiceAction("stopmonitor")
             "calibration" -> startActivity(Intent(this, CalibrationWorkbenchActivity::class.java))
         }
     }
@@ -459,28 +465,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     /** Route only explicit allow-listed IDE actions. Everything else remains editable dictation. */
     private fun handleVoiceText(spoken: String): Boolean {
-        return when (VoiceCommandRouter.parse(spoken)) {
-            VoiceCommandRouter.Action.OPEN_COMMAND_PALETTE -> { openProjectIde(voiceAction = "command_palette", voiceText = spoken); false }
-            VoiceCommandRouter.Action.OPEN_PROJECT_FILES -> { openProjectIde(voiceAction = "files", voiceText = spoken); false }
-            VoiceCommandRouter.Action.QUICK_OPEN_FILE -> { openProjectIde(voiceAction = "quick_open", voiceText = spoken); false }
-            VoiceCommandRouter.Action.SEARCH_PROJECT -> { openProjectIde(voiceAction = "search", voiceText = spoken); false }
-            VoiceCommandRouter.Action.FIND_IN_FILE -> { openProjectIde(voiceAction = "find", voiceText = spoken); false }
-            VoiceCommandRouter.Action.SAVE_CURRENT_FILE -> { openProjectIde(voiceAction = "save", voiceText = spoken); false }
-            VoiceCommandRouter.Action.BUILD_PROJECT -> { VoiceFeedback.speak(this, "Starting the project build."); openProjectIde(voiceAction = "build", voiceText = spoken); false }
-            VoiceCommandRouter.Action.RUN_PROJECT_TESTS -> { VoiceFeedback.speak(this, "Starting project tests."); openProjectIde(voiceAction = "test", voiceText = spoken); false }
-            VoiceCommandRouter.Action.SHOW_GIT_CHANGES -> { openProjectIde(voiceAction = "changes", voiceText = spoken); false }
-            VoiceCommandRouter.Action.SHOW_TASKS -> { openProjectIde(voiceAction = "tasks", voiceText = spoken); false }
-            VoiceCommandRouter.Action.SHOW_PREVIEW -> { openProjectIde(voiceAction = "preview", voiceText = spoken); false }
-            VoiceCommandRouter.Action.SHOW_TERMINAL -> { openProjectIde(voiceAction = "terminal", voiceText = spoken); false }
-            VoiceCommandRouter.Action.TOGGLE_SPLIT_WORKSPACE -> { openProjectIde(voiceAction = "split", voiceText = spoken); false }
-            VoiceCommandRouter.Action.REFRESH_GIT -> { openProjectIde(voiceAction = "refresh_git", voiceText = spoken); false }
-            VoiceCommandRouter.Action.OPEN_FILE_BY_NAME -> { openProjectIde(voiceAction = "open_file", voiceText = spoken); false }
-            VoiceCommandRouter.Action.SEARCH_PROJECT_FOR -> { openProjectIde(voiceAction = "search_query", voiceText = spoken); false }
-            VoiceCommandRouter.Action.FIND_TEXT_IN_FILE -> { openProjectIde(voiceAction = "find_query", voiceText = spoken); false }
-            VoiceCommandRouter.Action.OPEN_ANDROID_DEVICE -> { VoiceFeedback.speak(this, "Opening Android device testing."); openProjectIde(voiceAction = "android_device", voiceText = spoken); false }
-            VoiceCommandRouter.Action.START_ANDROID_LOGCAT_STREAM -> { VoiceFeedback.speak(this, "Starting Android logcat stream."); openProjectIde(voiceAction = "android_logcat_stream", voiceText = spoken); false }
-            VoiceCommandRouter.Action.STOP_ANDROID_LOGCAT_STREAM -> { openProjectIde(voiceAction = "android_logcat_stop", voiceText = spoken); false }
-            VoiceCommandRouter.Action.OPEN_AGENT_CENTER -> { VoiceFeedback.speak(this, "Opening the agent operations center."); showVibeCodingCommandCenter(); false }
+        val action = VoiceCommandRouter.parse(spoken)
+        VoiceCommandRouter.ideRoute(action)?.let { route ->
+            openProjectIde(voiceAction = route, voiceText = spoken)
+            return false
+        }
+        return when (action) {
+            VoiceCommandRouter.Action.OPEN_AGENT_CENTER -> { VoiceFeedback.speak(this, "Opening the agent operations center."); showAgentOperationsCenter(); false }
             VoiceCommandRouter.Action.OPEN_DATABASE_WORKBENCH -> { VoiceFeedback.speak(this, "Opening the read-only database browser."); val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"; startActivity(Intent(this, DatabaseWorkbenchActivity::class.java).putExtra(DatabaseWorkbenchActivity.EXTRA_PROJECT, project)); false }
             VoiceCommandRouter.Action.OPEN_LINUX_DESKTOP -> { VoiceFeedback.speak(this, "Opening the LXQt Linux desktop."); startActivity(Intent(this, LinuxDesktopActivity::class.java)); false }
             VoiceCommandRouter.Action.OPEN_SPLIT_TERMINAL -> { VoiceFeedback.speak(this, "Opening split terminal options."); showSplitTerminalDialog(); false }
@@ -512,12 +503,6 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 startActivity(Intent(this, CalibrationWorkbenchActivity::class.java))
                 false
             }
-            VoiceCommandRouter.Action.BUILD_HELP, VoiceCommandRouter.Action.TEST_HELP -> {
-                VoiceFeedback.speak(this, "Opening the project workbench. Review the build or test task before running it.")
-                openProjectIde()
-                Toast.makeText(this, "Choose the Build or Test task in the project workbench; voice-triggered execution is not enabled yet.", Toast.LENGTH_LONG).show()
-                false
-            }
             VoiceCommandRouter.Action.STOP_LISTENING -> {
                 VoiceFeedback.speak(this, "Hey Clyde is stopping.")
                 startService(Intent(this, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_STOP))
@@ -526,10 +511,16 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             }
             null -> {
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe voice input", spoken))
+                val dictation = VoiceCommandRouter.dictationText(spoken)
+                if (dictation.isBlank()) return false
+                clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe voice input", dictation))
                 termView.pasteFromClipboard()
                 VoiceFeedback.speak(this, "Dictation inserted. Review it before sending.")
                 Toast.makeText(this, "Dictation inserted. Review it before sending.", Toast.LENGTH_LONG).show()
+                false
+            }
+            else -> {
+                Toast.makeText(this, "Voice command is not available here.", Toast.LENGTH_SHORT).show()
                 false
             }
         }
