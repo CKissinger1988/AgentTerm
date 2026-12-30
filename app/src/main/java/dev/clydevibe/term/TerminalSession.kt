@@ -49,6 +49,8 @@ class TerminalSession(
     /** Remote commands must be explicitly reconnected; never replay from launch metadata. */
     @Volatile var remoteLaunchRequiresReview: Boolean = false
         internal set
+    /** Local workspace associated with a remote launch, not the remote command or SSH endpoint. */
+    @Volatile var remoteProjectPath: String? = null
     /** User-assigned task metadata; this never changes the underlying CLI process. */
     @Volatile var taskTitle: String? = null
     @Volatile var taskState: AgentTaskState = AgentTaskState.IDLE
