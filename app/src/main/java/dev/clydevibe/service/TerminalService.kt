@@ -19,6 +19,7 @@ import dev.clydevibe.env.LinuxWorkingDirectory
 import dev.clydevibe.env.SessionKind
 import dev.clydevibe.external.ExternalDeviceManager
 import dev.clydevibe.term.AgentTaskState
+import dev.clydevibe.term.WorkspaceNamePolicy
 import dev.clydevibe.term.AgentActivityJournal
 import dev.clydevibe.term.SessionRecoveryPolicy
 import dev.clydevibe.term.TerminalBookmark
@@ -103,9 +104,11 @@ class TerminalService : Service(), TerminalSession.Listener {
     /** Moves logical workspace metadata; never restarts or writes to the agent PTY. */
     fun moveSessionToWorkspace(session: TerminalSession, name: String): Boolean {
         if (session !in sessions || session.userClosed) return false
-        val normalized = name.trim().take(48)
-        if (normalized.isEmpty()) return false
+        val normalized = WorkspaceNamePolicy.normalize(name) ?: return false
         if (session.workspaceName == normalized) return true
+        // Preserve legacy remote recovery classification when changing its logical group.
+        session.remoteLaunchRequiresReview = SessionRecoveryPolicy.needsRemoteReconnect(
+            session.remoteLaunchRequiresReview, session.workspaceName, session.displayTitle)
         session.workspaceName = normalized
         rememberWorkspace(normalized)
         saveSessionProfile(session)
@@ -343,6 +346,65 @@ class TerminalService : Service(), TerminalSession.Listener {
         }.onFailure { error ->
             Log.w(TAG, "Could not restore saved terminal profile", error)
         }.getOrNull()
+    }
+
+    data class WorkspaceSummary(val name: String, val live: Int, val pending: Int)
+
+    /** Include shell sessions and unattached recovery profiles, not just agent tabs. Main-thread only. */
+    fun workspaceSummaries(): List<WorkspaceSummary> {
+        val running = sessions.filterNot { it.userClosed }
+        val pending = recoveryProfiles()
+        val names = (savedWorkspaceNames() + running.map { it.workspaceName } + pending.map { it.workspace } +
+            WorkspaceNamePolicy.reserved).distinct().sortedBy { it.lowercase() }
+        return names.map { name ->
+            WorkspaceSummary(name, running.count { it.workspaceName == name }, pending.count { it.workspace == name })
+        }
+    }
+
+    fun createWorkspace(name: String): Boolean {
+        val normalized = WorkspaceNamePolicy.normalize(name) ?: return false
+        if (workspaceSummaries().any { it.name.equals(normalized, ignoreCase = true) }) return false
+        rememberWorkspace(normalized)
+        notifySessionsChanged()
+        return true
+    }
+
+    /** Rename live and unattached launch metadata without touching PTYs, tasks, or bookmarks. */
+    fun renameWorkspace(old: String, new: String): Boolean {
+        val normalized = WorkspaceNamePolicy.normalize(new) ?: return false
+        if (!WorkspaceNamePolicy.canRename(old, normalized, workspaceSummaries().map { it.name })) return false
+        val names = savedWorkspaceNames().toMutableSet().apply { remove(old); add(normalized) }
+        val profiles = (workspacePrefs.getStringSet("session_profiles", emptySet()) ?: emptySet()).map { raw ->
+            runCatching {
+                val profile = JSONObject(raw)
+                if (profile.optString("workspaceName").ifBlank { "Default" } == old) {
+                    val summary = profileSummary(profile)
+                    if (summary?.needsRemoteReconnect == true) profile.put("remoteLaunchRequiresReview", true)
+                    profile.put("workspaceName", normalized).toString()
+                } else raw
+            }.getOrDefault(raw)
+        }.toSet()
+        workspacePrefs.edit().putStringSet("names", names).putStringSet("session_profiles", profiles).apply()
+        sessions.filter { !it.userClosed && it.workspaceName == old }.forEach { session ->
+            session.remoteLaunchRequiresReview = SessionRecoveryPolicy.needsRemoteReconnect(
+                session.remoteLaunchRequiresReview, old, session.displayTitle)
+            session.workspaceName = normalized
+            saveSessionProfile(session)
+            recordAgentEvent(session, AgentActivityJournal.Type.WORKSPACE_MOVED)
+        }
+        notifySessionsChanged()
+        return true
+    }
+
+    /** Forget only an empty custom group; pending launches and terminal metadata are never deleted. */
+    fun removeEmptyWorkspace(name: String): Boolean {
+        val summaries = workspaceSummaries()
+        val selected = summaries.firstOrNull { it.name == name } ?: return false
+        if (!WorkspaceNamePolicy.canRemove(name, summaries.map { it.name }, selected.live, selected.pending)) return false
+        val names = savedWorkspaceNames().toMutableSet().apply { remove(name) }
+        workspacePrefs.edit().putStringSet("names", names).apply()
+        notifySessionsChanged()
+        return true
     }
 
     /** Workspace names are durable even when all PTY processes have exited or the app restarts. */

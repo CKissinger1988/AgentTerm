@@ -2772,6 +2772,7 @@ jobs:
 
         section("Getting started", "Reopen the guided workspace configuration at any time.")
         row("Recover saved sessions", "Retry unattached launch profiles or forget their saved metadata.") { showRecoveryProfiles() }
+        row("Terminal workspaces", "Manage attached terminals and pending profiles across named groups.") { showWorkspaceManager() }
         row("Workspace setup", "Configure your default agent, project directory, model, reusable instructions and update preferences.") {
             showFirstRunSetup()
         }
@@ -3080,6 +3081,104 @@ jobs:
      * Live control surface for persistent CLI agents. The terminal sessions remain owned by
      * TerminalService; this screen only observes, switches, starts, and explicitly closes them.
      */
+    private fun showWorkspaceManager() {
+        val svc = service ?: return
+        val groups = svc.workspaceSummaries()
+        AlertDialog.Builder(this).setTitle("Terminal workspaces")
+            .setItems(groups.map { "${it.name} · ${it.live} attached · ${it.pending} pending" }.toTypedArray()) { _, index ->
+                groups.getOrNull(index)?.let { showWorkspaceActions(it.name) }
+            }
+            .setNeutralButton("New workspace") { _, _ -> editWorkspaceName(null) }
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun editWorkspaceName(old: String?) {
+        val input = EditText(this).apply {
+            setSingleLine(true)
+            hint = "Workspace name"
+            filters = arrayOf(android.text.InputFilter.LengthFilter(48))
+            setText(old.orEmpty())
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (old == null) "Create workspace" else "Rename workspace")
+            .setMessage(if (old == null) "Create an empty terminal group." else
+                "Renames the group and its saved launch profiles; running terminals remain untouched.")
+            .setView(input).setNegativeButton("Cancel", null).setPositiveButton("Save", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val svc = service ?: return@setOnClickListener
+                val new = input.text.toString()
+                val saved = if (old == null) svc.createWorkspace(new) else svc.renameWorkspace(old, new)
+                if (saved) { dialog.dismiss(); showWorkspaceManager() }
+                else input.error = "Use a unique, valid non-reserved workspace name."
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showWorkspaceActions(name: String) {
+        val svc = service ?: return
+        val group = svc.workspaceSummaries().firstOrNull { it.name == name } ?: return
+        val attached = svc.sessions.filter { !it.userClosed && it.workspaceName == name }
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        fun option(label: String, action: () -> Unit) { actions.add(label to action) }
+        if (attached.any { it.isRunning }) option("Switch to session") {
+            val running = attached.filter { it.isRunning }
+            AlertDialog.Builder(this).setTitle("Switch within $name")
+                .setItems(running.map { "${it.kind.label} · ${it.displayTitle}" }.toTypedArray()) { _, index ->
+                    val selected = running.getOrNull(index)
+                    if (selected != null && selected in svc.sessions && selected.isRunning && !selected.userClosed) {
+                        current = selected
+                        attachCurrent()
+                    } else Toast.makeText(this, "That terminal is no longer running.", Toast.LENGTH_SHORT).show()
+                }.setNegativeButton("Cancel", null).show()
+        }
+        if (attached.isNotEmpty()) option("Move selected sessions") { showWorkspaceBulkMove(name) }
+        if (group.pending > 0) option("Review pending recovery profiles") { showRecoveryProfiles() }
+        if (!dev.clydevibe.term.WorkspaceNamePolicy.isReserved(name)) {
+            option("Rename workspace") { editWorkspaceName(name) }
+            if (group.live == 0 && group.pending == 0) option("Remove empty workspace") {
+                AlertDialog.Builder(this).setTitle("Remove empty workspace?")
+                    .setMessage("Only the empty group name will be removed. No files or session profiles will be deleted.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Remove") { _, _ ->
+                        if (!svc.removeEmptyWorkspace(name)) Toast.makeText(this, "Workspace is no longer empty.", Toast.LENGTH_LONG).show()
+                        showWorkspaceManager()
+                    }.show()
+            }
+        }
+        if (actions.isEmpty()) {
+            AlertDialog.Builder(this).setTitle(name).setMessage("No attached sessions or pending profiles.")
+                .setPositiveButton("Back") { _, _ -> showWorkspaceManager() }.show()
+        } else AlertDialog.Builder(this).setTitle(name)
+            .setItems(actions.map { it.first }.toTypedArray()) { _, index -> actions.getOrNull(index)?.second?.invoke() }
+            .setNegativeButton("Back") { _, _ -> showWorkspaceManager() }.show()
+    }
+
+    private fun showWorkspaceBulkMove(name: String) {
+        val svc = service ?: return
+        val candidates = svc.sessions.filter { !it.userClosed && it.workspaceName == name }
+        if (candidates.isEmpty()) return
+        val marked = BooleanArray(candidates.size)
+        AlertDialog.Builder(this).setTitle("Select terminals to move")
+            .setMultiChoiceItems(candidates.map { "${it.kind.label} · ${it.displayTitle}" }.toTypedArray(), marked) { _, index, checked ->
+                marked[index] = checked
+            }
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Choose destination") { _, _ ->
+                val selected = candidates.filterIndexed { index, _ -> marked[index] }
+                if (selected.isEmpty()) { Toast.makeText(this, "No sessions selected.", Toast.LENGTH_SHORT).show(); return@setPositiveButton }
+                val destinations = svc.workspaceSummaries().map { it.name }.filter { it != name }
+                AlertDialog.Builder(this).setTitle("Move ${selected.size} sessions to")
+                    .setItems(destinations.toTypedArray()) { _, index ->
+                        val destination = destinations.getOrNull(index) ?: return@setItems
+                        val moved = selected.count { it.workspaceName == name && svc.moveSessionToWorkspace(it, destination) }
+                        Toast.makeText(this, "Moved $moved of ${selected.size} sessions; their processes continue.", Toast.LENGTH_LONG).show()
+                        showWorkspaceManager()
+                    }.setNegativeButton("Cancel", null).show()
+            }.show()
+    }
+
     private fun showRecoveryProfiles() {
         val svc = service ?: return
         val profiles = svc.recoveryProfiles()
@@ -3277,6 +3376,16 @@ jobs:
             })
         }
         panel.addView(starts)
+        panel.addView(TextView(this).apply {
+            text = "Manage terminal workspaces"
+            textSize = 12f
+            setTextColor(0xff8bd5ff.toInt())
+            minHeight = (40 * dp).toInt()
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { dialog?.dismiss(); showWorkspaceManager() }
+        })
         panel.addView(TextView(this).apply {
             text = "Agent activity timeline"
             textSize = 12f

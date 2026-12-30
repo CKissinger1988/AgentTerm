@@ -42,7 +42,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** explicit retry/forget for unattached saved launch profiles, fresh-process indicators, interrupted task review state, and explicit remote reconnection without replaying prior remote commands or sync transfers.
 
-**Remaining:** deeper reconnect controls and stronger cross-workspace session management.
+**Implemented next slice:** workspace manager lists attached shell and agent terminals and pending saved profiles. Create/rename custom groups, switch terminals, move selected attached sessions, or remove empty custom groups without restarting PTYs or deleting project files. Renaming updates pending metadata and retains tasks/bookmarks; reserved Default and Remote groups cannot be removed or renamed. Moving a legacy remote session preserves its explicit-reconnect requirement.
+
+**Remaining:** deeper reconnect controls and additional saved-profile transfer workflows.
 
 ### Phase 3 — DeX workspace system
 **Foundation implemented**
