@@ -118,6 +118,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private lateinit var contentArea: LinearLayout
     private lateinit var taskRunner: ProjectCommandRunner
     private lateinit var gitRunner: ProjectCommandRunner
+    private lateinit var repairRunner: ProjectCommandRunner
     private lateinit var previewRunner: ProjectCommandRunner
     private lateinit var worktreeRunner: ProjectCommandRunner
     private lateinit var deviceRunner: ProjectCommandRunner
@@ -342,6 +343,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         } ?: WorkspacePanel.EDITOR
         taskRunner = ProjectCommandRunner(env, projectRoot)
         gitRunner = ProjectCommandRunner(env, projectRoot)
+        repairRunner = ProjectCommandRunner(env, projectRoot)
         previewRunner = ProjectCommandRunner(env, projectRoot)
         worktreeRunner = ProjectCommandRunner(env, projectRoot)
         deviceRunner = ProjectCommandRunner(env, projectRoot)
@@ -1259,6 +1261,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 addView(actionItem("Checkout PR") { checkoutPullRequest() })
                 addView(actionItem("Create PR") { showCreatePullRequestDialog() })
                 addView(actionItem("Conflicts") { showMergeConflicts() })
+                addView(actionItem("Review patch") { showRepairPatchInput() })
                 addView(actionItem("Snapshot") { createProjectSnapshot() })
                 addView(actionItem("Restore") { showProjectSnapshots() })
             })
@@ -1992,6 +1995,99 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     .show()
             }
             .setNegativeButton("Close", null)
+            .show()
+    }
+
+    /** Repair never inserts agent commands into a shell or modifies files before review. */
+    private fun repairReady(): Boolean {
+        if (openFiles.isNotEmpty() || activeTaskName != null) {
+            Toast.makeText(this, "Close editor tabs safely and stop the IDE task before reviewing a repair.", Toast.LENGTH_LONG).show()
+            return false
+        }
+        return true
+    }
+
+    private fun showRepairPatchInput() {
+        if (!repairReady()) return
+        val input = EditText(this).apply {
+            hint = "diff --git a/file b/file"
+            typeface = Typeface.MONOSPACE
+            textSize = 12f
+            setSingleLine(false)
+            minLines = 5
+            maxLines = 12
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Review agent repair")
+            .setMessage("Paste a standard Git unified diff for existing tracked text files. Use a clean repository and pause other agents that are editing it. No changes are made by checking the patch.")
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Check patch") { _, _ ->
+                val parsed = ReviewedRepairPatch.parse(input.text.toString())
+                val patch = parsed.getOrNull()
+                if (patch == null) {
+                    AlertDialog.Builder(this).setTitle("Patch rejected")
+                        .setMessage(parsed.exceptionOrNull()?.message ?: "Invalid patch.")
+                        .setPositiveButton("Close", null).show()
+                } else if (repairReady()) {
+                    runRepairPatch(patch, null)
+                }
+            }
+            .show()
+    }
+
+    private fun runRepairPatch(patch: ReviewedRepairPatch.Patch, expectedHead: String?) {
+        val applying = expectedHead != null
+        val progress = AlertDialog.Builder(this)
+            .setTitle(if (applying) "Applying reviewed repair" else "Checking repair patch")
+            .setMessage(if (applying) "Rechecking the repository and applying the reviewed diff…" else "Checking Git HEAD, clean state, file types and patch applicability…")
+            .setCancelable(false).show()
+        val output = StringBuilder()
+        repairRunner.run(ReviewedRepairPatch.command(patch, expectedHead), object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) {
+                output.append(text)
+                if (output.length > 12_000) output.delete(0, output.length - 12_000)
+            }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (isFinishing || isDestroyed) return
+                progress.dismiss()
+                val head = ReviewedRepairPatch.checkedHead(output.toString())
+                if (error != null || exitCode != 0 || (!applying && head == null)) {
+                    AlertDialog.Builder(this@ProjectIdeActivity)
+                        .setTitle(if (applying) "Repair did not complete" else "Patch check failed")
+                        .setMessage(DebugAssist.safeHistoryOutput(output.toString(), error).ifBlank { "Git returned exit code ${exitCode ?: "unavailable"}." })
+                        .setPositiveButton("Close", null).show()
+                    return
+                }
+                if (!applying && head != null) {
+                    showCheckedRepairPatch(patch, head)
+                } else {
+                    refreshGitChanges()
+                    AlertDialog.Builder(this@ProjectIdeActivity)
+                        .setTitle("Repair applied")
+                        .setMessage("The reviewed patch is now in the working tree, unstaged and uncommitted. Review Git changes, then run the original build or test to verify the result.")
+                        .setNeutralButton("Build/test") { _, _ -> switchPanel(WorkspacePanel.TASKS) }
+                        .setPositiveButton("Review changes", null).show()
+                }
+            }
+        })
+    }
+
+    private fun showCheckedRepairPatch(patch: ReviewedRepairPatch.Patch, head: String) {
+        val preview = TextView(this).apply {
+            text = "Checked HEAD: $head\\nFiles: ${patch.paths.joinToString(", ")}\\n\\n${patch.text}"
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Approve exact checked diff")
+            .setView(ScrollView(this).apply { addView(preview, ViewGroup.LayoutParams(-1, -2)) })
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Apply patch") { _, _ ->
+                if (repairReady()) runRepairPatch(patch, head)
+            }
             .show()
     }
 
@@ -3486,6 +3582,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         if (::taskRunner.isInitialized) taskRunner.close()
         if (::gitRunner.isInitialized) gitRunner.close()
+        if (::repairRunner.isInitialized) repairRunner.close()
         if (::previewRunner.isInitialized) previewRunner.close()
         if (::worktreeRunner.isInitialized) worktreeRunner.close()
         if (::deviceRunner.isInitialized) deviceRunner.close()

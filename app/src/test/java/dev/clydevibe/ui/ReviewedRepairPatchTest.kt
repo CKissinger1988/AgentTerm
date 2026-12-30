@@ -1,0 +1,72 @@
+package dev.clydevibe.ui
+
+import java.io.File
+import java.nio.file.Files
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+
+class ReviewedRepairPatchTest {
+    private fun diff(path: String = "a.txt", replacement: String = "new") =
+        "diff --git a/$path b/$path\n--- a/$path\n+++ b/$path\n@@ -1 +1 @@\n-old\n+$replacement\n"
+
+    @Test fun acceptsOnlyBoundedExistingTextDiffs() {
+        assertEquals(listOf("a.txt"), ReviewedRepairPatch.parse(diff()).getOrThrow().paths)
+        assertTrue(ReviewedRepairPatch.parse(diff("../escape")).isFailure)
+        assertTrue(ReviewedRepairPatch.parse(diff(".git/config")).isFailure)
+        assertTrue(ReviewedRepairPatch.parse(diff("a.txt").replace("+++ b/a.txt", "+++ /dev/null")).isFailure)
+        assertTrue(ReviewedRepairPatch.parse(diff().replace("@@ -1 +1 @@", "new file mode 100644")).isFailure)
+        assertTrue(ReviewedRepairPatch.parse(diff().replace("@@ -1 +1 @@", "@@ -2,2 +1 @@")).isFailure)
+        assertTrue(ReviewedRepairPatch.parse(diff() + diff()).isFailure)
+        assertTrue(ReviewedRepairPatch.parse("x".repeat(ReviewedRepairPatch.MAX_CHARS + 1)).isFailure)
+        assertTrue(ReviewedRepairPatch.parse(diff(replacement = "bad\u001b")).isFailure)
+    }
+
+    @Test fun checkAndApplyInRealGitRepository() {
+        assumeTrue(runCatching {
+            ProcessBuilder("bash", "-c", "git --version").start().waitFor() == 0
+        }.getOrDefault(false))
+        val root = Files.createTempDirectory("clydevibe-repair-test").toFile()
+        try {
+            fun run(command: String): Pair<Int, String> {
+                val process = ProcessBuilder("bash", "-c", command)
+                    .directory(root).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().readText()
+                return process.waitFor() to output
+            }
+            fun ok(command: String): String {
+                val (code, output) = run(command)
+                assertEquals(output, 0, code)
+                return output
+            }
+            ok("git init -q && git config user.name Test && git config user.email test@example.invalid && git config commit.gpgsign false")
+            val target = File(root, "a.txt")
+            target.writeText("old\n")
+            ok("git add a.txt && git commit -qm initial")
+            val literal = "new ' \$(touch must-not-exist)"
+            val patch = ReviewedRepairPatch.parse(diff(replacement = literal)).getOrThrow()
+            val check = ok(ReviewedRepairPatch.command(patch))
+            val head = ReviewedRepairPatch.checkedHead(check) ?: error(check)
+            assertEquals("old\n", target.readText())
+            assertTrue(ok("git status --porcelain").isBlank())
+            assertFalse(File(root, "must-not-exist").exists())
+
+            target.writeText("dirty\n")
+            assertNotEquals(0, run(ReviewedRepairPatch.command(patch, head)).first)
+            assertEquals("dirty\n", target.readText())
+            ok("git checkout -- a.txt")
+            ok("git commit --allow-empty -qm changed-head")
+            assertNotEquals(0, run(ReviewedRepairPatch.command(patch, head)).first)
+            assertEquals("old\n", target.readText())
+
+            val freshHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(patch)))!!
+            ok(ReviewedRepairPatch.command(patch, freshHead))
+            assertEquals("$literal\n", target.readText())
+            assertFalse(File(root, "must-not-exist").exists())
+            assertTrue(ok("git diff --cached --name-only").isBlank())
+            assertEquals("a.txt", ok("git diff --name-only").trim())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+}

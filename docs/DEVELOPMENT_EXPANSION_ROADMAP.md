@@ -55,7 +55,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Conventional entry-point detection and a Project Intelligence panel.
 - Manifest reads are capped; project code is not executed during analysis.
 
-**Remaining:** searchable project map and execution paths, refreshable dated agent context, bug triage from logs and test failures, reproduction/regression workflows, approval-before-apply repair loops, and independent review.
+**Implemented next slice:** bounded redacted build/test failure handoff, explicit reproduction with persistent original/rerun linkage and comparison, and review-before-apply text patches for existing tracked regular files in a clean Git repository. The exact patch and HEAD are checked before review and checked again before application; repairs remain unstaged and uncommitted. Users explicitly choose build/test verification afterward.
+
+**Remaining:** searchable project map and execution paths, refreshable dated agent context, broader log triage, richer repair support for file creation/deletion/renames, linked post-repair verification, and independent review.
 
 ### Phase 5 — Android device bridge and visual debugging
 **Implemented foundation — CLI and native IDE ADB bridge**
@@ -154,7 +156,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 ## Next implementation priorities
 
-1. Autonomous debugging: connect build/test failures and logs to a structured diagnose → reproduce → propose fix → review → apply → rerun loop. Current handoff is analysis-only and requires the user to approve changes.
+1. Autonomous debugging: extend the existing diagnosis, linked reproduction and checked text-repair workflow with broader log triage, linked post-repair verification and independent review. Agent actions and patch application remain explicitly user-approved.
 2. Terminal workspace management: stronger reconnect behavior, session recovery visibility, and cross-workspace process/session controls.
 3. Remote development: remote file browsing, deeper IDE-native remote build/test discovery, and clear offline/reconnect behavior.
 4. Voice coding: broader command coverage across IDE panels and Git, partial-command UX, language/provider settings, and a robust offline wake-word model with battery validation.
