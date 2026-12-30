@@ -18,3 +18,7 @@ ClydeVibe keeps terminal scrollback in the live PTY session. This feature adds m
 
 ## Session recovery boundary
 Bookmarks and other safe session metadata can be restored after Android process recreation. The underlying PTY process and its scrollback are not restored; bookmarks from the prior process are therefore marked unavailable rather than misdirected.
+
+## Workspace manager
+
+Open Terminal workspaces in Settings or Agent Operations. Groups show attached terminal and pending recovery counts. Create a group, rename a custom group (including pending launch metadata), switch to an attached terminal, move selected attached sessions, or remove an empty custom group. Default and Remote cannot be renamed or removed. Moving or renaming groups does not restart PTYs, erase bookmarks, or replay remote commands.
