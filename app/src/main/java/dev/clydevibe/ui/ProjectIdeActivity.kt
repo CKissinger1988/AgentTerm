@@ -2314,9 +2314,80 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             Toast.makeText(this, "The selected run did not contain a failure.", Toast.LENGTH_SHORT).show()
             return
         }
-        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe agent diagnosis", prompt))
-        Toast.makeText(this, "Secret-redacted diagnosis prompt copied. Review it before pasting into an agent.", Toast.LENGTH_LONG).show()
+        showTaskDiagnosisPrompt(prompt)
+    }
+
+    /** Let the user inspect the redacted prompt before copying or inserting it into an agent. */
+    private fun showTaskDiagnosisPrompt(prompt: String) {
+        val agents = diagnosisAgentSessions()
+        val preview = TextView(this).apply {
+            text = prompt
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val scroll = ScrollView(this).apply {
+            addView(preview, ViewGroup.LayoutParams(-1, -2))
+        }
+        val builder = AlertDialog.Builder(this)
+            .setTitle("Review secret-redacted diagnosis")
+            .setView(scroll)
+            .setNegativeButton("Close", null)
+            .setNeutralButton("Copy prompt") { _, _ ->
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe agent diagnosis", prompt))
+                Toast.makeText(this, "Diagnosis prompt copied.", Toast.LENGTH_SHORT).show()
+            }
+        if (agents.isNotEmpty()) {
+            builder.setPositiveButton("Choose agent") { _, _ -> chooseDiagnosisAgent(prompt) }
+        } else {
+            builder.setPositiveButton("Close", null)
+        }
+        builder.show()
+    }
+
+    private fun diagnosisAgentSessions(): List<TerminalSession> =
+        runningTerminalSessions()
+            .filter { it.kind != SessionKind.SHELL && it.isRunning && !it.userClosed }
+            .sortedByDescending { it.lastOutputAtMs }
+
+    private fun chooseDiagnosisAgent(prompt: String) {
+        val agents = diagnosisAgentSessions()
+        if (agents.isEmpty()) {
+            Toast.makeText(this, "No running agent session is available. Copy the prompt or start an agent first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val labels = agents.map { "${it.kind.label.uppercase()} · ${it.displayTitle}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Choose an agent session")
+            .setItems(labels) { _, which ->
+                val target = agents.getOrNull(which) ?: return@setItems
+                AlertDialog.Builder(this)
+                    .setTitle("Insert diagnosis into ${target.displayTitle}?")
+                    .setMessage(
+                        "The prompt is bounded and secret-redacted. It asks for analysis and a proposed diff only. " +
+                            "ClydeVibe will insert it into the agent's terminal input without pressing Enter. " +
+                            "Make sure the agent is at an empty prompt, review the text, then press Enter yourself."
+                    )
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Insert prompt") { _, _ ->
+                        val stillRunning = terminalService?.sessions?.any {
+                            it === target && it.isRunning && !it.userClosed
+                        } == true
+                        if (!stillRunning) {
+                            Toast.makeText(this, "That agent session is no longer running.", Toast.LENGTH_LONG).show()
+                            return@setPositiveButton
+                        }
+                        terminalService?.setActiveSession(target)
+                        target.emulator.paste(DebugAssist.toAgentInput(prompt))
+                        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                        Toast.makeText(this, "Diagnosis inserted. Review it in the agent terminal and press Enter to submit.", Toast.LENGTH_LONG).show()
+                    }
+                    .show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     /** Reproduction is an explicit user action; build scripts may write project outputs. */

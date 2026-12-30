@@ -1,5 +1,6 @@
 package dev.clydevibe.ui
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -17,6 +18,16 @@ class DebugAssistTest {
         assertTrue(prompt.contains("unified diff"))
         assertTrue(prompt.contains("do not apply it"))
         assertTrue(prompt.contains("Wait for explicit user approval"))
+    }
+
+    @Test fun agentInputIsSingleLineAndCannotSubmitEmbeddedTerminalControls() {
+        val input = DebugAssist.toAgentInput("first line\nsecond\rline\u001b[31m")
+        assertTrue(input.contains("first line second line"))
+        assertFalse(input.contains("\n"))
+        assertFalse(input.contains("\r"))
+        assertFalse(input.contains("\u001b"))
+        val controls = DebugAssist.toAgentInput("safe\u0000text\u0008\u007f")
+        assertEquals("safetext", controls)
     }
 
     @Test fun redactsCommonCloudTokensJwtAndPrivateKeys() {
