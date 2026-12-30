@@ -409,7 +409,17 @@ smoke_apk="$tmp/project/smoke.apk"
 printf 'test apk bytes' > "$smoke_apk"
 smoke_sha="$(sha256sum < "$smoke_apk")"; smoke_sha="${smoke_sha%% *}"
 before="$(wc -l < "$FAKE_ADB_LOG")"
-clydevibe-android device smoke "$smoke_apk" com.example.clydetest TESTSERIAL "$smoke_sha" | grep -F 'Screenshot saved:'
+smoke_output="$(clydevibe-android device smoke "$smoke_apk" com.example.clydetest TESTSERIAL "$smoke_sha")"
+printf '%s\n' "$smoke_output" | grep -Fx "Smoke evidence reviewed APK SHA-256: $smoke_sha" >/dev/null
+smoke_capture_sha="$(printf '%s\n' "$smoke_output" | sed -n 's/^Smoke evidence screenshot SHA-256: //p')"
+smoke_capture_path="$(printf '%s\n' "$smoke_output" | sed -n 's/^Screenshot saved: //p')"
+test "$(printf '%s\n' "$smoke_output" | grep -c '^Smoke evidence reviewed APK SHA-256: ')" -eq 1
+test "$(printf '%s\n' "$smoke_output" | grep -c '^Smoke evidence screenshot SHA-256: ')" -eq 1
+test "$(printf '%s\n' "$smoke_output" | grep -c '^Screenshot saved: ')" -eq 1
+test "$(sha256sum < "$smoke_capture_path" | cut -d ' ' -f 1)" = "$smoke_capture_sha"
+smoke_report="$(printf '%s\n' "$smoke_output" | sed -n 's/^Smoke report: //p')"
+grep -Fx "Reviewed APK SHA-256: $smoke_sha" "$smoke_report" >/dev/null
+grep -Fx "Screenshot SHA-256: $smoke_capture_sha" "$smoke_report" >/dev/null
 new_commands="$(tail -n "+$((before + 1))" "$FAKE_ADB_LOG")"
 printf '%s\n' "$new_commands" | grep -F -- '-s TESTSERIAL shell am start -W' >/dev/null
 if printf '%s\n' "$new_commands" | grep -F 'logcat' >/dev/null; then echo "smoke captured logcat" >&2; exit 1; fi

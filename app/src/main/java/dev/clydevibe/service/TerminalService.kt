@@ -17,6 +17,7 @@ import dev.clydevibe.env.AppEnv
 import dev.clydevibe.env.LaunchBuilder
 import dev.clydevibe.env.LinuxWorkingDirectory
 import dev.clydevibe.env.SessionKind
+import dev.clydevibe.env.SessionLaunchAuthority
 import dev.clydevibe.external.ExternalDeviceManager
 import dev.clydevibe.term.AgentTaskState
 import dev.clydevibe.term.WorkspaceNamePolicy
@@ -625,20 +626,18 @@ class TerminalService : Service(), TerminalSession.Listener {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE,
         )
+        val newShellIntent = SessionLaunchAuthority.authorize(Intent(this, MainActivity::class.java), SessionKind.SHELL,
+            purpose = dev.clydevibe.env.SessionLaunchPolicy.Purpose.NOTIFICATION)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
         val newShell = PendingIntent.getActivity(
-            this, 2,
-            Intent(this, MainActivity::class.java)
-                .setAction("dev.clydevibe.OPEN_SESSION")
-                .putExtra("kind", SessionKind.SHELL.name)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
+            this, 2, newShellIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val newOpenCodeIntent = SessionLaunchAuthority.authorize(Intent(this, MainActivity::class.java), SessionKind.OPENCODE,
+            purpose = dev.clydevibe.env.SessionLaunchPolicy.Purpose.NOTIFICATION)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
         val newOpenCode = PendingIntent.getActivity(
-            this, 3,
-            Intent(this, MainActivity::class.java)
-                .setAction("dev.clydevibe.OPEN_SESSION")
-                .putExtra("kind", SessionKind.OPENCODE.name)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
+            this, 3, newOpenCodeIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val exit = PendingIntent.getService(

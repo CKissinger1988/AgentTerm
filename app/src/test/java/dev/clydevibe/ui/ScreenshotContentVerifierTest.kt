@@ -147,4 +147,18 @@ class ScreenshotContentVerifierTest {
             temp.delete()
         }
     }
+    @Test fun rejectsLinkedAndOversizedCaptureFilesBeforeReading() {
+        val root = java.nio.file.Files.createTempDirectory("screenshot-bounds")
+        try {
+            val actual = root.resolve("capture.png")
+            java.nio.file.Files.write(actual, ByteArray(16))
+            val linked = root.resolve("linked.png")
+            java.nio.file.Files.createSymbolicLink(linked, actual)
+            assertEquals(ScreenshotContentVerifier.Status.INVALID, ScreenshotContentVerifier.verify(linked.toFile()).status)
+            assertNull(ScreenshotContentVerifier.verify(linked.toFile()).sha256)
+            assertNull(ScreenshotContentVerifier.verify(actual.toFile(), maxBytes = 8).sha256)
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
 }

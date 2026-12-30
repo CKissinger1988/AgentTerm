@@ -48,7 +48,9 @@ import dev.clydevibe.env.AgentProfileStore
 import dev.clydevibe.env.AppUpdateManager
 import dev.clydevibe.env.FileUtil
 import dev.clydevibe.env.Installer
+import dev.clydevibe.env.LinuxWorkingDirectory
 import dev.clydevibe.env.SessionKind
+import dev.clydevibe.env.SessionLaunchAuthority
 import dev.clydevibe.service.TerminalService
 import dev.clydevibe.term.AgentTaskState
 import dev.clydevibe.term.TerminalBookmarkRules
@@ -130,6 +132,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var pendingVoiceAction: String? = null
     private var pendingExternalCommand: String? = null
     private var pendingExternalVoice: String? = null
+    private var pendingExternalSession: Pair<SessionKind, String>? = null
+    private var pendingMalformedSessionRequest = false
     private var externalReviewDialog: AlertDialog? = null
     private var pendingAppUpdateUrl: String? = null
     private var pendingTranscriptExport: String? = null
@@ -229,10 +233,16 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             agentProfiles = AgentProfileStore(this)
             buildUi()
             requestNotificationPermissionIfNeeded()
-            pendingKind = if (savedInstanceState != null || intent.hasExtra(ProjectIdeActivity.EXTRA_COMMAND)) null else kindFrom(intent)
-            pendingWorkingDirectory = if (pendingKind != null) intent.getStringExtra(ProjectIdeActivity.EXTRA_WORKING_DIRECTORY) else null
-            intent.removeExtra("kind")
-            intent.removeExtra(ProjectIdeActivity.EXTRA_WORKING_DIRECTORY)
+            pendingKind = if (savedInstanceState != null || intent.hasExtra(ProjectIdeActivity.EXTRA_COMMAND)) null
+                else SessionLaunchAuthority.verified(intent)
+            pendingWorkingDirectory = if (pendingKind != null)
+                intent.getStringExtra(SessionLaunchAuthority.EXTRA_WORKING_DIRECTORY) else null
+            if (savedInstanceState == null && !intent.hasExtra(ProjectIdeActivity.EXTRA_COMMAND) &&
+                intent.action == SessionLaunchAuthority.ACTION && pendingKind == null) {
+                pendingExternalSession = SessionLaunchAuthority.reviewedCandidate(intent)
+                pendingMalformedSessionRequest = pendingExternalSession == null
+            }
+            SessionLaunchAuthority.clear(intent)
             pendingCommandCenter = intent.getBooleanExtra(ProjectIdeActivity.EXTRA_OPEN_COMMAND_CENTER, false)
             if (savedInstanceState == null) takeExternalLaunchExtras(intent)
             else clearExternalLaunchExtras(intent)
@@ -325,9 +335,16 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         super.onNewIntent(intent)
         setIntent(intent)
         val hasCommand = intent.hasExtra(ProjectIdeActivity.EXTRA_COMMAND)
-        if (!hasCommand) kindFrom(intent)?.let { openSession(it, workingDirectory = intent.getStringExtra(ProjectIdeActivity.EXTRA_WORKING_DIRECTORY)) }
-        intent.removeExtra("kind")
-        intent.removeExtra(ProjectIdeActivity.EXTRA_WORKING_DIRECTORY)
+        if (!hasCommand && intent.action == SessionLaunchAuthority.ACTION) {
+            val trustedKind = SessionLaunchAuthority.verified(intent)
+            if (trustedKind != null) {
+                openSession(trustedKind, workingDirectory = intent.getStringExtra(SessionLaunchAuthority.EXTRA_WORKING_DIRECTORY))
+            } else {
+                pendingExternalSession = SessionLaunchAuthority.reviewedCandidate(intent)
+                pendingMalformedSessionRequest = pendingExternalSession == null
+            }
+        }
+        SessionLaunchAuthority.clear(intent)
         takeExternalLaunchExtras(intent)
         if (intent.getBooleanExtra(ProjectIdeActivity.EXTRA_OPEN_COMMAND_CENTER, false)) {
             if (service == null) pendingCommandCenter = true else showVibeCodingCommandCenter()
@@ -364,30 +381,59 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             externalReviewDialog?.isShowing == true) return
         val command = pendingExternalCommand
         val voice = if (command == null) pendingExternalVoice else null
-        if (command == null && voice == null) return
-        if (command != null) pendingExternalCommand = null else pendingExternalVoice = null
+        val session = if (command == null && voice == null) pendingExternalSession else null
+        val malformedSession = command == null && voice == null && session == null && pendingMalformedSessionRequest
+        if (command == null && voice == null && session == null && !malformedSession) return
+        when {
+            command != null -> pendingExternalCommand = null
+            voice != null -> pendingExternalVoice = null
+            session != null -> pendingExternalSession = null
+            else -> pendingMalformedSessionRequest = false
+        }
         val preview = TextView(this).apply {
-            text = command ?: voice.orEmpty().replace('_', ' ')
+            text = command ?: voice?.replace('_', ' ') ?: session?.let { "${it.first.label}\n${it.second}" }
+                ?: "Malformed session request was ignored."
             setTextIsSelectable(true)
             typeface = Typeface.MONOSPACE
             setPadding((16 * dp).toInt(), (12 * dp).toInt(), (16 * dp).toInt(), (12 * dp).toInt())
         }
         val dialog = AlertDialog.Builder(this)
-            .setTitle(if (command != null) "Review external shell command" else "Review external action")
-            .setMessage(if (command != null) "An outside launch requested terminal execution. Review the complete command. Approval runs it in a new shell; it may change files or contact services." else
-                "An outside launch requested this IDE action. Approve only if you intended it.")
+            .setTitle(when {
+                command != null -> "Review external shell command"
+                session != null -> "Review external session launch"
+                malformedSession -> "External session request rejected"
+                else -> "Review external action"
+            })
+            .setMessage(when {
+                command != null -> "An outside launch requested terminal execution. Review the complete command. Approval runs it in a new shell; it may change files or contact services."
+                session != null -> "An outside launch requested a new terminal session in the shown directory. Start it only if you intended this request."
+                malformedSession -> "The external session request contained malformed or unsafe values. No session can be started from it."
+                else -> "An outside launch requested this IDE action. Approve only if you intended it."
+            })
             .setView(ScrollView(this).apply { addView(preview) })
             .setNegativeButton("Cancel", null)
-            .setPositiveButton(if (command != null) "Run command" else "Continue") { _, _ ->
+            .setPositiveButton(when {
+                command != null -> "Run command"
+                session != null -> "Start session"
+                malformedSession -> "Close"
+                else -> "Continue"
+            }) { _, _ ->
                 if (service == null || !env.isInstalled() || isFinishing || isDestroyed) {
-                    Toast.makeText(this, "Environment unavailable; no request was executed.", Toast.LENGTH_LONG).show()
+                    if (!malformedSession) Toast.makeText(this, "Environment unavailable; no request was executed.", Toast.LENGTH_LONG).show()
                 } else if (command != null) openSession(SessionKind.SHELL, initCommand = command + "\r")
+                else if (session != null) {
+                    val directory = runCatching { LinuxWorkingDirectory.resolve(env.rootfs, session.second) }.getOrNull()
+                    if (directory == null) Toast.makeText(this, "Requested working directory is unavailable; no session was started.", Toast.LENGTH_LONG).show()
+                    else openSession(session.first, workingDirectory = directory)
+                }
                 else if (voice != null) dispatchMainVoiceAction(voice)
             }.create()
+        val rejectedMalformedSession = malformedSession
         externalReviewDialog = dialog
         dialog.setOnDismissListener {
             externalReviewDialog = null
             showPendingExternalLaunchReview()
+            if (!rejectedMalformedSession && pendingExternalSession == null && !pendingMalformedSessionRequest) maybeStartFirstSession()
         }
         dialog.show()
     }
@@ -1133,11 +1179,6 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) confirmEnableHeyClyde()
             else Toast.makeText(this, "Microphone permission is required for Hey Clyde voice activation.", Toast.LENGTH_LONG).show()
         }
-    }
-
-    private fun kindFrom(i: Intent?): SessionKind? {
-        if (i?.action != "dev.clydevibe.OPEN_SESSION") return null
-        return try { SessionKind.valueOf(i.getStringExtra("kind") ?: return null) } catch (_: IllegalArgumentException) { null }
     }
 
     // =========================================================================================
@@ -2158,6 +2199,10 @@ jobs:
         // not be used to suppress the first-run workspace wizard.
         if (!env.firstRunComplete) {
             showFirstRunSetup()
+            return
+        }
+        if (pendingExternalSession != null || pendingMalformedSessionRequest) {
+            showPendingExternalLaunchReview()
             return
         }
         val defaultKind = runCatching { SessionKind.valueOf(env.defaultSessionKind) }.getOrDefault(SessionKind.OPENCODE)
