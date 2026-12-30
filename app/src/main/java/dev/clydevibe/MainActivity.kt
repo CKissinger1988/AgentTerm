@@ -2123,7 +2123,8 @@ jobs:
         val svc = service ?: run { pendingKind = kind; pendingInitCommand = initCommand; pendingWorkingDirectory = workingDirectory; return }
         if (!env.isInstalled()) { pendingKind = kind; pendingInitCommand = initCommand; pendingWorkingDirectory = workingDirectory; return }
         if (makeCurrent) suppressAutoOpen = false
-        val s = svc.createSession(kind, termView.gridCols, termView.gridRows, workingDirectory ?: "/root")
+        val s = svc.createSession(kind, termView.gridCols, termView.gridRows, workingDirectory ?: "/root",
+            remoteLaunchRequiresReview = initCommand?.startsWith("ssh ") == true)
         if (s == null) {
             Toast.makeText(this, "Could not start a session", Toast.LENGTH_LONG).show()
             return
@@ -3038,7 +3039,7 @@ jobs:
                 val profile = profiles.getOrNull(index) ?: return@setItems
                 AlertDialog.Builder(this)
                     .setTitle(profile.name)
-                    .setMessage("The saved launch profile is not attached to a running PTY. Retry starts a fresh process in the saved workspace. Previous process state and scrollback cannot be restored.")
+                    .setMessage(if (profile.needsRemoteReconnect) "This was a remote command session. Reconnect from the remote workbench; no previous SSH command, task or sync will be replayed." else "The saved launch profile is not attached to a running PTY. Retry starts a fresh process in the saved workspace. Previous process state and scrollback cannot be restored.")
                     .setNegativeButton("Cancel", null)
                     .setNeutralButton("Forget profile") { _, _ ->
                         AlertDialog.Builder(this)
@@ -3050,7 +3051,12 @@ jobs:
                                 else Toast.makeText(this, "The profile is no longer pending recovery.", Toast.LENGTH_SHORT).show()
                             }.show()
                     }
-                    .setPositiveButton("Retry launch") { _, _ ->
+                    .setPositiveButton(if (profile.needsRemoteReconnect) "Remote workbench" else "Retry launch") { _, _ ->
+                        if (profile.needsRemoteReconnect) {
+                            val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"
+                            startActivity(Intent(this, EnvironmentWorkbenchActivity::class.java).putExtra(EnvironmentWorkbenchActivity.EXTRA_PROJECT, project))
+                            return@setPositiveButton
+                        }
                         val reopened = svc.retryRecoveryProfile(profile.id)
                         if (reopened == null) {
                             Toast.makeText(this, "Could not launch the saved session; its profile remains available.", Toast.LENGTH_LONG).show()
