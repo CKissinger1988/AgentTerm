@@ -49,6 +49,12 @@ class KeyboardShortcutBindingsTest {
             current,
         )
         assertNotNull(reserved)
+        val sessionNumber = KeyboardShortcutBindings.validate(
+            KeyboardShortcutBindings.Action.OPEN_IDE,
+            KeyboardShortcutBindings.Binding(KeyEvent.KEYCODE_1, false),
+            current,
+        )
+        assertNotNull(sessionNumber)
         assertNull(KeyboardShortcutBindings.validate(
             KeyboardShortcutBindings.Action.OPEN_IDE,
             KeyboardShortcutBindings.Binding(KeyEvent.KEYCODE_Q, true),
