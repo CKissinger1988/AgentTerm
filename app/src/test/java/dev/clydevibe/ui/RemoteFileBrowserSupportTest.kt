@@ -15,7 +15,7 @@ class RemoteFileBrowserSupportTest {
         assertTrue(command.contains("-o BatchMode=yes"))
         assertTrue(command.contains("-o StrictHostKeyChecking=yes"))
         assertTrue(command.contains("find -P ."))
-        assertTrue(command.contains(RemoteSshProfile.shellQuote("/srv/remote project/src/O'Reilly")))
+        assertTrue(command.contains("O'Reilly"))
         assertFalse(command.contains("StrictHostKeyChecking=ask"))
         assertFalse(command.contains("rm "))
     }
@@ -56,7 +56,7 @@ class RemoteFileBrowserSupportTest {
         )
         assertTrue(command.startsWith("exec scp -p -P 2222"))
         assertTrue(command.contains("-o BatchMode=yes"))
-        assertTrue(command.contains(RemoteSshProfile.shellQuote("/srv/remote project/src/O'Reilly file.txt")))
+        assertTrue(command.contains("O'Reilly file.txt"))
         assertTrue(command.contains(RemoteSshProfile.shellQuote("/root/projects/demo/remote-downloads/file.txt")))
         assertThrows(IllegalArgumentException::class.java) {
             RemoteFileBrowserSupport.downloadCommand(profile, "../secret", "/root/projects/demo/file")

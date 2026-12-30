@@ -12,24 +12,25 @@ internal object RemoteFileBrowserSupport {
     fun directoryCommand(profile: RemoteSshProfile, relativePath: String): String {
         require(profile.validationError() == null) { profile.validationError() ?: "Invalid SSH profile." }
         validateRelativePath(relativePath, allowEmpty = true)
-        val target = profile.remotePath.trimEnd('/') +
-            if (relativePath.isBlank()) "" else "/" + relativePath
+        val base = profile.remotePath.trimEnd('/').ifBlank { "/" }
+        val target = if (relativePath.isBlank()) base else if (base == "/") "/$relativePath" else "$base/$relativePath"
         val remoteCommand =
-            "cd -- \${RemoteSshProfile.shellQuote(target)} && " +
-                "find -P . -mindepth 1 -maxdepth 1 \\\\( -type f -o -type d \\\\) " +
-                "-printf '%y\\\\t%s\\\\t%f\\\\n' | LC_ALL=C sort | head -n \${MAX_ENTRIES + 1}"
-        return "exec ssh -T -p \${profile.port} -o BatchMode=yes -o StrictHostKeyChecking=yes " +
+            "cd -- ${RemoteSshProfile.shellQuote(target)} && " +
+                "find -P . -mindepth 1 -maxdepth 1 \\( -type f -o -type d \\) " +
+                "-printf '%y\\t%s\\t%f\\n' | LC_ALL=C sort | head -n ${MAX_ENTRIES + 1}"
+        return "exec ssh -T -p ${profile.port} -o BatchMode=yes -o StrictHostKeyChecking=yes " +
             "-o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 " +
-            "\${RemoteSshProfile.shellQuote(profile.destination)} \${RemoteSshProfile.shellQuote(remoteCommand)}"
+            "${RemoteSshProfile.shellQuote(profile.destination)} ${RemoteSshProfile.shellQuote(remoteCommand)}"
     }
 
     fun parseListing(output: String): Listing {
         val bounded = output.take(MAX_OUTPUT_CHARS)
         var skipped = 0
-        val parsed = bounded.lineSequence().map { it.trimEnd('\r') }
+        val lines = bounded.lineSequence().map { it.trimEnd('\r') }
             .filter { it.isNotBlank() }
             .take(MAX_ENTRIES + 1)
-            .mapNotNull { line ->
+            .toList()
+        val parsed = lines.mapNotNull { line ->
                 val fields = line.split('\t', limit = 3)
                 if (fields.size != 3 || fields[0] !in setOf("f", "d")) {
                     skipped++
@@ -45,7 +46,7 @@ internal object RemoteFileBrowserSupport {
                 }
                 Entry(name, fields[0] == "d", size)
             }.toList()
-        val truncated = output.length > MAX_OUTPUT_CHARS || parsed.size > MAX_ENTRIES
+        val truncated = output.length > MAX_OUTPUT_CHARS || lines.size > MAX_ENTRIES
         val entries = parsed.take(MAX_ENTRIES).sortedWith(
             compareBy<Entry> { !it.isDirectory }.thenBy { it.name.lowercase() }
         )
@@ -77,18 +78,23 @@ internal object RemoteFileBrowserSupport {
             localLinuxPath.split('/').none { it == ".." } &&
             localLinuxPath.none { it.isISOControl() }
         ) { "Local download path must be absolute and traversal-free." }
-        val remotePath = profile.remotePath.trimEnd('/') + "/" + relativePath
+        val base = profile.remotePath.trimEnd('/').ifBlank { "/" }
+        val remotePath = if (base == "/") "/$relativePath" else "$base/$relativePath"
         val remoteSpec = RemoteSshProfile.shellQuote(
             profile.destination + ":" + RemoteSshProfile.shellQuote(remotePath)
         )
-        return "exec scp -p -P \${profile.port} -o BatchMode=yes -o StrictHostKeyChecking=yes " +
+        return "exec scp -p -P ${profile.port} -o BatchMode=yes -o StrictHostKeyChecking=yes " +
             "-o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 " +
-            "$remoteSpec \${RemoteSshProfile.shellQuote(localLinuxPath)}"
+            "$remoteSpec ${RemoteSshProfile.shellQuote(localLinuxPath)}"
     }
 
     private fun validateRelativePath(value: String, allowEmpty: Boolean) {
-        require((allowEmpty || value.isNotBlank()) && value.length <= 1024 &&
-            !value.startsWith('/') && value.none { it.isISOControl() } &&
+        if (value.isEmpty()) {
+            require(allowEmpty) { "Remote path cannot be empty." }
+            return
+        }
+        require(value.length <= 1024 && !value.startsWith('/') &&
+            value.none { it.isISOControl() } &&
             value.split('/').all { it.isNotEmpty() && it != "." && it != ".." && it.length <= 255 }
         ) { "Remote path must be relative, traversal-free, and contain no control characters." }
     }

@@ -311,11 +311,11 @@ class EnvironmentWorkbenchActivity : Activity() {
                     output.text = DebugAssist.redact(raw).ifBlank {
                         "Remote listing failed. Connect SSH interactively first, approve the host key, and ensure key-based authentication is available."
                     }
-                    status.text = error ?: "Remote listing failed · exit code \${exitCode ?: "unknown"}"
+                    status.text = error ?: "Remote listing failed · exit code ${exitCode ?: "unknown"}"
                     return
                 }
                 val listing = RemoteFileBrowserSupport.parseListing(raw)
-                status.text = "Remote directory loaded · \${listing.entries.size} entries"
+                status.text = "Remote directory loaded · ${listing.entries.size} entries"
                 showRemoteDirectory(profile, relativePath, listing)
             }
         })
@@ -327,11 +327,12 @@ class EnvironmentWorkbenchActivity : Activity() {
         listing: RemoteFileBrowserSupport.Listing,
     ) {
         val labels = listing.entries.map { entry ->
-            if (entry.isDirectory) "📁  \${entry.name}" else
-                "\${entry.name}  ·  \${formatRemoteSize(entry.sizeBytes)}"
+            if (entry.isDirectory) "📁  ${entry.name}" else
+                "${entry.name}  ·  ${formatRemoteSize(entry.sizeBytes)}"
         }.toTypedArray()
-        val pathLabel = profile.remotePath.trimEnd('/') +
-            if (relativePath.isBlank()) "" else "/" + relativePath
+        val rootLabel = profile.remotePath.trimEnd('/').ifBlank { "/" }
+        val pathLabel = if (relativePath.isBlank()) rootLabel else
+            (if (rootLabel == "/") "" else rootLabel) + "/" + relativePath
         val builder = AlertDialog.Builder(this)
             .setTitle("Remote files · $pathLabel")
             .setItems(labels) { _, index ->
@@ -348,7 +349,7 @@ class EnvironmentWorkbenchActivity : Activity() {
         }
         builder.show()
         if (listing.truncated || listing.skippedEntries > 0) {
-            Toast.makeText(this, "Showing the first \${listing.entries.size} safe entries; \${listing.skippedEntries} invalid entries skipped.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Showing the first ${listing.entries.size} safe entries; ${listing.skippedEntries} invalid entries skipped.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -359,7 +360,7 @@ class EnvironmentWorkbenchActivity : Activity() {
     ) {
         val builder = AlertDialog.Builder(this)
             .setTitle(entry.name)
-            .setMessage("Remote path: \${profile.remotePath.trimEnd('/')}/$relativePath\nSize: \${formatRemoteSize(entry.sizeBytes)}\n\nOnly regular files are shown. Download copies this file into the current project; it does not modify the remote host.")
+            .setMessage("Remote path: ${profile.remotePath.trimEnd('/')}/$relativePath\nSize: ${formatRemoteSize(entry.sizeBytes)}\n\nOnly regular files are shown. Download copies this file into the current project; it does not modify the remote host.")
             .setNegativeButton("Close", null)
         if (entry.sizeBytes <= RemoteFileBrowserSupport.MAX_DOWNLOAD_BYTES) {
             builder.setPositiveButton("Download to project") { _, _ ->
@@ -415,7 +416,7 @@ class EnvironmentWorkbenchActivity : Activity() {
             return
         }
         val captured = StringBuilder()
-        status.text = "Downloading \${entry.name}…"
+        status.text = "Downloading ${entry.name}…"
         runner.run(command, object : ProjectCommandRunner.Listener {
             override fun onOutput(text: String) {
                 if (captured.length < 16_000) captured.append(text.take(16_000 - captured.length))
@@ -425,10 +426,10 @@ class EnvironmentWorkbenchActivity : Activity() {
                 if (error != null || exitCode != 0 || !target.isFile || target.length() > RemoteFileBrowserSupport.MAX_DOWNLOAD_BYTES) {
                     target.delete()
                     output.text = DebugAssist.redact(captured.toString())
-                    status.text = error ?: "Remote download failed · exit code \${exitCode ?: "unknown"}"
+                    status.text = error ?: "Remote download failed · exit code ${exitCode ?: "unknown"}"
                 } else {
                     output.text = "Downloaded remote file to project: remote-downloads/$fileName"
-                    status.text = "Remote file downloaded · \${formatRemoteSize(target.length())}"
+                    status.text = "Remote file downloaded · ${formatRemoteSize(target.length())}"
                 }
             }
         })
