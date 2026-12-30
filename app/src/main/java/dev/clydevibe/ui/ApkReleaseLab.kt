@@ -23,6 +23,12 @@ internal object ApkReleaseLab {
 
     enum class Match { SAME, DIFFERENT, UNAVAILABLE }
     data class Comparison(val bytes: Match, val packageId: Match, val version: Match, val signer: Match)
+    data class SigningLineage(
+        val match: Match,
+        val reviewedCertificates: Set<String>,
+        val referenceCertificates: Set<String>,
+        val explanation: String,
+    )
 
     /** Files must be regular APKs inside the selected project, never symlink aliases. */
     fun safeApk(root: File, file: File): File {
@@ -83,6 +89,17 @@ internal object ApkReleaseLab {
         )
     }
 
+    /** SHA-256 fingerprints of the currently installed ClydeVibe signer certificates. */
+    @Suppress("DEPRECATION")
+    fun installedCertificates(packageManager: PackageManager, packageName: String): List<String> {
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        return runCatching {
+            val info = packageManager.getPackageInfo(packageName, flags) ?: return emptyList()
+            val signatures = if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else info.signatures
+            signatures.orEmpty().map { certificateSha256(it.toByteArray()) }.distinct().sorted()
+        }.getOrDefault(emptyList())
+    }
+
     internal fun certificateSha256(bytes: ByteArray): String =
         hex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
@@ -93,6 +110,29 @@ internal object ApkReleaseLab {
         a == b -> Match.SAME
         else -> Match.DIFFERENT
     }
+
+    /**
+     * Compares reviewed APK signer certificate SHA-256 fingerprints with a reference set
+     * (the installed app or a previously inspected APK). This is fingerprint lineage
+     * evidence, not apksigner verification, signing-key trust or update approval.
+     */
+    fun signingLineage(reviewed: List<String>, reference: List<String>): SigningLineage {
+        val left = reviewed.takeIf { it.all(sha::matches) }.orEmpty().toSet()
+        val right = reference.takeIf { it.all(sha::matches) }.orEmpty().toSet()
+        val match = when {
+            left.isEmpty() || right.isEmpty() -> Match.UNAVAILABLE
+            left == right -> Match.SAME
+            else -> Match.DIFFERENT
+        }
+        val explanation = when (match) {
+            Match.SAME -> "Reviewed APK signer certificates match the reference fingerprints. Fingerprint comparison only; it does not establish signing-key lineage beyond the observed certificates, apksigner validity, or update compatibility."
+            Match.DIFFERENT -> "Reviewed APK signer certificates differ from the reference fingerprints. Do not treat this APK as same-signer; fingerprint comparison alone does not establish update compatibility."
+            Match.UNAVAILABLE -> "Signer certificate fingerprints are unavailable for the reviewed APK or the reference. Signing lineage could not be compared."
+        }
+        return SigningLineage(match, left, right, explanation)
+    }
+
+    private val sha = Regex("[0-9a-f]{64}")
 
     fun compare(a: Metadata, b: Metadata): Comparison {
         val packageMatch = match(a.packageName, b.packageName)

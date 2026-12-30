@@ -3372,6 +3372,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 appendLine("Application ID: ${comparison.packageId.name.lowercase()}")
                 appendLine("Version code: ${comparison.version.name.lowercase()}")
                 appendLine("Reported current signer certificates: ${comparison.signer.name.lowercase()}")
+                val lineage = ApkReleaseLab.signingLineage(metadata[0].signingCertificates, metadata[1].signingCertificates)
+                appendLine("Signing-lineage fingerprint comparison: ${lineage.match.name.lowercase()}")
+                appendLine(lineage.explanation)
                 appendLine()
             }
             metadata.forEachIndexed { index, item ->
@@ -3388,7 +3391,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 else item.signingCertificates.forEach { appendLine(it) }
                 appendLine()
             }
-            appendLine("Signer metadata reported by Android is not full APK signature verification, a signing-lineage check, or a guarantee that an update can install.")
+            if (metadata.size == 1) {
+                val item = metadata.first()
+                appendLine(signingReferenceSummary(item, detailed = false))
+            }
+            appendLine("Signer metadata reported by Android is not full APK signature verification, proof of signing-key rotation, or a guarantee that an update can install.")
         }
         val preview = TextView(this).apply {
             text = report
@@ -3408,13 +3415,14 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .setNegativeButton("Close", null)
         val otherApks = discoveredArtifacts.filter { it.extension.equals("apk", true) && it != files.first() }
         if (files.size == 1) dialog.setPositiveButton("Actions") { _, _ ->
-            val actions = listOf("Record test result", "Verify APK signature") +
+            val actions = listOf("Record test result", "Verify APK signature", "Signing lineage report") +
                 if (otherApks.isNotEmpty()) listOf("Compare another APK") else emptyList()
             AlertDialog.Builder(this).setTitle("APK actions").setItems(actions.toTypedArray()) { _, index ->
                 when (index) {
                     0 -> recordReleaseResult(metadata.first())
                     1 -> verifyReleaseApk(files.first(), metadata.first())
-                    2 -> AlertDialog.Builder(this).setTitle("Select APK B")
+                    2 -> showSigningLineageReport(metadata.first())
+                    3 -> AlertDialog.Builder(this).setTitle("Select APK B")
                         .setItems(otherApks.map { it.relativeTo(projectRoot).path }.toTypedArray()) { _, which ->
                             otherApks.getOrNull(which)?.let { inspectReleaseApks(listOf(files.first(), it)) }
                         }.setNegativeButton("Cancel", null).show()
@@ -3422,6 +3430,65 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             }.setNegativeButton("Cancel", null).show()
         }
         dialog.show()
+    }
+
+    private fun signingReferenceSummary(item: ApkReleaseLab.Metadata, detailed: Boolean): String = buildString {
+        if (item.packageName == packageName) {
+            val installed = ApkReleaseLab.installedCertificates(packageManager, packageName)
+            val comparison = ApkReleaseLab.signingLineage(item.signingCertificates, installed)
+            appendLine("Versus installed ClydeVibe: ${comparison.match.name.lowercase()} (${installed.size} reference certificate(s))")
+            appendLine(comparison.explanation)
+        } else {
+            appendLine("Installed ClydeVibe update comparison does not apply: the application ID is different or unavailable.")
+        }
+        val previous = ReleaseLabHistory.comparePrevious(releaseHistory(), item.packageName,
+            item.fingerprint.sha256, item.signingCertificates)
+        val same = previous.count { it.match == ApkReleaseLab.Match.SAME }
+        val different = previous.count { it.match == ApkReleaseLab.Match.DIFFERENT }
+        val unavailable = previous.count { it.match == ApkReleaseLab.Match.UNAVAILABLE }
+        if (previous.isEmpty()) {
+            appendLine("No earlier distinct APKs with this known application ID.")
+        } else {
+            appendLine("Earlier same-package APKs: $same matching, $different differing, $unavailable unavailable.")
+            if (detailed) previous.forEach { reference ->
+                appendLine("  ${reference.match.name.lowercase()} · ${reference.record.path}")
+                appendLine("  APK SHA-256: ${reference.record.digest}")
+                reference.record.signers.forEach { appendLine("  Signer: $it") }
+            }
+        }
+        appendLine("Comparisons are evidence of observed current certificates only; they do not prove key rotation lineage, verify an APK signature, or authorize installation.")
+    }
+
+    private fun showSigningLineageReport(item: ApkReleaseLab.Metadata) {
+        val report = buildString {
+            appendLine("Reviewed APK: ${item.relativePath}")
+            appendLine("SHA-256: ${item.fingerprint.sha256}")
+            appendLine()
+            appendLine("Reviewed signer SHA-256 fingerprints (${item.signingCertificates.size}):")
+            if (item.signingCertificates.isEmpty()) appendLine("  Unavailable")
+            else item.signingCertificates.forEach { appendLine("  $it") }
+            appendLine()
+            appendLine(signingReferenceSummary(item, detailed = true))
+            appendLine("Stable updates require the same signing key and a configured signing lineage. " +
+                "Inspecting certificates does not run apksigner, prove key continuity, or authorize publishing.")
+        }
+        val view = TextView(this).apply {
+            text = report
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Signing lineage report")
+            .setView(ScrollView(this).apply { addView(view, ViewGroup.LayoutParams(-1, -2)) })
+            .setNeutralButton("Copy report") { _, _ ->
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe signing lineage", report))
+                Toast.makeText(this, "Signing lineage report copied.", Toast.LENGTH_SHORT).show()
+            }
+            .setPositiveButton("Close", null)
+            .show()
     }
 
     private fun verifyReleaseApk(file: File, metadata: ApkReleaseLab.Metadata) {

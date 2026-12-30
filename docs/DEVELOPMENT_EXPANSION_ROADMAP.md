@@ -145,7 +145,10 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Explicit Release Lab APK signature verification with the installed SDK apksigner on a bounded temporary copy that must match the reviewed SHA-256. Reports verification output without claiming signing trust, lineage, update compatibility, or release approval.
 
-**Remaining:** scheduled/event triggers, richer manual approval gates, signing-lineage verification in Release Lab, automatic install/test result capture, and user-managed release-channel controls.
+- Release Lab compares complete current signer fingerprint sets from distinct APKs with the same known package ID; installed-app comparison is scoped to ClydeVibe. Reports distinguish matches, differences and unavailable evidence, without asserting signing-key rotation or update approval.
+- Persisted Auto/Alpha/Stable update-track selection. Explicit Stable selection can offer the same-base stable upgrade from an Alpha, but downloaded APK package ID, release version, Alpha code, strictly higher Android code and current signer set must all match the update policy. Concurrent downloads use separate private files.
+
+**Remaining:** scheduled/event triggers, richer manual approval gates, cryptographic signing-key rotation lineage verification in Release Lab, and automatic install/test result capture.
 
 ### Phase 9 — Remote development
 **Implemented foundation**

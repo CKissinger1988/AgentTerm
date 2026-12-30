@@ -2949,6 +2949,7 @@ jobs:
         toggle("Automatic updates", "Check for ClydeVibe and Linux agent updates automatically.", env.autoUpdate) {
             env.autoUpdate = it
         }
+        row("Update channel", "Current: ${env.updateChannel}. AUTO follows the installed build; ALPHA or STABLE pins the update track. Same-signer checks always apply.") { showUpdateChannelDialog() }
         row("Update everything now", "Update Ubuntu packages, OpenCode, Codex and Claude Code when newer versions are available, and check for a ClydeVibe update.") { updateEverything() }
 
         section("Devices", "Connect external serial hardware and manage Android device settings.")
@@ -3929,10 +3930,28 @@ jobs:
         checkAppUpdate(manual = false)
     }
 
+    private fun showUpdateChannelDialog() {
+        val channels = dev.clydevibe.env.ReleaseChannel.Channel.entries.toTypedArray()
+        val descriptions = arrayOf(
+            "AUTO — follow the currently installed Alpha/Stable build",
+            "ALPHA — only prerelease test APKs with a higher Android version code",
+            "STABLE — newer Stable releases (including same-base Alpha upgrades); higher Android version code required",
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Update channel")
+            .setSingleChoiceItems(descriptions, channels.indexOf(dev.clydevibe.env.ReleaseChannel.Channel.parse(env.updateChannel))) { dialog, which ->
+                env.updateChannel = channels[which].name
+                dialog.dismiss()
+                showSettingsDialog()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun checkAppUpdate(manual: Boolean) {
         env.lastUpdateCheckMs = System.currentTimeMillis()
         val version = packageManager.getPackageInfo(packageName, 0).versionName ?: "0"
-        AppUpdateManager.check(this, version) { result, error ->
+        AppUpdateManager.check(this, version, dev.clydevibe.env.ReleaseChannel.Channel.parse(env.updateChannel)) { result, error ->
             runOnUiThread {
                 if (error != null) {
                     if (manual) Toast.makeText(this, "Update check failed: ${error.message}", Toast.LENGTH_LONG).show()

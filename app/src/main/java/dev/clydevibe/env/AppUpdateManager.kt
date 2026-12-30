@@ -15,7 +15,12 @@ import java.io.IOException
 object AppUpdateManager {
     data class Update(val version: String, val apk: File)
 
-    fun check(context: Context, currentVersion: String, onResult: (String?, Exception?) -> Unit) {
+    fun check(
+        context: Context,
+        currentVersion: String,
+        channel: ReleaseChannel.Channel = ReleaseChannel.Channel.AUTO,
+        onResult: (String?, Exception?) -> Unit,
+    ) {
         Thread({
             try {
                 val base = "https://api.github.com/repos/CKissinger1988/ClydeVibe"
@@ -31,12 +36,13 @@ object AppUpdateManager {
                         val asset = assets.optJSONObject(index) ?: return@assetLoop null
                         val url = asset.optString("browser_download_url")
                         url.takeIf { asset.optString("name").endsWith(".apk", true) &&
-                            it.startsWith("https://github.com/CKissinger1988/ClydeVibe/releases/download/") }
+                            it.startsWith("https://github.com/CKissinger1988/ClydeVibe/releases/download/$tag/") &&
+                            ReleaseChannel.versionForDownloadUrl(it) != null }
                     }
                     if (apks.size != 1) return@mapNotNull null
                     ReleaseChannel.Candidate(tag, release.optBoolean("prerelease"), apks.single())
                 }
-                val selected = ReleaseChannel.select(currentVersion, installedCode, candidates)
+                val selected = ReleaseChannel.select(currentVersion, installedCode, candidates, channel)
                 onResult(selected?.let { "${it.version}|${it.url}" }, null)
             } catch (e: Exception) {
                 onResult(null, e)
@@ -51,9 +57,14 @@ object AppUpdateManager {
         onFinished: (Exception?) -> Unit,
     ) {
         Thread({
+            var downloaded: File? = null
+            var handedOff = false
             try {
-                val apk = File(context.cacheDir, "ClydeVibe-update.apk")
-                apk.delete()
+                if (ReleaseChannel.versionForDownloadUrl(apkUrl) == null) throw IOException("Invalid ClydeVibe release asset.")
+                // A second concurrent update must not replace the already-validated
+                // file handed to Android's package installer.
+                val apk = File.createTempFile("ClydeVibe-update-", ".apk", context.cacheDir)
+                downloaded = apk
                 onProgress("Connecting to update server…", -1f)
                 Downloader.download(apkUrl, apk) { done, total ->
                     val fraction = if (total > 0) done.toFloat() / total else -1f
@@ -65,22 +76,34 @@ object AppUpdateManager {
                     onProgress(detail, fraction)
                 }
                 onProgress("Verifying downloaded APK and signing certificate…", -1f)
-                validateUpdateApk(context, apk)
+                validateUpdateApk(context, apk, apkUrl)
                 onProgress("Opening Android package installer…", 1f)
                 val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apk)
                 val intent = Intent(Intent.ACTION_VIEW)
                     .setDataAndType(uri, "application/vnd.android.package-archive")
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 context.startActivity(intent)
+                handedOff = true
                 onFinished(null)
             } catch (e: Exception) {
                 onFinished(e)
+            } finally {
+                if (!handedOff) downloaded?.let { file ->
+                    file.delete()
+                    File(file.parentFile, file.name + ".part").delete()
+                }
+                // Keep handed-off APKs while the package installer may still read them.
+                // Android may reclaim the cache; otherwise age out old update files.
+                val cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
+                context.cacheDir.listFiles()?.filter { it.name.startsWith("ClydeVibe-update-") &&
+                    (it.name.endsWith(".apk") || it.name.endsWith(".apk.part")) &&
+                    it.lastModified() in 1L until cutoff }?.forEach { it.delete() }
             }
         }, "clydevibe-app-update-download").start()
     }
 
     @Suppress("DEPRECATION")
-    private fun validateUpdateApk(context: Context, apk: File) {
+    private fun validateUpdateApk(context: Context, apk: File, apkUrl: String) {
         val packageManager = context.packageManager
         val flags = if (Build.VERSION.SDK_INT >= 28) {
             PackageManager.GET_SIGNING_CERTIFICATES
@@ -93,7 +116,11 @@ object AppUpdateManager {
         if (candidate.packageName != context.packageName) {
             throw IOException("Downloaded APK is for a different app.")
         }
-        if (androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(candidate) <=
+        val candidateCode = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(candidate)
+        if (!ReleaseChannel.matchesDownload(apkUrl, candidate.versionName, candidateCode)) {
+            throw IOException("Downloaded APK version does not match the selected GitHub release.")
+        }
+        if (candidateCode <=
             androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(installed)
         ) {
             throw IOException("Downloaded APK is not newer than the installed ClydeVibe version.")
