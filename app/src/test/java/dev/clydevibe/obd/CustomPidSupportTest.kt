@@ -34,6 +34,11 @@ class CustomPidSupportTest {
         assertEquals("0.000 °C", CustomPidSupport.decode(definition, "62F19028")?.value)
     }
 
+    @Test fun rejectsAmbiguousRepliesFromMultipleEcus() {
+        val definition = CustomPidSupport.Definition("Transmission temperature", "F190", 2)
+        assertNull(CustomPidSupport.decode(definition, "7E8 04 62 F190 01 F4 7E9 04 62 F190 01 F5"))
+    }
+
     @Test fun ignoresWrongPidAndTruncatedResponses() {
         val definition = CustomPidSupport.Definition("Test", "F190", 2)
         assertNull(CustomPidSupport.decode(definition, "62F1910102"))
