@@ -153,7 +153,8 @@ unset CLYDEVIBE_DESKTOP_ROOT CLYDEVIBE_DESKTOP_TEST_LOG
 
 grep -F "doctor)" "$scripts/clydevibe-tools.sh" >/dev/null
 grep -F 'remote) pkg openssh-client rsync' "$scripts/clydevibe-tools.sh" >/dev/null
-grep -F '"Remote SSH" to "remote"' "$root/app/src/main/java/dev/clydevibe/ui/EnvironmentWorkbenchActivity.kt" >/dev/null
+grep -F 'Pack("remote", "Remote SSH"' "$root/app/src/main/java/dev/clydevibe/ui/ToolchainPacks.kt" >/dev/null
+grep -F 'startToolchainInstall("remote")' "$root/app/src/main/java/dev/clydevibe/ui/EnvironmentWorkbenchActivity.kt" >/dev/null
 grep -F 'StrictHostKeyChecking=ask' "$root/app/src/main/java/dev/clydevibe/ui/RemoteSshProfile.kt" >/dev/null
 grep -F 'Preview push' "$root/app/src/main/java/dev/clydevibe/ui/EnvironmentWorkbenchActivity.kt" >/dev/null
 grep -F 'Preview pull' "$root/app/src/main/java/dev/clydevibe/ui/EnvironmentWorkbenchActivity.kt" >/dev/null
