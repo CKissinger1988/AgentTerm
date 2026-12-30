@@ -63,4 +63,48 @@ class VoiceCommandRouterTest {
     @Test fun arbitrarySpeechIsNotAnExecutableCommand() {
         assertNull(VoiceCommandRouter.parse("delete all my files"))
     }
+    @Test fun sharedIdeRoutesCoverReviewableWorkflows() {
+        val cases = mapOf(
+            "show project intelligence" to "intelligence",
+            "show device test history" to "device_history",
+            "show agent worktrees" to "worktrees",
+            "review proposed fix" to "review_patch",
+            "show checkpoints" to "snapshots",
+            "create checkpoint" to "checkpoint",
+            "switch git branch" to "branches",
+            "show pull requests" to "pull_requests",
+            "review git conflicts" to "conflicts",
+            "prepare git commit" to "commit",
+            "prepare pull request" to "create_pr",
+            "diagnose last failure" to "diagnosis",
+            "close current editor tab" to "close_tab",
+            "next editor tab" to "next_tab",
+            "previous editor tab" to "previous_tab",
+            "create new file" to "new_file",
+            "build project" to "build",
+            "run tests" to "test",
+        )
+        cases.forEach { (spoken, expected) ->
+            assertEquals(expected, VoiceCommandRouter.ideRoute(VoiceCommandRouter.parse(spoken)))
+            assertEquals(expected, VoiceCommandRouter.ideRoute(VoiceCommandRouter.parse("Hey Clyde, $spoken")))
+        }
+        assertNull(VoiceCommandRouter.ideRoute(VoiceCommandRouter.parse("git push --force")))
+        assertEquals(VoiceCommandRouter.Action.OPEN_ENVIRONMENT_WORKBENCH, VoiceCommandRouter.parse("browse remote project"))
+    }
+
+    @Test fun preservesArgumentsAndAllowsLiteralDictation() {
+        assertEquals("src/My File.kt", VoiceCommandRouter.argument("Hey Clyde, open file src/My File.kt", VoiceCommandRouter.Action.OPEN_FILE_BY_NAME))
+        assertEquals("onCreate()", VoiceCommandRouter.argument("Find onCreate() IN CURRENT FILE", VoiceCommandRouter.Action.FIND_TEXT_IN_FILE))
+        assertEquals("A_B", VoiceCommandRouter.argument("search project for A_B", VoiceCommandRouter.Action.SEARCH_PROJECT_FOR))
+        assertNull(VoiceCommandRouter.parse("Hey Clyde, dictate build project"))
+        assertEquals("build project", VoiceCommandRouter.dictationText("Hey Clyde, dictate build project"))
+        assertNull(VoiceCommandRouter.argument("open file " + "a".repeat(513), VoiceCommandRouter.Action.OPEN_FILE_BY_NAME))
+    }
+
+    @Test fun wakeMustStartUtteranceAndPreservesCompleteTail() {
+        assertEquals("", VoiceCommandRouter.wakeTail("Hey Clyde"))
+        assertEquals("open file MainActivity.kt", VoiceCommandRouter.wakeTail("Hey Clyde, open file MainActivity.kt"))
+        assertNull(VoiceCommandRouter.wakeTail("I said hey Clyde yesterday"))
+        assertNull(VoiceCommandRouter.wakeTail("Hey Clydebot"))
+    }
 }

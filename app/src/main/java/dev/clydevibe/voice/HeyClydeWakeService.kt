@@ -43,6 +43,13 @@ class HeyClydeWakeService : Service() {
     private var destroyed = false
 
     private val restart = Runnable { if (!waitingForCommand && !destroyed) startListening() }
+    // If no foreground activity handles a wake broadcast, resume without remaining stuck.
+    private val unclaimedWake = Runnable {
+        if (waitingForCommand && !destroyed) {
+            waitingForCommand = false
+            scheduleRestart(900)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -80,11 +87,13 @@ class HeyClydeWakeService : Service() {
             ACTION_STOP -> stopSelf()
             ACTION_PAUSE -> {
                 waitingForCommand = true
+                handler.removeCallbacks(unclaimedWake)
                 handler.removeCallbacks(restart)
                 try { recognizer?.cancel() } catch (_: Exception) {}
             }
             ACTION_RESUME -> {
                 waitingForCommand = false
+                handler.removeCallbacks(unclaimedWake)
                 handler.removeCallbacks(restart)
                 startListening()
             }
@@ -100,10 +109,8 @@ class HeyClydeWakeService : Service() {
         override fun onEndOfSpeech() = Unit
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
-        override fun onPartialResults(partialResults: Bundle?) {
-            val phrase = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-            if (phrase != null) detectWake(phrase)
-        }
+        // Partial transcripts may contain only "Hey Clyde" or half a command. Never act on them.
+        override fun onPartialResults(partialResults: Bundle?) = Unit
 
         override fun onResults(results: Bundle?) {
             val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
@@ -116,13 +123,13 @@ class HeyClydeWakeService : Service() {
     }
 
     private fun detectWake(utterance: String): Boolean {
-        val normalized = utterance.lowercase().replace(Regex("[^a-z0-9 ]"), " ")
-            .replace(Regex("\\s+"), " ").trim()
-        if (!Regex("\\bhey clyde\\b").containsMatchIn(normalized)) return false
+        if (VoiceCommandRouter.wakeTail(utterance) == null) return false
         if (waitingForCommand) return true
         waitingForCommand = true
         handler.removeCallbacks(restart)
         try { recognizer?.cancel() } catch (_: Exception) {}
+        handler.removeCallbacks(unclaimedWake)
+        handler.postDelayed(unclaimedWake, 12_000)
         sendBroadcast(Intent(ACTION_WAKE).setPackage(packageName).putExtra(EXTRA_UTTERANCE, utterance))
         return true
     }
