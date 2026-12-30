@@ -34,7 +34,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** independent split terminal panes and PTYs, durable session/task metadata, output search, named scrollback bookmarks with stable ring-buffer line identity, and user-directed bounded transcript export. Bookmarks are marked unavailable when their original PTY session or scrollback line no longer exists. Running PTY processes are not claimed to survive app-process death.
 
-**Remaining:** richer reconnect controls and stronger cross-workspace session management. Graceful process stop controls are being validated in PR #126.
+**Implemented next slice:** bounded Linux process inventory and explicit, user-confirmed graceful SIGTERM with PID, command-line, and elapsed-time revalidation; Android host and PRoot processes are protected. Running processes are not claimed to survive app-process death.
+
+**Remaining:** richer reconnect controls and stronger cross-workspace session management.
 
 ### Phase 3 — DeX workspace system
 **Foundation implemented**
