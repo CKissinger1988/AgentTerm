@@ -55,6 +55,29 @@ class PreviewSourceNavigationTest {
         assertTrue(PreviewSourceNavigation.linkedCandidates(temporary.root, ".hidden/index.html", "<script src='x.js'>").isEmpty())
     }
 
+    @Test fun findsDeterministicLocalAssetsLinkedByCss() {
+        write("public/styles/site.css")
+        write("public/styles/theme.css")
+        write("public/fonts/site.svg")
+        write("assets/bg.svg")
+        write("extra.css")
+        val css = """
+            @import "theme.css";
+            @import url('/extra.css');
+            /* url(missing-from-comment.svg) */
+            .a { background: url("/assets/bg.svg?v=1#x"); }
+            .b { src: url(fonts/site.svg) format("svg"); }
+            .c { background: url(data:image/svg+xml,abc); }
+            .d { background: url(https://cdn.example.test/a.svg); }
+            .e { background: url(../escape.svg); }
+        """.trimIndent()
+        assertEquals(listOf("public/styles/theme.css", "extra.css", "assets/bg.svg", "public/fonts/site.svg"),
+            PreviewSourceNavigation.linkedCssCandidates(temporary.root, "public/styles/site.css", css))
+        assertTrue(PreviewSourceNavigation.linkedCssCandidates(temporary.root, "public/styles/site.css", "/* open").isEmpty())
+        assertTrue(PreviewSourceNavigation.linkedCssCandidates(temporary.root, "../site.css", "a{}").isEmpty())
+        assertTrue(PreviewSourceNavigation.linkedCssCandidates(temporary.root, "public/styles/site.css", "a{}".repeat(200000)).isEmpty())
+    }
+
     @Test fun excludesRemoteTraversalHiddenAndLinkedFiles() {
         val normal = write("source.html")
         write(".hidden/test.html")
