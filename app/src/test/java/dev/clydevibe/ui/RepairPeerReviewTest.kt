@@ -102,5 +102,13 @@ class RepairPeerReviewTest {
         val clipped = RepairPeerReview.captureResponse("$prompt\n$secretReply", identity, 406, prompt)!!
         assertFalse(clipped.excerpt.contains("splitsecret"))
         assertTrue(clipped.excerpt.contains("[REDACTED]") || !clipped.excerpt.contains(secretValue))
+        val longPrefix = "n".repeat(1_000_100)
+        val longTranscript = RepairPeerReview.captureResponse("$longPrefix\n$prompt\n$reviewer", identity, 407, prompt)!!
+        assertEquals(RepairPeerReview.ResponseVerdict.APPROVE, longTranscript.verdict)
+        assertTrue(longTranscript.excerpt.contains("Looks bounded."))
+        val longReply = "detail\n".repeat(150_000) + "Checked HEAD: $head\npatch SHA-256: ${identity.digest}\nAPPROVE\nLong reply.\n"
+        val afterLongReply = RepairPeerReview.captureResponse("$prompt\n$longReply", identity, 408, prompt)!!
+        assertEquals(RepairPeerReview.ResponseVerdict.APPROVE, afterLongReply.verdict)
+        assertTrue(afterLongReply.excerpt.contains("Long reply."))
     }
 }

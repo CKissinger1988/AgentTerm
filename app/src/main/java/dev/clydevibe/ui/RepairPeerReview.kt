@@ -49,7 +49,7 @@ internal object RepairPeerReview {
         capturedAt: Long,
         handoffPrompt: String,
     ): ResponseEvidence? {
-        if (capturedAt <= 0 || transcript.isBlank() || transcript.length > 1_000_000 || handoffPrompt.isBlank()) return null
+        if (capturedAt <= 0 || transcript.isBlank() || handoffPrompt.isBlank()) return null
         val reviewerText = reviewerTranscript(DebugAssist.redact(transcript), identity, handoffPrompt)?.takeLast(16_000) ?: return null
         if (!citesIdentity(reviewerText, identity)) return null
         val excerpt = reviewerText.takeLast(4_000).trim()
