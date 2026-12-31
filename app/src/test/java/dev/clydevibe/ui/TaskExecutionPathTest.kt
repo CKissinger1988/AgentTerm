@@ -86,4 +86,33 @@ class TaskExecutionPathTest {
         assertEquals(80, analysis.failedTasks.size)
         assertEquals(12, analysis.taskTrail.size)
     }
+
+    @Test fun extractsOnlyExplicitGradleCycleEdgesAndKeepsSiblingParents() {
+        val log = """
+            > Task :app:unrelated
+            Circular dependency between the following tasks:
+            :app:compile
+            +--- :lib:jar
+            |    \--- :app:compile (*)
+            \--- :other:task
+                 \--- :app:compile (*)
+
+            \--- :unrelated
+        """.trimIndent()
+        val result = TaskExecutionPath.analyze(log)
+        assertEquals(listOf(":app:compile", ":lib:jar", ":app:compile", ":other:task"),
+            result.cycleEdges.map { it.task })
+        assertEquals(listOf(":lib:jar", ":app:compile", ":other:task", ":app:compile"),
+            result.cycleEdges.map { it.dependency })
+        assertTrue(TaskExecutionPath.render(result).contains(":lib:jar → :app:compile"))
+        assertTrue(TaskExecutionPath.analyze("> Task :a\n> Task :b FAILED").cycleEdges.isEmpty())
+    }
+
+    @Test fun rejectsBrokenTreesAndDoesNotJoinPathsAcrossFormatCharacters() {
+        val header = "Circular dependency between the following tasks:\n:a\n"
+        assertTrue(TaskExecutionPath.analyze(header + "     +--- :missingParent").cycleEdges.isEmpty())
+        assertTrue(TaskExecutionPath.analyze("e: src/ma\u202Ein.kt:2:1: example").sourceLocations.isEmpty())
+        val many = (1..60).joinToString("\n") { "+--- :task$it" }
+        assertEquals(20, TaskExecutionPath.analyze(header + many).cycleEdges.size)
+    }
 }

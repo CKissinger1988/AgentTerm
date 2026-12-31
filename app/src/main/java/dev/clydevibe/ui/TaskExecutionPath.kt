@@ -11,12 +11,14 @@ internal object TaskExecutionPath {
 
     data class SourceLocation(val path: String, val line: Int, val column: Int?, val clue: String)
     data class TestFailure(val identity: String, val clue: String)
+    data class TaskEdge(val task: String, val dependency: String)
     data class Analysis(
         val failedTasks: List<String>,
         val taskTrail: List<String>,
         val sourceLocations: List<SourceLocation>,
         val testFailures: List<TestFailure>,
         val exceptionChain: List<String>,
+        val cycleEdges: List<TaskEdge> = emptyList(),
     )
 
     private val gradleTask = Regex("""^>\s*Task\s+(\S+)(?:\s+([A-Z][A-Z-]*))?\s*$""")
@@ -31,9 +33,51 @@ internal object TaskExecutionPath {
     private val causedBy = Regex("""^Caused by:\s*(.+)$""")
     private val exception = Regex("""^([A-Za-z0-9_.$]+(?:Exception|Error)):\s*(.*)$""")
 
+    // Accept only explicit Gradle cycle trees. Task execution order alone implies no dependency.
+    private val treeTask = Regex("""(?::[A-Za-z0-9_.-]+)+""")
+    private val treeChild = Regex("""((?:     |\|    )*)(?:\\|\+|\|)--- (:[A-Za-z0-9_.:-]+)(?: \(\*\))?""")
+
+    private fun cycleEdges(lines: List<String>): List<TaskEdge> {
+        val edges = linkedSetOf<TaskEdge>()
+        val stack = mutableListOf<String>()
+        var reading = false
+        for (line in lines) {
+            if (line.trim() == "Circular dependency between the following tasks:") {
+                reading = true
+                stack.clear()
+                continue
+            }
+            if (!reading) continue
+            if (stack.isEmpty()) {
+                val root = line.trim()
+                if (root.length <= 120 && treeTask.matches(root)) stack.add(root) else reading = false
+                continue
+            }
+            val hit = if (line.length <= 400) treeChild.matchEntire(line.trimEnd()) else null
+            if (hit == null) {
+                reading = false
+                continue
+            }
+            val depth = hit.groupValues[1].length / 5 + 1
+            val name = hit.groupValues[2]
+            if (depth > stack.size || depth > 20 || name.length > 120 || !treeTask.matches(name)) {
+                reading = false
+                continue
+            }
+            while (stack.size > depth) stack.removeAt(stack.lastIndex)
+            edges += TaskEdge(stack.last(), name)
+            if (edges.size == 20) break
+            stack.add(name)
+        }
+        return edges.toList()
+    }
+
     fun analyze(output: String): Analysis {
         val lines = DebugAssist.redact(output.take(MAX_CHARS)).lineSequence().take(MAX_LINES)
-            .map { line -> line.trim().filterNot { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }.take(400) }.toList()
+            .map { line ->
+                if (line.any { it.isISOControl() && it != '\t' || Character.getType(it) == Character.FORMAT.toInt() }) ""
+                else line
+            }.toList()
         val failedTasks = linkedSetOf<String>()
         val trail = ArrayDeque<String>()
         val locations = linkedSetOf<SourceLocation>()
@@ -46,7 +90,8 @@ internal object TaskExecutionPath {
             val col = column?.toIntOrNull()?.takeIf { it in 1..10_000 }
             locations += SourceLocation(safePath, lineNumber, col, clean(clue).ifBlank { "diagnostic location" })
         }
-        for (raw in lines) {
+        for (line in lines) {
+            val raw = line.trim().take(400)
             if (raw.isBlank()) continue
             gradleTask.matchEntire(raw)?.let { hit ->
                 val name = hit.groupValues[1].take(160)
@@ -87,13 +132,17 @@ internal object TaskExecutionPath {
                 if ("FAILED" in raw && failedTasks.size < 80) failedTasks += hit.groupValues[1].take(160)
             }
         }
-        return Analysis(failedTasks.toList(), trail.toList(), locations.toList(), tests.toList(), chain.toList())
+        return Analysis(failedTasks.toList(), trail.toList(), locations.toList(), tests.toList(), chain.toList(), cycleEdges(lines))
     }
 
     fun render(analysis: Analysis): String = buildString {
         appendLine("Execution-path clues (bounded, redacted; not a verified root cause):")
         appendLine("Failed tasks: " + if (analysis.failedTasks.isEmpty()) "none identified" else analysis.failedTasks.joinToString(", "))
         if (analysis.taskTrail.isNotEmpty()) appendLine("Task trail (last ${analysis.taskTrail.size}): " + analysis.taskTrail.joinToString(" -> "))
+        if (analysis.cycleEdges.isNotEmpty()) {
+            appendLine("Reported Gradle cycle edges (task → dependency)")
+            analysis.cycleEdges.forEach { appendLine(" • ${it.task} → ${it.dependency}") }
+        }
         if (analysis.sourceLocations.isEmpty()) appendLine("Source locations: none identified")
         else {
             appendLine("Source locations (${analysis.sourceLocations.size}):")
