@@ -33,6 +33,9 @@ check clydevibe-profile help >/dev/null
 check sh -n "$scripts/clydevibe-profile.sh"
 check sh -n "$scripts/clydevibe-test.sh"
 check sh -n "$scripts/clydevibe-android.sh"
+check sh -n "$scripts/clydevibe-usb.sh"
+grep -F 'USB permission bridge' "$scripts/clydevibe-usb.sh" >/dev/null
+grep -F 'localhost:35001' "$scripts/clydevibe-usb.sh" >/dev/null
 # Project keystore bootstrap is interactive-only and never reuses an output path.
 if clydevibe-android signing-key testalias </dev/null >"$tmp/noninteractive-key.log" 2>&1; then
   echo "Key bootstrap accepted noninteractive input" >&2; exit 1
