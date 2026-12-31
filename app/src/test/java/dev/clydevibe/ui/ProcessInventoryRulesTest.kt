@@ -44,11 +44,13 @@ class ProcessInventoryRulesTest {
             memoryPercent = "1.0",
             comm = "node",
             commandLine = "node 'server.js'",
+            startedAt = "Wed Dec 30 22:12:02 2026",
         )
         val command = ProcessInventoryRules.stopCommand(entry)
         assertTrue(command.contains("ps -ww -p"))
-        assertTrue(command.contains("expected_elapsed"))
-        assertTrue(command.contains("-o etime="))
+        assertTrue(command.contains("expected_start"))
+        assertTrue(command.contains("-o lstart="))
+        assertFalse(command.contains("-o etime="))
         assertTrue(command.contains("PID identity changed; refusing to signal"))
         assertTrue(command.contains("kill -TERM"))
         assertTrue(command.contains("expected=") && command.contains("server.js") && command.contains("\\'"))
@@ -72,5 +74,15 @@ class ProcessInventoryRulesTest {
         assertThrows(IllegalArgumentException::class.java) {
             ProcessInventoryRules.stopCommand(entry)
         }
+    }
+    @Test fun stableStartIdentityIsRequiredForStopCandidates() {
+        val rows = ProcessInventoryRules.parse(
+            "123 100 S 00:12 0.2 1.0 Wed Dec  2 22:12:02 2026 node node server.js\n" +
+                "124 100 S 00:12 0.2 1.0 node node server.js"
+        )
+        assertEquals("Wed Dec 2 22:12:02 2026", rows[0].startedAt)
+        assertTrue(ProcessInventoryRules.canStop(rows[0]))
+        assertFalse(ProcessInventoryRules.canStop(rows[1]))
+        assertThrows(IllegalArgumentException::class.java) { ProcessInventoryRules.stopCommand(rows[1]) }
     }
 }

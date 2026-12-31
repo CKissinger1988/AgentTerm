@@ -70,7 +70,8 @@ check sh -n "$scripts/clydevibe-desktop.sh"
 grep -F 'clydevibe-desktop doctor' "$root/app/src/main/java/dev/clydevibe/ui/LinuxDesktopActivity.kt" >/dev/null
 grep -F 'clydevibe-desktop start' "$root/app/src/main/java/dev/clydevibe/ui/LinuxDesktopActivity.kt" >/dev/null
 grep -F 'Process inventory' "$root/app/src/main/java/dev/clydevibe/ui/EnvironmentWorkbenchActivity.kt" >/dev/null
-grep -F 'ps -ww -eo pid,ppid,stat,etime,pcpu,pmem,comm,args' "$root/app/src/main/java/dev/clydevibe/ui/EnvironmentWorkbenchActivity.kt" >/dev/null
+grep -F 'ProcessInventoryRules.SNAPSHOT_COMMAND' "$root/app/src/main/java/dev/clydevibe/ui/EnvironmentWorkbenchActivity.kt" >/dev/null
+grep -F 'ps -ww -eo pid,ppid,stat,etime,pcpu,pmem,lstart,comm,args' "$root/app/src/main/java/dev/clydevibe/ui/ProcessInventoryRules.kt" >/dev/null
 grep -F 'linuxRdpClientInstalled' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
 grep -F 'Speak recent output' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
 grep -F 'TerminalSpeechSupport.summarize' "$root/app/src/main/java/dev/clydevibe/MainActivity.kt" >/dev/null
