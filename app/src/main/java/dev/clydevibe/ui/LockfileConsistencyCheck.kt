@@ -443,6 +443,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "soldeer.lock"))) {
+            val outcome = runCatching { checkSoldeerLock(project) }.getOrElse {
+                Outcome(emptyList(), "soldeer: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -451,7 +458,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, or alire.toml with alire.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, or foundry.toml with soldeer.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -9024,4 +9031,136 @@ internal object LockfileConsistencyCheck {
     private val alireName = Regex("""[A-Za-z][A-Za-z0-9_-]{0,63}""")
     private val alireExact = Regex("""[0-9]+(?:\.[0-9A-Za-z]+)*""")
     private data class AlireDecl(val name: String, val exact: String?)
+
+    private fun checkSoldeerLock(project: File): Outcome {
+        val manifestFile = File(project, "foundry.toml")
+        if (!present(manifestFile)) return Outcome(emptyList(), "soldeer: no foundry.toml present.")
+        val declared = parseFoundryDependencies(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseSoldeerLock(readText(File(project, "soldeer.lock"), LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val version = locked[dep.name]
+            val status = when {
+                version == null -> Status.MISSING_FROM_LOCK
+                dep.exact == null -> Status.UNCHECKED
+                version == dep.exact -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("soldeer", "dependencies", dep.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "soldeer",
+            rows,
+            "foundry.toml dependencies compare with soldeer.lock versions. " +
+                "An exact version compares with the locked version. " +
+                "A range or other constraint stays unchecked when the lock contains that dependency. " +
+                "Git revisions, checksums, lock-only dependencies, and full resolution are not compared. " +
+                "No forge or soldeer command was executed.",
+        )
+    }
+
+    private fun parseFoundryDependencies(text: String): List<SoldeerDecl> {
+        val result = mutableListOf<SoldeerDecl>()
+        val seen = mutableSetOf<String>()
+        var inDependencies = false
+        var multiline: String? = null
+        for (raw in text.lineSequence()) {
+            if (multiline != null) {
+                if (raw.contains(multiline)) multiline = null
+                continue
+            }
+            val line = raw.substringBefore('#').trim()
+            if (line.isEmpty()) continue
+            val triple = when {
+                line.contains("\"\"\"") -> "\"\"\""
+                line.contains("'''") -> "'''"
+                else -> null
+            }
+            if (triple != null) {
+                val start = line.indexOf(triple)
+                require(!inDependencies) { "Unsupported foundry string" }
+                if (line.indexOf(triple, start + 3) < 0) multiline = triple
+                continue
+            }
+            if (line.startsWith("[")) {
+                inDependencies = line == "[dependencies]"
+                continue
+            }
+            if (!inDependencies) continue
+            val parts = line.split("=", limit = 2)
+            require(parts.size == 2) { "Unsupported foundry dependency" }
+            val name = unquoteToml(parts[0].trim())
+            require(soldeerName.matches(name) && seen.add(name)) { "Unsupported or duplicate foundry dependency" }
+            val exact = soldeerManifestVersion(parts[1].trim())
+            result += SoldeerDecl(name, exact)
+            require(result.size <= MAX_DECLARATIONS) { "Too many foundry dependencies" }
+        }
+        return result
+    }
+
+    private fun soldeerManifestVersion(value: String): String? {
+        if (value.startsWith("\"") && value.endsWith("\"") && value.length >= 2) {
+            val version = value.substring(1, value.length - 1).trim()
+            return if (soldeerExact.matches(version)) version else null
+        }
+        require(value.startsWith("{") && value.endsWith("}")) { "Unsupported foundry dependency" }
+        val body = value.substring(1, value.length - 1)
+        val version = Regex("""(?:^|,)\s*version\s*=\s*"([^"]+)"""").find(body)?.groupValues?.get(1)?.trim()
+        return if (version != null && soldeerExact.matches(version)) version else null
+    }
+
+    private fun parseSoldeerLock(text: String): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        var inDependency = false
+        var sawVersionHeader = false
+        var name: String? = null
+        var version: String? = null
+        fun flush() {
+            if (!inDependency) return
+            val dep = name ?: error("soldeer.lock dependency is missing a name")
+            val locked = version ?: error("soldeer.lock dependency is missing a version")
+            require(soldeerName.matches(dep)) { "Unsupported soldeer.lock name" }
+            require(result.put(dep, locked) == null) { "Duplicate soldeer.lock dependency" }
+            require(result.size <= MAX_LOCK_ENTRIES) { "Too many soldeer.lock dependencies" }
+            name = null
+            version = null
+            inDependency = false
+        }
+        for (raw in text.lineSequence()) {
+            val line = raw.substringBefore('#').trim()
+            if (line.isEmpty()) continue
+            when {
+                line == "[[dependencies]]" -> { flush(); inDependency = true }
+                line.startsWith("[") -> { flush(); error("Unsupported soldeer.lock table") }
+                !inDependency && line.startsWith("version") -> {
+                    require(!sawVersionHeader)
+                    val match = Regex("""^version\s*=\s*([0-9]+)\s*$""").matchEntire(line) ?: error("Unsupported soldeer.lock version")
+                    require(match.groupValues[1] == "1" || match.groupValues[1] == "2") { "Unsupported soldeer.lock version" }
+                    sawVersionHeader = true
+                }
+                inDependency -> {
+                    val parts = line.split("=", limit = 2)
+                    require(parts.size == 2) { "Unsupported soldeer.lock field" }
+                    val key = parts[0].trim()
+                    val value = unquoteToml(parts[1].trim())
+                    require(parts[1].trim().startsWith("\"") && parts[1].trim().endsWith("\"")) { "Unsupported soldeer.lock value" }
+                    when (key) {
+                        "name" -> { require(name == null); name = value }
+                        "version" -> { require(version == null); version = value }
+                        "url", "checksum", "integrity", "git", "rev" -> require(value.isNotEmpty())
+                        else -> error("Unsupported soldeer.lock field")
+                    }
+                }
+                else -> error("Unsupported soldeer.lock line")
+            }
+        }
+        flush()
+        return result
+    }
+
+    private fun unquoteToml(value: String): String =
+        if (value.startsWith("\"") && value.endsWith("\"") && value.length >= 2) value.substring(1, value.length - 1) else value
+
+    private val soldeerName = Regex("""[A-Za-z0-9@][A-Za-z0-9@._/-]{0,127}""")
+    private val soldeerExact = Regex("""[0-9]+(?:\.[0-9A-Za-z]+)*""")
+    private data class SoldeerDecl(val name: String, val exact: String?)
 }
