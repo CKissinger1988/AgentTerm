@@ -162,4 +162,46 @@ class UvLockfileConsistencyTest {
         assertEquals(LockfileConsistencyCheck.Status.MATCH, s[Triple("uv", "project.dependencies", "requests")])
         assertEquals(LockfileConsistencyCheck.Status.UNCHECKED, s[Triple("uv", "project.dependencies", "conditional")])
     }
+
+    @Test fun readsRequiresDistAfterDevDependencyTables() {
+        put(
+            "pyproject.toml",
+            """
+            [project]
+            dependencies = ["requests==2.31.0"]
+            """.trimIndent(),
+        )
+        put(
+            "uv.lock",
+            """
+            version = 1
+            revision = 3
+
+            [[package]]
+            name = "app"
+            version = "0.1.0"
+            source = { editable = "." }
+
+            [package.dev-dependencies]
+            dev = [
+             { name = "pytest", extra = ["cov"] },
+            ]
+
+            [package.metadata]
+            requires-dist = [
+             { name = "requests", specifier = "==2.31.0", extras = ["socks"] },
+            ]
+
+            [package.metadata.requires-dev]
+            dev = [
+             { name = "pytest", specifier = ">=8" },
+            ]
+            """.trimIndent(),
+        )
+        val report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertEquals(
+            LockfileConsistencyCheck.Status.MATCH,
+            statuses(report)[Triple("uv", "project.dependencies", "requests")],
+        )
+    }
 }

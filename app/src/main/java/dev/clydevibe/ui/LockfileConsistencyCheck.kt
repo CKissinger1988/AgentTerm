@@ -671,6 +671,7 @@ internal object LockfileConsistencyCheck {
 
     private data class UvRootLock(
         val requiresDist: Map<String, String>?,
+        val ambiguousRequiresDist: Set<String>,
         val dependencyNames: Set<String>,
     )
 
@@ -710,6 +711,7 @@ internal object LockfileConsistencyCheck {
         val norm = pepNormalize.replace(dep.name, "-").lowercase()
         val requiresDist = root.requiresDist
         if (requiresDist != null) {
+            if (norm in root.ambiguousRequiresDist) return Status.UNCHECKED
             if (norm !in requiresDist) return Status.MISSING_FROM_LOCK
             val lockSpec = requiresDist.getValue(norm).trim()
             return if (specifier == lockSpec) Status.MATCH else Status.DIFFERENT
@@ -726,8 +728,10 @@ internal object LockfileConsistencyCheck {
         var name: String? = null
         var rootPackages = 0
         var currentRequiresDist: Map<String, String>? = null
+        var currentAmbiguous: Set<String> = emptySet()
         var currentDependencyNames: Set<String>? = null
         var savedRequiresDist: Map<String, String>? = null
+        var savedAmbiguous: Set<String> = emptySet()
         var savedDependencyNames: Set<String> = emptySet()
         val lines = text.lineSequence().toList()
         var index = 0
@@ -736,6 +740,7 @@ internal object LockfileConsistencyCheck {
             if (isRoot) {
                 rootPackages++
                 savedRequiresDist = currentRequiresDist
+                savedAmbiguous = currentAmbiguous
                 savedDependencyNames = currentDependencyNames ?: emptySet()
             }
             inPackage = false
@@ -744,6 +749,7 @@ internal object LockfileConsistencyCheck {
             isRoot = false
             name = null
             currentRequiresDist = null
+            currentAmbiguous = emptySet()
             currentDependencyNames = null
         }
         while (index < lines.size) {
@@ -774,17 +780,18 @@ internal object LockfileConsistencyCheck {
                 continue
             }
             if (indent == 0 && trimmed.startsWith("[[")) error("Unsupported uv lock package table")
-            if (!inPackage || !packageBody) {
+            if (!inPackage) {
                 index++
                 continue
             }
             if (trimmed.startsWith("[") && !trimmed.startsWith("[[")) {
+                // Optional, dev, and group tables can appear before [package.metadata].
                 inMetadata = Regex("""^\[\s*package\.metadata\s*]\s*(?:#.*)?$""").matches(trimmed)
-                if (!inMetadata) packageBody = false
+                packageBody = !inMetadata
                 index++
                 continue
             }
-            if (!packageBody) {
+            if (!packageBody && !inMetadata) {
                 index++
                 continue
             }
@@ -810,10 +817,14 @@ internal object LockfileConsistencyCheck {
                 continue
             }
             if (inMetadata && Regex("""^requires-dist\s*=""").containsMatchIn(trimmed)) {
-                require(isRoot) { "requires-dist outside root package" }
+                if (!isRoot) {
+                    index = parseUvLockInlineArray(lines, index, raw, "requires-dist").nextIndex
+                    continue
+                }
                 val parsed = parseUvLockInlineArray(lines, index, raw, "requires-dist")
                 index = parsed.nextIndex
                 currentRequiresDist = parsed.requiresDist
+                currentAmbiguous = parsed.ambiguousRequiresDist
                 continue
             }
             if (!inMetadata && isRoot && Regex("""^dependencies\s*=""").containsMatchIn(trimmed)) {
@@ -827,11 +838,12 @@ internal object LockfileConsistencyCheck {
         flushPackage()
         require(versionLines == 1) { "Unsupported uv lock version" }
         require(rootPackages == 1) { "Root uv lock package missing or ambiguous" }
-        return UvRootLock(savedRequiresDist, savedDependencyNames)
+        return UvRootLock(savedRequiresDist, savedAmbiguous, savedDependencyNames)
     }
 
     private data class UvLockArrayParse(
         val requiresDist: Map<String, String>? = null,
+        val ambiguousRequiresDist: Set<String> = emptySet(),
         val dependencyNames: Set<String>? = null,
         val nextIndex: Int,
     )
@@ -846,15 +858,22 @@ internal object LockfileConsistencyCheck {
         val tables = extractUvInlineTables(arrayCollected.text)
         if (field == "requires-dist") {
             val result = linkedMapOf<String, String>()
+            val ambiguous = linkedSetOf<String>()
             for (table in tables) {
                 val fields = parseUvInlineTable(table)
                 val pkg = fields["name"] ?: error("Missing uv requires-dist name")
                 require(pepName.matches(pkg))
                 val norm = pepNormalize.replace(pkg, "-").lowercase()
-                require(result.put(norm, fields["specifier"] ?: "") == null) { "Duplicate uv requires-dist name" }
+                val specifier = fields["specifier"] ?: ""
+                val previous = result.putIfAbsent(norm, specifier)
+                if (previous != null && previous != specifier) ambiguous += norm
                 require(result.size <= MAX_LOCK_ENTRIES)
             }
-            return UvLockArrayParse(requiresDist = result, nextIndex = start + arrayCollected.lineCount)
+            return UvLockArrayParse(
+                requiresDist = result,
+                ambiguousRequiresDist = ambiguous,
+                nextIndex = start + arrayCollected.lineCount,
+            )
         }
         val names = linkedSetOf<String>()
         for (table in tables) {
@@ -950,17 +969,41 @@ internal object LockfileConsistencyCheck {
             require(key.matches(Regex("""[A-Za-z0-9_-]+""")))
             index++
             while (index < body.length && body[index].isWhitespace()) index++
-            require(index < body.length && body[index] == '"')
-            index++
-            val valueStart = index
-            while (index < body.length && body[index] != '"') {
-                require(body[index] != '\n' && body[index] != '\r')
+            if (index < body.length && body[index] == '"') {
                 index++
+                val valueStart = index
+                while (index < body.length && body[index] != '"') {
+                    require(body[index] != '\n' && body[index] != '\r')
+                    index++
+                }
+                require(index < body.length)
+                val value = body.substring(valueStart, index)
+                index++
+                require(result.put(key, value) == null) { "Duplicate uv inline table key" }
+            } else {
+                // Real uv entries can include array fields such as extras or hashes.
+                require(index < body.length && body[index] == '[') { "Unsupported uv inline table value" }
+                var depth = 0
+                var inString = false
+                while (index < body.length) {
+                    val char = body[index]
+                    if (inString) {
+                        if (char == '"') inString = false
+                    } else when (char) {
+                        '"' -> inString = true
+                        '[' -> depth++
+                        ']' -> {
+                            depth--
+                            if (depth == 0) {
+                                index++
+                                break
+                            }
+                        }
+                    }
+                    index++
+                }
+                require(depth == 0 && !inString) { "Unterminated uv inline table array" }
             }
-            require(index < body.length)
-            val value = body.substring(valueStart, index)
-            index++
-            require(result.put(key, value) == null) { "Duplicate uv inline table key" }
         }
         return result
     }
