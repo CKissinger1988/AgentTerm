@@ -376,6 +376,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "xmake-requires.lock"))) {
+            val outcome = runCatching { checkXmakeLock(project) }.getOrElse {
+                Outcome(emptyList(), "xmake: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (present(File(project, "spack.lock"))) {
             val outcome = runCatching { checkSpackLock(project) }.getOrElse {
                 Outcome(emptyList(), "spack: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
@@ -531,7 +538,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot or carton.lock, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, requirements.txt with requirements.lock, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, spago.yaml with spago.lock, buf.yaml with buf.lock, Gopkg.toml with Gopkg.lock, glide.yaml with glide.lock, gems.rb with gems.locked, Puppetfile with Puppetfile.lock, or Cheffile with Cheffile.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot or carton.lock, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, requirements.txt with requirements.lock, xmake.lua with xmake-requires.lock, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, spago.yaml with spago.lock, buf.yaml with buf.lock, Gopkg.toml with Gopkg.lock, glide.yaml with glide.lock, gems.rb with gems.locked, Puppetfile with Puppetfile.lock, or Cheffile with Cheffile.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -7030,6 +7037,373 @@ internal object LockfileConsistencyCheck {
                 "Dev dependencies, hashes, lock-only packages, and full resolution are not compared. No rye command was executed.",
         )
     }
+
+    private fun checkXmakeLock(project: File): Outcome {
+        val manifestFile = File(project, "xmake.lua")
+        if (!present(manifestFile)) return Outcome(emptyList(), "xmake: no xmake.lua present.")
+        val manifestText = readText(manifestFile, MANIFEST_BYTES)
+        val declared = parseXmakeRequires(manifestText)
+        if (declared.isEmpty() && manifestText.contains("includes(")) {
+            return Outcome(
+                emptyList(),
+                "xmake: root xmake.lua uses includes(); nested xmake.lua files are not scanned for add_requires, so no rows were produced.",
+            )
+        }
+        val locked = parseXmakeRequiresLock(readText(File(project, "xmake-requires.lock"), LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val platformVersions = locked[dep.name]
+            val status = when {
+                platformVersions.isNullOrEmpty() -> Status.MISSING_FROM_LOCK
+                dep.exactVersion == null -> Status.UNCHECKED
+                else -> {
+                    val versions = platformVersions.values.toSet()
+                    when {
+                        versions.size != 1 -> Status.UNCHECKED
+                        versions.single() == dep.exactVersion -> Status.MATCH
+                        else -> Status.DIFFERENT
+                    }
+                }
+            }
+            Row("xmake", "requires", dep.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "xmake",
+            rows,
+            "Root xmake.lua add_requires declarations compare with xmake-requires.lock package versions. " +
+                "An exact single-token version compares when every platform section that contains the package agrees on that version. " +
+                "A bare name, range, options table, or nested includes without root add_requires stays unchecked or produces no rows. " +
+                "Lock-only packages, nested xmake.lua files, hashes, and full resolution are not compared. No xmake command was executed.",
+        )
+    }
+
+    private data class XmakeDecl(val name: String, val exactVersion: String?)
+
+    private fun parseXmakeRequires(text: String): List<XmakeDecl> {
+        val lines = text.lineSequence().toList()
+        val result = mutableListOf<XmakeDecl>()
+        val seen = mutableSetOf<String>()
+        var index = 0
+        while (index < lines.size) {
+            var raw = lines[index]
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("--")) {
+                index++
+                continue
+            }
+            if (!trimmed.substringBefore("--").trim().startsWith("add_requires(")) {
+                index++
+                continue
+            }
+            val builder = StringBuilder()
+            var parenDepth = 0
+            var started = false
+            while (index < lines.size) {
+                val fragment = lines[index].substringBefore("--")
+                for (char in fragment) {
+                    if (char == '(') {
+                        parenDepth++
+                        started = true
+                    } else if (char == ')') {
+                        require(parenDepth > 0)
+                        parenDepth--
+                    }
+                }
+                builder.append(fragment)
+                if (started && parenDepth == 0) break
+                builder.append('\n')
+                index++
+            }
+            require(started && parenDepth == 0) { "Unterminated add_requires call" }
+            val call = builder.toString().trim()
+            require(call.startsWith("add_requires(") && call.endsWith(")")) { "Unsupported add_requires call" }
+            val body = call.substring("add_requires(".length, call.length - 1).trim()
+            val pkg = readXmakeQuotedString(body) ?: error("Unsupported add_requires package")
+            val afterPkg = body.substring(pkg.range.last + 1).trim()
+            require(!afterPkg.startsWith("\"") && !afterPkg.startsWith("'")) { "Multiple add_requires packages" }
+            if (afterPkg.isNotEmpty()) {
+                require(afterPkg.startsWith(",")) { "Unsupported add_requires call" }
+                val tableBody = afterPkg.substring(1).trim()
+                require(tableBody.isEmpty() || tableBody.startsWith("{")) { "Unsupported add_requires call" }
+                if (tableBody.isNotEmpty()) require(readXmakeBalancedBraces(tableBody, 0)?.second == tableBody.length) { "Unsupported add_requires table" }
+            }
+            val content = pkg.value.trim()
+            require(content.isNotEmpty()) { "Empty add_requires package" }
+            val nameMatch = xmakePackageName.matchAt(content, 0) ?: error("Unsupported xmake package name")
+            val name = nameMatch.value
+            val remainder = content.substring(name.length).trim()
+            val exactVersion = xmakeExactDeclaredVersion(remainder)
+            require(seen.add(name)) { "Duplicate xmake package declaration" }
+            result += XmakeDecl(name, exactVersion)
+            require(result.size <= MAX_DECLARATIONS) { "Too many xmake declarations" }
+            index++
+        }
+        return result
+    }
+
+    private fun xmakeExactDeclaredVersion(remainder: String): String? {
+        if (remainder.isEmpty()) return null
+        if (remainder.any { it in "=><~^*" }) return null
+        val token = remainder.substringBefore(' ').trim()
+        require(token.isNotEmpty() && token == remainder) { "Unsupported xmake version constraint" }
+        require(xmakeVersionToken.matches(token)) { "Unsupported xmake version" }
+        // xmake wildcards such as "3.x" are not exact pins.
+        if (token.split('.', '-', '+').any { it.equals("x", ignoreCase = true) }) return null
+        return token
+    }
+
+    private data class XmakeQuoted(val value: String, val range: IntRange)
+
+    private fun readXmakeQuotedString(body: String): XmakeQuoted? {
+        if (body.isEmpty()) return null
+        val quote = body[0]
+        if (quote != '"' && quote != '\'') return null
+        var index = 1
+        while (index < body.length) {
+            val char = body[index]
+            if (char == '\\') error("Unsupported escape in add_requires string")
+            if (char == quote) return XmakeQuoted(body.substring(1, index), 0..index)
+            index++
+        }
+        error("Unterminated add_requires string")
+    }
+
+    private fun readXmakeBalancedBraces(text: String, start: Int): Pair<Int, Int>? {
+        if (start >= text.length || text[start] != '{') return null
+        var depth = 0
+        var index = start
+        while (index < text.length) {
+            when (text[index]) {
+                '{', '}' -> {
+                    if (text[index] == '{') depth++
+                    else depth--
+                    if (depth == 0) return start to (index + 1)
+                }
+            }
+            index++
+        }
+        return null
+    }
+
+    private fun parseXmakeRequiresLock(text: String): Map<String, Map<String, String>> {
+        val parser = XmakeRequiresLockParser(text)
+        return parser.parse()
+    }
+
+    private class XmakeRequiresLockParser(private val text: String) {
+        private var index = 0
+        private var lockEntries = 0
+
+        fun parse(): Map<String, Map<String, String>> {
+            skipWsAndComments()
+            require(index < text.length && text[index] == '{') { "Unsupported xmake-requires.lock" }
+            index++
+            skipWsAndComments()
+            var metaOk = false
+            val result = linkedMapOf<String, MutableMap<String, String>>()
+            while (true) {
+                skipWsAndComments()
+                if (index < text.length && text[index] == '}') {
+                    index++
+                    break
+                }
+                val key = readTableKey() ?: error("Unsupported xmake-requires.lock key")
+                skipWsAndComments()
+                require(index < text.length && text[index] == '=') { "Unsupported xmake-requires.lock entry" }
+                index++
+                skipWsAndComments()
+                require(index < text.length && text[index] == '{') { "Unsupported xmake-requires.lock value" }
+                if (key == "__meta__") {
+                    metaOk = parseMetaTable()
+                } else {
+                    parsePlatformTable(key, result)
+                }
+                skipWsAndComments()
+                if (index < text.length && text[index] == ',') index++
+            }
+            skipWsAndComments()
+            require(index == text.length && metaOk) { "Unsupported xmake-requires.lock meta" }
+            return result.mapValues { it.value.toMap() }
+        }
+
+        private fun parseMetaTable(): Boolean {
+            index++
+            var version: String? = null
+            while (true) {
+                skipWsAndComments()
+                if (index < text.length && text[index] == '}') {
+                    index++
+                    return version == "1.0"
+                }
+                val field = readBareKey() ?: return false
+                skipWsAndComments()
+                require(index < text.length && text[index] == '=')
+                index++
+                skipWsAndComments()
+                val value = readQuotedString() ?: return false
+                if (field == "version") {
+                    require(version == null)
+                    version = value
+                }
+                skipWsAndComments()
+                if (index < text.length && text[index] == ',') index++
+            }
+        }
+
+        private fun parsePlatformTable(platform: String, result: MutableMap<String, MutableMap<String, String>>) {
+            index++
+            while (true) {
+                skipWsAndComments()
+                if (index < text.length && text[index] == '}') {
+                    index++
+                    return
+                }
+                val key = readTableKey() ?: error("Unsupported xmake-requires.lock package key")
+                val packageName = xmakeLockPackageName(key)
+                skipWsAndComments()
+                require(index < text.length && text[index] == '=')
+                index++
+                skipWsAndComments()
+                require(index < text.length && text[index] == '{')
+                val version = parsePackageTable()
+                lockEntries++
+                require(lockEntries <= MAX_LOCK_ENTRIES) { "Too many xmake lock entries" }
+                val versions = result.getOrPut(packageName) { linkedMapOf() }
+                val previous = versions.put(platform, version)
+                if (previous != null && previous != version) error("Conflicting xmake lock versions")
+                skipWsAndComments()
+                if (index < text.length && text[index] == ',') index++
+            }
+        }
+
+        private fun parsePackageTable(): String {
+            index++
+            var version: String? = null
+            while (true) {
+                skipWsAndComments()
+                if (index < text.length && text[index] == '}') {
+                    index++
+                    return version ?: error("xmake lock package missing version")
+                }
+                val field = readBareKey() ?: error("Unsupported xmake lock field")
+                skipWsAndComments()
+                require(index < text.length && text[index] == '=')
+                index++
+                skipWsAndComments()
+                if (index < text.length && text[index] == '{') {
+                    skipNestedTable()
+                } else {
+                    val value = readQuotedString() ?: error("Unsupported xmake lock field value")
+                    if (field == "version") {
+                        require(version == null)
+                        require(xmakeVersionToken.matches(value))
+                        version = value
+                    }
+                }
+                skipWsAndComments()
+                if (index < text.length && text[index] == ',') index++
+            }
+        }
+
+        private fun skipNestedTable() {
+            require(text[index] == '{')
+            var depth = 0
+            var quote: Char? = null
+            while (index < text.length) {
+                val char = text[index]
+                if (quote != null) {
+                    require(char != '\\') { "Unsupported escape in xmake lock string" }
+                    if (char == quote) quote = null
+                } else when (char) {
+                    '"', '\'' -> quote = char
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) {
+                            index++
+                            return
+                        }
+                    }
+                }
+                index++
+            }
+            error("Unterminated xmake lock table")
+        }
+
+        private fun readTableKey(): String? {
+            skipWsAndComments()
+            if (index >= text.length) return null
+            return when (text[index]) {
+                '"' -> readBracketedStringKey()
+                '[' -> {
+                    index++
+                    skipWsAndComments()
+                    val key = readQuotedString() ?: return null
+                    skipWsAndComments()
+                    require(index < text.length && text[index] == ']') { "Unsupported xmake lock key" }
+                    index++
+                    key
+                }
+                else -> readBareKey()
+            }
+        }
+
+        private fun readBracketedStringKey(): String? {
+            val value = readQuotedString() ?: return null
+            return value
+        }
+
+        private fun readBareKey(): String? {
+            skipWsAndComments()
+            val start = index
+            while (index < text.length && (text[index].isLetterOrDigit() || text[index] == '_' || text[index] == '-')) index++
+            if (start == index) return null
+            return text.substring(start, index)
+        }
+
+        private fun readQuotedString(): String? {
+            skipWsAndComments()
+            if (index >= text.length) return null
+            val quote = text[index]
+            if (quote != '"' && quote != '\'') return null
+            index++
+            val start = index
+            while (index < text.length) {
+                if (text[index] == '\\') error("Unsupported escape in xmake lock string")
+                if (text[index] == quote) {
+                    val value = text.substring(start, index)
+                    index++
+                    return value
+                }
+                index++
+            }
+            error("Unterminated xmake lock string")
+        }
+
+        private fun skipWsAndComments() {
+            while (index < text.length) {
+                val char = text[index]
+                if (char.isWhitespace()) {
+                    index++
+                    continue
+                }
+                if (char == '-' && index + 1 < text.length && text[index + 1] == '-') {
+                    index += 2
+                    while (index < text.length && text[index] != '\n' && text[index] != '\r') index++
+                    continue
+                }
+                break
+            }
+        }
+    }
+
+    private fun xmakeLockPackageName(key: String): String {
+        val body = key.substringBefore('#').trim()
+        val match = xmakePackageName.matchAt(body, 0) ?: error("Unsupported xmake lock package key")
+        return match.value
+    }
+
+    private val xmakePackageName = Regex("""[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}""")
+    private val xmakeVersionToken = Regex("""[A-Za-z0-9][A-Za-z0-9.+_:-]{0,127}""")
 
     /** Compares root spack.yaml specs with spack.lock root versions. */
     private fun checkSpackLock(project: File): Outcome {
