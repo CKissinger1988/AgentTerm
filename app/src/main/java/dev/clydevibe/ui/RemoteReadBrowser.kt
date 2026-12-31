@@ -32,7 +32,7 @@ internal object RemoteReadBrowser {
 
     /** Read complete bounded manifests and suggest only literal task names, never script bodies. */
     fun declaredTasks(name: String, preview: Preview): List<String> {
-        if (preview.truncated || preview.text.length > MAX_PREVIEW_BYTES) return emptyList()
+        if (preview.truncated || preview.text.length > MAX_PREVIEW_BYTES || preview.text.contains('\u0000')) return emptyList()
         val safeName = Regex("[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
         val tasks = linkedSetOf<String>()
         fun add(prefix: String, target: String) {
@@ -58,8 +58,175 @@ internal object RemoteReadBrowser {
                 val legacy = Regex("""(?m)^\s*task\s+([A-Za-z][A-Za-z0-9_.-]{0,63})\b""")
                 (registered.findAll(preview.text) + legacy.findAll(preview.text)).forEach { add("./gradlew", it.groupValues[1]) }
             }
+            "Cargo.toml" -> if (hasCargoStaticMarkers(preview.text)) tasks.addAll(listOf("cargo build", "cargo test"))
+            "go.mod" -> if (hasGoModuleStaticMarkers(preview.text)) tasks.addAll(listOf("go build ./...", "go test ./..."))
         }
         return tasks.toList().sorted()
+    }
+
+    /** Conservative static markers only; this does not validate all TOML or Cargo semantics. */
+    private fun hasCargoStaticMarkers(text: String): Boolean {
+        val header = Regex("""^\[([A-Za-z0-9_.-]+)]\s*(?:#.*)?$""")
+        val packageName = Regex("""^name\s*=\s*\"([A-Za-z][A-Za-z0-9_-]{0,63})\"\s*(?:#.*)?$""")
+        val packageVersion = Regex("""^version\s*=\s*\"((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\"\s*(?:#.*)?$""")
+        var table = ""
+        var sawPackage = false
+        var sawWorkspace = false
+        var name: String? = null
+        var version: String? = null
+        var workspaceMembership = false
+        var sawMembers = false
+        val lines = text.lineSequence().toList()
+        var index = 0
+        while (index < lines.size) {
+            val raw = lines[index++]
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith('#')) continue
+            if (line.startsWith("[[")) {
+                if (!Regex("""^\[\[[A-Za-z0-9_.-]+]]\s*(?:#.*)?$""").matches(line)) return false
+                table = ""
+                continue
+            }
+            if (line.startsWith("[")) {
+                val match = header.matchEntire(line) ?: return false
+                table = match.groupValues[1]
+                if (table == "package") {
+                    if (sawPackage) return false
+                    sawPackage = true
+                }
+                if (table == "workspace") {
+                    if (sawWorkspace) return false
+                    sawWorkspace = true
+                }
+                continue
+            }
+            if (table == "package") {
+                val key = line.substringBefore('=', "").trim()
+                if (key == "name") {
+                    val match = packageName.matchEntire(line) ?: return false
+                    if (name != null) return false
+                    name = match.groupValues[1]
+                }
+                if (key == "version") {
+                    val match = packageVersion.matchEntire(line) ?: return false
+                    if (version != null) return false
+                    version = match.groupValues[1]
+                }
+            }
+            val key = line.substringBefore('=', "").trim()
+            if (table == "workspace" && key == "members") {
+                if (sawMembers) return false
+                val rhs = line.substringAfter('=', "")
+                val parsed = readTomlStringArray(lines, index, rhs) ?: return false
+                val (members, nextIndex) = parsed
+                if (members.isEmpty() || members.toSet().size != members.size) return false
+                index = nextIndex
+                sawMembers = true
+                workspaceMembership = true
+            }
+        }
+        val packageValid = sawPackage && name != null && version != null
+        return packageValid || (sawWorkspace && workspaceMembership)
+    }
+
+    private fun readTomlStringArray(lines: List<String>, nextLine: Int, rhs: String): Pair<List<String>, Int>? {
+        if (rhs.length > 8 * 1024) return null
+        val array = StringBuilder(rhs)
+        var quote: Char? = null
+        var escaped = false
+        var comment = false
+        var opened = false
+        var closed = false
+        var lineCount = 1
+        fun scan(fragment: String) {
+            for (char in fragment) {
+                if (closed) break
+                if (comment) {
+                    if (char == '\n') comment = false
+                } else if (quote != null) {
+                    if (quote == '"' && char == '\\' && !escaped) escaped = true
+                    else if (char == quote && !escaped) quote = null
+                    else escaped = false
+                } else when (char) {
+                    '#' -> comment = true
+                    '"', '\'' -> quote = char
+                    '[' -> { if (opened) throw IllegalArgumentException(); opened = true }
+                    ']' -> { if (!opened) throw IllegalArgumentException(); closed = true }
+                }
+            }
+        }
+        try { scan(rhs) } catch (_: IllegalArgumentException) { return null }
+        var index = nextLine
+        while (!closed && index < lines.size) {
+            if (lineCount >= 64 || array.length >= 8 * 1024) return null
+            val line = lines[index++]
+            if (array.length + 1 + line.length > 8 * 1024) return null
+            array.append('\n').append(line)
+            lineCount++
+            try { scan("\n$line") } catch (_: IllegalArgumentException) { return null }
+        }
+        if (!closed || quote != null || array.length > 8 * 1024) return null
+        val value = array.toString()
+        val opening = value.indexOfFirst { !it.isWhitespace() }
+        if (opening < 0 || value[opening] != '[') return null
+        val members = mutableListOf<String>()
+        var position = opening + 1
+        var afterValue = false
+        while (position < value.length) {
+            while (position < value.length && value[position].isWhitespace()) position++
+            if (position < value.length && value[position] == '#') {
+                while (position < value.length && value[position] != '\n') position++
+                continue
+            }
+            if (position >= value.length) return null
+            if (value[position] == ']') {
+                if (value.substring(position + 1).trim().let { it.isNotEmpty() && !it.startsWith('#') }) return null
+                return members to index
+            }
+            if (afterValue) {
+                if (value[position] != ',') return null
+                position++
+                afterValue = false
+                continue
+            }
+            val delimiter = value[position]
+            if (delimiter != '"' && delimiter != '\'') return null
+            position++
+            val start = position
+            while (position < value.length && value[position] != delimiter) {
+                if (value[position] == '\n' || value[position] == '\r' || value[position] == '\\') return null
+                position++
+            }
+            if (position >= value.length || position == start) return null
+            members += value.substring(start, position)
+            position++
+            afterValue = true
+        }
+        return null
+    }
+
+    private fun hasGoModuleStaticMarkers(text: String): Boolean {
+        /** Static markers only; other go.mod directives are not fully parsed. */
+        val moduleLine = Regex("""^module[ \t]+([A-Za-z0-9][A-Za-z0-9._~-]*(?:/[A-Za-z0-9][A-Za-z0-9._~-]*)*)[ \t]*$""")
+        val goLine = Regex("""^go[ \t]+(1\.[0-9]+(?:\.[0-9]+)?)[ \t]*$""")
+        var module: String? = null
+        var goVersion: String? = null
+        for (raw in text.lineSequence()) {
+            val commentAt = raw.indexOf("//")
+            val code = if (commentAt >= 0 && (commentAt == 0 || raw[commentAt - 1].isWhitespace())) raw.substring(0, commentAt) else raw
+            val line = code.trim()
+            if (line.isEmpty()) continue
+            if (line == "module" || line.startsWith("module ") || line.startsWith("module\t")) {
+                val match = moduleLine.matchEntire(line) ?: return false
+                if (module != null) return false
+                module = match.groupValues[1]
+            } else if (line == "go" || line.startsWith("go ") || line.startsWith("go\t")) {
+                val match = goLine.matchEntire(line) ?: return false
+                if (goVersion != null) return false
+                goVersion = match.groupValues[1]
+            }
+        }
+        return module != null && goVersion != null
     }
 
     /** The suggested task must target the folder containing the inspected manifest. */

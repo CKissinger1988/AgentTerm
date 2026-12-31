@@ -27,11 +27,12 @@ class RemoteReadBrowserTest {
     }
 
     @Test fun parsesBoundedRecordsAndManifestHintsWithoutRunningCommands() {
-        val raw = "f\tpackage.json\u0000d\tsrc\u0000f\tbad\nname\u0000"
+        val raw = "f\tpackage.json\u0000f\tCargo.toml\u0000f\tgo.mod\u0000d\tsrc\u0000f\tbad\nname\u0000"
         val listing = RemoteReadBrowser.listing(frame(raw.toByteArray())).getOrThrow()
-        assertEquals(listOf("src", "package.json"), listing.entries.map { it.name })
+        assertEquals(listOf("src", "Cargo.toml", "go.mod", "package.json"), listing.entries.map { it.name })
         assertEquals(1, listing.skipped)
-        assertEquals(listOf("npm run build", "npm test"), RemoteReadBrowser.suggestedTasks(listing.entries))
+        assertEquals(listOf("npm run build", "npm test", "cargo build", "cargo test", "go build ./...", "go test ./..."),
+            RemoteReadBrowser.suggestedTasks(listing.entries))
         assertTrue(RemoteReadBrowser.listing("unframed response").isFailure)
         assertTrue(RemoteReadBrowser.preview(frame(byteArrayOf(0, 1, 2))).isFailure)
         val longText = "a".repeat(RemoteReadBrowser.MAX_PREVIEW_BYTES + 1)
@@ -51,6 +52,45 @@ class RemoteReadBrowserTest {
             RemoteReadBrowser.Preview("tasks.register(\"assembleDemo\") {}", false)))
         assertEquals("/project/folder name", RemoteReadBrowser.taskFolder(profile, listOf("folder name")).remotePath)
         assertTrue(runCatching { RemoteReadBrowser.taskFolder(profile, listOf("..")) }.isFailure)
+    }
+
+    @Test fun nativeManifestSuggestionsNeedCompleteBoundedStaticMarkers() {
+        val cargo = """
+            [package]
+            name = "sample"
+            version = "0.1.0"
+        """.trimIndent()
+        val workspace = """
+            [workspace]
+            members = [
+                "crates/one", # one member
+                "crates/two",
+            ]
+        """.trimIndent()
+        val go = "module example.com/team/project\n\ngo 1.23.0\n"
+        val tabGo = "module\texample.com/team/project // comment\ngo\t1.23\n"
+        val cargoTasks = RemoteReadBrowser.declaredTasks("Cargo.toml", RemoteReadBrowser.Preview(cargo, false))
+        val goTasks = RemoteReadBrowser.declaredTasks("go.mod", RemoteReadBrowser.Preview(go, false))
+        assertEquals(listOf("cargo build", "cargo test"), cargoTasks)
+        assertEquals(listOf("cargo build", "cargo test"), RemoteReadBrowser.declaredTasks("Cargo.toml", RemoteReadBrowser.Preview(workspace, false)))
+        assertEquals(listOf("go build ./...", "go test ./..."), goTasks)
+        assertEquals(listOf("go build ./...", "go test ./..."), RemoteReadBrowser.declaredTasks("go.mod", RemoteReadBrowser.Preview(tabGo, false)))
+        assertEquals("/project/", RemoteReadBrowser.taskFolder(profile, emptyList()).remotePath)
+        assertEquals("/project/crate", RemoteReadBrowser.taskFolder(profile, listOf("crate")).remotePath)
+        assertTrue(RemoteReadBrowser.declaredTasks("Cargo.toml", RemoteReadBrowser.Preview(cargo, true)).isEmpty())
+        assertTrue(RemoteReadBrowser.declaredTasks("go.mod", RemoteReadBrowser.Preview(go, true)).isEmpty())
+        assertEquals(listOf("cargo build", "cargo test"), RemoteReadBrowser.declaredTasks("Cargo.toml", RemoteReadBrowser.Preview(cargo, false)))
+        assertEquals(listOf("go build ./...", "go test ./..."), RemoteReadBrowser.declaredTasks("go.mod", RemoteReadBrowser.Preview(go, false)))
+        assertEquals("/project/subproject", RemoteReadBrowser.taskFolder(profile, listOf("subproject")).remotePath)
+        assertTrue(RemoteReadBrowser.declaredTasks("Cargo.toml", RemoteReadBrowser.Preview("[package]\nname = 1\nversion = \"0.1.0\"", false)).isEmpty())
+        assertTrue(RemoteReadBrowser.declaredTasks("Cargo.toml", RemoteReadBrowser.Preview("[workspace]\nmembers = [\"a\"", false)).isEmpty())
+        assertTrue(RemoteReadBrowser.declaredTasks("Cargo.toml", RemoteReadBrowser.Preview("[workspace]\nmembers = [\n\"a\",\n\"a\",\n]", false)).isEmpty())
+        assertTrue(RemoteReadBrowser.declaredTasks("Cargo.toml", RemoteReadBrowser.Preview("[package]\nname_extra = \"sample\"\nversion = \"0.1.0\"", false)).isEmpty())
+        assertTrue(RemoteReadBrowser.declaredTasks("go.mod", RemoteReadBrowser.Preview("module\n\ngo 1.23", false)).isEmpty())
+        assertTrue(RemoteReadBrowser.declaredTasks("go.mod", RemoteReadBrowser.Preview("module example.com/a\ngo latest", false)).isEmpty())
+        assertTrue(RemoteReadBrowser.declaredTasks("go.mod", RemoteReadBrowser.Preview("module example.com//a\ngo 1.23", false)).isEmpty())
+        assertTrue(RemoteReadBrowser.declaredTasks("go.mod", RemoteReadBrowser.Preview("module example.com/a//b\ngo 1.23", false)).isEmpty())
+        assertTrue(RemoteReadBrowser.declaredTasks("go.mod", RemoteReadBrowser.Preview("modulex example.com/a\ngo 1.23", false)).isEmpty())
     }
 
     @Test fun actualReadOnlyScriptListsPreviewsAndRefusesSymlinkEscape() {

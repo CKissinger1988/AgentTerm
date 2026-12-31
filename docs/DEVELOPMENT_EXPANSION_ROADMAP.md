@@ -243,13 +243,13 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Bounded nested filename search (up to eight levels, no symlink traversal, generated directories pruned).
 
-- Declared task suggestions from complete bounded npm, Makefile and Gradle manifest previews, with explicit folder/command review and no execution during discovery.
+- Declared task suggestions from complete bounded npm, Makefile, Gradle, Cargo and Go manifest previews. Cargo/Go previews use conservative static package/workspace/module markers, not full manifest validity, and fixed build/test commands. Existing filename hints remain available. Suggestions retain explicit folder/command review; discovery executes no command and makes no dependency-resolution claim.
 
 - Explicit bounded existing-file remote text replacement with before/after review, SHA-256 and identity revalidation, no-symlink child traversal, cooperative locking and same-directory atomic replacement. Requires a compatible Linux/Python host; no automatic retry on ambiguous connection failure.
 
 - Remote replacement rejects extended attributes and refuses replacement if the remote host cannot inspect them, preventing silent loss of metadata.
 
-- Optional native tracked remote task mode uses noninteractive authenticated SSH with strict known-host verification, bounded redacted live output, explicit local connection stop, and per-project metadata-only history. Interactive SSH task mode remains available for authentication prompts. Transport failures or interrupted runs remain unknown; disconnect is not proof that the remote process stopped.
+- Optional native tracked remote task mode uses noninteractive authenticated SSH with strict known-host verification, bounded redacted live output, explicit local connection stop, and per-project metadata-only history. History decoding requires strict JSON field types, canonical UUIDs and consistent outcome/exit-code evidence; malformed root data fails closed, malformed rows are discarded, and all rows in duplicate-ID or ambiguous-sequence groups are discarded. Interactive SSH task mode remains available for authentication prompts. Transport failures or interrupted runs remain unknown; disconnect is not proof that the remote process stopped.
 
 - Native tracked remote task sequences accept 2–5 explicitly reviewed commands on the same trusted SSH profile. Each succeeding step requires fresh foreground approval after an observed successful result; failed, stopped or unknown outcomes cannot advance. Metadata-only history correlates sequence ID and step; commands, endpoint details and output are not retained. A local disconnect does not guarantee remote process termination.
 
