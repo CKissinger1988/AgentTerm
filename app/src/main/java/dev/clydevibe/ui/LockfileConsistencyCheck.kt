@@ -493,6 +493,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "Puppetfile.lock"))) {
+            val outcome = runCatching { checkPuppetfileLock(project) }.getOrElse {
+                Outcome(emptyList(), "Puppetfile: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -501,7 +508,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, spago.yaml with spago.lock, buf.yaml with buf.lock, Gopkg.toml with Gopkg.lock, glide.yaml with glide.lock, or gems.rb with gems.locked)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, spago.yaml with spago.lock, buf.yaml with buf.lock, Gopkg.toml with Gopkg.lock, glide.yaml with glide.lock, gems.rb with gems.locked, or Puppetfile with Puppetfile.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -10079,4 +10086,133 @@ internal object LockfileConsistencyCheck {
     private val glideName = Regex("""[A-Za-z0-9][A-Za-z0-9._~/-]{0,200}""")
     private val glideCommit = Regex("""[0-9a-fA-F]{40}""")
     private data class GlideDep(val section: String, val name: String, val commit: String?)
+
+    private fun checkPuppetfileLock(project: File): Outcome {
+        val manifestFile = File(project, "Puppetfile")
+        require(present(manifestFile)) { "Puppetfile is required" }
+        val lockFile = File(project, "Puppetfile.lock")
+        require(present(lockFile)) { "Puppetfile.lock is required" }
+        val declared = parsePuppetfile(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parsePuppetfileLock(readText(lockFile, LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val version = locked[puppetKey(dep.name)]
+            val status = when {
+                version == null -> Status.MISSING_FROM_LOCK
+                dep.exact != null && dep.exact == version -> Status.MATCH
+                dep.exact != null -> Status.DIFFERENT
+                else -> Status.UNCHECKED
+            }
+            Row("Puppetfile", "mod", dep.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "Puppetfile",
+            rows,
+            "Only an exact quoted module version compares with the Puppetfile.lock spec version. " +
+                "Unversioned modules, ranges, :latest, and git sources stay unchecked when the lock contains that module. " +
+                "Lock names may use a slash or a hyphen between the author and module. " +
+                "Lock-only modules and full resolution are not compared. No librarian-puppet command was executed.",
+        )
+    }
+
+    private data class PuppetDep(val name: String, val exact: String?)
+
+    private fun parsePuppetfile(text: String): List<PuppetDep> {
+        val result = mutableListOf<PuppetDep>()
+        val seen = mutableSetOf<String>()
+        for (raw in text.lineSequence()) {
+            val line = stripPuppetComment(raw).trim()
+            if (line.isEmpty() || line.startsWith("#!")) continue
+            if (puppetForge.matches(line)) continue
+            val match = puppetMod.matchEntire(line) ?: error("Unsupported Puppetfile line")
+            val name = match.groupValues[1].ifEmpty { match.groupValues[2] }
+            require(puppetName.matches(name)) { "Unsupported Puppetfile module name" }
+            require(seen.add(puppetKey(name))) { "Duplicate Puppetfile module" }
+            val quoted = match.groupValues[3].ifEmpty { match.groupValues[4] }
+            val flag = match.groupValues[5]
+            val exact = when {
+                quoted.isEmpty() && flag.isEmpty() -> null
+                flag.isNotEmpty() -> null
+                puppetExact.matches(quoted) -> quoted
+                puppetRange.matches(quoted) -> null
+                else -> error("Unsupported Puppetfile version")
+            }
+            result += PuppetDep(name, exact)
+            require(result.size <= MAX_DECLARATIONS) { "Too many Puppetfile modules" }
+        }
+        return result
+    }
+
+    private fun parsePuppetfileLock(text: String): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        var section: String? = null
+        var inSpecs = false
+        var sawSource = false
+        for (raw in text.lineSequence()) {
+            if (raw.isBlank()) continue
+            when {
+                raw == "FORGE" || raw == "GIT" || raw == "PATH" || raw == "DEPENDENCIES" -> {
+                    require(section == null || inSpecs || section == "DEPENDENCIES" || sawSource) { "Puppetfile.lock section ended early" }
+                    section = raw
+                    inSpecs = false
+                    sawSource = raw == "DEPENDENCIES"
+                }
+                section == null -> error("Puppetfile.lock content before a section")
+                section == "DEPENDENCIES" -> {
+                    require(raw.startsWith("  ") && !raw.startsWith("   ")) { "Unsupported Puppetfile.lock dependency" }
+                    require(puppetDependency.matches(raw.trim())) { "Malformed Puppetfile.lock dependency" }
+                }
+                raw == "  specs:" -> {
+                    require(section != "DEPENDENCIES" && sawSource) { "Puppetfile.lock specs before a source" }
+                    inSpecs = true
+                }
+                !inSpecs && raw.startsWith("  ") && !raw.startsWith("    ") -> {
+                    val field = raw.trim()
+                    require(field.startsWith("remote: ") || field.startsWith("ref: ") || field.startsWith("sha: ") || field.startsWith("path: ")) {
+                        "Unsupported Puppetfile.lock source field"
+                    }
+                    sawSource = true
+                }
+                inSpecs && raw.startsWith("      ") -> {
+                    require(puppetLockDep.matches(raw.trim())) { "Malformed Puppetfile.lock nested dependency" }
+                }
+                inSpecs && raw.startsWith("    ") && !raw.startsWith("     ") -> {
+                    val hit = puppetLockSpec.matchEntire(raw.trim()) ?: error("Malformed Puppetfile.lock spec")
+                    val name = hit.groupValues[1]
+                    val version = hit.groupValues[2]
+                    require(puppetName.matches(name)) { "Unsupported Puppetfile.lock module name" }
+                    require(puppetExact.matches(version)) { "Unsupported Puppetfile.lock version" }
+                    require(result.put(puppetKey(name), version) == null) { "Duplicate Puppetfile.lock module" }
+                    require(result.size <= MAX_LOCK_ENTRIES) { "Too many Puppetfile.lock modules" }
+                }
+                else -> error("Unsupported Puppetfile.lock line")
+            }
+        }
+        require(result.isNotEmpty()) { "Empty Puppetfile.lock" }
+        return result
+    }
+
+    private fun stripPuppetComment(line: String): String {
+        var quote: Char? = null
+        for (index in line.indices) {
+            val char = line[index]
+            if (quote == null && (char == '\'' || char == '"')) quote = char
+            else if (quote != null && char == quote) quote = null
+            else if (quote == null && char == '#') return line.substring(0, index)
+        }
+        require(quote == null) { "Unterminated Puppetfile quote" }
+        return line
+    }
+
+    private fun puppetKey(name: String): String = name.replace('/', '-').lowercase()
+
+    private val puppetName = Regex("""[A-Za-z0-9][A-Za-z0-9_-]{0,63}(?:[/-][A-Za-z0-9][A-Za-z0-9_-]{0,63})""")
+    private val puppetExact = Regex("""[0-9]+(?:\.[0-9]+){1,3}(?:-[0-9A-Za-z.-]+)?""")
+    private val puppetRange = Regex("""(?:>=|<=|~>|>|<|=)\s*[0-9][0-9A-Za-z.-]*""")
+    private val puppetForge = Regex("""^forge\s+(?:"[^"]+"|'[^']+')\s*$""")
+    private val puppetMod = Regex(
+        """^mod\s+(?:'([^']+)'|"([^"]+)")(?:\s*,\s*(?:'([^']+)'|"([^"]+)"|(:latest)|:git\s*=>\s*(?:'[^']+'|"[^"]+")))?\s*$""",
+    )
+    private val puppetLockSpec = Regex("""^([A-Za-z0-9][A-Za-z0-9_./-]{0,140}) \(([^)]+)\)$""")
+    private val puppetLockDep = Regex("""^[A-Za-z0-9][A-Za-z0-9_./-]{0,140} \(.+\)$""")
+    private val puppetDependency = Regex("""^[A-Za-z0-9][A-Za-z0-9_./-]{0,140} \(.+\)$""")
 }
