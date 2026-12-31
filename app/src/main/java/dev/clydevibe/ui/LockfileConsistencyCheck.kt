@@ -231,13 +231,21 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "shard.lock"))) {
+            val outcome = runCatching { checkCrystal(project) }.getOrElse {
+                Outcome(emptyList(), "Crystal: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock or uv.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
                 "root build.gradle or build.gradle.kts with gradle.lockfile, a root *.csproj with packages.lock.json, " +
                 "pubspec.yaml with pubspec.lock, Podfile with Podfile.lock, mix.exs with mix.lock, " +
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
-                "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, or Chart.yaml with Chart.lock)."
+                "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
+                "or shard.yml with shard.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -4039,5 +4047,131 @@ internal object LockfileConsistencyCheck {
             else if (char == '#') return raw.substring(0, index)
         }
         return raw
+    }
+
+    private data class CrystalDecl(val name: String, val exactVersion: String?)
+
+    private val crystalName = Regex("""[a-z][a-z0-9_-]{0,63}""")
+    private val crystalExactVersion = Regex("""[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?""")
+    private val crystalField = Regex("""^(github|git|version|branch|commit|tag|path):\s*(.+)$""")
+    private val crystalTopLevel = Regex("""^[A-Za-z][A-Za-z0-9_-]*:(?:\s+.*)?$""")
+    private val crystalSections = setOf("dependencies:", "development_dependencies:")
+
+    private fun checkCrystal(project: File): Outcome {
+        val manifestFile = File(project, "shard.yml")
+        val lockFile = File(project, "shard.lock")
+        if (!present(manifestFile)) return Outcome(emptyList(), "Crystal: no shard.yml present.")
+        val declared = parseCrystalManifest(readText(manifestFile, MANIFEST_BYTES))
+        val lockedEntries = parseCrystalLock(readText(lockFile, LOCK_BYTES))
+        val locked = mutableMapOf<String, String?>()
+        for (entry in lockedEntries) {
+            require(locked.put(entry.name, entry.exactVersion) == null) { "Duplicate Crystal lock shard" }
+        }
+        val rows = declared.map { decl ->
+            val lockVersion = locked[decl.name]
+            val status = when {
+                decl.exactVersion == null -> Status.UNCHECKED
+                !locked.containsKey(decl.name) -> Status.MISSING_FROM_LOCK
+                lockVersion == null -> Status.UNCHECKED
+                lockVersion == decl.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("Crystal", "shards", decl.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "Crystal",
+            rows,
+            "Only exact shard.yml dependency versions compare with shard.lock versions; " +
+                "branches, commits, paths, and non-exact versions stay unchecked. " +
+                "No shards command was executed; the check does not prove installed shards.",
+        )
+    }
+
+    private fun parseCrystalManifest(text: String): List<CrystalDecl> {
+        val result = mutableListOf<CrystalDecl>()
+        val seen = mutableSetOf<String>()
+        var section: String? = null
+        var currentName: String? = null
+        var currentVersion: String? = null
+        fun flush() {
+            val name = currentName ?: return
+            require(crystalName.matches(name)) { "Unsupported Crystal shard name" }
+            require(seen.add(name)) { "Duplicate Crystal dependency" }
+            result += CrystalDecl(name, currentVersion?.takeIf { crystalExactVersion.matches(it) })
+            require(result.size <= MAX_DECLARATIONS) { "Too many declarations" }
+            currentName = null
+            currentVersion = null
+        }
+        for (raw in text.lineSequence()) {
+            val line = stripHelmComment(raw)
+            if (line.isBlank()) continue
+            if (!line.first().isWhitespace()) {
+                flush()
+                section = if (line.trim() in crystalSections) line.trim() else null
+                if (section == null) require(crystalTopLevel.matches(line.trim())) { "Unsupported shard.yml line" }
+                continue
+            }
+            if (section == null) continue
+            val trimmed = line.trim()
+            if (!line.startsWith("    ") && trimmed.endsWith(":") && !trimmed.contains(' ')) {
+                flush()
+                currentName = trimmed.removeSuffix(":")
+                continue
+            }
+            val field = crystalField.matchEntire(trimmed) ?: error("Unsupported shard.yml dependency field")
+            val value = unquoteHelm(field.groupValues[2].trim())
+            require(value.isNotEmpty() && value.length <= 512) { "Unsupported shard.yml dependency value" }
+            if (field.groupValues[1] == "version") {
+                require(currentName != null) { "Crystal dependency version is outside a shard" }
+                require(currentVersion == null) { "Duplicate Crystal dependency version" }
+                currentVersion = value
+            }
+        }
+        flush()
+        return result
+    }
+
+    private fun parseCrystalLock(text: String): List<CrystalDecl> {
+        val result = mutableListOf<CrystalDecl>()
+        val seen = mutableSetOf<String>()
+        var inShards = false
+        var currentName: String? = null
+        var currentVersion: String? = null
+        fun flush() {
+            val name = currentName ?: return
+            require(crystalName.matches(name)) { "Unsupported shard.lock name" }
+            require(seen.add(name)) { "Duplicate shard.lock shard" }
+            result += CrystalDecl(name, currentVersion?.takeIf { crystalExactVersion.matches(it) })
+            require(result.size <= MAX_LOCK_ENTRIES) { "Too many lock entries" }
+            currentName = null
+            currentVersion = null
+        }
+        for (raw in text.lineSequence()) {
+            val line = stripHelmComment(raw)
+            if (line.isBlank()) continue
+            if (!line.first().isWhitespace()) {
+                flush()
+                inShards = line.trim() == "shards:"
+                if (!inShards) require(crystalTopLevel.matches(line.trim())) { "Unsupported shard.lock line" }
+                continue
+            }
+            if (!inShards) continue
+            val trimmed = line.trim()
+            if (!line.startsWith("    ") && trimmed.endsWith(":") && !trimmed.contains(' ')) {
+                flush()
+                currentName = trimmed.removeSuffix(":")
+                continue
+            }
+            val field = crystalField.matchEntire(trimmed) ?: error("Unsupported shard.lock field")
+            val value = unquoteHelm(field.groupValues[2].trim())
+            require(value.isNotEmpty() && value.length <= 512) { "Unsupported shard.lock value" }
+            if (field.groupValues[1] == "version") {
+                require(currentName != null) { "shard.lock version is outside a shard" }
+                require(currentVersion == null) { "Duplicate shard.lock version" }
+                currentVersion = value
+            }
+        }
+        flush()
+        return result
     }
 }
