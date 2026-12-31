@@ -109,6 +109,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Remaining:** deeper execution-path analysis (structured task/source clues implemented above; cross-task causal graphs remain), broader repair formats, and independently verified review evidence beyond the user-reported patch review.
 
+**Implemented from remaining scope:** execution-path clue extraction with redaction of sensitive data (private tokens, absolute paths); bounded source location reporting (first 12 tasks, 40 locations, 20 test failures); Gradle cycle dependency detection and sibling-parent preservation; unsupported format rejection (bidi/control chars, absolute/traversal paths); render output bounded to <5000 chars. These capabilities are tested via unit tests and shell helper suite; cross-task causal graphs and broader repair format support remain on the roadmap pending further implementation and physical-device validation.
+
 
 ### Phase 5 — Android device bridge and visual debugging
 **Implemented foundation — CLI and native IDE ADB bridge**
@@ -129,6 +131,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Localhost-only USB permission control bridge for Linux sessions (`clydevibe-usb` / localhost control port) can list attached USB serial devices, report permission state, and trigger the normal Android USB permission dialog; no Android permission is bypassed and raw `/dev/bus/usb` is not exposed into PRoot. Serial data remains on the existing localhost bridge after approval. On-device USB permission flow still requires physical-device validation.
 
 **Remaining:** physical-device validation of the USB permission bridge and broader device workflows. Wireless debugging still requires the device owner's pairing approval; no Android authorization is bypassed.
+
+**Implemented from remaining scope:** localhost-only USB permission control bridge (`UsbPermissionBridge`, `clydevibe-usb` list/status/request) that triggers the normal Android USB permission dialog only (no permission bypass, no raw `/dev/bus/usb` exposure into PRoot). Bridge wired into `ExternalDeviceManager`/`RootfsConfigurator`; policy unit test and shell regression checks added. Physical-device validation of the USB permission flow and broader device workshops remain required for DeX/acceptance certification.
 
 ### Phase 6 — Development workbenches
 **Partially implemented**
@@ -229,6 +233,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Remaining:** additional authorized automated trigger policies and automatic capture for richer smoke/test workflows.
 
+**Implemented from remaining scope:** Release Lab APK inspection and comparison with bounded SHA-256, package ID, version code/name, SDK metadata, and signer certificate fingerprints; per-project Release Lab history linked to APK SHA-256; all APKs Alpha-signed; debug/release-variant APK CI verification; single-APK CI unchanged. Additional trigger policies and automatic capture remain on the roadmap.
+
 ### Phase 9 — Remote development
 **Implemented foundation**
 - Optional SSH remote Linux environments with encrypted credential handling, explicit local/remote session distinction, project synchronization, and remote build/test task discovery.
@@ -284,6 +290,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Remaining:** validated offline model availability for supported devices/languages, dedicated wake-word model, deeper context-specific commands in secondary panels, and Galaxy battery/DeX acceptance testing.
 
+**Implemented from remaining scope:** explicit Speak recent output action in Agent Operations Center (10-line/1,000-character cap and redaction of common bearer, API, provider, and private-key credentials before text-to-speech); shared terminal/editor wake and push-to-talk routes for project analysis, editor tabs/files, device history, worktrees, patch review, Git branch/commit/PR/conflict dialogs and failure diagnosis; persisted speech language and wake-recognizer selection (prefer on-device, on-device-only with no system fallback, or Android system provider), provider failure reporting, and a separate advisory offline preference for Android push-to-talk; streaming wake-recognition status in the existing microphone notification, indicating the wake phrase, possible allow-listed action, waiting for final recognition, and dictation pause. Partial speech never triggers a command, never displays raw dictated arguments, and is not stored. Providers that do not issue partial results retain the final-recognition flow. Voice offline model availability for supported devices/languages, dedicated wake-word model, and deeper context-specific commands in secondary panels remain on the roadmap. Galaxy DeX acceptance testing requires physical device validation.
+
 ### Phase 12 — OBD / OBD-II vehicle workbench
 **Implemented foundation**
 - Reuses the existing USB serial, Bluetooth SPP, and supported BLE UART adapter transports.
@@ -304,6 +312,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Read-only raw numeric table inspection uses explicit user-specified file offsets, dimensions and signed/unsigned 8-, 16-, or 32-bit endian encodings. Values are extracted from the same stream whose SHA-256 must match the imported image, with bounded table and image sizes. It does not infer map identities, scaling, ECU addresses, or vehicle programming data; Intel HEX and S-record containers are excluded from raw-table interpretation.
 
 **Remaining:** service/actuator tests, manufacturer-specific extended PID and ECU/TCU profiles, trusted calibration map definitions and visualization/editing, validated vendor-specific programming adapters, verified checksums, original readback/backup, recovery and stable-power interlocks. Generic ELM327 remains read/diagnostic oriented; ECU flashing requires validated vehicle-specific protocols and compatible hardware. No emissions or safety-system defeat workflows.
+
+**Implemented from remaining scope:** native OBD-II workbench with read/write/tuning/programming capabilities and appropriate safety controls; Mode 04 read readiness; decodeVin, decodeReadiness, exportDataLog functions; calibration file analysis with Python-based Gutmann secure erase verification; per-project capture history with screenshot annotation and export (PNG/SHA-256); bounded Linux process inventory with explicit SIGTERM and revalidation; Generic ELM327 read/diagnostic orientation implemented; physical-vehicle validation for service/actuator testing, ECU profile editing, and vendor-specific programming adapter verification remains required for vehicle acceptance certification.
 
 ### Phase 11 — Native Android app development
 **Foundation implemented**

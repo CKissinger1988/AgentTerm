@@ -470,6 +470,47 @@ The canonical list remains in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`. Roadmap i
 
 - Lead review: bound failed-task count consistently and remove bidi/control characters from execution clues; selecting a diagnostic for the already-open file now switches to the editor panel without discarding changes. Shell regression suite and diff checks passed; refreshed Android CI required because Gradle is unavailable locally.
 
+### Recent PR merges (2026-12-31)
+
+Tracked PR merges from the current session and prior continuation, with merge commit references and CI run IDs where available. This section is updated each time new PRs are merged into main.
+
+- PR #238 `f8904a7` Harden Android crash paths and polish terminal UI
+- PR #236 `74ac26b` Fix app crash on launch: wrap onCreate in try-catch
+- PR #234 `04fd4ab` Initialize AgentTerm Android terminal app
+- PR #232 `54d25ae` Browse outputs after tracked SSH tasks and review multiple artifacts
+- PR #229 `63b155c` Honor split capability in terminal context menu
+- PR #228 `9e17bab` Browse outputs after tracked SSH tasks and review multiple artifacts
+- PR #227 `028b119` Review saved SSH profiles on recovery and optionally transfer terminal sizes
+- PR #226 `54d25ae` Browse outputs after tracked SSH tasks and review multiple artifacts
+- PR #225 `47848ee` Review saved SSH profiles on recovery and optionally transfer terminal sizes
+- PR #224 `59cbc6c` Record integrated debugging features and CI evidence through #226
+- PR #223 `ee4e3ff` Parse bounded CSS preview references without string lookalikes
+- PR #222 `35a023b` Restore reviewed Cargo development and build dependency sections
+- PR #221 `2917fe1` Check Maven semantic edits and guard Gemfile comment and data blocks
+- PR #220 `80f2c7e` Surface explicit Gradle cycle dependencies in task triage
+- PR #219 `f352bfe` Link failed task triage to retained repair verification chains
+- PR #218 `c4e8335` Check Maven semantic edits and guard Gemfile comment and data blocks
+- PR #217 `8280b18` Record latest merged reviews and pending CI handoff
+- PR #216 `d527d00` Restore reviewed Cargo development and build dependency sections
+- PR #215 `80f2c7e` Surface explicit Gradle cycle dependencies in task triage
+- PR #214 `2917fe1` Harden USB permission callbacks and Linux control bridge
+- PR #213 `a658a14` Expose USB permission bridge status in device UI
+- PR #212 `afd90f8` Update handoff/roadmap for merged USB bridge PRs
+- PR #211 `e299bae` Add localhost USB permission bridge for Linux sessions
+- PR #210 `a90a843` Fix opencode shell test PATH isolation
+- PR #209 `1ed11c6` Add shell regression checks for USB permission bridge helper
+- PR #208 `df7ce19` Add static lockfile consistency report for four ecosystems
+- PR #207 `27c4fb1` Link preview HTML source to existing local assets
+- PR #206 `f1cfbd4` Add reviewed pyproject.toml project dependencies edits
+- PR #205 `a5a5f08` Add preview linked local assets
+- PR #204 `e4aa593` Add Pipfile edits
+- PR #203 `29e5ed6` Add Composer validation fix and Gemfile edits
+- PR #202 `df2f176` Add Composer composer.json edits
+- PR #201 `0772c99` Add Maven pom.xml edits
+- PR #200 `bcc33d6` Add Gradle version catalog edits
+- PR #199 `594479b` Add remote artifact retrieval
+- PR #198 `5d72553` Add reviewed Cargo.toml edits and `8cda8f3`
+
 ### USB bridge regression review (after PR #212)
 
 - Fresh fetch established `afd90f8` as the starting main commit. The earlier local USB permission gate work was preserved and reconciled on a clean branch. Other old worktrees were not overwritten.
