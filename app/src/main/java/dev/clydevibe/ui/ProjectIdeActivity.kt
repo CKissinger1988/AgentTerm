@@ -3253,7 +3253,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         AlertDialog.Builder(this)
             .setTitle("Review agent repair")
-            .setMessage("Paste a standard Git unified diff for tracked text edits, new text files, text deletions, exact renames, exact copies, renames with text edits, copies with text edits, existing-file mode changes between 100644 and 100755, Git binary patches for create, modify, and delete, exact binary renames, or a mode change combined with a binary edit. Creating an executable new file, copying a file, changing a file mode, or applying a binary patch requires an extra confirmation before apply. Use a clean repository and pause other agents that are editing it. No changes are made by checking the patch." +
+            .setMessage("Paste a standard Git unified diff for tracked text edits, new text files, text deletions, exact renames, exact copies, renames with text edits, copies with text edits, existing-file mode changes between 100644 and 100755, Git binary patches for create, modify, delete, rename-and-edit, and copy-and-edit, exact binary renames, or a mode change combined with a binary edit. Creating an executable new file, copying a file, changing a file mode, or applying a binary patch requires an extra confirmation before apply. Use a clean repository and pause other agents that are editing it. No changes are made by checking the patch." +
                 (failure?.let { "\n\nLinked failure: ${it.task} · ${android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", it.startedAt)}" } ?: ""))
             .setView(input)
             .setNegativeButton("Cancel", null)

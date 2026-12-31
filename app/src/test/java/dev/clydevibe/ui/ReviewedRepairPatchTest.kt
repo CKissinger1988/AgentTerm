@@ -639,4 +639,92 @@ class ReviewedRepairPatchTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun explicitBinaryRenameAndCopyEditsApplyAndVerify() {
+        assumeTrue(runCatching { ProcessBuilder("git", "--version").start().waitFor() == 0 }.getOrDefault(false))
+        assumeTrue(runCatching { ProcessBuilder("python3", "--version").start().waitFor() == 0 }.getOrDefault(false))
+        val root = Files.createTempDirectory("repair-binary-rename-copy").toFile()
+        try {
+            fun run(command: String): Pair<Int, String> {
+                val process = ProcessBuilder("bash", "-c", command).directory(root).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().readText()
+                return process.waitFor() to output
+            }
+            fun ok(command: String): String {
+                val (status, output) = run(command)
+                assertEquals(output, 0, status)
+                return output
+            }
+            fun git(vararg args: String): String {
+                val process = ProcessBuilder(listOf("git") + args).directory(root).start()
+                val output = process.inputStream.bufferedReader().readText()
+                assertEquals(0, process.waitFor())
+                return output
+            }
+            fun binarySection(patch: String, path: String): String {
+                val marker = "diff --git a/$path b/$path"
+                val start = patch.indexOf(marker)
+                assertTrue(patch, start >= 0)
+                val next = patch.indexOf("diff --git ", start + marker.length)
+                return patch.substring(start, if (next < 0) patch.length else next)
+            }
+            ok("git init -q && git config user.name Test && git config user.email test@example.invalid && git config commit.gpgsign false")
+            val source = File(root, "blob.bin")
+            source.writeBytes(ByteArray(4000) { index -> ((index * 17) % 256).toByte() })
+            ok("git add . && git commit -qm initial")
+            val edited = source.readBytes().also { it[100] = 1; it[200] = 2 }
+            source.writeBytes(edited)
+            val modify = git("diff", "--binary", "--", "blob.bin")
+            ok("git checkout -- blob.bin")
+            val modifySection = binarySection(modify, "blob.bin")
+            val indexLine = modifySection.lineSequence().first { it.startsWith("index ") }
+            val binaryBody = modifySection.substring(modifySection.indexOf("GIT binary patch"))
+            val renameText = "diff --git a/blob.bin b/renamed.bin\nsimilarity index 90%\nrename from blob.bin\nrename to renamed.bin\n$indexLine\n$binaryBody"
+            val rename = ReviewedRepairPatch.parse(renameText).getOrThrow()
+            assertEquals(ReviewedRepairPatch.Operation.RENAME_EDIT, rename.changes.single().operation)
+            assertTrue(rename.changes.single().binary)
+            assertEquals("Rename and edit binary blob.bin → renamed.bin", rename.changes.single().description)
+            val renameHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(rename)))!!
+            ok(ReviewedRepairPatch.command(rename, renameHead))
+            assertFalse(source.exists())
+            assertArrayEquals(edited, File(root, "renamed.bin").readBytes())
+            ok(ReviewedRepairPatch.verificationPrefix(rename, renameHead))
+            File(root, "renamed.bin").writeBytes(edited.also { it[100] = 9 })
+            assertNotEquals(0, run(ReviewedRepairPatch.verificationPrefix(rename, renameHead)).first)
+            ok("git reset --hard -q HEAD && git clean -fdq")
+
+            val copyText = "diff --git a/blob.bin b/copy.bin\nsimilarity index 90%\ncopy from blob.bin\ncopy to copy.bin\n$indexLine\n$binaryBody"
+            val copy = ReviewedRepairPatch.parse(copyText).getOrThrow()
+            assertEquals(ReviewedRepairPatch.Operation.COPY_EDIT, copy.changes.single().operation)
+            assertTrue(copy.changes.single().binary)
+            val copyHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(copy)))!!
+            ok(ReviewedRepairPatch.command(copy, copyHead))
+            assertArrayEquals(source.readBytes(), File(root, "blob.bin").readBytes())
+            assertArrayEquals(edited.also { it[100] = 1 }, File(root, "copy.bin").readBytes())
+            ok(ReviewedRepairPatch.verificationPrefix(copy, copyHead))
+            File(root, "copy.bin").writeBytes(byteArrayOf(1, 2, 3))
+            assertNotEquals(0, run(ReviewedRepairPatch.verificationPrefix(copy, copyHead)).first)
+            ok("git reset --hard -q HEAD && git clean -fdq")
+
+            val literal = File(root, "small.bin")
+            literal.writeBytes(ByteArray(64) { it.toByte() })
+            ok("git add small.bin && git commit -qm small")
+            val literalEdited = literal.readBytes().also { it[3] = 9 }
+            literal.writeBytes(literalEdited)
+            val literalModify = git("diff", "--binary", "--", "small.bin")
+            ok("git checkout -- small.bin")
+            val literalSection = binarySection(literalModify, "small.bin")
+            assertTrue(literalSection.contains("GIT binary patch"))
+            val literalIndex = literalSection.lineSequence().first { it.startsWith("index ") }
+            val literalBody = literalSection.substring(literalSection.indexOf("GIT binary patch"))
+            val literalCopyText = "diff --git a/small.bin b/small-copy.bin\nsimilarity index 90%\ncopy from small.bin\ncopy to small-copy.bin\n$literalIndex\n$literalBody"
+            val literalCopy = ReviewedRepairPatch.parse(literalCopyText).getOrThrow()
+            val literalHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(literalCopy)))!!
+            ok(ReviewedRepairPatch.command(literalCopy, literalHead))
+            assertArrayEquals(literalEdited, File(root, "small-copy.bin").readBytes())
+            ok(ReviewedRepairPatch.verificationPrefix(literalCopy, literalHead))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

@@ -27,9 +27,9 @@ internal object ReviewedRepairPatch {
             Operation.CREATE_EXECUTABLE -> if (binary) "Create executable binary $destination" else "Create executable $destination"
             Operation.DELETE -> if (binary) "Delete binary $source" else "Delete $source"
             Operation.RENAME -> "Rename $source → $destination"
-            Operation.RENAME_EDIT -> "Rename and edit $source → $destination"
+            Operation.RENAME_EDIT -> if (binary) "Rename and edit binary $source → $destination" else "Rename and edit $source → $destination"
             Operation.COPY -> "Copy $source → $destination"
-            Operation.COPY_EDIT -> "Copy and edit $source → $destination"
+            Operation.COPY_EDIT -> if (binary) "Copy and edit binary $source → $destination" else "Copy and edit $source → $destination"
             Operation.MODE -> "Change mode $source $fromMode → $toMode"
             Operation.MODE_EDIT -> if (binary) "Change mode and edit binary $source $fromMode → $toMode" else "Change mode and edit $source $fromMode → $toMode"
         }
@@ -117,9 +117,10 @@ internal object ReviewedRepairPatch {
                 i++
                 if (lines.getOrNull(i) == "GIT binary patch") {
                     require(change.operation in setOf(
-                        Operation.MODIFY, Operation.CREATE, Operation.CREATE_EXECUTABLE, Operation.DELETE, Operation.MODE_EDIT,
+                        Operation.MODIFY, Operation.CREATE, Operation.CREATE_EXECUTABLE, Operation.DELETE,
+                        Operation.MODE_EDIT, Operation.RENAME_EDIT, Operation.COPY_EDIT,
                     )) {
-                        "Binary rename and copy diffs are not supported."
+                        "Binary patches are not supported for this file operation."
                     }
                     i = consumeBinaryPatch(lines, i + 1)
                     changes[changes.lastIndex] = change.copy(binary = true)
@@ -280,6 +281,8 @@ internal object ReviewedRepairPatch {
                 appendLine("test \"\$(stat -c %a -- $source)\" = \"\$(stat -c %a -- $destination)\" || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
                 if (change.operation == Operation.COPY) {
                     appendLine("cmp -s $source $destination || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
+                } else if (change.binary) {
+                    appendLine("printf '%s' ${quote(patch.text)} | python3 -I -c ${quote(BINARY_COPY_EDIT_VERIFY)} $source $destination || { echo 'Verification blocked: reviewed copy edit not present.'; exit 2; }")
                 } else {
                     appendLine("printf '%s' ${quote(patch.text)} | python3 -I -c ${quote(COPY_EDIT_VERIFY)} $source $destination || { echo 'Verification blocked: reviewed copy edit not present.'; exit 2; }")
                 }
@@ -383,6 +386,134 @@ encoded = b"\n".join(item.encode("utf-8") for item in result)
 if result and dest_ended:
     encoded += b"\n"
 if pathlib.Path(destination).read_bytes() != encoded:
+    raise SystemExit(2)
+"""
+
+    /** Apply the first Git binary block to the current source and require the destination bytes to match. */
+    private const val BINARY_COPY_EDIT_VERIFY = """
+import pathlib, sys, zlib
+source, destination = sys.argv[1], sys.argv[2]
+text = sys.stdin.read().replace("\r\n", "\n")
+lines = text.split("\n")
+start = next((i for i, line in enumerate(lines) if line == "diff --git a/%s b/%s" % (source, destination)), None)
+if start is None:
+    raise SystemExit(2)
+end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("diff --git ")), len(lines))
+section = lines[start:end]
+try:
+    patch_at = section.index("GIT binary patch")
+except ValueError:
+    raise SystemExit(2)
+alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_" + chr(96) + "{|}~"
+decode = {char: index for index, char in enumerate(alphabet)}
+
+def line_length(char):
+    if "A" <= char <= "Z":
+        return ord(char) - ord("A") + 1
+    if "a" <= char <= "z":
+        return ord(char) - ord("a") + 27
+    raise SystemExit(2)
+
+def decode_line(line):
+    if len(line) < 2:
+        raise SystemExit(2)
+    size = line_length(line[0])
+    payload = line[1:]
+    out = bytearray()
+    index = 0
+    while len(out) < size:
+        chunk = payload[index:index + 5]
+        index += 5
+        if len(chunk) < 4:
+            raise SystemExit(2)
+        acc = 0
+        for offset in range(5):
+            acc = acc * 85 + (decode[chunk[offset]] if offset < len(chunk) else 84)
+        for shift in (24, 16, 8, 0):
+            if len(out) < size:
+                out.append((acc >> shift) & 0xff)
+    return bytes(out)
+
+def inflate(block):
+    kind, size_text = block[0].split()
+    size = int(size_text)
+    raw = b"".join(decode_line(line) for line in block[1:])
+    data = zlib.decompress(raw)
+    if len(data) != size:
+        raise SystemExit(2)
+    return kind, data
+
+def varint(buf, index):
+    shift = 0
+    value = 0
+    while True:
+        if index >= len(buf):
+            raise SystemExit(2)
+        byte = buf[index]
+        index += 1
+        value |= (byte & 0x7f) << shift
+        if byte & 0x80 == 0:
+            return value, index
+        shift += 7
+        if shift > 28:
+            raise SystemExit(2)
+
+def apply_delta(base, delta):
+    src_size, index = varint(delta, 0)
+    dst_size, index = varint(delta, index)
+    if src_size != len(base) or dst_size > 8 * 1024 * 1024:
+        raise SystemExit(2)
+    out = bytearray()
+    while index < len(delta):
+        command = delta[index]
+        index += 1
+        if command & 0x80:
+            offset = 0
+            size = 0
+            if command & 0x01:
+                offset = delta[index]; index += 1
+            if command & 0x02:
+                offset |= delta[index] << 8; index += 1
+            if command & 0x04:
+                offset |= delta[index] << 16; index += 1
+            if command & 0x08:
+                offset |= delta[index] << 24; index += 1
+            if command & 0x10:
+                size = delta[index]; index += 1
+            if command & 0x20:
+                size |= delta[index] << 8; index += 1
+            if command & 0x40:
+                size |= delta[index] << 16; index += 1
+            if size == 0:
+                size = 0x10000
+            piece = base[offset:offset + size]
+            if len(piece) != size:
+                raise SystemExit(2)
+            out.extend(piece)
+        elif command:
+            out.extend(delta[index:index + command])
+            index += command
+        else:
+            raise SystemExit(2)
+        if len(out) > dst_size:
+            raise SystemExit(2)
+    if len(out) != dst_size:
+        raise SystemExit(2)
+    return bytes(out)
+
+block = []
+index = patch_at + 1
+if index >= len(section) or not (section[index].startswith("literal ") or section[index].startswith("delta ")):
+    raise SystemExit(2)
+block.append(section[index])
+index += 1
+while index < len(section) and section[index]:
+    block.append(section[index])
+    index += 1
+kind, data = inflate(block)
+base = pathlib.Path(source).read_bytes()
+result = apply_delta(base, data) if kind == "delta" else data
+if pathlib.Path(destination).read_bytes() != result:
     raise SystemExit(2)
 """
 
