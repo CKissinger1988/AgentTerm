@@ -8,12 +8,14 @@ internal object ReviewedRepairPatch {
     private val hunk = Regex("@@ -([0-9]+)(?:,([0-9]+))? \\+([0-9]+)(?:,([0-9]+))? @@.*")
     private val headPattern = Regex("[0-9a-f]{40}|[0-9a-f]{64}")
 
-    enum class Operation { MODIFY, CREATE, DELETE, RENAME, RENAME_EDIT }
+    enum class Operation { MODIFY, CREATE, CREATE_EXECUTABLE, DELETE, RENAME, RENAME_EDIT }
     data class Change(val operation: Operation, val source: String?, val destination: String?) {
-        val destructive: Boolean get() = operation in setOf(Operation.DELETE, Operation.RENAME, Operation.RENAME_EDIT)
+        val destructive: Boolean get() = operation in setOf(
+            Operation.CREATE_EXECUTABLE, Operation.DELETE, Operation.RENAME, Operation.RENAME_EDIT)
         val description: String get() = when (operation) {
             Operation.MODIFY -> "Modify $source"
             Operation.CREATE -> "Create $destination"
+            Operation.CREATE_EXECUTABLE -> "Create executable $destination"
             Operation.DELETE -> "Delete $source"
             Operation.RENAME -> "Rename $source → $destination"
             Operation.RENAME_EDIT -> "Rename and edit $source → $destination"
@@ -51,6 +53,12 @@ internal object ReviewedRepairPatch {
                     i++
                     Change(Operation.CREATE, null, destination)
                 }
+                lines.getOrNull(i) == "new file mode 100755" -> {
+                    i++
+                    Change(Operation.CREATE_EXECUTABLE, null, destination)
+                }
+                lines.getOrNull(i)?.startsWith("new file mode ") == true -> error(
+                    "Only nonexecutable and executable new-file modes are supported.")
                 lines.getOrNull(i) in setOf("deleted file mode 100644", "deleted file mode 100755") -> {
                     i++
                     Change(Operation.DELETE, source, null)
@@ -80,7 +88,9 @@ internal object ReviewedRepairPatch {
                 var old = count(range.groupValues[2])
                 var new = count(range.groupValues[4])
                 require(old + new > 0) { "Empty hunk." }
-                if (change.operation == Operation.CREATE) require(old == 0 && range.groupValues[1] == "0")
+                if (change.operation in setOf(Operation.CREATE, Operation.CREATE_EXECUTABLE)) {
+                    require(old == 0 && range.groupValues[1] == "0")
+                }
                 if (change.operation == Operation.DELETE) require(new == 0 && range.groupValues[3] == "0")
                 hunks++
                 while (old > 0 || new > 0) {
@@ -139,7 +149,7 @@ internal object ReviewedRepairPatch {
                 appendLine("case \"\$entry\" in 100644\\ *|100755\\ *) ;; *) echo 'Patch source is not a tracked regular file.'; exit 1;; esac")
                 appendLine("test -f ${quote(path)} && test ! -L ${quote(path)} || { echo 'Patch source is not a regular file.'; exit 1; }")
             }
-            if (change.operation in setOf(Operation.CREATE, Operation.RENAME, Operation.RENAME_EDIT)) {
+            if (change.operation in setOf(Operation.CREATE, Operation.CREATE_EXECUTABLE, Operation.RENAME, Operation.RENAME_EDIT)) {
                 val target = quote(requireNotNull(change.destination))
                 appendLine("test ! -e $target && test ! -L $target || { echo 'Patch destination already exists.'; exit 1; }")
                 appendLine("test -z \"\$(git ls-files -- $target)\" || { echo 'Patch destination is already tracked.'; exit 1; }")

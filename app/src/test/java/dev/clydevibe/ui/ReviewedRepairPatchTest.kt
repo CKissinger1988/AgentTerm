@@ -30,7 +30,8 @@ class ReviewedRepairPatchTest {
         assertEquals(listOf(ReviewedRepairPatch.Operation.CREATE, ReviewedRepairPatch.Operation.DELETE,
             ReviewedRepairPatch.Operation.RENAME), patch.changes.map { it.operation })
         assertTrue(patch.destructive)
-        assertTrue(ReviewedRepairPatch.parse(create.replace("100644", "100755")).isFailure)
+        assertFalse(patch.changes.single { it.operation == ReviewedRepairPatch.Operation.CREATE }.destructive)
+        assertTrue(ReviewedRepairPatch.parse(create.replace("100644", "100600")).isFailure)
         assertTrue(ReviewedRepairPatch.parse(rename.replace("100%", "80%")).isFailure)
         assertTrue(ReviewedRepairPatch.parse(create + create.replace("folder/new.txt", "folder/new.txt/child")).isFailure)
         assumeTrue(runCatching { ProcessBuilder("git", "--version").start().waitFor() == 0 }.getOrDefault(false))
@@ -66,6 +67,44 @@ class ReviewedRepairPatchTest {
             assertFalse(File(root, "delete.txt").exists())
             assertFalse(File(root, "old.txt").exists())
             assertEquals("rename contents\n", File(root, "renamed.txt").readText())
+            assertTrue(ok("git diff --cached --name-only").isBlank())
+            ok(ReviewedRepairPatch.verificationPrefix(patch, head))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun executableCreateParsesRequiresConfirmationAndAppliesWithoutStaging() {
+        val create = "diff --git a/bin/run.sh b/bin/run.sh\nnew file mode 100755\n--- /dev/null\n+++ b/bin/run.sh\n@@ -0,0 +1 @@\n+#!/bin/sh\n"
+        val patch = ReviewedRepairPatch.parse(create).getOrThrow()
+        val change = patch.changes.single()
+        assertEquals(ReviewedRepairPatch.Operation.CREATE_EXECUTABLE, change.operation)
+        assertEquals("Create executable bin/run.sh", change.description)
+        assertTrue(change.destructive)
+        assertTrue(patch.destructive)
+        assertTrue(ReviewedRepairPatch.parse(create.replace("100755", "100600")).isFailure)
+        assertTrue(ReviewedRepairPatch.parse(create.replace("--- /dev/null", "new mode 100755\n--- /dev/null")).isFailure)
+        assumeTrue(runCatching { ProcessBuilder("git", "--version").start().waitFor() == 0 }.getOrDefault(false))
+        val root = Files.createTempDirectory("repair-exec-create").toFile()
+        try {
+            fun run(command: String): Pair<Int, String> {
+                val process = ProcessBuilder("bash", "-c", command).directory(root).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().readText()
+                return process.waitFor() to output
+            }
+            fun ok(command: String): String {
+                val (status, output) = run(command)
+                assertEquals(output, 0, status)
+                return output
+            }
+            ok("git init -q && git config user.name Test && git config user.email test@example.invalid && git config commit.gpgsign false")
+            ok("git commit --allow-empty -qm initial")
+            File(root, "bin").mkdir()
+            val head = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(patch)))!!
+            ok(ReviewedRepairPatch.command(patch, head))
+            val script = File(root, "bin/run.sh")
+            assertEquals("#!/bin/sh\n", script.readText())
+            assertTrue(Files.isExecutable(script.toPath()))
             assertTrue(ok("git diff --cached --name-only").isBlank())
             ok(ReviewedRepairPatch.verificationPrefix(patch, head))
         } finally {
