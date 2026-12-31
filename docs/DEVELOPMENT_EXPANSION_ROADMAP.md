@@ -251,7 +251,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Bounded remote artifact retrieval. Remote file previews offer **Retrieve file** for one non-sensitive regular file up to 8 MiB; the host-side Python helper traverses with `O_NOFOLLOW` directory handles and emits framed base64 with SHA-256 and size. The local parser enforces output and decoded-size limits, rejects malformed/duplicate framing, verifies the digest, and saves without overwrite into the project's ignored `.clydevibe/remote-artifacts` folder. Before transferring payload bytes, inspect size and SHA-256 on the host and require fresh explicit confirmation (five-minute review window). Retrieval rejects changed content and changed local project identity; host-side reads reject changing file identity and symbolic links in root path components. Requires existing trusted noninteractive SSH and Python 3 on the host; retrieval does not verify trust, provenance or executable safety.
 
-**Remaining:** broader recipe portability/reconnect workflows, artifact retrieval orchestration (single-file retrieval slice implemented above; multi-artifact selection and post-task orchestration remain), and broader remote editor capabilities; live-network acceptance requires an authorized SSH host.
+- Successful tracked runs and completed sequences offer **Browse outputs** on the same SSH profile. Browse options allow selecting one to five eligible files on the current page. Each file requires its own size and digest review, destination confirmation and explicit continuation. Cancellation or failure ends the queue. The browser shows current files and makes no claim about which ones the task created.
+
+**Remaining:** broader recipe portability/reconnect workflows, artifact provenance and broader remote editor capabilities; live-network acceptance requires an authorized SSH host.
 
 ### Phase 10 — Voice coding and “Hey Clyde”
 **Implemented foundation**

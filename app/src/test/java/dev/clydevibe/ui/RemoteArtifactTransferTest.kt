@@ -138,4 +138,29 @@ class RemoteArtifactTransferTest {
             local.deleteRecursively()
         }
     }
+
+    @Test fun reviewedSelectionUsesEligibleFilesInPageOrder() {
+        val entries = listOf("a.apk", "sub/b.txt", ".ssh/key", "../bad", ".env", "a.apk")
+            .map { RemoteReadBrowser.Entry(it, false) } + RemoteReadBrowser.Entry("dir", true)
+        val paths = RemoteArtifactTransfer.candidates(listOf("out"), entries)
+        assertEquals(listOf(listOf("out", "a.apk"), listOf("out", "sub", "b.txt")), paths)
+        assertEquals(paths, RemoteArtifactTransfer.selection(paths, listOf(1, 0)))
+        for (indices in listOf(emptyList(), listOf(1, 1), listOf(-1), listOf(2))) {
+            assertNull(RemoteArtifactTransfer.selection(paths, indices))
+        }
+        val many = List(6) { listOf("file$it") }
+        assertNull(RemoteArtifactTransfer.selection(many, many.indices.toList()))
+        assertNull(RemoteArtifactTransfer.selection(listOf(listOf("secret.pem")), listOf(0)))
+    }
+
+    @Test fun outputBrowserRequiresCompletedSuccess() {
+        val success = RemoteTaskHistory.Entry("id", "profile", 1L, 10L, RemoteTaskHistory.Outcome.SUCCESS, 0)
+        assertTrue(RemoteTaskHistory.canBrowseOutputs(success))
+        assertFalse(RemoteTaskHistory.canBrowseOutputs(success.copy(exitCode = 255)))
+        assertFalse(RemoteTaskHistory.canBrowseOutputs(success.copy(sequenceId = "s", step = 1, total = 2)))
+        assertTrue(RemoteTaskHistory.canBrowseOutputs(success.copy(sequenceId = "s", step = 2, total = 2)))
+        RemoteTaskHistory.Outcome.entries.filterNot { it == RemoteTaskHistory.Outcome.SUCCESS }.forEach {
+            assertFalse(RemoteTaskHistory.canBrowseOutputs(success.copy(outcome = it)))
+        }
+    }
 }

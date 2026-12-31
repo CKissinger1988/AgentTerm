@@ -28,6 +28,11 @@ internal object RemoteTaskHistory {
         }
         return entry.copy(duration = (now - entry.started).coerceAtLeast(0), outcome = result, exitCode = code)
     }
+    fun canBrowseOutputs(result: Entry): Boolean =
+        result.outcome == Outcome.SUCCESS && result.exitCode == 0 &&
+            (if (result.sequenceId == null) result.step == null && result.total == null
+             else result.total != null && result.total in 2..5 && result.step == result.total)
+
     fun update(entries: List<Entry>, next: Entry): List<Entry> =
         (listOf(next) + entries.filterNot { it.id == next.id }).take(MAX_RECORDS)
 
