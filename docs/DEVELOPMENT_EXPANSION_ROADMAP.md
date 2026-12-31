@@ -154,7 +154,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Reviewed Ruby root `Gemfile` gem edits: add/change an exact plain version or remove one simple `gem` declaration on a bounded private snapshot. Preserves comments, quoting, unrelated lines and groups; rejects complex matching declarations/options, version ranges or multiple constraints, duplicate target gems, malformed input, symlinks and unchanged files. Only the reviewed single-file Git patch can update `Gemfile`; no Bundler command, network or `Gemfile.lock` change occurs. New gems append at top level.
 
-**Remaining:** broader dependency management across package managers, reviewed dependency mutations (root npm, Go, Python, Rust/Cargo, Gradle version catalog, Maven pom.xml, Composer and Ruby Gemfile slices implemented above; lockfile/dependency resolution and other managers remain), and richer preview-to-editor workflow. SQLite editing is now explicit, validated, and transactional.
+- Reviewed Python root `Pipfile` dependency edits: add/change an exact `==version` or remove one dependency in `[packages]` or `[dev-packages]` on a bounded private TOML snapshot. Preserves comments, unrelated tables and formatting; rejects wildcards/ranges/inline tables, normalized duplicate names, subtables, multi-line strings, symlinks and unchanged files. Only the reviewed single-file Git patch can update `Pipfile`; no pipenv/pip command, network or `Pipfile.lock` change occurs.
+
+**Remaining:** broader dependency management across package managers, reviewed dependency mutations (root npm, Go, Python requirements, Pipfile, Rust/Cargo, Gradle version catalog, Maven pom.xml, Composer and Ruby Gemfile slices implemented above; lockfile/dependency resolution and other managers remain), and richer preview-to-editor workflow. SQLite editing is now explicit, validated, and transactional.
 
 ### Phase 7 — Checkpoints and isolated agent work
 **Partially implemented**

@@ -2363,9 +2363,55 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun previewRubygemMutation(request: RubyGemfileMutation.Request) =
         previewDependencyManifestPatch("Gemfile", RubyGemfileMutation.previewCommand(request), "Python and Git")
 
+    private fun showPipfileDependencyMutation() {
+        if (!repairReady()) return
+        AlertDialog.Builder(this).setTitle("Review Pipfile declaration change")
+            .setItems(arrayOf("Add or change exact version", "Remove dependency declaration")) { _, index ->
+                val action = if (index == 0) PipfileDependencyMutation.Action.SET else PipfileDependencyMutation.Action.REMOVE
+                val sections = PipfileDependencyMutation.sections
+                val section = android.widget.Spinner(this).apply {
+                    adapter = android.widget.ArrayAdapter(this@ProjectIdeActivity, android.R.layout.simple_spinner_dropdown_item, sections)
+                }
+                val name = EditText(this).apply {
+                    hint = "Package name (e.g. requests)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(214))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact version (e.g. 2.32.3)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(128))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(section); addView(name)
+                    if (action == PipfileDependencyMutation.Action.SET) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare Pipfile change")
+                    .setMessage("Edit one exact ==version entry in [packages] or [dev-packages] on a bounded private Pipfile snapshot. Wildcards, ranges and inline tables are refused. No pipenv/pip command, network or Pipfile.lock change runs.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = PipfileDependencyMutation.validate(sections[section.selectedItemPosition], name.text.toString().trim(), action,
+                            if (action == PipfileDependencyMutation.Action.SET) version.text.toString().trim() else null)
+                        if (request == null) name.error = "Enter a valid package name and, for changes, an exact plain version."
+                        else if (repairReady()) {
+                            dialog.dismiss()
+                            previewPipfileDependencyMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewPipfileDependencyMutation(request: PipfileDependencyMutation.Request) =
+        previewDependencyManifestPatch("Pipfile", PipfileDependencyMutation.previewCommand(request), "Python and Git")
+
     /** Dependency flows pass the same single-file, bounded Git patch and explicit review gate. */
     private fun previewDependencyManifestPatch(manifest: String, command: String, toolLabel: String) {
-        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Gemfile", "Cargo.toml", "composer.json", "pom.xml", GradleVersionCatalogMutation.PATH))
+        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Pipfile", "Gemfile", "Cargo.toml", "composer.json", "pom.xml", GradleVersionCatalogMutation.PATH))
         val dialog = AlertDialog.Builder(this).setTitle("Preparing private manifest diff")
             .setMessage("Preparing a private $manifest snapshot. No packages are installed or downloaded.")
             .setCancelable(false).show()
@@ -5023,6 +5069,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Review Maven dependency change" to { showMavenDependencyMutation() },
             "Review Composer dependency change" to { showComposerDependencyMutation() },
             "Review Gemfile gem change" to { showRubygemMutation() },
+            "Review Pipfile dependency change" to { showPipfileDependencyMutation() },
             "Inspect Go dependency checksum records" to { showGoChecksumInventory() },
             "Review Git changes" to { showPanel(WorkspacePanel.CHANGES) },
             "Open project preview" to { showPanel(WorkspacePanel.PREVIEW); loadPreview() },
