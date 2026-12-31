@@ -34,23 +34,35 @@ internal object SmokeReportEvidence {
         var installAccepted = false
         var launchAccepted = false
         var screenshotCaptured = false
+        var reviewedLines = 0
+        var screenshotLines = 0
+        var installLines = 0
+        var launchLines = 0
+        var capturedLines = 0
         text.lineSequence().forEach { raw ->
             val line = raw.removeSuffix("\r")
             when {
-                line.startsWith("Reviewed APK SHA-256: ") -> reviewed = line.removePrefix("Reviewed APK SHA-256: ").trim()
-                line.startsWith("Screenshot SHA-256: ") -> screenshot = line.removePrefix("Screenshot SHA-256: ").trim()
-                line == "Install: accepted" -> installAccepted = true
-                line == "Launch: accepted" -> launchAccepted = true
-                line == "Screenshot: captured" -> screenshotCaptured = true
+                line.startsWith("Reviewed APK SHA-256: ") -> {
+                    reviewedLines++
+                    reviewed = line.removePrefix("Reviewed APK SHA-256: ").trim()
+                }
+                line.startsWith("Screenshot SHA-256: ") -> {
+                    screenshotLines++
+                    screenshot = line.removePrefix("Screenshot SHA-256: ").trim()
+                }
+                line == "Install: accepted" -> { installLines++; installAccepted = true }
+                line == "Launch: accepted" -> { launchLines++; launchAccepted = true }
+                line == "Screenshot: captured" -> { capturedLines++; screenshotCaptured = true }
             }
         }
+        if (reviewedLines != 1 || screenshotLines != 1 || installLines > 1 || launchLines > 1 || capturedLines > 1) return null
         if (reviewed?.matches(sha) != true || screenshot?.matches(sha) != true) return null
         return ParsedReport(reviewed!!, screenshot!!, installAccepted, launchAccepted, screenshotCaptured)
     }
 
     fun isConfinedRelative(path: String): Boolean =
         path.startsWith(".clydevibe/device-tests/") && path.length <= 512 && path.none { it.isISOControl() } &&
-            path.split('/').none { it == ".." } && '\\' !in path
+            path.split('/').none { it.isEmpty() || it == "." || it == ".." } && '\\' !in path
 
     fun evaluate(
         reviewedApkDigest: String,
@@ -98,5 +110,5 @@ internal object SmokeReportEvidence {
     }
 
     private fun isConfinedRegularFile(file: File): Boolean =
-        runCatching { file.canonicalFile }.getOrNull()?.let { it == file } == true
+        file.isFile && runCatching { file.canonicalFile }.getOrNull()?.let { it == file } == true
 }

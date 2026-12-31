@@ -88,4 +88,41 @@ class SmokeReportEvidenceTest {
         )
         assertEquals(ReleaseLabHistory.Outcome.BLOCKED, evaluation.outcome)
     }
+
+    @Test fun failsWhenReviewedApkDigestDoesNotMatch() {
+        val screenshotBytes = byteArrayOf(1, 2, 3)
+        val screenshotDigest = digest(screenshotBytes)
+        val dir = Files.createTempDirectory("smoke-report-apk").toFile()
+        val screenshot = File(dir, "shot.png").apply { writeBytes(screenshotBytes) }
+        val report = File(dir, "report.log").apply { writeText(reportText(screenshotDigest)) }
+        val evaluation = SmokeReportEvidence.evaluate(
+            "c".repeat(64),
+            commandOutput(report.absolutePath, screenshot.absolutePath, screenshotDigest)
+                .replace(apkDigest, "c".repeat(64)),
+            report, screenshot, ".clydevibe/device-tests/report.log",
+        )
+        assertEquals(ReleaseLabHistory.Outcome.FAIL, evaluation.outcome)
+    }
+
+    @Test fun blockedWhenReportRepeatsDigestLines() {
+        val screenshotBytes = byteArrayOf(4, 5, 6)
+        val screenshotDigest = digest(screenshotBytes)
+        val dir = Files.createTempDirectory("smoke-report-dup").toFile()
+        val screenshot = File(dir, "shot.png").apply { writeBytes(screenshotBytes) }
+        val report = File(dir, "report.log").apply {
+            writeText(reportText(screenshotDigest) + "Reviewed APK SHA-256: $apkDigest\n")
+        }
+        val evaluation = SmokeReportEvidence.evaluate(
+            apkDigest,
+            commandOutput(report.absolutePath, screenshot.absolutePath, screenshotDigest),
+            report, screenshot, ".clydevibe/device-tests/report.log",
+        )
+        assertEquals(ReleaseLabHistory.Outcome.BLOCKED, evaluation.outcome)
+        assertNull(SmokeReportEvidence.parseReport(report.readText()))
+    }
+
+    @Test fun rejectsDotAndEmptyReportPathSegments() {
+        assertFalse(SmokeReportEvidence.isConfinedRelative(".clydevibe/device-tests/./report.log"))
+        assertFalse(SmokeReportEvidence.isConfinedRelative(".clydevibe/device-tests//report.log"))
+    }
 }
