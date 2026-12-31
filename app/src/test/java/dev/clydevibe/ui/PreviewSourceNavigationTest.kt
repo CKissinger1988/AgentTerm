@@ -24,6 +24,37 @@ class PreviewSourceNavigationTest {
         assertTrue(PreviewSourceNavigation.candidates(temporary.root, "http://localhost/profile/123").isEmpty())
     }
 
+    @Test fun findsDeterministicLocalAssetsLinkedByHtml() {
+        write("public/index.html")
+        write("public/styles/site.css")
+        write("public/src/app.js")
+        write("assets/logo.svg")
+        write("docs/docs.css")
+        write("public/other.html")
+        val html = """
+            <!doctype html>
+            <link rel="stylesheet" href="/styles/site.css?v=2">
+            <script type="module" src="src/app.js#start"></script>
+            <img src="/assets/logo.svg" alt="logo">
+            <a href="/other.html">other page</a>
+            <script src="https://cdn.example.test/lib.js"></script>
+            <script src="//cdn.example.test/proto.js"></script>
+            <script src="../escape.js"></script>
+            <script src="%2e%2e/escape.js"></script>
+            <img src="missing.png">
+            <link href="styles/site.css">
+        """.trimIndent()
+        assertEquals(listOf("public/styles/site.css", "public/src/app.js", "assets/logo.svg"),
+            PreviewSourceNavigation.linkedCandidates(temporary.root, "public/index.html", html))
+        assertEquals(listOf("docs/docs.css"),
+            PreviewSourceNavigation.linkedCandidates(temporary.root, "docs/index.html", "<link href='docs.css'>"))
+        assertEquals(listOf("public/styles/site.css"),
+            PreviewSourceNavigation.linkedCandidates(temporary.root, "public/index.html", "<link href='/styles/site.css'>"))
+        assertTrue(PreviewSourceNavigation.linkedCandidates(temporary.root, "../index.html", "<script src='x.js'>").isEmpty())
+        assertTrue(PreviewSourceNavigation.linkedCandidates(temporary.root, "public/index.html", "x".repeat(512 * 1024 + 1)).isEmpty())
+        assertTrue(PreviewSourceNavigation.linkedCandidates(temporary.root, ".hidden/index.html", "<script src='x.js'>").isEmpty())
+    }
+
     @Test fun excludesRemoteTraversalHiddenAndLinkedFiles() {
         val normal = write("source.html")
         write(".hidden/test.html")

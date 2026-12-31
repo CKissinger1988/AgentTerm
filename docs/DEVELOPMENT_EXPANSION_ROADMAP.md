@@ -156,7 +156,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Reviewed Python root `Pipfile` dependency edits: add/change an exact `==version` or remove one dependency in `[packages]` or `[dev-packages]` on a bounded private TOML snapshot. Preserves comments, unrelated tables and formatting; rejects wildcards/ranges/inline tables, normalized duplicate names, subtables, multi-line strings, symlinks and unchanged files. Only the reviewed single-file Git patch can update `Pipfile`; no pipenv/pip command, network or `Pipfile.lock` change occurs.
 
-**Remaining:** broader dependency management across package managers, reviewed dependency mutations (root npm, Go, Python requirements, Pipfile, Rust/Cargo, Gradle version catalog, Maven pom.xml, Composer and Ruby Gemfile slices implemented above; lockfile/dependency resolution and other managers remain), and richer preview-to-editor workflow. SQLite editing is now explicit, validated, and transactional.
+- Preview source navigation also lists deterministic existing local text assets referenced by a resolved HTML source (`script src`, `link href`, `img src`, `source src`). Paths are bounded to 40 candidates from at most 200 references, confined to the project with no hidden/traversal/remote/scheme/percent-slash entries, resolved only through the guarded editor file check, and presented as a separate linked-assets list. No scripts are executed and no source maps or dynamic route mapping are claimed.
+
+**Remaining:** broader dependency management across package managers, reviewed dependency mutations (root npm, Go, Python requirements, Pipfile, Rust/Cargo, Gradle version catalog, Maven pom.xml, Composer and Ruby Gemfile slices implemented above; lockfile/dependency resolution and other managers remain), and richer preview-to-editor workflow (linked local HTML assets implemented above; deeper MIME/source-map mapping remains). SQLite editing is now explicit, validated, and transactional.
 
 ### Phase 7 — Checkpoints and isolated agent work
 **Partially implemented**
