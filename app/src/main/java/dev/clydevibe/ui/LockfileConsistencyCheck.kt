@@ -296,6 +296,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "renv.lock"))) {
+            val outcome = runCatching { checkRenv(project) }.getOrElse {
+                Outcome(emptyList(), "renv: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -304,7 +311,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, or dub.json with dub.selections.json)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, or DESCRIPTION with renv.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -5320,5 +5327,165 @@ internal object LockfileConsistencyCheck {
             }
         }
         return raw
+    }
+
+    private data class RenvDecl(val section: String, val name: String, val exactVersion: String?)
+
+    private val renvDescriptionFields = setOf("Depends", "Imports", "Suggests", "LinkingTo")
+    private val renvPkgName = Regex("""[A-Za-z][A-Za-z0-9.]{0,255}""")
+    private val renvExactPin = Regex("""^([A-Za-z][A-Za-z0-9.]*)\s*\(==\s*([^)]+)\)\s*$""")
+    private val renvBareName = Regex("""^([A-Za-z][A-Za-z0-9.]*)\s*$""")
+    private val renvConstrainedName = Regex("""^([A-Za-z][A-Za-z0-9.]*)\s*\(.*\)\s*$""")
+    private val renvVersion = Regex("""[0-9]+(?:[.-][0-9A-Za-z]+)*""")
+
+    /** Compares root DESCRIPTION dependency fields with renv.lock package versions. */
+    private fun checkRenv(project: File): Outcome {
+        val manifestFile = File(project, "DESCRIPTION")
+        val lockFile = File(project, "renv.lock")
+        if (!present(manifestFile)) return Outcome(emptyList(), "renv: no DESCRIPTION present.")
+        val declared = parseDescriptionManifest(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseRenvLock(readText(lockFile, LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val lockVersion = locked[dep.name]
+            val status = when {
+                dep.exactVersion == null -> Status.UNCHECKED
+                lockVersion == null -> Status.MISSING_FROM_LOCK
+                lockVersion == dep.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("renv", dep.section, dep.name, status)
+        }.sortedWith(compareBy<Row> { it.section }.thenBy { it.name })
+        return summary(
+            "renv",
+            rows,
+            "Only DESCRIPTION dependencies written as pkg (== version) compare with renv.lock Package versions; " +
+                "bare names, ranges, and other constraints stay unchecked. Bioconductor, GitHub, and other non-CRAN " +
+                "sources still compare by Version when the declaration is an exact pin. Lock-only packages and full " +
+                "resolution are not compared. No R, renv, or package manager command was executed.",
+        )
+    }
+
+    private fun parseDescriptionManifest(text: String): List<RenvDecl> {
+        val fieldBodies = linkedMapOf<String, StringBuilder>()
+        val seenFields = mutableSetOf<String>()
+        var currentField: String? = null
+        for (raw in text.lineSequence()) {
+            if (raw.isNotEmpty() && raw[0] != ' ' && raw[0] != '\t') {
+                val colon = raw.indexOf(':')
+                if (colon <= 0) {
+                    currentField = null
+                    continue
+                }
+                val key = raw.substring(0, colon).trim()
+                if (key !in renvDescriptionFields) {
+                    currentField = null
+                    continue
+                }
+                require(seenFields.add(key)) { "Duplicate DESCRIPTION dependency field" }
+                currentField = key
+                val value = raw.substring(colon + 1).trim()
+                val builder = fieldBodies.getOrPut(key) { StringBuilder() }
+                if (builder.isNotEmpty()) builder.append(' ')
+                builder.append(value)
+            } else if (raw.isNotBlank() && currentField != null) {
+                val builder = fieldBodies.getOrPut(currentField) { StringBuilder() }
+                builder.append(' ').append(raw.trim())
+            }
+        }
+        val seen = mutableSetOf<String>()
+        val result = mutableListOf<RenvDecl>()
+        for (field in listOf("Depends", "Imports", "Suggests", "LinkingTo")) {
+            val body = fieldBodies[field]?.toString().orEmpty()
+            if (body.isEmpty()) continue
+            for (decl in parseDescriptionDepField(field, body)) {
+                if (field == "Depends" && decl.name == "R") continue
+                require(seen.add(decl.name)) { "Duplicate DESCRIPTION package name" }
+                result += decl
+                require(result.size <= MAX_DECLARATIONS) { "Too many declarations" }
+            }
+        }
+        return result
+    }
+
+    private fun parseDescriptionDepField(section: String, body: String): List<RenvDecl> {
+        val result = mutableListOf<RenvDecl>()
+        for (token in splitDescriptionDepTokens(body)) {
+            val trimmed = token.trim()
+            if (trimmed.isEmpty()) continue
+            val exact = renvExactPin.matchEntire(trimmed)
+            val decl = when {
+                exact != null -> {
+                    val name = exact.groupValues[1]
+                    val version = exact.groupValues[2].trim()
+                    require(renvPkgName.matches(name) && renvVersion.matches(version)) {
+                        "Unsupported DESCRIPTION exact pin"
+                    }
+                    RenvDecl(section, name, version)
+                }
+                renvBareName.matchEntire(trimmed) != null -> {
+                    val name = renvBareName.matchEntire(trimmed)!!.groupValues[1]
+                    require(renvPkgName.matches(name)) { "Unsupported DESCRIPTION package name" }
+                    RenvDecl(section, name, null)
+                }
+                renvConstrainedName.matchEntire(trimmed) != null -> {
+                    val name = renvConstrainedName.matchEntire(trimmed)!!.groupValues[1]
+                    require(renvPkgName.matches(name)) { "Unsupported DESCRIPTION package name" }
+                    RenvDecl(section, name, null)
+                }
+                else -> error("Unsupported DESCRIPTION dependency token")
+            }
+            result += decl
+        }
+        return result
+    }
+
+    private fun splitDescriptionDepTokens(body: String): List<String> {
+        val parts = mutableListOf<String>()
+        val current = StringBuilder()
+        var depth = 0
+        for (char in body) {
+            when (char) {
+                '(' -> {
+                    depth++
+                    current.append(char)
+                }
+                ')' -> {
+                    depth--
+                    require(depth >= 0) { "Unbalanced parentheses in DESCRIPTION dependencies" }
+                    current.append(char)
+                }
+                ',' -> if (depth == 0) {
+                    parts += current.toString()
+                    current.clear()
+                } else {
+                    current.append(char)
+                }
+                else -> current.append(char)
+            }
+        }
+        require(depth == 0) { "Unbalanced parentheses in DESCRIPTION dependencies" }
+        if (current.isNotEmpty()) parts += current.toString()
+        return parts
+    }
+
+    private fun parseRenvLock(text: String): Map<String, String> {
+        assertJsonUniqueObjectKeys(text)
+        val root = JSONObject(text)
+        val packages = root.getJSONObject("Packages")
+        require(packages.length() <= MAX_LOCK_ENTRIES) { "Too many renv.lock packages" }
+        val result = linkedMapOf<String, String>()
+        val names = packages.keys()
+        while (names.hasNext()) {
+            val key = names.next()
+            require(renvPkgName.matches(key)) { "Unsupported renv.lock package key" }
+            val entry = packages.get(key)
+            require(entry is JSONObject) { "Unsupported renv.lock package entry" }
+            val packageName = entry.getString("Package")
+            require(packageName == key) { "renv.lock Package field must match object key" }
+            val version = entry.getString("Version")
+            require(renvVersion.matches(version)) { "Unsupported renv.lock package version" }
+            require(result.put(key, version) == null) { "Duplicate renv.lock package key" }
+        }
+        return result
     }
 }
