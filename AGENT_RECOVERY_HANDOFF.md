@@ -4,7 +4,7 @@ Updated: 2026-12-30
 ## Resume immediately
 Repository: https://github.com/CKissinger1988/ClydeVibe
 Default branch: main. Package: dev.clydevibe.
-Recent merged main baseline: 24a147f672fd7d3846ce1929f3e2f1a608e58528 (verify actual branch HEAD).
+Recent merged main baseline: 3371b5377fcb0a4ba986a5ed182ab2802749d3fe (verify actual branch HEAD).
 Fetch all refs, inspect git status and existing local work before pulling; preserve uncommitted changes. Locate authoritative roadmap and prior handoff documents throughout the repository and previous workspace. Authoritative documents are `docs/CODEX_HANDOFF.md` and `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`. This recovery document supplements rather than replaces existing requirements.
 
 ## Execution
@@ -22,26 +22,28 @@ Verify access to both test and release signing credentials in the actual develop
 
 ## Current session facts — lead continuation, 2026-12-30
 
-The lead reviewed the previous agent's cumulative changes, preserved older dirty worktrees, corrected regressions, and submitted the following fixes. Check current PR heads and CI before merging, since status below is a point-in-time snapshot.
+The lead reviewed the previous agent's cumulative changes, preserved older dirty worktrees, corrected regressions, and submitted the following fixes. All listed PRs passed their individual CI runs and merged. Check the latest main workflow before using an APK.
 
 | PR | Scope | CI run | State at handoff update |
 |---|---|---|---|
 | #209 | Task execution clues, bounds and safe editor navigation | 52897647259 | Merged `741e5fc` |
 | #213 | USB bridge status UI | 52897093544 | Merged `79dd981` |
-| #214 | One-shot USB permission callback, attached-device validation, serialized control channel | 52898747682 | In progress |
+| #214 | One-shot USB permission callback, attached-device validation, serialized control channel | 52898747682 | Merged `2917fe1` |
 | #215 | Remote artifact bounded decode, worker-thread hashing, exclusive save | 52897781620 | Merged `0e93acf` |
 | #216 | Semantic Gradle version catalog mutation safeguards | 52897954982 | Merged `42fc095` |
 | #217 | Composer/Cargo/Gemfile lockfile consistency accuracy | 52898203124 | Merged `24a147f` |
 | #218 | HTML asset lookup: exact attributes, skip comments/raw text | 52898280622 | Merged `77fa866` |
 | #219 | Cargo/Pipfile/Pyproject semantic TOML checks | 52898537421 | Merged `08f2935` |
-| #220 | Process stop validates stable start identity rather than changing elapsed time | 52899282942 | In progress |
-| #221 | Maven/Gemfile semantic integrity | 52899148947 | In progress |
-| #222 | Cargo root normal/dev/build dependency section selection | 52899747009 | In progress |
-| #223 | CSS preview lexical scanning, including escaped CRLF | 52900631092 (head `a30912d`) | In progress |
-| #224 | Remote artifact size and digest preflight review | 52900352476 | In progress |
+| #220 | Process stop validates stable start identity rather than changing elapsed time | 52899282942 | Merged `3371b53` |
+| #221 | Maven/Gemfile semantic integrity | 52899148947 | Merged `c4e8335` |
+| #222 | Cargo root normal/dev/build dependency section selection | 52899747009 | Merged `d527d00` |
+| #223 | CSS preview lexical scanning, including escaped CRLF | 52900631092 (head `a30912d`) | Merged `ee4e3ff` |
+| #224 | Remote artifact size and digest preflight review | 52900352476 | Merged `35a023b` |
+| #225 | Direct and multi-step verification history from triage | 52901550526 | Merged `39de871` |
+| #226 | Explicit Gradle cycle edges and diagnostic path handling | 52901685808 | Merged `9b3bda3` |
 
-Local shell helper suite passed repeatedly, including the isolated combined tree of all seven open PRs before the final CSS escaped-CRLF correction. No merge conflicts in that tree. Direct embedded Python fixtures passed for Gradle catalog (6), TOML editors (13), Maven/Gemfile (6), Cargo sections (5), and remote artifact preflight (6). Process identity was exercised against a disposable Linux process, including refusal of stale identity and successful termination after elapsed time advanced. Git diff whitespace checks passed. Lower-cost agents performed scoped HTML/TOML review; lead verified changes before pushing. Local Gradle 8.9 download is blocked and this environment lacks Android SDK; require GitHub CI for Android compilation, unit tests, APK and runtime checks. Do not merge a failed or stale head.
+Local shell helper suite passed repeatedly, including the complete combined tree with the final CSS correction and both debugging changes. Its Git tree matched merged main at `3371b53`. PR #220 passed after retrying the LXQt package-download timeout. All smoke checks remained enabled. Direct embedded Python fixtures passed for Gradle catalog (6), TOML editors (13), Maven/Gemfile (6), Cargo sections (5), and remote artifact preflight (6). Process identity was exercised against a disposable Linux process, including refusal of stale identity and successful termination after elapsed time advanced. Git diff whitespace checks passed. Lower-cost agents performed scoped HTML/TOML review; lead verified changes before pushing. Local Gradle 8.9 download is blocked and this environment lacks Android SDK; require GitHub CI for Android compilation, unit tests, APK and runtime checks. Do not merge a failed or stale head.
 
-No new APK or physical acceptance from this session. Prior repository signing-secret check found a complete stable-secret name set but only the test keystore secret, not test password/alias secrets; actual keys and certificates were not verified. Do not expose credentials. All builds remain Alpha.
+CI built test APKs. No new update publication or physical acceptance is claimed. Prior repository signing-secret check found a complete stable-secret name set but only the test keystore secret, not test password/alias secrets; actual keys and certificates were not verified. Do not expose credentials. All builds remain Alpha.
 
-Next: resolve any CI failures/conflicts, merge passing heads, refresh this snapshot and canonical handoff; continue independent debugging and process evidence, workflow/smoke automation, dependency resolution, remote orchestration, voice/model integration and validated vehicle/device capabilities per the full roadmap. Preserve all existing features. CSS preview lexical regression fix is on #223; it is deliberately not a full CSS parser. Actual Galaxy/DeX, USB, SSH, notification, vehicle and signed-update acceptance remain explicitly unverified.
+Next, verify combined main CI and continue independent debugging and process evidence, workflow/smoke automation, dependency resolution, remote orchestration, voice/model integration and validated vehicle/device capabilities per the full roadmap. Preserve all existing features. CSS preview lexical regression fix merged in #223; it is deliberately not a full CSS parser. Actual Galaxy/DeX, USB, SSH, notification, vehicle and signed-update acceptance remain explicitly unverified.

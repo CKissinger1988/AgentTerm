@@ -102,6 +102,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Failed task triage links directly to retained reruns and repair verifications in newest-first order. Each comparison requires a unique, older failed run of the same task. Multi-step comparisons show the retained failure chain and the immediate parent output without executing commands.
 
+- Triage and diagnosis prompts show up to 20 explicit task dependency edges from Gradle circular dependency reports. The parser stops at malformed branches and keeps execution order separate from dependency evidence.
+
 **Remaining:** deeper execution-path analysis (structured task/source clues implemented above; cross-task causal graphs remain), broader repair formats, and independently verified review evidence beyond the user-reported patch review.
 
 
