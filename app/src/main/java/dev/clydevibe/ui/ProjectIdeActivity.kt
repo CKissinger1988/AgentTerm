@@ -2159,19 +2159,25 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     setSingleLine(true)
                     filters = arrayOf(android.text.InputFilter.LengthFilter(128))
                 }
+                val sections = CargoDependencyMutation.sections
+                val section = android.widget.Spinner(this).apply {
+                    adapter = android.widget.ArrayAdapter(this@ProjectIdeActivity, android.R.layout.simple_spinner_dropdown_item, sections)
+                    contentDescription = "Cargo dependency section"
+                }
                 val form = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dp(14), 0, dp(14), 0)
+                    addView(section)
                     addView(name)
                     if (action == CargoDependencyMutation.Action.SET) addView(version)
                 }
                 val dialog = AlertDialog.Builder(this).setTitle("Prepare Cargo.toml change")
-                    .setMessage("Prepare a bounded private Cargo.toml diff. Exact versions are stored as =version requirements in the root [dependencies] table. Complex inline tables, dependency subtables, workspace/patch manifests, multi-line entries and unchanged declarations are refused. No Cargo command, download or lockfile change runs.")
+                    .setMessage("Prepare a bounded private Cargo.toml diff. Exact versions are stored as =version requirements in the selected root dependency table. Complex inline tables, dependency subtables, workspace/patch manifests, multi-line entries and unchanged declarations are refused. No Cargo command, download or lockfile change runs.")
                     .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
                 dialog.setOnShowListener {
                     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                         val request = CargoDependencyMutation.validate(name.text.toString().trim(), action,
-                            if (action == CargoDependencyMutation.Action.SET) version.text.toString().trim() else null)
+                            if (action == CargoDependencyMutation.Action.SET) version.text.toString().trim() else null, sections[section.selectedItemPosition])
                         if (request == null) name.error = "Enter a valid crate name and, for additions, a full semantic version."
                         else if (repairReady()) {
                             dialog.dismiss()

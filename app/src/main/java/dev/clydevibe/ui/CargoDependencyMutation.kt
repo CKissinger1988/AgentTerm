@@ -3,23 +3,25 @@ package dev.clydevibe.ui
 /** Prepares a reviewable root Cargo.toml dependency change on a private snapshot. */
 internal object CargoDependencyMutation {
     enum class Action { SET, REMOVE }
-    data class Request(val name: String, val action: Action, val version: String?)
+    val sections = listOf("dependencies", "dev-dependencies", "build-dependencies")
+    data class Request(val name: String, val action: Action, val version: String?, val section: String = "dependencies")
 
     private val namePattern = Regex("[A-Za-z][A-Za-z0-9_-]{0,63}")
     // Canonical bounded SemVer subset accepted by Cargo: major.minor.patch with pre-release/build.
     private val versionPattern = Regex("(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?")
 
-    fun validate(name: String, action: Action, version: String?): Request? {
+    fun validate(name: String, action: Action, version: String?, section: String = "dependencies"): Request? {
+        if (section !in sections) return null
         if (!namePattern.matches(name)) return null
         if (action == Action.SET && (version == null || version.length !in 1..128 || !versionPattern.matches(version))) return null
         if (action == Action.SET && version!!.substringBefore('+').substringAfter('-', "").split('.')
                 .any { it.length > 1 && it.all(Char::isDigit) && it.startsWith("0") }) return null
         if (action == Action.REMOVE && version != null) return null
-        return Request(name, action, version)
+        return Request(name, action, version, section)
     }
 
     fun previewCommand(request: Request): String {
-        require(validate(request.name, request.action, request.version) == request)
+        require(validate(request.name, request.action, request.version, request.section) == request)
         return """
             set -eu
             umask 077
@@ -27,7 +29,7 @@ internal object CargoDependencyMutation {
             tmp="${'$'}(mktemp -d)"
             trap 'rm -rf -- "${'$'}tmp"' EXIT
             mkdir "${'$'}tmp/a" "${'$'}tmp/b"
-            python3 -I - "${'$'}tmp/a/Cargo.toml" "${'$'}tmp/b/Cargo.toml" '${request.name}' '${request.action.name}' '${request.version.orEmpty()}' <<'CV_CARGO_EDIT'
+            python3 -I - "${'$'}tmp/a/Cargo.toml" "${'$'}tmp/b/Cargo.toml" '${request.name}' '${request.action.name}' '${request.version.orEmpty()}' '${request.section}' <<'CV_CARGO_EDIT'
             import os, re, stat, sys
             try:
                 import tomllib
@@ -49,7 +51,9 @@ internal object CargoDependencyMutation {
                 expected = tomllib.loads(text)
             except (UnicodeError, ValueError):
                 raise SystemExit('Malformed Cargo.toml.')
-            target, action, version = sys.argv[3:]
+            target, action, version, section = sys.argv[3:]
+            if section not in ("dependencies", "dev-dependencies", "build-dependencies"):
+                raise SystemExit("Unsupported dependency section.")
             if (chr(34) * 3) in text or "'''" in text:
                 raise SystemExit('Multi-line strings are unsupported for reviewed Cargo edits.')
             lines = text.splitlines(keepends=True)
@@ -89,18 +93,18 @@ internal object CargoDependencyMutation {
                         name = re.sub(r'\s*\.\s*', '.', hit.group(2).strip())
                         if name.startswith('"') and name.endswith('"'):
                             raise SystemExit('Quoted table names are unsupported for reviewed Cargo edits.')
-                        if name == 'dependencies':
+                        if name == section:
                             if len(hit.group(1)) != 1:
                                 raise SystemExit('Array tables are unsupported for reviewed Cargo edits.')
                             if section_start is not None:
-                                raise SystemExit('Duplicate [dependencies] table.')
+                                raise SystemExit('Duplicate dependency section.')
                             section_start, section_end = i, len(lines)
-                        elif table == 'dependencies':
+                        elif table == section:
                             section_end = i
                         headers.append((i, name))
                         table = name
                         continue
-                if table == 'dependencies':
+                if table == section:
                     if not stripped or stripped.startswith('#'):
                         continue
                     hit = key_re.match(body)
@@ -119,7 +123,7 @@ internal object CargoDependencyMutation {
                 raise SystemExit('Unclosed TOML brackets or tables.')
             for i, name in headers:
                 parts = name.split('.', 1)
-                if len(parts) == 2 and parts[0] == 'dependencies':
+                if len(parts) == 2 and parts[0] == section:
                     child = parts[1]
                     if child.startswith('"') and child.endswith('"'):
                         raise SystemExit('Quoted dependency table names are unsupported.')
@@ -161,7 +165,7 @@ internal object CargoDependencyMutation {
                             out[-1] += '\n'
                         if out and out[-1].strip():
                             out.append('\n')
-                        out.extend(['[dependencies]\n', rendered_line])
+                        out.extend(['[' + section + ']\n', rendered_line])
                     else:
                         insert = section_start + 1
                         for j in range(section_start + 1, section_end):
@@ -177,7 +181,7 @@ internal object CargoDependencyMutation {
             rendered = ''.join(out).encode('utf-8')
             if len(rendered) > LIMIT: raise SystemExit('Cargo.toml is oversized.')
             if rendered == data: raise SystemExit('No change.')
-            declared = expected.setdefault('dependencies', {})
+            declared = expected.setdefault(section, {})
             if not isinstance(declared, dict): raise SystemExit('Unsupported dependencies table.')
             if action == 'SET':
                 declared[target] = '=' + version
