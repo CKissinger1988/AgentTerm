@@ -77,6 +77,34 @@ class HelmfileLockfileConsistencyTest {
         assertFalse(report.notes.any { it.startsWith("No supported root manifest") })
     }
 
+    @Test fun comparesChartNameWhenReleaseNameDiffers() {
+        put(
+            "helmfile.yaml",
+            """
+            repositories:
+            - name: hephy
+              url: https://charts.teamhephy.com/
+            releases:
+              - name: hephy-workflow
+                chart: hephy/workflow
+                version: 2.23.0
+            """.trimIndent() + "\n",
+        )
+        put(
+            "helmfile.lock",
+            """
+            dependencies:
+            - name: workflow
+              repository: https://charts.teamhephy.com/
+              version: v2.23.0
+            """.trimIndent() + "\n",
+        )
+        assertEquals(
+            LockfileConsistencyCheck.Status.MATCH,
+            statuses(LockfileConsistencyCheck.inspectAll(temp.root))["hephy-workflow"],
+        )
+    }
+
     @Test fun nestedReleaseFieldsAndDuplicateLocks() {
         put(
             "helmfile.yml",
