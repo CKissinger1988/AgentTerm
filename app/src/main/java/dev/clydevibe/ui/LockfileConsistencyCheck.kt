@@ -36,6 +36,8 @@ internal object LockfileConsistencyCheck {
     private val poetryLockVersion = Regex("""[A-Za-z0-9][A-Za-z0-9.+!_-]{0,127}""")
     private val lockValue = Regex("""[A-Za-z0-9][A-Za-z0-9._+~:-]{0,127}""")
     private val npmPackageName = Regex("(@[a-zA-Z0-9._-]+/)?[a-zA-Z0-9._-]{1,214}")
+    private val yarnUnquotedLockKey = Regex("""^(@[a-zA-Z0-9._-]+/)?([a-zA-Z0-9._-]{1,214})@(.+)$""")
+    private val yarnQuotedLockKey = Regex("""^"((?:@[a-zA-Z0-9._-]+/)?[a-zA-Z0-9._-]{1,214})@([^"]+)"$""")
     private val npmSections = listOf("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
     private val pnpmLockVersions = setOf("5.4", "6.0", "9.0")
 
@@ -68,8 +70,21 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "package.json")) && present(File(project, "yarn.lock"))) {
+            val outcome = runCatching { checkYarn(project) }.getOrElse {
+                Outcome(emptyList(), "yarn: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
-            return Report(listOf("No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, or package.json with pnpm-lock.yaml)."), emptyList())
+            return Report(
+                listOf(
+                    "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
+                        "or package.json with pnpm-lock.yaml or yarn.lock).",
+                ),
+                emptyList(),
+            )
         }
         return Report(notes, outcomes.flatMap { it.rows })
     }
@@ -638,6 +653,107 @@ internal object LockfileConsistencyCheck {
         }
         flush()
         return result
+    }
+
+    private fun checkYarn(project: File): Outcome {
+        val manifestFile = File(project, "package.json")
+        val lockFile = File(project, "yarn.lock")
+        val manifest = readJsonObject(manifestFile, MANIFEST_BYTES)
+        val lockText = readText(lockFile, LOCK_BYTES)
+        if (yarnBerryLock(lockText)) {
+            return Outcome(
+                emptyList(),
+                "yarn: Yarn Berry (yarn.lock with __metadata) is not compared with package.json; no rows were produced.",
+            )
+        }
+        val lockKeys = parseYarnClassicLock(lockText)
+        val declared = pnpmDeclarations(manifest)
+        val rows = declared.map { (section, name, spec) ->
+            val status = yarnCompare(name, spec, lockKeys)
+            Row("yarn", section, name, status)
+        }.sortedWith(compareBy<Row> { it.section }.thenBy { it.name })
+        return summary(
+            "yarn",
+            rows,
+            "Declared dependencies are matched only by Yarn Classic lock keys name@specifier; resolved version fields, " +
+                "lock-only packages and transitive dependencies are not compared. Specifier forms that cannot form a " +
+                "safe lock key remain unchecked. No yarn command was executed.",
+        )
+    }
+
+    private fun yarnBerryLock(text: String): Boolean {
+        for (raw in text.lineSequence()) {
+            require(!raw.any { it == '\t' })
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith('#')) continue
+            val indent = raw.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) 0 else it }
+            if (indent != 0) continue
+            return trimmed == "__metadata:" || trimmed.startsWith("__metadata:")
+        }
+        return false
+    }
+
+    private fun yarnSafeSpecifier(spec: String): Boolean {
+        val trimmed = spec.trim()
+        if (trimmed.isEmpty() || trimmed.length > 4096) return false
+        if (trimmed.any { it == '\n' || it == '\r' || it == '\t' }) return false
+        if (trimmed.contains("||")) return false
+        if (
+            trimmed.startsWith("workspace:") || trimmed.startsWith("file:") ||
+            trimmed.startsWith("link:") || trimmed.startsWith("npm:") || "://" in trimmed
+        ) {
+            return false
+        }
+        return true
+    }
+
+    private fun yarnCompare(name: String, spec: String, lockKeys: Set<String>): Status {
+        if (!yarnSafeSpecifier(spec)) return Status.UNCHECKED
+        val unquoted = "$name@$spec"
+        val quoted = "\"$name@$spec\""
+        return if (unquoted in lockKeys || quoted in lockKeys) Status.MATCH else Status.MISSING_FROM_LOCK
+    }
+
+    private fun parseYarnClassicLock(text: String): Set<String> {
+        val keys = linkedSetOf<String>()
+        var count = 0
+        var sawClassicShape = false
+        val entryHeader = Regex("""^[^\s#].*:\s*$""")
+        val v1Header = Regex("""^#\s*yarn\s+lockfile\s+v1\s*$""")
+        for (raw in text.lineSequence()) {
+            require(!raw.any { it == '\t' })
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith('#')) {
+                if (v1Header.matches(trimmed)) sawClassicShape = true
+                continue
+            }
+            val indent = raw.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) 0 else it }
+            if (indent > 0) continue
+            if (!entryHeader.matches(raw)) error("Unsupported yarn.lock top-level line")
+            sawClassicShape = true
+            val body = raw.trim().removeSuffix(":").trim()
+            for (segment in body.split(',')) {
+                val key = segment.trim()
+                require(key.isNotEmpty())
+                require(keys.add(key)) { "Duplicate yarn lock key" }
+                yarnClassicKeyParts(key)
+                if (++count > MAX_LOCK_ENTRIES) error("Too many yarn lock entries")
+            }
+        }
+        require(sawClassicShape) { "Unsupported yarn.lock format" }
+        return keys
+    }
+
+    private fun yarnClassicKeyParts(key: String) {
+        val quoted = yarnQuotedLockKey.matchEntire(key)
+        val (name, spec) = if (quoted != null) {
+            quoted.groupValues[1] to quoted.groupValues[2]
+        } else {
+            val unquoted = yarnUnquotedLockKey.matchEntire(key) ?: error("Invalid yarn lock key")
+            val pkg = unquoted.groupValues[1] + unquoted.groupValues[2]
+            pkg to unquoted.groupValues[3]
+        }
+        require(name.length <= 214 && npmPackageName.matches(name) && spec.isNotEmpty() && spec.length <= 4096)
     }
 
     private fun checkPnpm(project: File): Outcome {
