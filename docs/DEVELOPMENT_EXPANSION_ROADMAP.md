@@ -297,7 +297,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Secondary workbench wake navigation can open project file selection, quick open, file-by-name, project search, Git changes/branches/conflicts/PR views, task and intelligence panels, device history and other allow-listed IDE review views. It passes the current canonical project and bounded existing speech argument, requires an available rootfs-confined directory, and binds fresh terminal/agent launches to that directory. Secondary panels do not directly trigger builds, saves, checkouts, device log streams, SQL/HTTP requests or vehicle writes. Rootfs-wide IDE/API/database navigation requires selecting a project directory rather than implicitly redirecting to `/root`.
 
-**Remaining:** validated offline model availability for supported devices/languages, dedicated wake-word model, deeper context-specific commands in secondary panels, and Galaxy battery/DeX acceptance testing.
+- Secondary workbenches can also open the repair-patch review dialog for the current canonical project. The spoken command only opens that review surface. Checking or applying a patch still requires the existing IDE confirmation, and secondary panels do not apply patches.
+
+**Remaining:** validated offline model availability for supported devices/languages, dedicated wake-word model, deeper context-specific commands in secondary panels beyond repair-patch review, and Galaxy battery/DeX acceptance testing.
 
 ### Phase 12 — OBD / OBD-II vehicle workbench
 **Implemented foundation**
