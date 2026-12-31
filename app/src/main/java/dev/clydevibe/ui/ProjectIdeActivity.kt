@@ -3379,16 +3379,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val author = agent("author")
         val reviewer = agent("reviewer")
         if (!RepairPeerReview.distinct(author, reviewer)) return@runCatching null
-        val response = item.optString("responseDigest").takeIf { it.matches(Regex("[0-9a-f]{64}")) }?.let { digest ->
-            val excerpt = item.optString("responseExcerpt")
-            val capturedAt = item.optLong("responseCapturedAt")
-            if (excerpt.isBlank() || excerpt.length > 4_000 || capturedAt <= 0) null
-            else RepairPeerReview.ResponseEvidence(
-                digest, excerpt,
-                runCatching { RepairPeerReview.ResponseVerdict.valueOf(item.optString("responseVerdict")) }.getOrNull(),
-                capturedAt,
-            )
-        }
+        val response = RepairPeerReview.restoreResponse(
+            item.optString("responseDigest"), item.optString("responseExcerpt"),
+            item.optString("responseVerdict"), item.optLong("responseCapturedAt"), identity,
+        )
         RepairPeerReview.Receipt(identity, author, reviewer, item.getLong("requestedAt"), RepairPeerReview.Outcome.valueOf(item.getString("outcome")),
             runCatching { RepairPeerReview.Transport.valueOf(item.optString("transport")) }.getOrDefault(RepairPeerReview.Transport.LEGACY),
             response)
@@ -3447,10 +3441,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             val start = (reviewer.emulator.totalLines() - TerminalService.SCROLLBACK_LINES).coerceAtLeast(0)
             reviewer.emulator.getText(start, 0, end, (reviewer.emulator.cols - 1).coerceAtLeast(0)).take(1_000_000)
         }
-        val evidence = RepairPeerReview.captureResponse(transcript, identity, System.currentTimeMillis())
+        val handoff = RepairPeerReview.prompt(patch, identity)
+        val evidence = handoff?.let { RepairPeerReview.captureResponse(transcript, identity, System.currentTimeMillis(), it) }
         val updated = evidence?.let { RepairPeerReview.attachResponse(readRepairReview(identity), receipt, it) }
         if (updated == null) {
-            Toast.makeText(this, "Reviewer output did not cite the checked HEAD and patch digest. Nothing was recorded.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Reviewer output did not cite the checked HEAD and patch digest outside the handoff prompt. Nothing was recorded.", Toast.LENGTH_LONG).show()
             showRepairReviewOutcome(patch, identity, failure, receipt)
             return
         }

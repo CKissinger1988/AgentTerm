@@ -56,20 +56,31 @@ class RepairPeerReviewTest {
         val a = RepairPeerReview.Agent(1, 100, "codex")
         val b = RepairPeerReview.Agent(2, 200, "claude")
         val receipt = RepairPeerReview.Receipt(identity, a, b, 300, RepairPeerReview.Outcome.REQUESTED, RepairPeerReview.Transport.CONFIRMED)
-        val transcript = "noise\nChecked HEAD: $head\npatch SHA-256: ${identity.digest}\nAPPROVE\nLooks bounded.\n"
-        val evidence = RepairPeerReview.captureResponse(transcript, identity, 400)!!
+        val patch = ReviewedRepairPatch.parse(diff).getOrThrow()
+        val prompt = RepairPeerReview.prompt(patch, identity)!!
+        val reviewer = "Checked HEAD: $head\npatch SHA-256: ${identity.digest}\nAPPROVE\nLooks bounded.\n"
+        val transcript = "noise\n$prompt\n$reviewer"
+        val evidence = RepairPeerReview.captureResponse(transcript, identity, 400, prompt)!!
         assertEquals(RepairPeerReview.ResponseVerdict.APPROVE, evidence.verdict)
+        assertTrue(evidence.excerpt.contains(identity.head))
         assertTrue(evidence.excerpt.contains(identity.digest))
+        assertFalse(evidence.excerpt.contains("Independently review this proposed repair"))
         val attached = RepairPeerReview.attachResponse(receipt, receipt, evidence)!!
         assertEquals(RepairPeerReview.Outcome.REQUESTED, attached.outcome)
         assertEquals(evidence.digest, attached.response!!.digest)
-        assertNull(RepairPeerReview.captureResponse("APPROVE\nno identity", identity, 400))
-        assertNull(RepairPeerReview.captureResponse(transcript.replace(identity.digest, "0".repeat(64)), identity, 400))
-        val conflict = RepairPeerReview.captureResponse(transcript + "CHANGES REQUESTED\n", identity, 401)!!
+        assertNull(RepairPeerReview.captureResponse(prompt, identity, 400, prompt))
+        assertNull(RepairPeerReview.captureResponse("APPROVE\nno identity", identity, 400, prompt))
+        assertNull(RepairPeerReview.captureResponse(transcript.replace(identity.digest, "0".repeat(64)), identity, 400, prompt))
+        assertNull(RepairPeerReview.captureResponse("Checked HEAD: $head\nAPPROVE\n", identity, 400, prompt))
+        val conflict = RepairPeerReview.captureResponse(transcript + "CHANGES REQUESTED\n", identity, 401, prompt)!!
         assertNull(conflict.verdict)
-        val secret = RepairPeerReview.captureResponse(transcript + "password=hidden\n", identity, 402)!!
+        val secret = RepairPeerReview.captureResponse(transcript + "password=hidden\n", identity, 402, prompt)!!
         assertFalse(secret.excerpt.contains("hidden"))
         assertNull(RepairPeerReview.attachResponse(receipt.copy(requestedAt = 301), receipt, evidence))
         assertNull(RepairPeerReview.attachResponse(receipt, receipt, evidence.copy(capturedAt = 200)))
+        assertEquals(evidence, RepairPeerReview.restoreResponse(evidence.digest, evidence.excerpt, "APPROVE", 400, identity))
+        assertNull(RepairPeerReview.restoreResponse(evidence.digest, evidence.excerpt, "CHANGES", 400, identity))
+        assertNull(RepairPeerReview.restoreResponse("0".repeat(64), evidence.excerpt, "APPROVE", 400, identity))
+        assertNull(RepairPeerReview.restoreResponse(evidence.digest, prompt.take(4_000), "", 400, identity))
     }
 }
