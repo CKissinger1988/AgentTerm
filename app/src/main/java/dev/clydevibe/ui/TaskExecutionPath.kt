@@ -30,6 +30,8 @@ internal object TaskExecutionPath {
     private val rustArrow = Regex("""^-->\s+(.+?):(\d+):(\d+)\s*$""")
     private val pythonFrame = Regex("""^File "([^"]+)", line (\d+)(?:, in (.+))?$""")
     private val testFailure = Regex("""^([A-Za-z0-9_.$]+)\s+>\s+(.+?)\s+FAILED\s*$""")
+    private val mavenDiagnostic = Regex("""^\[ERROR]\s+(.+?):\[(\d+),(\d+)]\s+(.+)$""")
+    private val pytestSummaryFailure = Regex("""^FAILED\s+([^\s]+)(?:\s+-\s+.*)?$""")
     private val causedBy = Regex("""^Caused by:\s*(.+)$""")
     private val exception = Regex("""^([A-Za-z0-9_.$]+(?:Exception|Error)):\s*(.*)$""")
 
@@ -107,6 +109,7 @@ internal object TaskExecutionPath {
             val kotlinHit = kotlinDiagnostic.matchEntire(raw)
             val rustHit = rustArrow.matchEntire(raw)
             val pythonHit = pythonFrame.matchEntire(raw)
+            val mavenHit = mavenDiagnostic.matchEntire(raw)
             when {
                 tsHit != null -> addLocation(tsHit.groupValues[1], tsHit.groupValues[2], tsHit.groupValues[3],
                     tsHit.groupValues[4] + ": " + tsHit.groupValues[5])
@@ -119,9 +122,24 @@ internal object TaskExecutionPath {
                 pythonHit != null && looksLikePath(pythonHit.groupValues[1]) ->
                     addLocation(pythonHit.groupValues[1], pythonHit.groupValues[2], null,
                         if (pythonHit.groupValues[3].isBlank()) "Python traceback frame" else "Python frame: ${pythonHit.groupValues[3]}")
+                mavenHit != null && looksLikePath(mavenHit.groupValues[1]) ->
+                    addLocation(mavenHit.groupValues[1], mavenHit.groupValues[2], mavenHit.groupValues[3], mavenHit.groupValues[4])
             }
             testFailure.matchEntire(raw)?.let { hit ->
                 if (tests.size < MAX_TESTS) tests += TestFailure((hit.groupValues[1] + " > " + hit.groupValues[2]).take(220), "test failed")
+            }
+            pytestSummaryFailure.matchEntire(raw)?.let { hit ->
+                val identity = hit.groupValues[1]
+                val rawPath = identity.substringBefore("::")
+                val safeTestPath = safePath(rawPath)
+                val node = identity.substringAfter("::", "")
+                val nodeMatch = pytestNode.matchEntire(node)
+                if (safeTestPath != null && safeTestPath.endsWith(".py") && nodeMatch != null) {
+                    // Parameter values can contain user data; keep the test node while masking values.
+                    val safeIdentity = safeTestPath + "::" + nodeMatch.groupValues[1] +
+                        if (nodeMatch.groupValues[2].isEmpty()) "" else "[parameter]"
+                    if (tests.size < MAX_TESTS) tests += TestFailure(safeIdentity.take(220), "pytest short-summary failure")
+                }
             }
             causedBy.matchEntire(raw)?.let { hit -> addChain(chain, "Caused by: " + hit.groupValues[1]) }
             exception.matchEntire(raw)?.let { hit ->
@@ -174,6 +192,8 @@ internal object TaskExecutionPath {
 
     private fun looksLikePath(value: String): Boolean =
         value.length in 1..300 && (value.contains('/') || value.contains('.')) && value.none { it.isWhitespace() }
+
+    private val pytestNode = Regex("""^([A-Za-z_][A-Za-z0-9_.-]*(?:::[A-Za-z_][A-Za-z0-9_.-]*)*)(?:\[([^\[\]]*)])?$""")
 
     private fun safePath(raw: String): String? {
         val path = raw.removePrefix("file://").replace('\\', '/').trim()
