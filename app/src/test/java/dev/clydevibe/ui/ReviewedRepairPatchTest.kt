@@ -415,4 +415,121 @@ class ReviewedRepairPatchTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun gitBinaryPatchRequiresConfirmationAndAppliesWithoutStaging() {
+        assumeTrue(runCatching { ProcessBuilder("git", "--version").start().waitFor() == 0 }.getOrDefault(false))
+        val root = Files.createTempDirectory("repair-binary").toFile()
+        try {
+            fun run(command: String): Pair<Int, String> {
+                val process = ProcessBuilder("bash", "-c", command).directory(root).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().readText()
+                return process.waitFor() to output
+            }
+            fun ok(command: String): String {
+                val (status, output) = run(command)
+                assertEquals(output, 0, status)
+                return output
+            }
+            fun gitDiff(vararg paths: String): String {
+                val process = ProcessBuilder(listOf("git", "diff", "--binary") + paths).directory(root).start()
+                val output = process.inputStream.bufferedReader().readText()
+                assertEquals(0, process.waitFor())
+                return output
+            }
+            ok("git init -q && git config user.name Test && git config user.email test@example.invalid && git config commit.gpgsign false")
+            val blob = File(root, "blob.bin").apply { writeBytes(byteArrayOf(0, 1, 2, 3, 4)) }
+            ok("git add . && git commit -qm initial")
+            blob.writeBytes(byteArrayOf(0, 1, 9, 3, 4))
+            val modifyText = gitDiff("blob.bin")
+            ok("git checkout -- blob.bin")
+            val modify = ReviewedRepairPatch.parse(modifyText).getOrThrow()
+            assertEquals(ReviewedRepairPatch.Operation.MODIFY, modify.changes.single().operation)
+            assertTrue(modify.changes.single().binary)
+            assertEquals("Modify binary blob.bin", modify.changes.single().description)
+            assertTrue(modify.destructive)
+            assertTrue(ReviewedRepairPatch.parse(modifyText.replace("GIT binary patch\n", "")).isFailure)
+            assertTrue(ReviewedRepairPatch.parse(modifyText.lineSequence().filterNot { it.startsWith("index ") }.joinToString("\n")).isFailure)
+            assertTrue(ReviewedRepairPatch.parse("diff --git a/blob.bin b/blob.bin\nBinary files a/blob.bin and b/blob.bin differ\n").isFailure)
+            val head = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(modify)))!!
+            ok(ReviewedRepairPatch.command(modify, head))
+            assertArrayEquals(byteArrayOf(0, 1, 9, 3, 4), blob.readBytes())
+            assertTrue(ok("git diff --cached --name-only").isBlank())
+            ok(ReviewedRepairPatch.verificationPrefix(modify, head))
+            blob.writeBytes(byteArrayOf(7, 7, 7))
+            assertNotEquals(0, run(ReviewedRepairPatch.verificationPrefix(modify, head)).first)
+            blob.writeBytes(byteArrayOf(0, 1, 9, 3, 4))
+            ok(ReviewedRepairPatch.verificationPrefix(modify, head))
+            ok("git checkout -- blob.bin")
+
+            val created = File(root, "new.bin").apply { writeBytes(byteArrayOf(0, 8, 8)) }
+            ok("git add -N new.bin")
+            val createText = gitDiff("new.bin")
+            created.delete()
+            ok("git reset -q -- new.bin")
+            val create = ReviewedRepairPatch.parse(createText).getOrThrow()
+            assertEquals(ReviewedRepairPatch.Operation.CREATE, create.changes.single().operation)
+            assertTrue(create.changes.single().binary)
+            assertTrue(create.destructive)
+            val createHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(create)))!!
+            ok(ReviewedRepairPatch.command(create, createHead))
+            assertArrayEquals(byteArrayOf(0, 8, 8), created.readBytes())
+            assertTrue(ok("git diff --cached --name-only").isBlank())
+            ok(ReviewedRepairPatch.verificationPrefix(create, createHead))
+            created.delete()
+            assertNotEquals(0, run(ReviewedRepairPatch.verificationPrefix(create, createHead)).first)
+            created.delete()
+
+            val large = File(root, "large.bin")
+            large.writeBytes(ByteArray(4096) { it.toByte() })
+            ok("git add large.bin && git commit -qm large")
+            large.writeBytes(ByteArray(4096) { if (it == 20) 99 else it.toByte() })
+            val deltaText = gitDiff("large.bin")
+            assertTrue(deltaText.contains("\ndelta "))
+            ok("git checkout -- large.bin")
+            val delta = ReviewedRepairPatch.parse(deltaText).getOrThrow()
+            assertTrue(delta.changes.single().binary)
+            val deltaHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(delta)))!!
+            ok(ReviewedRepairPatch.command(delta, deltaHead))
+            assertEquals(99, large.readBytes()[20].toInt() and 0xff)
+            ok(ReviewedRepairPatch.verificationPrefix(delta, deltaHead))
+            ok("git checkout -- large.bin")
+
+            val executable = File(root, "run.bin").apply {
+                writeBytes(byteArrayOf(0, 7))
+                setExecutable(true)
+            }
+            ok("git add -N run.bin")
+            val executableText = gitDiff("run.bin")
+            executable.delete()
+            ok("git reset -q -- run.bin")
+            val executablePatch = ReviewedRepairPatch.parse(executableText).getOrThrow()
+            assertEquals(ReviewedRepairPatch.Operation.CREATE_EXECUTABLE, executablePatch.changes.single().operation)
+            assertTrue(executablePatch.changes.single().binary)
+            assertEquals("Create executable binary run.bin", executablePatch.changes.single().description)
+            val executableHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(executablePatch)))!!
+            ok(ReviewedRepairPatch.command(executablePatch, executableHead))
+            assertTrue(executable.canExecute())
+            assertArrayEquals(byteArrayOf(0, 7), executable.readBytes())
+            ok(ReviewedRepairPatch.verificationPrefix(executablePatch, executableHead))
+            executable.delete()
+
+            ok("git rm -q blob.bin")
+            val deleteText = ProcessBuilder("git", "diff", "--binary", "--cached", "--", "blob.bin").directory(root).start().let { process ->
+                val output = process.inputStream.bufferedReader().readText()
+                assertEquals(0, process.waitFor())
+                output
+            }
+            ok("git reset --hard -q HEAD")
+            val delete = ReviewedRepairPatch.parse(deleteText).getOrThrow()
+            assertEquals(ReviewedRepairPatch.Operation.DELETE, delete.changes.single().operation)
+            assertTrue(delete.changes.single().binary)
+            val deleteHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(delete)))!!
+            ok(ReviewedRepairPatch.command(delete, deleteHead))
+            assertFalse(blob.exists())
+            assertTrue(ok("git diff --cached --name-only").isBlank())
+            ok(ReviewedRepairPatch.verificationPrefix(delete, deleteHead))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

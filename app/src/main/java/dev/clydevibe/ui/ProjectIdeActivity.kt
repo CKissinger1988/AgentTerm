@@ -3253,7 +3253,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         AlertDialog.Builder(this)
             .setTitle("Review agent repair")
-            .setMessage("Paste a standard Git unified diff for tracked text edits, new text files, text deletions, exact renames, exact copies, renames with text edits, copies with text edits, or existing-file mode changes between 100644 and 100755. Creating an executable new file, copying a file, or changing a file mode requires an extra confirmation before apply. Use a clean repository and pause other agents that are editing it. No changes are made by checking the patch." +
+            .setMessage("Paste a standard Git unified diff for tracked text edits, new text files, text deletions, exact renames, exact copies, renames with text edits, copies with text edits, existing-file mode changes between 100644 and 100755, or Git binary patches for create, modify, and delete. Creating an executable new file, copying a file, changing a file mode, or applying a binary patch requires an extra confirmation before apply. Use a clean repository and pause other agents that are editing it. No changes are made by checking the patch." +
                 (failure?.let { "\n\nLinked failure: ${it.task} · ${android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", it.startedAt)}" } ?: ""))
             .setView(input)
             .setNegativeButton("Cancel", null)
@@ -3364,8 +3364,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val modeNote = if (patch.changes.any { it.operation == ReviewedRepairPatch.Operation.MODE || it.operation == ReviewedRepairPatch.Operation.MODE_EDIT }) {
             "\n\nA mode change updates the working-tree executable bit. ClydeVibe does not run the file."
         } else ""
-        AlertDialog.Builder(this).setTitle("Confirm deletions, renames, copies, mode changes, or executable creation")
-            .setMessage(ops.joinToString("\n") { it.description } + executableNote + copyNote + modeNote +
+        val binaryNote = if (patch.changes.any { it.binary }) {
+            "\n\nA binary patch changes file bytes that are not shown as a text diff. ClydeVibe does not run the file."
+        } else ""
+        AlertDialog.Builder(this).setTitle("Confirm deletions, renames, copies, mode changes, binary patches, or executable creation")
+            .setMessage(ops.joinToString("\n") { it.description } + executableNote + copyNote + modeNote + binaryNote +
                 "\n\nThe working tree will change. Git HEAD remains unchanged; nothing is committed or staged.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Confirm operations") { _, _ -> if (repairReady()) runRepairPatch(patch, head, failure) }.show()

@@ -1,11 +1,12 @@
 package dev.clydevibe.ui
 
-/** Bounded, review-gated Git text and file operations. No agent-supplied shell is executed. */
+/** Bounded, review-gated Git text, binary, and file operations. No agent-supplied shell is executed. */
 internal object ReviewedRepairPatch {
     const val MAX_CHARS = 24_000
     private val header = Regex("diff --git a/([A-Za-z0-9._/-]+) b/([A-Za-z0-9._/-]+)")
     private val index = Regex("index [0-9a-f]+\\.\\.[0-9a-f]+(?: 100(?:644|755))?")
     private val hunk = Regex("@@ -([0-9]+)(?:,([0-9]+))? \\+([0-9]+)(?:,([0-9]+))? @@.*")
+    private val binaryBlock = Regex("(literal|delta) (0|[1-9][0-9]{0,6})")
     private val headPattern = Regex("[0-9a-f]{40}|[0-9a-f]{64}")
 
     enum class Operation { MODIFY, CREATE, CREATE_EXECUTABLE, DELETE, RENAME, RENAME_EDIT, COPY, COPY_EDIT, MODE, MODE_EDIT }
@@ -15,15 +16,16 @@ internal object ReviewedRepairPatch {
         val destination: String?,
         val fromMode: String? = null,
         val toMode: String? = null,
+        val binary: Boolean = false,
     ) {
-        val destructive: Boolean get() = operation in setOf(
+        val destructive: Boolean get() = binary || operation in setOf(
             Operation.CREATE_EXECUTABLE, Operation.DELETE, Operation.RENAME, Operation.RENAME_EDIT,
             Operation.COPY, Operation.COPY_EDIT, Operation.MODE, Operation.MODE_EDIT)
         val description: String get() = when (operation) {
-            Operation.MODIFY -> "Modify $source"
-            Operation.CREATE -> "Create $destination"
-            Operation.CREATE_EXECUTABLE -> "Create executable $destination"
-            Operation.DELETE -> "Delete $source"
+            Operation.MODIFY -> if (binary) "Modify binary $source" else "Modify $source"
+            Operation.CREATE -> if (binary) "Create binary $destination" else "Create $destination"
+            Operation.CREATE_EXECUTABLE -> if (binary) "Create executable binary $destination" else "Create executable $destination"
+            Operation.DELETE -> if (binary) "Delete binary $source" else "Delete $source"
             Operation.RENAME -> "Rename $source → $destination"
             Operation.RENAME_EDIT -> "Rename and edit $source → $destination"
             Operation.COPY -> "Copy $source → $destination"
@@ -39,7 +41,9 @@ internal object ReviewedRepairPatch {
 
     fun parse(raw: String): Result<Patch> = runCatching {
         require(raw.length <= MAX_CHARS) { "Patch exceeds the 24,000 character limit." }
-        val text = raw.replace("\r\n", "\n").trimEnd('\n') + "\n"
+        val normalized = raw.replace("\r\n", "\n")
+        // Git binary patches end with a blank line after the final literal or delta block.
+        val text = normalized.trimEnd('\n') + if ("GIT binary patch" in normalized) "\n\n" else "\n"
         require(text.none { it.isISOControl() && it != '\n' && it != '\t' }) { "Patch contains unsupported control characters." }
         val lines = text.dropLast(1).split('\n')
         val paths = linkedSetOf<String>()
@@ -107,7 +111,20 @@ internal object ReviewedRepairPatch {
             }
             // Pure renames, copies, and mode-only changes have no text hunks.
             if (change.operation == Operation.RENAME || change.operation == Operation.COPY || change.operation == Operation.MODE) continue
-            if (i < lines.size && index.matches(lines[i])) i++
+            if (i < lines.size && index.matches(lines[i])) {
+                i++
+                if (lines.getOrNull(i) == "GIT binary patch") {
+                    require(change.operation in setOf(Operation.MODIFY, Operation.CREATE, Operation.CREATE_EXECUTABLE, Operation.DELETE)) {
+                        "Binary rename, copy, and mode changes are not supported."
+                    }
+                    i = consumeBinaryPatch(lines, i + 1)
+                    changes[changes.lastIndex] = change.copy(binary = true)
+                    continue
+                }
+            }
+            require(lines.getOrNull(i) != "GIT binary patch" && !lines.getOrNull(i).orEmpty().startsWith("Binary files ")) {
+                "Binary patches require a Git index line and a GIT binary patch section."
+            }
             val oldHeader = change.source?.let { "--- a/$it" } ?: "--- /dev/null"
             val newHeader = change.destination?.let { "+++ b/$it" } ?: "+++ /dev/null"
             require(lines.getOrNull(i++) == oldHeader && lines.getOrNull(i++) == newHeader) {
@@ -147,6 +164,32 @@ internal object ReviewedRepairPatch {
     }
 
     private val supportedModes = setOf("100644", "100755")
+
+    private fun consumeBinaryPatch(lines: List<String>, start: Int): Int {
+        var i = start
+        repeat(2) { block ->
+            require(binaryBlock.matches(lines.getOrNull(i).orEmpty())) {
+                "Expected a Git binary literal or delta block."
+            }
+            i++
+            var payload = 0
+            while (i < lines.size && lines[i].isNotEmpty() && !lines[i].startsWith("diff --git ") &&
+                !binaryBlock.matches(lines[i])) {
+                val line = lines[i]
+                require(line.length in 2..80 && line.all { it.code in 33..126 }) {
+                    "Invalid Git binary patch payload."
+                }
+                payload++
+                i++
+            }
+            require(payload > 0) { "Git binary patch block is empty." }
+            if (lines.getOrNull(i) == "") i++
+            require(block == 0 || i == lines.size || lines[i].startsWith("diff --git ")) {
+                "Expected the next file after a Git binary patch."
+            }
+        }
+        return i
+    }
 
     private fun count(value: String): Int =
         if (value.isEmpty()) 1 else value.toIntOrNull()?.takeIf { it in 0..MAX_CHARS }
