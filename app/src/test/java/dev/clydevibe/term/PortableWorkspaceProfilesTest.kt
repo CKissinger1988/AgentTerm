@@ -43,4 +43,25 @@ class PortableWorkspaceProfilesTest {
         val second = PortableWorkspaceProfiles.append(result, records, "Review", "/root/project")!!
         assertEquals(result.size + records.size, second.size)
     }
+
+    @Test fun optionalGeometryIsBoundedAndLocalOnly() {
+        val local = PortableWorkspaceProfiles.Entry(SessionKind.SHELL, false, PortableWorkspaceProfiles.Size(132, 44))
+        val remote = PortableWorkspaceProfiles.Entry(SessionKind.SHELL, true)
+        val entries = listOf(local, remote)
+        val encoded = PortableWorkspaceProfiles.encode(entries)!!
+        assertTrue(encoded.startsWith("ClydeVibe workspace profiles v2"))
+        assertEquals(entries, PortableWorkspaceProfiles.read(encoded.byteInputStream()))
+        assertTrue(PortableWorkspaceProfiles.encode(records)!!.startsWith("ClydeVibe workspace profiles v1"))
+        for (bad in listOf("301x44", "132x4", "0x0", "80x201", "80x24 run", "080x24")) {
+            assertNull(PortableWorkspaceProfiles.decode(encoded.replace("132x44", bad)))
+        }
+        assertNull(PortableWorkspaceProfiles.decode(encoded.replace("REMOTE -", "REMOTE 80x24")))
+        assertNull(PortableWorkspaceProfiles.encode(listOf(local.copy(remote = true))))
+        val restored = PortableWorkspaceProfiles.append(emptySet(), entries, "Review", "/root")!!.map(::JSONObject)
+        val item = restored.single { it.has("cols") }
+        assertEquals(132, item.getInt("cols"))
+        assertEquals(44, item.getInt("rows"))
+        assertTrue(restored.none(PortableWorkspaceProfiles::allowsAutomaticLaunch))
+        assertTrue(restored.none { it.has("remoteProfileBinding") })
+    }
 }

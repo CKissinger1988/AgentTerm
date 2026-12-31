@@ -100,4 +100,17 @@ class RemoteSshProfileTest {
         assertFalse(RemoteSshProfile("dev.example.com", "dev", remotePath = "/srv/../etc").validationError().isNullOrEmpty())
         assertFalse(RemoteSshProfile("dev.example.com", "dev", remotePath = "/srv/secret\ncommand").validationError().isNullOrEmpty())
     }
+
+    @Test fun reconnectMatchesExactSavedProfileOnly() {
+        val original = RemoteSshProfile("build.example", "dev", 2222, "/srv/z")
+        val binding = RemoteTaskRecipePolicy.profileBinding(original)
+        val others = listOf(original.copy(remotePath = "/srv/a"), original.copy(port = 22),
+            original.copy(username = "other"), original.copy(host = "other.example"))
+        val saved = others + original + original + original.copy(host = "bad host")
+        val choices = RemoteReconnectPicker.choices(saved, binding)
+        assertTrue(choices.size == 5 && choices.first().profile == original)
+        assertTrue(choices.single { it.original }.profile == original)
+        assertFalse(RemoteReconnectPicker.choices(others, binding).any { it.original })
+        assertFalse(RemoteReconnectPicker.choices(saved, null).any { it.original })
+    }
 }

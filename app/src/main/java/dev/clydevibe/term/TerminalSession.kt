@@ -50,6 +50,7 @@ class TerminalSession(
     @Volatile var remoteLaunchRequiresReview: Boolean = false
         internal set
     /** Local workspace associated with a remote launch, not the remote command or SSH endpoint. */
+    @Volatile var remoteProfileBinding: String? = null
     @Volatile var remoteProjectPath: String? = null
     /** User-assigned task metadata; this never changes the underlying CLI process. */
     @Volatile var taskTitle: String? = null

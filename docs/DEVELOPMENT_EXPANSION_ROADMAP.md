@@ -44,7 +44,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** independent split terminal panes and PTYs, durable session/task metadata, output search, named scrollback bookmarks with stable ring-buffer line identity, and user-directed bounded transcript export. Bookmarks are marked unavailable when their original PTY session or scrollback line no longer exists. Running PTY processes are not claimed to survive app-process death.
 
-**Implemented next slice:** bounded Linux process inventory and explicit, user-confirmed graceful SIGTERM with PID, command-line, and elapsed-time revalidation; Android host and PRoot processes are protected. Running processes are not claimed to survive app-process death.
+**Implemented next slice:** bounded Linux process inventory and explicit, user-confirmed graceful SIGTERM with PID, command-line, and process start-time revalidation; Android host and PRoot processes are protected. Running processes are not claimed to survive app-process death.
 
 **Implemented next slice:** explicit retry/forget for unattached saved launch profiles, fresh-process indicators, interrupted task review state, and explicit remote reconnection without replaying prior remote commands or sync transfers.
 
@@ -58,7 +58,10 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Workspace launch profiles can be exported as a bounded data-only document containing agent/shell types and remote reconnect markers, including attached and pending sessions. Import explicitly selects an existing workspace and available local project; fresh IDs and a manual-launch flag prevent overwrites or automatic startup. The portable format excludes names, paths, task metadata, credentials, commands, output and bookmarks; existing on-device profiles retain all detailed metadata. Remote profiles still require explicit reconnection.
 
-**Remaining:** more granular reconnect profile selection, user-reviewed portability of additional non-secret profile metadata, and physical cross-device acceptance.
+- Remote recovery highlights an exact saved SSH endpoint and folder match using a local profile digest. The owner can review any valid saved profile, load its fields, connect explicitly, or enter details manually. Legacy and imported records have no endpoint binding. Recovery never submits a previous command.
+- Optional v2 portable exports include local terminal columns and rows. Import shows dimensions before confirmation and restores them only at manual launch. The default v1 export remains compatible with older readers. Neither format includes SSH endpoint bindings.
+
+**Remaining:** physical cross-device acceptance of profile selection and portable metadata, including Galaxy DeX resize and recovery checks.
 
 ### Phase 3 — DeX workspace system
 **Foundation implemented**

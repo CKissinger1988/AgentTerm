@@ -73,6 +73,9 @@ class EnvironmentWorkbenchActivity : Activity() {
         buildUi()
         refreshHostSummary()
         runTool("doctor")
+        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_RECOVERY, false)) {
+            showSavedRemoteProfiles(recovery = true)
+        }
     }
 
     override fun onResume() {
@@ -351,6 +354,7 @@ class EnvironmentWorkbenchActivity : Activity() {
             return null
         }
         session.customName = title
+        session.remoteProfileBinding = RemoteTaskRecipePolicy.profileBinding(profile)
         session.remoteProjectPath = if (projectRoot == env.rootfs.canonicalFile) "/" else "/" + projectRoot.relativeTo(env.rootfs.canonicalFile).path
         session.workspaceName = "Remote"
         service.rememberWorkspace("Remote")
@@ -1272,23 +1276,43 @@ class EnvironmentWorkbenchActivity : Activity() {
             .show()
     }
 
-    private fun showSavedRemoteProfiles() {
-        val profiles = loadRemoteProfiles()
+    private fun showSavedRemoteProfiles(recovery: Boolean = intent.getBooleanExtra(EXTRA_RECOVERY, false)) {
+        val binding = intent.getStringExtra(EXTRA_PROFILE_BINDING)
+        val profiles = RemoteReconnectPicker.choices(loadRemoteProfiles(), binding)
         if (profiles.isEmpty()) {
             Toast.makeText(this, "No saved SSH profiles yet.", Toast.LENGTH_SHORT).show()
             return
         }
         AlertDialog.Builder(this)
-            .setTitle("Saved remote environments")
-            .setItems(profiles.map { "${it.displayName} · ${it.remotePath}" }.toTypedArray()) { _, index ->
-                val selected = profiles[index]
-                remoteHost.setText(selected.host)
-                remoteUser.setText(selected.username)
-                remotePort.setText(selected.port.toString())
-                remotePath.setText(selected.remotePath)
-                connectRemote(selected)
+            .setTitle(if (recovery) "Choose an SSH profile to review" else "Saved remote environments")
+            .setItems(profiles.map {
+                (if (it.original) "Original · " else "") + it.profile.displayName + " · " + it.profile.remotePath
+            }.toTypedArray()) { _, index ->
+                val selected = profiles[index].profile
+                fun load(connect: Boolean) {
+                    if (recovery && dev.clydevibe.term.SessionRecoveryPolicy.remoteProject(env.rootfs,
+                            intent.getStringExtra(EXTRA_PROJECT)) != intent.getStringExtra(EXTRA_PROJECT)) {
+                        Toast.makeText(this, "Local project changed. Reopen recovery.", Toast.LENGTH_LONG).show()
+                        return
+                    }
+                    if (selected !in loadRemoteProfiles()) {
+                        Toast.makeText(this, "Saved profile changed. Choose again.", Toast.LENGTH_LONG).show()
+                        return
+                    }
+                    remoteHost.setText(selected.host)
+                    remoteUser.setText(selected.username)
+                    remotePort.setText(selected.port.toString())
+                    remotePath.setText(selected.remotePath)
+                    if (connect) connectRemote(selected)
+                }
+                if (!recovery) load(true)
+                else AlertDialog.Builder(this).setTitle("Review SSH connection")
+                    .setMessage("${selected.displayName}\nRemote folder: ${selected.remotePath}\nLocal project: ${intent.getStringExtra(EXTRA_PROJECT)}\n\nA fresh SSH shell will open. No previous command or transfer will be replayed. Remote jobs may still be running.")
+                    .setPositiveButton("Connect SSH") { _, _ -> load(true) }
+                    .setNeutralButton("Load only") { _, _ -> load(false) }
+                    .setNegativeButton("Back") { _, _ -> showSavedRemoteProfiles(true) }.show()
             }
-            .setNegativeButton("Close", null)
+            .setNegativeButton(if (recovery) "Enter manually" else "Close", null)
             .show()
     }
 
@@ -1401,6 +1425,8 @@ class EnvironmentWorkbenchActivity : Activity() {
 
     companion object {
         const val EXTRA_PROJECT = "dev.clydevibe.ENVIRONMENT_PROJECT"
+        const val EXTRA_RECOVERY = "dev.clydevibe.REMOTE_RECOVERY"
+        const val EXTRA_PROFILE_BINDING = "dev.clydevibe.REMOTE_PROFILE_BINDING"
         const val EXTRA_OPEN_REMOTE = "dev.clydevibe.OPEN_REMOTE_WORKBENCH"
     }
 }
