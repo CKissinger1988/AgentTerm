@@ -48,12 +48,11 @@ class RemoteTaskHistoryTest {
         val valid = row()
         val invalidRows = listOf(
             row(rowId = "33333333-3333-4333-8333-333333333333", started = "100"),
-            row(rowId = "33333333-3333-4333-8333-333333333333", started = 100.0),
             row(rowId = "33333333-3333-4333-8333-333333333333", started = 100.75),
             row(rowId = "33333333-3333-4333-8333-333333333333", duration = "0"),
             row(rowId = "33333333-3333-4333-8333-333333333333", duration = 0.5),
             row(rowId = "33333333-3333-4333-8333-333333333333", code = "0"),
-            row(rowId = "33333333-3333-4333-8333-333333333333", code = 0.0),
+            row(rowId = "33333333-3333-4333-8333-333333333333", code = 0.25),
             row(rowId = "33333333-3333-4333-8333-333333333333", outcome = "SUCCESS", code = 1),
             row(rowId = "33333333-3333-4333-8333-333333333333", outcome = "FAILURE", code = 0),
             row(rowId = "33333333-3333-4333-8333-333333333333", outcome = "PENDING", code = 0),
@@ -66,9 +65,13 @@ class RemoteTaskHistoryTest {
                 RemoteTaskHistory.decode(org.json.JSONArray().put(valid).toString()).single()
             ), RemoteTaskHistory.decode(raw))
         }
+        // Construct raw JSON: JSONArray serialization normalizes integral Doubles to integers.
+        val decimalRow = row(rowId = "33333333-3333-4333-8333-333333333333").toString().replace(",100,0,", ",100.0,0,")
+        assertTrue(decimalRow.contains(",100.0,0,"))
+        assertEquals(RemoteTaskHistory.decode("[${valid}]"), RemoteTaskHistory.decode("[${valid},$decimalRow]"))
         assertTrue(RemoteTaskHistory.decode(org.json.JSONArray().put(valid).put(valid).toString()).isEmpty())
         assertTrue(RemoteTaskHistory.decode(org.json.JSONArray().put(valid).put(valid).put(valid).toString()).isEmpty())
-        val malformedDuplicate = row(started = 100.0)
+        val malformedDuplicate = row(started = 100.75)
         assertTrue(RemoteTaskHistory.decode(org.json.JSONArray().put(valid).put(malformedDuplicate).toString()).isEmpty())
     }
 
@@ -82,7 +85,7 @@ class RemoteTaskHistoryTest {
         val secondId = "33333333-3333-4333-8333-333333333333"
         val second = row(secondId, sequenceId, 2, 2)
         assertEquals(2, RemoteTaskHistory.decode(array(first, second)).size)
-        assertTrue(RemoteTaskHistory.decode(array(first, row(secondId, "sequence", 2, 2))).isEmpty())
+        assertEquals(RemoteTaskHistory.decode(array(first)), RemoteTaskHistory.decode(array(first, row(secondId, "sequence", 2, 2))))
         assertTrue(RemoteTaskHistory.decode(array(first, row(secondId, sequenceId, 2.5, 2))).isEmpty())
         assertTrue(RemoteTaskHistory.decode(array(first, row(secondId, sequenceId, "2", 2))).isEmpty())
         assertTrue(RemoteTaskHistory.decode(array(first, row(secondId, sequenceId, 2, 3))).isEmpty())
@@ -91,10 +94,10 @@ class RemoteTaskHistoryTest {
             row(id, sequenceId, 1, 2), row(secondId, sequenceId, 1, 2)
         )).isEmpty())
         val unrelated = row("44444444-4444-4444-8444-444444444444", null, null, null)
-        assertEquals(listOf(unrelated), RemoteTaskHistory.decode(array(
+        assertEquals(RemoteTaskHistory.decode(array(unrelated)), RemoteTaskHistory.decode(array(
             first, second, row("55555555-5555-4555-8555-555555555555", sequenceId, "2", 2), unrelated
         )))
-        assertEquals(listOf(unrelated), RemoteTaskHistory.decode(array(
+        assertEquals(RemoteTaskHistory.decode(array(unrelated)), RemoteTaskHistory.decode(array(
             first, row(secondId, sequenceId, 2, 3), unrelated
         )))
     }
