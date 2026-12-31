@@ -68,6 +68,8 @@ object VoiceCommandRouter {
         Action.NEXT_EDITOR_TAB, Action.PREVIOUS_EDITOR_TAB,
         Action.OPEN_ANDROID_DEVICE, Action.BUILD_HELP, Action.TEST_HELP -> ideRoute(action)
         Action.SHOW_SHORTCUTS -> "shortcuts"
+        // Prefill the find dialog only. Selecting a match still requires the dialog confirmation.
+        Action.FIND_TEXT_IN_FILE -> "find_prefill"
         else -> null
     }
 

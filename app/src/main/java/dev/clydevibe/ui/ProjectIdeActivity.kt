@@ -493,6 +493,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "quick_open" -> runEditorAction { showQuickOpen() }
             "search" -> runEditorAction { showProjectSearch() }
             "find" -> runEditorAction { showFind() }
+            "find_prefill" -> runEditorAction {
+                val query = VoiceCommandRouter.argument(spoken, VoiceCommandRouter.Action.FIND_TEXT_IN_FILE).orEmpty()
+                showFind(query)
+            }
             "save" -> runEditorAction { saveCurrent() }
             "build" -> reviewVoiceTask("build")
             "test" -> reviewVoiceTask("test")
@@ -5716,8 +5720,12 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             }.show()
     }
 
-    private fun showFind() {
-        val input = EditText(this).apply { hint = "Find text"; setSingleLine() }
+    private fun showFind(prefill: String = "") {
+        val input = EditText(this).apply {
+            hint = "Find text"
+            setSingleLine()
+            if (prefill.isNotEmpty()) setText(prefill)
+        }
         AlertDialog.Builder(this).setTitle("Find in current file").setView(input)
             .setNegativeButton("Cancel", null).setPositiveButton("Find") { _, _ ->
                 val query = input.text.toString()

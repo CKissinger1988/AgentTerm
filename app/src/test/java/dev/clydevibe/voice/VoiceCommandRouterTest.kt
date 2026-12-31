@@ -112,12 +112,13 @@ class VoiceCommandRouterTest {
             "review repair patch" to "review_patch", "open patch review" to "review_patch",
             "find in file" to "find", "find in current file" to "find", "refresh git" to "refresh_git",
             "next editor tab" to "next_tab", "previous editor tab" to "previous_tab",
-            "show shortcuts" to "shortcuts", "keyboard shortcuts" to "shortcuts")
+            "show shortcuts" to "shortcuts", "keyboard shortcuts" to "shortcuts",
+            "find foo in current file" to "find_prefill")
         accepted.forEach { (spoken, route) ->
             assertEquals(route, VoiceCommandRouter.secondaryWorkbenchRoute(VoiceCommandRouter.parse(spoken)))
         }
         listOf("save file", "build project", "run tests", "create checkpoint", "prepare git commit",
-            "create pull request", "start live logcat", "clear codes", "create new file", "find foo in current file",
+            "create pull request", "start live logcat", "clear codes", "create new file",
             "dictate show tasks", "show preview", "show terminal", "close editor tab",
             "toggle split workspace").forEach { spoken ->
             assertNull(spoken, VoiceCommandRouter.secondaryWorkbenchRoute(VoiceCommandRouter.parse(spoken)))
