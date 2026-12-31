@@ -537,6 +537,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "deps-lock.json"))) {
+            val outcome = runCatching { checkDepsLock(project) }.getOrElse {
+                Outcome(emptyList(), "deps: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -545,7 +552,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot or carton.lock, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, requirements.txt with requirements.lock, xmake.lua with xmake-requires.lock, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, spago.yaml with spago.lock, buf.yaml with buf.lock, Gopkg.toml with Gopkg.lock, glide.yaml with glide.lock, gems.rb with gems.locked, Puppetfile with Puppetfile.lock, Cheffile with Cheffile.lock, or a root *.rockspec with luarocks.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot or carton.lock, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, requirements.txt with requirements.lock, xmake.lua with xmake-requires.lock, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, spago.yaml with spago.lock, buf.yaml with buf.lock, Gopkg.toml with Gopkg.lock, glide.yaml with glide.lock, gems.rb with gems.locked, Puppetfile with Puppetfile.lock, Cheffile with Cheffile.lock, a root *.rockspec with luarocks.lock, or deps.edn with deps-lock.json)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -7593,6 +7600,309 @@ internal object LockfileConsistencyCheck {
         }
         return delta
     }
+
+    private val depsLibSymbol = Regex("""[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[A-Za-z0-9][A-Za-z0-9._-]{0,127}""")
+    private val depsGitShaFull = Regex("""[0-9a-fA-F]{40}""")
+    private val depsMvnPathEntry = Regex(
+        """^[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._+-]{0,127}){2,}/[^/]+\.(?:jar|pom)$""",
+    )
+    private data class DepsDecl(val name: String, val kind: DepsDeclKind)
+    private sealed class DepsDeclKind {
+        data class Mvn(val version: String) : DepsDeclKind()
+        data class GitFull(val sha: String) : DepsDeclKind()
+        data object Unchecked : DepsDeclKind()
+    }
+    private data class DepsLockIndex(val mvnPaths: Set<String>, val gitRevs: Map<String, Set<String>>)
+
+    /** Compares root deps.edn top-level :deps with deps-lock.json. Aliases are not compared. */
+    private fun checkDepsLock(project: File): Outcome {
+        val manifestFile = File(project, "deps.edn")
+        require(present(manifestFile)) { "deps.edn is required" }
+        val declared = parseDepsEdnTopLevelDeps(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseDepsLock(readJsonObject(File(project, "deps-lock.json"), LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val status = when (dep.kind) {
+                is DepsDeclKind.Unchecked -> Status.UNCHECKED
+                is DepsDeclKind.Mvn -> {
+                    val prefix = depsMvnLibPrefix(dep.name)
+                    val versionPrefix = "$prefix${dep.kind.version}/"
+                    val libPaths = locked.mvnPaths.filter { it.startsWith(prefix) }
+                    when {
+                        libPaths.isEmpty() -> Status.MISSING_FROM_LOCK
+                        locked.mvnPaths.any {
+                            it.startsWith(versionPrefix) && (it.endsWith(".jar") || it.endsWith(".pom"))
+                        } -> Status.MATCH
+                        else -> Status.DIFFERENT
+                    }
+                }
+                is DepsDeclKind.GitFull -> {
+                    val revs = locked.gitRevs[dep.name]
+                    when {
+                        revs == null -> Status.MISSING_FROM_LOCK
+                        dep.kind.sha.lowercase() in revs -> Status.MATCH
+                        else -> Status.DIFFERENT
+                    }
+                }
+            }
+            Row("deps", "deps", dep.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "deps",
+            rows,
+            "deps.edn top-level :deps compares with deps-lock.json. " +
+                ":mvn/version compares when a matching Maven path exists. " +
+                "A full :git/sha compares with git-deps. Short shas, tags, urls, and :local/root stay unchecked. " +
+                "Aliases, :extra-deps, and :replace-deps are not compared. Lock-only entries and full resolution are not compared. " +
+                "No Clojure, clj, or Nix command was executed.",
+        )
+    }
+
+    private fun depsMvnLibPrefix(lib: String): String {
+        val slash = lib.indexOf('/')
+        val group = lib.substring(0, slash)
+        val artifact = lib.substring(slash + 1)
+        return group.replace('.', '/') + "/" + artifact + "/"
+    }
+
+    private fun parseDepsEdnTopLevelDeps(text: String): List<DepsDecl> {
+        val root = parseDepsEdn(text)
+        require(root is EdnForm.MapForm) { "deps.edn root must be a map" }
+        val depsMap = root.entries[":deps"] ?: return emptyList()
+        require(depsMap is EdnForm.MapForm) { ":deps must be a map" }
+        val result = mutableListOf<DepsDecl>()
+        val seen = mutableSetOf<String>()
+        for ((lib, value) in depsMap.entries) {
+            require(depsLibSymbol.matches(lib)) { "Unsupported deps.edn lib name" }
+            require(seen.add(lib)) { "Duplicate deps.edn lib" }
+            require(value is EdnForm.MapForm) { "deps.edn coordinate must be a map" }
+            require(value.entries.size <= 32) { "Unsupported deps.edn coordinate" }
+            result += DepsDecl(lib, classifyDepsCoordinate(value))
+            require(result.size <= MAX_DECLARATIONS) { "Too many deps.edn declarations" }
+        }
+        return result
+    }
+
+    private fun classifyDepsCoordinate(map: EdnForm.MapForm): DepsDeclKind {
+        if (map.entries.containsKey(":local/root")) return DepsDeclKind.Unchecked
+        val mvn = ednMapString(map, ":mvn/version")
+        if (mvn != null) {
+            require(mvn.length in 1..128 && mvn.none { it.isWhitespace() || it == '/' || it.isISOControl() } && ".." !in mvn) {
+                "Unsupported deps.edn mvn version"
+            }
+            if (mvn == "RELEASE" || mvn == "LATEST" || mvn.startsWith("[") || mvn.startsWith("(")) {
+                return DepsDeclKind.Unchecked
+            }
+            return DepsDeclKind.Mvn(mvn)
+        }
+        val sha = ednMapString(map, ":git/sha")
+        if (sha != null) {
+            return if (depsGitShaFull.matches(sha)) DepsDeclKind.GitFull(sha.lowercase()) else DepsDeclKind.Unchecked
+        }
+        if (ednMapString(map, ":git/tag") != null || ednMapString(map, ":git/url") != null) {
+            return DepsDeclKind.Unchecked
+        }
+        if (map.entries.isEmpty()) return DepsDeclKind.Unchecked
+        return DepsDeclKind.Unchecked
+    }
+
+    private fun ednMapString(map: EdnForm.MapForm, key: String): String? {
+        val value = map.entries[key] ?: return null
+        require(value is EdnForm.Str) { "Unsupported deps.edn map value" }
+        return value.value
+    }
+
+    private fun parseDepsLock(lock: JSONObject): DepsLockIndex {
+        require(lock.has("lock-version") && lock.get("lock-version") is Int) { "Unsupported deps-lock.json" }
+        val version = lock.getInt("lock-version")
+        require(version == 4 || version == 5) { "Unsupported deps-lock version" }
+        val mvnPaths = linkedSetOf<String>()
+        val mvn = lock.getJSONArray("mvn-deps")
+        require(mvn.length() <= MAX_LOCK_ENTRIES) { "Too many deps-lock mvn entries" }
+        for (index in 0 until mvn.length()) {
+            val entry = mvn.getJSONObject(index)
+            require(entry.has("mvn-path") && entry.get("mvn-path") is String) { "Unsupported deps-lock mvn entry" }
+            val path = entry.getString("mvn-path")
+            require(path.length in 8..512 && depsMvnPathEntry.matches(path)) { "Unsupported deps-lock mvn-path" }
+            require(mvnPaths.add(path)) { "Duplicate deps-lock mvn-path" }
+        }
+        val gitRevs = linkedMapOf<String, MutableSet<String>>()
+        val git = lock.getJSONArray("git-deps")
+        require(git.length() <= MAX_LOCK_ENTRIES) { "Too many deps-lock git entries" }
+        for (index in 0 until git.length()) {
+            val entry = git.getJSONObject(index)
+            require(entry.has("lib") && entry.get("lib") is String) { "Unsupported deps-lock git entry" }
+            require(entry.has("rev") && entry.get("rev") is String) { "Unsupported deps-lock git entry" }
+            val lib = entry.getString("lib")
+            val rev = entry.getString("rev")
+            require(depsLibSymbol.matches(lib)) { "Unsupported deps-lock git lib" }
+            require(depsGitShaFull.matches(rev)) { "Unsupported deps-lock git rev" }
+            gitRevs.getOrPut(lib) { linkedSetOf() } += rev.lowercase()
+        }
+        return DepsLockIndex(mvnPaths, gitRevs.mapValues { it.value.toSet() })
+    }
+
+    private sealed class EdnForm {
+        data class Symbol(val name: String) : EdnForm()
+        data class Keyword(val name: String) : EdnForm()
+        data class Str(val value: String) : EdnForm()
+        data class Number(val literal: String) : EdnForm()
+        data class Vector(val items: List<EdnForm>) : EdnForm()
+        data class MapForm(val entries: LinkedHashMap<String, EdnForm>) : EdnForm()
+    }
+
+    private class DepsEdnReader(private val text: String) {
+        private var index = 0
+
+        fun readRoot(): EdnForm {
+            val form = readForm()
+            skipWhitespaceAndCommas()
+            require(index >= text.length) { "Trailing deps.edn content" }
+            return form
+        }
+
+        private fun readForm(): EdnForm {
+            skipWhitespaceAndCommas()
+            require(index < text.length) { "Unexpected end of deps.edn" }
+            return when (val ch = text[index]) {
+                '{' -> readMap()
+                '[' -> readVector()
+                '"' -> EdnForm.Str(readString())
+                ':' -> EdnForm.Keyword(readKeyword())
+                '#' -> error("Unsupported deps.edn reader macro")
+                else -> when {
+                    ch == '-' || ch.isDigit() -> EdnForm.Number(readNumber())
+                    ch.isLetter() || ch == '*' || ch == '!' || ch == '_' || ch == '?' || ch == '<' || ch == '>' || ch == '=' ->
+                        EdnForm.Symbol(readSymbol())
+                    else -> error("Unsupported deps.edn token")
+                }
+            }
+        }
+
+        private fun readMap(): EdnForm.MapForm {
+            require(text[index] == '{') { "Expected map" }
+            index++
+            val entries = linkedMapOf<String, EdnForm>()
+            skipWhitespaceAndCommas()
+            if (peek() == '}') {
+                index++
+                return EdnForm.MapForm(entries)
+            }
+            while (index < text.length) {
+                val key = readForm()
+                val keyName = when (key) {
+                    is EdnForm.Keyword -> ":" + key.name
+                    is EdnForm.Symbol -> key.name
+                    else -> error("Unsupported deps.edn map key")
+                }
+                skipWhitespaceAndCommas()
+                val value = readForm()
+                require(keyName !in entries) { "Duplicate deps.edn map key" }
+                entries[keyName] = value
+                skipWhitespaceAndCommas()
+                if (peek() == '}') {
+                    index++
+                    return EdnForm.MapForm(entries)
+                }
+            }
+            error("Unterminated deps.edn map")
+        }
+
+        private fun readVector(): EdnForm.Vector {
+            require(text[index] == '[') { "Expected vector" }
+            index++
+            val items = mutableListOf<EdnForm>()
+            skipWhitespaceAndCommas()
+            if (peek() == ']') {
+                index++
+                return EdnForm.Vector(items)
+            }
+            while (index < text.length) {
+                items += readForm()
+                skipWhitespaceAndCommas()
+                if (peek() == ']') {
+                    index++
+                    return EdnForm.Vector(items)
+                }
+            }
+            error("Unterminated deps.edn vector")
+        }
+
+        private fun readString(): String {
+            require(text[index] == '"') { "Expected string" }
+            index++
+            val out = StringBuilder()
+            while (index < text.length) {
+                when (val ch = text[index++]) {
+                    '"' -> return out.toString()
+                    '\\' -> {
+                        require(index < text.length) { "Unterminated deps.edn string escape" }
+                        out.append(
+                            when (val esc = text[index++]) {
+                                '"', '\\' -> esc
+                                'n' -> '\n'
+                                'r' -> '\r'
+                                't' -> '\t'
+                                else -> error("Unsupported deps.edn string escape")
+                            },
+                        )
+                    }
+                    else -> out.append(ch)
+                }
+            }
+            error("Unterminated deps.edn string")
+        }
+
+        private fun readKeyword(): String {
+            require(text[index] == ':') { "Expected keyword" }
+            index++
+            val start = index
+            while (index < text.length && isKeywordChar(text[index])) index++
+            require(index > start) { "Unsupported deps.edn keyword" }
+            return text.substring(start, index)
+        }
+
+        private fun readSymbol(): String {
+            val start = index
+            while (index < text.length && isSymbolChar(text[index])) index++
+            require(index > start) { "Unsupported deps.edn symbol" }
+            return text.substring(start, index)
+        }
+
+        private fun readNumber(): String {
+            val start = index
+            if (text[index] == '-') index++
+            while (index < text.length && (text[index].isDigit() || text[index] == '.')) index++
+            require(index > start) { "Unsupported deps.edn number" }
+            val literal = text.substring(start, index)
+            require(literal.count { it == '.' } <= 1) { "Unsupported deps.edn number" }
+            return literal
+        }
+
+        private fun skipWhitespaceAndCommas() {
+            while (index < text.length) {
+                val ch = text[index]
+                if (ch.isWhitespace() || ch == ',') {
+                    index++
+                    continue
+                }
+                if (ch == ';') {
+                    while (index < text.length && text[index] != '\n') index++
+                    continue
+                }
+                break
+            }
+        }
+
+        private fun peek(): Char? = if (index < text.length) text[index] else null
+
+        private fun isKeywordChar(ch: Char): Boolean =
+            ch.isLetterOrDigit() || ch == '.' || ch == '*' || ch == '+' || ch == '!' || ch == '-' ||
+                ch == '_' || ch == '?' || ch == '<' || ch == '>' || ch == '=' || ch == '/' || ch == '&'
+
+        private fun isSymbolChar(ch: Char): Boolean = isKeywordChar(ch) || ch == '#'
+    }
+
+    private fun parseDepsEdn(text: String): EdnForm = DepsEdnReader(text).readRoot()
 
     /** Compares root spack.yaml specs with spack.lock root versions. */
     private fun checkSpackLock(project: File): Outcome {
