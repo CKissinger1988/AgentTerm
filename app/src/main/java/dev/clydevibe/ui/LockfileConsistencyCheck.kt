@@ -289,6 +289,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "dub.selections.json"))) {
+            val outcome = runCatching { checkDub(project) }.getOrElse {
+                Outcome(emptyList(), "DUB: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -297,7 +304,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, or rebar.config with rebar.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, or dub.json with dub.selections.json)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -5027,6 +5034,113 @@ internal object LockfileConsistencyCheck {
             require(nimbleVersion.matches(version)) { "Unsupported nimble.lock package version" }
             result[name] = version
             require(result.size <= MAX_LOCK_ENTRIES) { "Too many lock entries" }
+        }
+        return result
+    }
+
+    private data class DubDecl(val name: String, val packageName: String, val exactVersion: String?)
+    private data class DubLockEntry(val version: String?, val nonRegistry: Boolean)
+
+    private val dubName = Regex("""[a-z0-9][a-z0-9_-]{0,63}(?::[a-z0-9][a-z0-9_-]{0,63})?""")
+    private val dubPackage = Regex("""[a-z0-9][a-z0-9_-]{0,63}""")
+    private val dubVersion = Regex("""(?:~[A-Za-z0-9._/-]{1,127}|[0-9A-Za-z][0-9A-Za-z.+_-]{0,127})""")
+    private val dubExact = Regex("""^(?:==\s*)?([0-9][0-9A-Za-z.+_-]{0,127})$""")
+
+    /** Compares root dub.json dependencies with dub.selections.json. dub.sdl stays unsupported. */
+    private fun checkDub(project: File): Outcome {
+        val manifestFile = File(project, "dub.json")
+        val sdlFile = File(project, "dub.sdl")
+        if (present(sdlFile)) {
+            require(!present(manifestFile)) { "Both dub.json and dub.sdl are present" }
+            return Outcome(emptyList(), "DUB: dub.sdl is not compared; no rows were produced.")
+        }
+        if (!present(manifestFile)) return Outcome(emptyList(), "DUB: no dub.json present.")
+        val manifestText = readText(manifestFile, MANIFEST_BYTES)
+        val lockText = readText(File(project, "dub.selections.json"), LOCK_BYTES)
+        assertJsonUniqueObjectKeys(manifestText)
+        assertJsonUniqueObjectKeys(lockText)
+        val declared = parseDubManifest(JSONObject(manifestText))
+        val locked = parseDubSelections(JSONObject(lockText))
+        val rows = declared.map { dep ->
+            val entry = locked[dep.packageName]
+            val status = when {
+                dep.exactVersion == null -> Status.UNCHECKED
+                entry == null -> Status.MISSING_FROM_LOCK
+                entry.nonRegistry || entry.version == null -> Status.UNCHECKED
+                entry.version == dep.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("DUB", "dependencies", dep.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "DUB",
+            rows,
+            "Only root dub.json dependencies with a bare version or an == pin compare with string versions in " +
+                "dub.selections.json. A subpackage dependency compares with its parent package selection. Ranges, " +
+                "branch pins, path and repository dependencies, and configuration dependencies stay unchecked. " +
+                "dub.sdl, lock-only packages, and full resolution are not compared. No dub command was executed.",
+        )
+    }
+
+    private fun parseDubManifest(root: JSONObject): List<DubDecl> {
+        if (!root.has("dependencies")) return emptyList()
+        val deps = root.getJSONObject("dependencies")
+        require(deps.length() <= MAX_DECLARATIONS) { "Too many DUB dependencies" }
+        val result = mutableListOf<DubDecl>()
+        val names = deps.keys()
+        while (names.hasNext()) {
+            val name = names.next()
+            require(dubName.matches(name)) { "Unsupported DUB dependency name" }
+            val packageName = name.substringBefore(':')
+            val exact = when (val value = deps.get(name)) {
+                is String -> dubExactVersion(value)
+                is JSONObject -> {
+                    require(!value.has("path") || !value.has("repository")) { "Unsupported DUB dependency" }
+                    if (value.has("path") || value.has("repository")) null
+                    else if (value.has("version")) dubExactVersion(value.getString("version"))
+                    else null
+                }
+                else -> error("Unsupported DUB dependency value")
+            }
+            result += DubDecl(name, packageName, exact)
+        }
+        return result
+    }
+
+    private fun dubExactVersion(spec: String): String? {
+        val trimmed = spec.trim()
+        if (trimmed.startsWith("~") && !trimmed.startsWith("~>")) return null
+        return dubExact.matchEntire(trimmed)?.groupValues?.get(1)?.takeIf { dubVersion.matches(it) }
+    }
+
+    private fun parseDubSelections(root: JSONObject): Map<String, DubLockEntry> {
+        require(root.getInt("fileVersion") == 1) { "Unsupported dub.selections.json fileVersion" }
+        val versions = root.getJSONObject("versions")
+        require(versions.length() <= MAX_LOCK_ENTRIES) { "Too many DUB selections" }
+        val result = linkedMapOf<String, DubLockEntry>()
+        val names = versions.keys()
+        while (names.hasNext()) {
+            val name = names.next()
+            require(dubPackage.matches(name)) { "Unsupported DUB selection name" }
+            val entry = when (val value = versions.get(name)) {
+                is String -> {
+                    require(dubVersion.matches(value)) { "Unsupported DUB selection version" }
+                    DubLockEntry(value, false)
+                }
+                is JSONObject -> {
+                    val path = value.has("path")
+                    val repository = value.has("repository")
+                    require(!(path && repository)) { "Unsupported DUB selection" }
+                    if (path || repository) DubLockEntry(null, true)
+                    else {
+                        val version = value.getString("version")
+                        require(dubVersion.matches(version)) { "Unsupported DUB selection version" }
+                        DubLockEntry(version, false)
+                    }
+                }
+                else -> error("Unsupported DUB selection value")
+            }
+            result[name] = entry
         }
         return result
     }
