@@ -1359,9 +1359,19 @@ internal object LockfileConsistencyCheck {
         val manifest = readJsonObject(manifestFile, MANIFEST_BYTES)
         val lockText = readText(lockFile, LOCK_BYTES)
         if (yarnBerryLock(lockText)) {
-            return Outcome(
-                emptyList(),
-                "yarn: Yarn Berry (yarn.lock with __metadata) is not compared with package.json; no rows were produced.",
+            val berry = parseYarnBerryLock(lockText)
+            val declared = pnpmDeclarations(manifest)
+            val rows = declared.map { (section, name, spec) ->
+                val status = yarnBerryCompare(name, spec, berry)
+                Row("yarn", section, name, status)
+            }.sortedWith(compareBy<Row> { it.section }.thenBy { it.name })
+            return summary(
+                "yarn",
+                rows,
+                "Declared dependencies are compared with root Yarn Berry lock descriptors name@npm:specifier only; " +
+                    "workspace, file, link, portal, patch and URL descriptor forms remain unchecked. Resolved " +
+                    "version fields, lock-only packages and transitive dependencies are not compared. No yarn " +
+                    "command was executed.",
             )
         }
         val lockKeys = parseYarnClassicLock(lockText)
@@ -1387,6 +1397,149 @@ internal object LockfileConsistencyCheck {
             val indent = raw.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) 0 else it }
             if (indent != 0) continue
             return trimmed == "__metadata:" || trimmed.startsWith("__metadata:")
+        }
+        return false
+    }
+
+    private data class YarnBerryLockIndex(
+        val specsByName: Map<String, Set<String>>,
+        val hasDescriptor: Set<String>,
+    )
+
+    private fun yarnBerryCompare(name: String, declared: String, index: YarnBerryLockIndex): Status {
+        if (!yarnSafeSpecifier(declared)) return Status.UNCHECKED
+        val specs = index.specsByName[name]
+        return when {
+            specs != null && declared in specs -> Status.MATCH
+            name in index.hasDescriptor -> Status.DIFFERENT
+            else -> Status.MISSING_FROM_LOCK
+        }
+    }
+
+    private fun parseYarnBerryLock(text: String): YarnBerryLockIndex {
+        val entryHeader = Regex("""^[^\s#].*:\s*$""")
+        val specsByName = linkedMapOf<String, MutableSet<String>>()
+        val hasDescriptor = linkedSetOf<String>()
+        val seenHeaderBodies = linkedSetOf<String>()
+        var count = 0
+        var sawMetadata = false
+        var sawEntry = false
+        var inMetadata = false
+        for (raw in text.lineSequence()) {
+            require(!raw.any { it == '\t' })
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith('#')) continue
+            val indent = raw.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) 0 else it }
+            if (indent > 0) {
+                if (inMetadata) {
+                    require(indent == 2) { "Unsupported yarn Berry metadata indentation" }
+                    val field = trimmed.substringBefore(':').trim()
+                    val value = yamlScalarValue(trimmed.substringAfter(':').trim())
+                    when (field) {
+                        "version" -> {
+                            val parsed = value.toLongOrNull() ?: error("Unsupported yarn Berry metadata version")
+                            require(parsed in 1..Int.MAX_VALUE.toLong()) { "Unsupported yarn Berry metadata version" }
+                        }
+                        "cacheKey" -> require(value.length <= 64)
+                        else -> require(value.length <= 4096) { "Unsupported yarn Berry metadata field" }
+                    }
+                    continue
+                }
+                require(sawEntry) { "Yarn lock content before the first entry" }
+                continue
+            }
+            inMetadata = false
+            if (trimmed == "__metadata:" || trimmed.startsWith("__metadata:")) {
+                require(!sawMetadata) { "Duplicate yarn Berry metadata" }
+                sawMetadata = true
+                inMetadata = true
+                continue
+            }
+            require(sawMetadata) { "Missing yarn Berry metadata" }
+            if (!entryHeader.matches(raw)) error("Unsupported yarn.lock top-level line")
+            sawEntry = true
+            val body = raw.trim().removeSuffix(":").trim()
+            require(seenHeaderBodies.add(body)) { "Duplicate yarn Berry lock descriptor header" }
+            for (descriptor in yarnBerryHeaderDescriptors(body)) {
+                val parsed = parseYarnBerryDescriptor(descriptor)
+                when (parsed.kind) {
+                    BerryDescriptorKind.UNCHECKED -> {
+                        require(parsed.name.length <= 214 && npmPackageName.matches(parsed.name))
+                        hasDescriptor += parsed.name
+                    }
+                    BerryDescriptorKind.COMPARABLE -> {
+                        require(parsed.name.length <= 214 && npmPackageName.matches(parsed.name))
+                        require(parsed.spec.isNotEmpty() && parsed.spec.length <= 4096)
+                        hasDescriptor += parsed.name
+                        specsByName.getOrPut(parsed.name) { linkedSetOf() } += parsed.spec
+                    }
+                }
+                if (++count > MAX_LOCK_ENTRIES) error("Too many yarn Berry lock descriptors")
+            }
+        }
+        require(sawMetadata) { "Missing yarn Berry metadata" }
+        return YarnBerryLockIndex(
+            specsByName.mapValues { it.value.toSet() },
+            hasDescriptor.toSet(),
+        )
+    }
+
+    private enum class BerryDescriptorKind { UNCHECKED, COMPARABLE }
+
+    private data class ParsedBerryDescriptor(val kind: BerryDescriptorKind, val name: String, val spec: String)
+
+    private fun yarnBerryHeaderDescriptors(body: String): List<String> {
+        val inner = when {
+            body.startsWith('"') && body.endsWith('"') && body.length >= 2 ->
+                body.substring(1, body.length - 1).replace("\\\"", "\"").replace("\\\\", "\\")
+            body.startsWith('\'') && body.endsWith('\'') && body.length >= 2 ->
+                body.substring(1, body.length - 1).replace("''", "'")
+            else -> body
+        }
+        val segments = inner.split(',')
+        return segments.map { it.trim() }.also { list ->
+            require(list.isNotEmpty() && list.all { it.isNotEmpty() })
+        }
+    }
+
+    private fun parseYarnBerryDescriptor(descriptor: String): ParsedBerryDescriptor {
+        val trimmed = descriptor.trim()
+        require(trimmed.isNotEmpty())
+        val unquoted = when {
+            trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2 ->
+                trimmed.substring(1, trimmed.length - 1).replace("\\\"", "\"").replace("\\\\", "\\")
+            trimmed.startsWith('\'') && trimmed.endsWith('\'') && trimmed.length >= 2 ->
+                trimmed.substring(1, trimmed.length - 1).replace("''", "'")
+            else -> trimmed
+        }
+        val npmMarker = "@npm:"
+        val npmIndex = unquoted.indexOf(npmMarker)
+        if (npmIndex >= 0) {
+            val name = unquoted.substring(0, npmIndex)
+            val spec = unquoted.substring(npmIndex + npmMarker.length)
+            require(name.isNotEmpty() && spec.isNotEmpty())
+            return ParsedBerryDescriptor(BerryDescriptorKind.COMPARABLE, name, spec)
+        }
+        val quoted = yarnQuotedLockKey.matchEntire(unquoted)
+        val (name, spec) = if (quoted != null) {
+            quoted.groupValues[1] to quoted.groupValues[2]
+        } else {
+            val unquotedMatch = yarnUnquotedLockKey.matchEntire(unquoted) ?: error("Invalid yarn Berry descriptor")
+            val pkg = unquotedMatch.groupValues[1] + unquotedMatch.groupValues[2]
+            pkg to unquotedMatch.groupValues[3]
+        }
+        if (yarnBerryUncheckedSpecifier(spec)) {
+            return ParsedBerryDescriptor(BerryDescriptorKind.UNCHECKED, name, spec)
+        }
+        require(!spec.contains('@')) { "Ambiguous yarn Berry descriptor" }
+        return ParsedBerryDescriptor(BerryDescriptorKind.COMPARABLE, name, spec)
+    }
+
+    private fun yarnBerryUncheckedSpecifier(spec: String): Boolean {
+        if (spec.startsWith("workspace:") || spec.startsWith("file:") || spec.startsWith("link:") ||
+            spec.startsWith("portal:") || spec.startsWith("patch:") || "://" in spec
+        ) {
+            return true
         }
         return false
     }
