@@ -15,7 +15,7 @@ object TerminalContextMenu {
         val hasSelection: Boolean,
         val hasClipboard: Boolean,
         val link: String? = null,
-        val canSplit: Boolean = true,
+        val canSplit: Boolean = false,
         val supportedActions: Set<Action> = Action.entries.toSet(),
     ) {
         init {

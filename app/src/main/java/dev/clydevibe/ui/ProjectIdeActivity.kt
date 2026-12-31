@@ -705,6 +705,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         actions.addView(actionItem("Manage") { showAgentWorktrees() })
         actions.addView(actionItem("Voice") { startVoiceDictation() })
         actions.addView(actionItem("Save") { runEditorAction { saveCurrent() } })
+        actions.addView(actionItem("Map cursor") { runEditorAction { mapEditorCursorToOriginalSource() } })
         actions.addView(actionItem("Build") { launchTask("build") })
         actions.addView(actionItem("Test") { launchTask("test") })
         actions.addView(actionItem("Changes") { showPanel(WorkspacePanel.CHANGES) })
@@ -3714,16 +3715,122 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     else runEditorAction { openFile(file) }
                 }.setNegativeButton("Close", null).show()
         }
-        if (mapped.isNotEmpty()) builder.setPositiveButton("Source map files") { _, _ ->
-            AlertDialog.Builder(this).setTitle("Source map files")
-                .setMessage("Existing local text files listed by a local source map. This does not map a preview position to a source line, and no scripts were executed.")
-                .setItems(mapped.toTypedArray()) { _, index ->
-                    val file = PreviewSourceNavigation.resolve(projectRoot, mapped.elementAt(index))
-                    if (file == null) Toast.makeText(this, "Source map candidate changed or is unavailable.", Toast.LENGTH_SHORT).show()
-                    else runEditorAction { openFile(file) }
-                }.setNegativeButton("Close", null).show()
+        val generatedMapRelative = primaryRelative.takeIf {
+            primary != null && primaryText != null &&
+                primary.extension.lowercase() in PreviewSourceNavigation.mappedExtensions() &&
+                PreviewSourceNavigation.hasUsableLocalSourceMap(projectRoot, it, primaryText)
+        }
+        if (generatedMapRelative != null) {
+            builder.setPositiveButton("Map generated position") { _, _ ->
+                promptMapGeneratedPosition(generatedMapRelative, primaryText!!)
+            }
+        } else if (mapped.isNotEmpty()) {
+            builder.setPositiveButton("Source map files") { _, _ ->
+                showSourceMapFileList(mapped)
+            }
+        }
+        if (mapped.isNotEmpty() && generatedMapRelative != null && linked.isEmpty()) {
+            builder.setNeutralButton("Source map files") { _, _ -> showSourceMapFileList(mapped) }
         }
         builder.show()
+    }
+
+    private fun sourceMapUserLimitationText(): String =
+        "Maps a 1-based line and column in the generated file through a local source map. " +
+            "It does not map rendered preview pixels, WebView touch points, or dynamic routes."
+
+    private fun showSourceMapFileList(mapped: Set<String>) {
+        AlertDialog.Builder(this).setTitle("Source map files")
+            .setMessage(
+                "Existing local text files listed by a local source map. ${sourceMapUserLimitationText()} No scripts were executed."
+            )
+            .setItems(mapped.toTypedArray()) { _, index ->
+                val file = PreviewSourceNavigation.resolve(projectRoot, mapped.elementAt(index))
+                if (file == null) Toast.makeText(this, "Source map candidate changed or is unavailable.", Toast.LENGTH_SHORT).show()
+                else runEditorAction { openFile(file) }
+            }.setNegativeButton("Close", null).show()
+    }
+
+    private fun promptMapGeneratedPosition(sourceRelative: String, content: String, defaultLine: Int? = null, defaultColumn: Int? = null) {
+        val lineField = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            hint = "Generated line (1-based)"
+            defaultLine?.let { setText(it.toString()) }
+        }
+        val columnField = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            hint = "Generated column (1-based)"
+            defaultColumn?.let { setText(it.toString()) }
+        }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(label("Generated file: $sourceRelative", 12f, 0xff91a4b8.toInt()))
+            addView(lineField, LinearLayout.LayoutParams(-1, dp(48)))
+            addView(columnField, LinearLayout.LayoutParams(-1, dp(48)))
+        }
+        AlertDialog.Builder(this).setTitle("Map generated position")
+            .setMessage(sourceMapUserLimitationText())
+            .setView(body)
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Source map files") { _, _ ->
+                val mappedFiles = PreviewSourceNavigation.sourceMapCandidates(projectRoot, sourceRelative, content)
+                if (mappedFiles.isEmpty()) {
+                    Toast.makeText(this, "No local source map files are available.", Toast.LENGTH_SHORT).show()
+                } else {
+                    showSourceMapFileList(mappedFiles.toSet())
+                }
+            }
+            .setPositiveButton("Map") { _, _ ->
+                val line = lineField.text.toString().trim().toIntOrNull()
+                val column = columnField.text.toString().trim().toIntOrNull()
+                if (line == null || column == null) {
+                    Toast.makeText(this, "Enter a 1-based line and column.", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                applyGeneratedPositionMapping(sourceRelative, content, line, column)
+            }.show()
+    }
+
+    private fun applyGeneratedPositionMapping(sourceRelative: String, content: String, line: Int, column: Int) {
+        val mapped = PreviewSourceNavigation.mapGeneratedPosition(projectRoot, sourceRelative, content, line, column)
+        if (mapped == null) {
+            Toast.makeText(this, "That generated line and column could not be mapped.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val file = PreviewSourceNavigation.resolve(projectRoot, mapped.sourceRelative)
+        if (file == null) {
+            Toast.makeText(this, "Mapped source file is unavailable.", Toast.LENGTH_LONG).show()
+            return
+        }
+        runEditorAction { openFile(file, mapped.line) }
+    }
+
+    private fun mapEditorCursorToOriginalSource() {
+        val file = activeFile ?: run {
+            Toast.makeText(this, "Open a generated file with a local source map first.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val relative = runCatching { file.relativeTo(projectRoot).invariantSeparatorsPath }.getOrNull() ?: run {
+            Toast.makeText(this, "Could not resolve the open file in this project.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val text = editor.text.toString()
+        if (text != savedText) {
+            Toast.makeText(this, "Save the generated file before mapping the cursor.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (file.extension.lowercase() !in PreviewSourceNavigation.mappedExtensions() ||
+            !PreviewSourceNavigation.hasUsableLocalSourceMap(projectRoot, relative, text)
+        ) {
+            Toast.makeText(this, "The open file does not have a usable local source map.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val cursor = editor.selectionStart.coerceAtLeast(0).coerceAtMost(text.length)
+        val before = text.substring(0, cursor)
+        val line = before.count { it == '\n' } + 1
+        val column = cursor - before.lastIndexOf('\n')
+        applyGeneratedPositionMapping(relative, text, line, column)
     }
 
     private fun loadPreview() {
