@@ -15,6 +15,7 @@ class WorkflowReminderPolicyTest {
         assertNull(WorkflowReminderPolicy.alarmTime(WorkflowReviewTrigger.Trigger(WorkflowReviewTrigger.Kind.BUILD_SUCCESS), 10))
         assertNull(WorkflowReminderPolicy.alarmTime(WorkflowReviewTrigger.Trigger(WorkflowReviewTrigger.Kind.BUILD_FAILURE), 10))
         assertNull(WorkflowReminderPolicy.alarmTime(WorkflowReviewTrigger.Trigger(WorkflowReviewTrigger.Kind.TEST_SUCCESS), 10))
+        assertNull(WorkflowReminderPolicy.alarmTime(WorkflowReviewTrigger.Trigger(WorkflowReviewTrigger.Kind.TASK_SUCCESS), 10))
         assertNull(WorkflowReminderPolicy.alarmTime(WorkflowReviewTrigger.Trigger(WorkflowReviewTrigger.Kind.SCHEDULED, 0), 10))
         assertNull(WorkflowReminderPolicy.alarmTime(WorkflowReviewTrigger.Trigger(WorkflowReviewTrigger.Kind.SCHEDULED, 1), Long.MAX_VALUE))
         assertNull(WorkflowReminderPolicy.alarmTime(null, 10))
