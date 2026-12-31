@@ -672,20 +672,26 @@ class EnvironmentWorkbenchActivity : Activity() {
                 if (isFinishing || isDestroyed) return
                 progress.dismiss()
                 if (overflow || exitCode != 0 || error != null) {
-                    val detail = if (overflow) "Remote response exceeded the retrieval limit." else
-                        DebugAssist.safeHistoryOutput(captured.toString(), error).takeLast(1_200)
+                    // A partial response may contain arbitrary file bytes encoded as base64.
+                    // Do not display or copy that payload into diagnostics.
+                    val detail = if (overflow) "Remote response exceeded the retrieval limit."
+                        else "Transfer did not complete (exit code: ${exitCode ?: "unavailable"})."
                     AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle("Remote retrieval unavailable")
                         .setMessage("The file may be larger than 8 MiB, not a regular file, missing, or the host may lack Python 3. SSH needs existing trust and noninteractive authentication.\n\n$detail")
                         .setPositiveButton("Close", null).show()
                     return
                 }
-                val transfer = RemoteArtifactTransfer.parse(captured.toString()).getOrElse { failure ->
-                    AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle("Remote response rejected")
-                        .setMessage(failure.message ?: "Remote transfer could not be verified.")
-                        .setPositiveButton("Close", null).show()
-                    return
-                }
                 Thread {
+                    // Decode and hash potentially multi-megabyte payloads off the Android UI thread.
+                    val transfer = RemoteArtifactTransfer.parse(captured.toString()).getOrElse { failure ->
+                        runOnUiThread {
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle("Remote response rejected")
+                                .setMessage(failure.message ?: "Remote transfer could not be verified.")
+                                .setPositiveButton("Close", null).show()
+                        }
+                        return@Thread
+                    }
                     val saved = RemoteArtifactTransfer.save(projectRoot, requestedName, transfer)
                     runOnUiThread {
                         if (isFinishing || isDestroyed) return@runOnUiThread

@@ -1,7 +1,11 @@
 package dev.clydevibe.ui
 
 import java.io.File
-import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.LinkOption
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.Base64
@@ -100,20 +104,29 @@ finally:
 
     fun parse(output: String): Result<Transfer> = runCatching {
         require(output.length <= MAX_OUTPUT_CHARS) { "Remote output exceeded the retrieval limit." }
-        val lines = output.lineSequence().map { it.trimEnd('\r') }.filter { it.isNotEmpty() }.toList()
-        require(lines.size >= 2 && lines.first().startsWith("$BEGIN ") && lines.last() == END) {
-            "Remote response was missing or incomplete."
-        }
-        require(lines.count { it.startsWith("$BEGIN ") } == 1 && lines.count { it == END } == 1) {
-            "Remote response had duplicate framing."
-        }
-        val header = lines.first().split(' ')
+        val lines = output.lineSequence().filter { it.isNotEmpty() }.iterator()
+        require(lines.hasNext()) { "Remote response was missing or incomplete." }
+        val first = lines.next()
+        require(first.length <= 100 && first.startsWith("$BEGIN ")) { "Remote digest header is malformed." }
+        val header = first.split(' ')
         require(header.size == 3 && hashPattern.matches(header[1])) { "Remote digest header is malformed." }
         val size = header[2].toIntOrNull()
         require(size != null && size in 0..MAX_BYTES) { "Remote file exceeds the 8 MiB retrieval limit." }
-        val encoded = lines.subList(1, lines.size - 1).joinToString("")
-        require(encoded.length <= ((MAX_BYTES + 2) / 3) * 4) { "Remote payload exceeds the retrieval limit." }
-        val bytes = runCatching { Base64.getDecoder().decode(encoded) }.getOrElse {
+        val expectedLength = ((size + 2) / 3) * 4
+        val encoded = StringBuilder(minOf(expectedLength, 65536))
+        var ended = false
+        while (lines.hasNext()) {
+            val line = lines.next()
+            require(!ended) { "Remote response contained data after its end marker." }
+            if (line == END) {
+                ended = true
+            } else {
+                require(line.length <= expectedLength - encoded.length) { "Remote payload exceeded its declared size." }
+                encoded.append(line)
+            }
+        }
+        require(ended && encoded.length == expectedLength) { "Remote response was missing or incomplete." }
+        val bytes = runCatching { Base64.getDecoder().decode(encoded.toString()) }.getOrElse {
             error("Remote payload is not valid base64.")
         }
         require(bytes.size == size) { "Remote payload size did not match its header." }
@@ -136,24 +149,43 @@ finally:
         require(directory.canonicalPath.startsWith(base.path + File.separator)) { "Artifact directory escapes the project." }
         val ignore = File(directory, ".gitignore")
         require(!Files.isSymbolicLink(ignore.toPath())) { "The remote-artifacts .gitignore must not be a symbolic link." }
-        if (!ignore.exists()) require(ignore.createNewFile() || ignore.isFile) { "Could not create the artifact .gitignore." }
-        require(ignore.isFile) { "The remote-artifacts .gitignore is not a regular file." }
-        if (ignore.length() == 0L) ignore.writeText("*\n!.gitignore\n")
+        if (!ignore.exists()) {
+            Files.write(ignore.toPath(), "*\n!.gitignore\n".toByteArray(Charsets.UTF_8),
+                StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
+        }
+        require(Files.isRegularFile(ignore.toPath(), LinkOption.NOFOLLOW_LINKS) && ignore.length() > 0L) {
+            "The remote-artifacts .gitignore must be a nonempty regular file. Review its ignore rules first."
+        }
         val destination = File(directory, requestedName)
-        require(!Files.isSymbolicLink(destination.toPath())) { "The destination must not be a symbolic link." }
-        require(destination.createNewFile()) { "An artifact named $requestedName already exists. Choose another name." }
+        val path = destination.toPath()
+        // Create and write using the same file descriptor; never reopen an existing destination for writing.
+        var identity: Any? = null
         try {
-            FileOutputStream(destination).use { output ->
-                output.write(transfer.bytes)
-                output.flush()
-                output.fd.sync()
-            }
-            val saved = destination.readBytes()
-            require(saved.size == transfer.size && digest(saved) == transfer.sha256) {
-                "Saved artifact digest did not match the retrieved file."
+            FileChannel.open(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE,
+                StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { channel ->
+                identity = Files.readAttributes(path, BasicFileAttributes::class.java,
+                    LinkOption.NOFOLLOW_LINKS).fileKey()
+                val data = ByteBuffer.wrap(transfer.bytes)
+                while (data.hasRemaining()) channel.write(data)
+                channel.force(true)
+                require(channel.size() == transfer.size.toLong()) { "Saved artifact size did not match." }
+                channel.position(0)
+                val saved = ByteBuffer.allocate(transfer.size)
+                while (saved.hasRemaining() && channel.read(saved) >= 0) { /* bounded by declared size */ }
+                require(!saved.hasRemaining() && digest(saved.array()) == transfer.sha256) {
+                    "Saved artifact digest did not match the retrieved file."
+                }
+                require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) &&
+                    destination.canonicalFile == destination.absoluteFile &&
+                    (identity == null || identity == Files.readAttributes(path, BasicFileAttributes::class.java,
+                        LinkOption.NOFOLLOW_LINKS).fileKey())) { "Artifact path changed while saving." }
             }
         } catch (failure: Throwable) {
-            destination.delete()
+            // A failed CREATE_NEW has no identity: never delete an existing destination.
+            if (identity != null) runCatching {
+                val current = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                if (current.isRegularFile && current.fileKey() == identity) Files.deleteIfExists(path)
+            }
             throw failure
         }
         destination
