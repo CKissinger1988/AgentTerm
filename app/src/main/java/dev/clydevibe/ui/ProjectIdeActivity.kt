@@ -3729,7 +3729,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 showSourceMapFileList(mapped)
             }
         }
-        if (mapped.isNotEmpty() && generatedMapRelative != null) {
+        if (mapped.isNotEmpty() && generatedMapRelative != null && linked.isEmpty()) {
             builder.setNeutralButton("Source map files") { _, _ -> showSourceMapFileList(mapped) }
         }
         builder.show()
@@ -3773,6 +3773,14 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .setMessage(sourceMapUserLimitationText())
             .setView(body)
             .setNegativeButton("Cancel", null)
+            .setNeutralButton("Source map files") { _, _ ->
+                val mappedFiles = PreviewSourceNavigation.sourceMapCandidates(projectRoot, sourceRelative, content)
+                if (mappedFiles.isEmpty()) {
+                    Toast.makeText(this, "No local source map files are available.", Toast.LENGTH_SHORT).show()
+                } else {
+                    showSourceMapFileList(mappedFiles.toSet())
+                }
+            }
             .setPositiveButton("Map") { _, _ ->
                 val line = lineField.text.toString().trim().toIntOrNull()
                 val column = columnField.text.toString().trim().toIntOrNull()
@@ -3808,6 +3816,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             return
         }
         val text = editor.text.toString()
+        if (text != savedText) {
+            Toast.makeText(this, "Save the generated file before mapping the cursor.", Toast.LENGTH_LONG).show()
+            return
+        }
         if (file.extension.lowercase() !in PreviewSourceNavigation.mappedExtensions() ||
             !PreviewSourceNavigation.hasUsableLocalSourceMap(projectRoot, relative, text)
         ) {
@@ -3815,8 +3827,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             return
         }
         val cursor = editor.selectionStart.coerceAtLeast(0).coerceAtMost(text.length)
-        val line = text.substring(0, cursor).count { it == '\n' } + 1
-        val column = cursor - (text.lastIndexOf('\n', (cursor - 1).coerceAtLeast(0)) + 1) + 1
+        val before = text.substring(0, cursor)
+        val line = before.count { it == '\n' } + 1
+        val column = cursor - before.lastIndexOf('\n')
         applyGeneratedPositionMapping(relative, text, line, column)
     }
 

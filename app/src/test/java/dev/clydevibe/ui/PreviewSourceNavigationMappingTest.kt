@@ -61,7 +61,7 @@ class PreviewSourceNavigationMappingTest {
             PreviewSourceNavigation.MappedOriginalPosition("public/src/app.ts", 1),
             PreviewSourceNavigation.mapGeneratedPosition(temporary.root, "public/src/app.js", content, 1, 1),
         )
-        val lineTwo = encodeVLQ(0) + encodeVLQ(0) + encodeVLQ(0) + encodeVLQ(4) + encodeVLQ(0)
+        val lineTwo = encodeVLQ(0) + encodeVLQ(0) + encodeVLQ(4) + encodeVLQ(0)
         File(temporary.root, "public/src/app.js.map").writeText(
             """{"version":3,"sources":["app.ts"],"mappings":";$lineTwo"}"""
         )
@@ -91,14 +91,14 @@ class PreviewSourceNavigationMappingTest {
     }
 
     @Test fun appliesSourceRootWhenPathRemainsLocal() {
-        write("lib/util.ts")
+        write("out/lib/util.ts")
         File(temporary.root, "out/bundle.js").writeText("//# sourceMappingURL=bundle.js.map\n")
         File(temporary.root, "out/bundle.js.map").writeText(
-            """{"version":3,"sourceRoot":"../lib/","sources":["util.ts"],"mappings":"AAAA"}"""
+            """{"version":3,"sourceRoot":"lib/","sources":["util.ts"],"mappings":"AAAA"}"""
         )
         val content = File(temporary.root, "out/bundle.js").readText()
         assertEquals(
-            PreviewSourceNavigation.MappedOriginalPosition("lib/util.ts", 1),
+            PreviewSourceNavigation.MappedOriginalPosition("out/lib/util.ts", 1),
             PreviewSourceNavigation.mapGeneratedPosition(temporary.root, "out/bundle.js", content, 1, 1),
         )
     }
@@ -121,12 +121,17 @@ class PreviewSourceNavigationMappingTest {
         assertNull(PreviewSourceNavigation.mapGeneratedPosition(temporary.root, "app.js", content, 1, 1))
         File(temporary.root, "app.js.map").writeText("""{"version":2,"sources":["app.ts"],"mappings":"AAAA"}""")
         assertNull(PreviewSourceNavigation.mapGeneratedPosition(temporary.root, "app.js", content, 1, 1))
+        val negativeLine = encodeVLQ(0) + encodeVLQ(0) + encodeVLQ(-1) + encodeVLQ(0)
+        File(temporary.root, "app.js.map").writeText(
+            """{"version":3,"sources":["app.ts"],"mappings":"$negativeLine"}"""
+        )
+        assertNull(PreviewSourceNavigation.mapGeneratedPosition(temporary.root, "app.js", content, 1, 1))
     }
 
     @Test fun mapsThroughIndexMapSections() {
         write("public/src/a.ts")
         write("public/src/b.ts")
-        val sectionOne = encodeVLQ(0) + encodeVLQ(0) + encodeVLQ(0) + encodeVLQ(2) + encodeVLQ(0)
+        val sectionOne = encodeVLQ(0) + encodeVLQ(0) + encodeVLQ(2) + encodeVLQ(0)
         File(temporary.root, "public/src/app.js").writeText("//# sourceMappingURL=index.js.map\n")
         File(temporary.root, "public/src/index.js.map").writeText(
             """{"version":3,"sections":[{"offset":{"line":0,"column":0},"map":{"version":3,"sources":["a.ts"],"mappings":"AAAA"}},{"offset":{"line":10,"column":0},"map":{"version":3,"sources":["b.ts"],"mappings":"$sectionOne"}}]}"""
@@ -181,14 +186,14 @@ class PreviewSourceNavigationMappingTest {
         val content = File(temporary.root, "public/src/app.js").readText()
         assertEquals(
             PreviewSourceNavigation.MappedOriginalPosition("public/src/target.ts", 1),
-            PreviewSourceNavigation.mapGeneratedPosition(temporary.root, "public/src/app.js", content, 11, 1),
+            PreviewSourceNavigation.mapGeneratedPosition(temporary.root, "public/src/app.js", content, 6, 5),
         )
-        assertNull(PreviewSourceNavigation.mapGeneratedPosition(temporary.root, "public/src/app.js", content, 6, 1))
-        assertNull(PreviewSourceNavigation.mapGeneratedPosition(temporary.root, "public/src/app.js", content, 6, 5))
+        assertNull(PreviewSourceNavigation.mapGeneratedPosition(temporary.root, "public/src/app.js", content, 6, 4))
+        assertNull(PreviewSourceNavigation.mapGeneratedPosition(temporary.root, "public/src/app.js", content, 11, 1))
     }
 
     @Test fun resolvesUrlSectionMapSourcesBesideSectionMapFile() {
-        write("public/chunk/chunk.ts")
+        write("public/chunk/maps/chunk.ts")
         File(temporary.root, "public/chunk/bundle.js").writeText("//# sourceMappingURL=index.js.map\n")
         File(temporary.root, "public/chunk/index.js.map").writeText(
             """{"version":3,"sections":[{"offset":{"line":0,"column":0},"url":"maps/part.js.map"}]}"""
@@ -198,7 +203,7 @@ class PreviewSourceNavigationMappingTest {
         )
         val content = File(temporary.root, "public/chunk/bundle.js").readText()
         assertEquals(
-            PreviewSourceNavigation.MappedOriginalPosition("public/chunk/chunk.ts", 1),
+            PreviewSourceNavigation.MappedOriginalPosition("public/chunk/maps/chunk.ts", 1),
             PreviewSourceNavigation.mapGeneratedPosition(temporary.root, "public/chunk/bundle.js", content, 1, 1),
         )
     }

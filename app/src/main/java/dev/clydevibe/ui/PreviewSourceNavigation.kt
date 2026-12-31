@@ -521,9 +521,8 @@ internal object PreviewSourceNavigation {
                 if (!section.has("offset")) return null
                 val offsetJson = section.optJSONObject("offset") ?: return null
                 if (!offsetJson.has("line") || !offsetJson.has("column")) return null
-                if (offsetJson.opt("line") !is Number || offsetJson.opt("column") !is Number) return null
-                val offsetLine = offsetJson.getInt("line")
-                val offsetColumn = offsetJson.getInt("column")
+                val offsetLine = jsonWholeInt(offsetJson, "line") ?: return null
+                val offsetColumn = jsonWholeInt(offsetJson, "column") ?: return null
                 if (offsetLine < 0 || offsetColumn < 0 || offsetLine > 1_000_000 || offsetColumn > 1_000_000) return null
                 val sectionMapRelative = if (hasMap) {
                     loaded.mapRelative
@@ -572,6 +571,15 @@ internal object PreviewSourceNavigation {
             ::resolveMappedSource,
         ) ?: return null
         return MappedOriginalPosition(mapped.sourceRelative, mapped.lineOneBased)
+    }
+
+    private fun jsonWholeInt(json: JSONObject, key: String): Int? {
+        val value = json.opt(key) ?: return null
+        return when (value) {
+            is Int -> value
+            is Long -> value.takeIf { it in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong() }?.toInt()
+            else -> null
+        }
     }
 
     private fun resolveMappedSource(map: JSONObject, mapRelative: String, sourceIndex: Int, root: File): String? {

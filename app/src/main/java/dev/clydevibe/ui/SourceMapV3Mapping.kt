@@ -42,6 +42,7 @@ internal object SourceMapV3Mapping {
         val mappings = map.optString("mappings", "")
         if (mappings.length > 512 * 1024) return null
         val match = findMapping(mappings, generatedLine, generatedColumn) ?: return null
+        if (match.originalLine < 0 || match.originalLine > 1_000_000) return null
         val relative = resolveSource(map, mapRelative, match.sourceIndex, root) ?: return null
         return MappedOriginal(relative, match.originalLine + 1)
     }
@@ -62,6 +63,7 @@ internal object SourceMapV3Mapping {
         if (segmentDelimiter(mappings, cursor[0])) return true
         val generatedDelta = decodeVLQ(mappings, cursor) ?: return null
         stateGeneratedColumn[0] += generatedDelta
+        if (stateGeneratedColumn[0] < 0) return null
         if (segmentDelimiter(mappings, cursor[0])) return true
         val sourceDelta = decodeVLQ(mappings, cursor) ?: return null
         if (segmentDelimiter(mappings, cursor[0])) return null
@@ -78,7 +80,7 @@ internal object SourceMapV3Mapping {
         return false
     }
 
-    fun findMapping(mappings: String, generatedLine: Int, generatedColumn: Int): MappingMatch? {
+    private fun findMapping(mappings: String, generatedLine: Int, generatedColumn: Int): MappingMatch? {
         if (generatedLine < 0 || generatedColumn < 0) return null
         var index = 0
         var lineIndex = 0
