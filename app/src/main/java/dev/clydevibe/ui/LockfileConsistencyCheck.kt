@@ -506,6 +506,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "Cheffile.lock"))) {
+            val outcome = runCatching { checkCheffileLock(project) }.getOrElse {
+                Outcome(emptyList(), "Cheffile: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -514,7 +521,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot or carton.lock, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, spago.yaml with spago.lock, buf.yaml with buf.lock, Gopkg.toml with Gopkg.lock, glide.yaml with glide.lock, gems.rb with gems.locked, or Puppetfile with Puppetfile.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot or carton.lock, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, spago.yaml with spago.lock, buf.yaml with buf.lock, Gopkg.toml with Gopkg.lock, glide.yaml with glide.lock, gems.rb with gems.locked, Puppetfile with Puppetfile.lock, or Cheffile with Cheffile.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -10289,4 +10296,108 @@ internal object LockfileConsistencyCheck {
     private val puppetLockSpec = Regex("""^([A-Za-z0-9][A-Za-z0-9_./-]{0,140}) \(([^)]+)\)$""")
     private val puppetLockDep = Regex("""^[A-Za-z0-9][A-Za-z0-9_./-]{0,140} \(.+\)$""")
     private val puppetDependency = Regex("""^[A-Za-z0-9][A-Za-z0-9_./-]{0,140} \(.+\)$""")
+
+    private fun checkCheffileLock(project: File): Outcome {
+        val manifestFile = File(project, "Cheffile")
+        require(present(manifestFile)) { "Cheffile is required" }
+        val declared = parseCheffile(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseCheffileLock(readText(File(project, "Cheffile.lock"), LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val version = locked[dep.name]
+            val status = when {
+                version == null -> Status.MISSING_FROM_LOCK
+                dep.exact != null && dep.exact == version -> Status.MATCH
+                dep.exact != null -> Status.DIFFERENT
+                else -> Status.UNCHECKED
+            }
+            Row("Cheffile", "cookbook", dep.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "Cheffile",
+            rows,
+            "Only an exact quoted cookbook version compares with the Cheffile.lock spec version. " +
+                "Unversioned cookbooks, ranges, empty option hashes, and git or GitHub sources stay unchecked when the lock contains that cookbook. " +
+                "Lock-only cookbooks and full resolution are not compared. No Librarian-Chef command was executed.",
+        )
+    }
+
+    private data class ChefDep(val name: String, val exact: String?)
+
+    private fun parseCheffile(text: String): List<ChefDep> {
+        val result = mutableListOf<ChefDep>()
+        val seen = mutableSetOf<String>()
+        for (raw in text.lineSequence()) {
+            val line = stripPuppetComment(raw).trim()
+            if (line.isEmpty() || line.startsWith("#!")) continue
+            if (chefSite.matches(line)) continue
+            val match = chefCookbook.matchEntire(line) ?: error("Unsupported Cheffile line")
+            val name = match.groupValues[1].ifEmpty { match.groupValues[2] }
+            require(chefName.matches(name)) { "Unsupported Cheffile cookbook name" }
+            require(seen.add(name)) { "Duplicate Cheffile cookbook" }
+            val quoted = match.groupValues[3].ifEmpty { match.groupValues[4] }
+            val exact = when {
+                quoted.isEmpty() -> null
+                chefExact.matches(quoted) -> quoted
+                chefRange.matches(quoted) -> null
+                else -> error("Unsupported Cheffile version")
+            }
+            result += ChefDep(name, exact)
+            require(result.size <= MAX_DECLARATIONS) { "Too many Cheffile cookbooks" }
+        }
+        return result
+    }
+
+    private fun parseCheffileLock(text: String): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        var section: String? = null
+        var inSpecs = false
+        var sawSource = false
+        for (raw in text.lineSequence()) {
+            if (raw.isBlank()) continue
+            when {
+                raw == "SITE" || raw == "GIT" || raw == "PATH" || raw == "DEPENDENCIES" -> {
+                    section = raw
+                    inSpecs = false
+                    sawSource = raw == "DEPENDENCIES"
+                }
+                section == null -> error("Cheffile.lock content before a section")
+                section == "DEPENDENCIES" -> {
+                    require(raw.startsWith("  ") && !raw.startsWith("   ")) { "Unsupported Cheffile.lock dependency" }
+                    require(chefLockDep.matches(raw.trim())) { "Malformed Cheffile.lock dependency" }
+                }
+                raw == "  specs:" -> {
+                    require(sawSource) { "Cheffile.lock specs before a source" }
+                    inSpecs = true
+                }
+                !inSpecs && raw.startsWith("  ") && !raw.startsWith("    ") -> {
+                    val field = raw.trim()
+                    require(field.startsWith("remote: ") || field.startsWith("ref: ") || field.startsWith("sha: ") || field.startsWith("path: ")) {
+                        "Unsupported Cheffile.lock source field"
+                    }
+                    sawSource = true
+                }
+                inSpecs && raw.startsWith("      ") -> require(chefLockDep.matches(raw.trim())) { "Malformed Cheffile.lock nested dependency" }
+                inSpecs && raw.startsWith("    ") && !raw.startsWith("     ") -> {
+                    val hit = chefLockSpec.matchEntire(raw.trim()) ?: error("Malformed Cheffile.lock spec")
+                    require(chefName.matches(hit.groupValues[1])) { "Unsupported Cheffile.lock cookbook name" }
+                    require(chefExact.matches(hit.groupValues[2])) { "Unsupported Cheffile.lock version" }
+                    require(result.put(hit.groupValues[1], hit.groupValues[2]) == null) { "Duplicate Cheffile.lock cookbook" }
+                    require(result.size <= MAX_LOCK_ENTRIES) { "Too many Cheffile.lock cookbooks" }
+                }
+                else -> error("Unsupported Cheffile.lock line")
+            }
+        }
+        require(result.isNotEmpty()) { "Empty Cheffile.lock" }
+        return result
+    }
+
+    private val chefName = Regex("""[A-Za-z0-9][A-Za-z0-9_-]{0,99}""")
+    private val chefExact = Regex("""[0-9]+(?:\.[0-9]+){1,3}(?:-[0-9A-Za-z.-]+)?""")
+    private val chefRange = Regex("""(?:>=|<=|~>|>|<|=)\s*[0-9][0-9A-Za-z.-]*""")
+    private val chefSite = Regex("""^site\s+(?:"[^"]+"|'[^']+')\s*$""")
+    private val chefCookbook = Regex(
+        """^cookbook\s+(?:'([^']+)'|"([^"]+)")(?:\s*,\s*(?:'([^']+)'|"([^"]+)"|\{\}|git:\s*(?:'[^']+'|"[^"]+")|:(?:git|github)\s*=>\s*(?:'[^']+'|"[^"]+")(?:,\s*:ref\s*=>\s*(?:'[^']+'|"[^"]+"))?))?\s*$""",
+    )
+    private val chefLockSpec = Regex("""^([A-Za-z0-9][A-Za-z0-9_-]{0,99}) \(([^)]+)\)$""")
+    private val chefLockDep = Regex("""^[A-Za-z0-9][A-Za-z0-9_-]{0,99} \(.+\)$""")
 }
