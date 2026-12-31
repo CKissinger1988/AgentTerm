@@ -2476,6 +2476,38 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         })
     }
 
+    private fun showLockfileConsistencyCheck() {
+        val progress = AlertDialog.Builder(this).setTitle("Reviewing lockfile consistency")
+            .setMessage("Reading bounded root manifests and lockfiles…").setNegativeButton("Cancel", null).show()
+        val root = projectRoot
+        Thread {
+            val report = LockfileConsistencyCheck.inspectAll(root)
+            runOnUiThread {
+                if (isFinishing || isDestroyed || !progress.isShowing) return@runOnUiThread
+                progress.dismiss()
+                val details = TextView(this).apply {
+                    text = buildString {
+                        report.notes.forEach { appendLine(it) }
+                        if (report.rows.isNotEmpty()) {
+                            appendLine("\n${report.rows.count { it.status == LockfileConsistencyCheck.Status.MATCH }} matching; " +
+                                "${report.rows.count { it.status != LockfileConsistencyCheck.Status.MATCH }} need attention.")
+                            report.rows.sortedBy { it.status == LockfileConsistencyCheck.Status.MATCH }.take(200).forEach {
+                                appendLine("${it.ecosystem} · ${it.section} · ${it.name} · ${it.status.name.lowercase().replace('_', ' ')}")
+                            }
+                            if (report.rows.size > 200) appendLine("First 200 declarations shown; counts include all inspected declarations.")
+                        }
+                    }
+                    setTextIsSelectable(true)
+                    setPadding(dp(16), dp(12), dp(16), dp(12))
+                }
+                AlertDialog.Builder(this).setTitle("Lockfile consistency check")
+                    .setView(ScrollView(this).apply { addView(details) })
+                    .setNegativeButton("Close", null)
+                    .setNeutralButton("Refresh") { _, _ -> showLockfileConsistencyCheck() }.show()
+            }
+        }.start()
+    }
+
     private fun showNpmDependencyAudit() {
         val progress = AlertDialog.Builder(this).setTitle("Comparing npm dependencies")
             .setMessage("Reading bounded manifest and lockfile declarations…").setNegativeButton("Cancel", null).show()
@@ -5128,6 +5160,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Run project tests" to { launchTask("test") },
             "Workflow recipes" to { showWorkflowRecipes() },
             "Compare npm dependency declarations" to { showNpmDependencyAudit() },
+            "Review lockfile consistency" to { showLockfileConsistencyCheck() },
             "Review npm dependency declaration change" to { showNpmDependencyMutation() },
             "Review Python requirements pin change" to { showPythonRequirementMutation() },
             "Review Go dependency declaration change" to { showGoDependencyMutation() },
