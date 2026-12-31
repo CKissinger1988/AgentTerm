@@ -151,6 +151,30 @@ class ReleaseLabHistoryTest {
         assertEquals(ScreenshotContentVerifier.Status.BLANK, blockedBlank.screenshotStatus)
     }
 
+    @Test fun automatedSmokeReportResultsStayDistinctFromUserReportsAndPersistReportPath() {
+        val passed = ReleaseLabHistory.automatedSmokeReportResult(record, 0,
+            SmokeReportEvidence.Evaluation(ReleaseLabHistory.Outcome.PASS, ".clydevibe/device-tests/run.log"), 80)
+        assertEquals(ReleaseLabHistory.Check.SMOKE_REPORT, passed.check)
+        assertEquals(ReleaseLabHistory.Source.AUTOMATED_SMOKE_REPORT, passed.source)
+        assertEquals(".clydevibe/device-tests/run.log", passed.smokeReportPath)
+        assertEquals(passed, ReleaseLabHistory.decode(ReleaseLabHistory.encode(listOf(passed))).single())
+        val blocked = ReleaseLabHistory.automatedSmokeReportResult(record, 0,
+            SmokeReportEvidence.Evaluation(ReleaseLabHistory.Outcome.BLOCKED), 81)
+        assertNull(blocked.smokeReportPath)
+        assertTrue(runCatching {
+            ReleaseLabHistory.add(emptyList(), record.copy(check = ReleaseLabHistory.Check.SMOKE_REPORT,
+                outcome = ReleaseLabHistory.Outcome.PASS))
+        }.isFailure)
+        assertTrue(runCatching {
+            ReleaseLabHistory.automatedSmokeReportResult(passed, 0,
+                SmokeReportEvidence.Evaluation(ReleaseLabHistory.Outcome.PASS, ".clydevibe/device-tests/run.log"), 82)
+        }.isFailure)
+        assertTrue(runCatching {
+            ReleaseLabHistory.automatedSmokeReportResult(record, 0,
+                SmokeReportEvidence.Evaluation(ReleaseLabHistory.Outcome.PASS), 83)
+        }.isFailure)
+    }
+
     @Test fun comparesDistinctHistoricalApksWithoutUnioningSignerSets() {
         val a = "1".repeat(64)
         val b = "2".repeat(64)
