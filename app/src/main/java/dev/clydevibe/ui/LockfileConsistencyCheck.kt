@@ -189,11 +189,19 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "Package.resolved"))) {
+            val outcome = runCatching { checkSwiftPm(project) }.getOrElse {
+                Outcome(emptyList(), "SwiftPM: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock or uv.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
                 "root build.gradle or build.gradle.kts with gradle.lockfile, a root *.csproj with packages.lock.json, " +
-                "pubspec.yaml with pubspec.lock, Podfile with Podfile.lock, or mix.exs with mix.lock)."
+                "pubspec.yaml with pubspec.lock, Podfile with Podfile.lock, mix.exs with mix.lock, " +
+                "or Package.swift with Package.resolved)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -3004,5 +3012,277 @@ internal object LockfileConsistencyCheck {
             }
         }
         return result
+    }
+
+    private data class SwiftPmDecl(val identity: String, val exactVersion: String?, val pathOnly: Boolean = false)
+
+    private val swiftExactVersion = Regex("""[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?""")
+    private val swiftNamePrefix = """(?:name:\s*"[^"]+"\s*,\s*)?"""
+    private val swiftUrlExact = Regex(
+        """^\.package\(\s*${swiftNamePrefix}url:\s*"([^"]+)"\s*,\s*(?:exact:\s*"([^"]+)"|\.exact\(\s*"([^"]+)"\s*\))\s*\)$""",
+    )
+    private val swiftUrlUnchecked = Regex(
+        """^\.package\(\s*${swiftNamePrefix}url:\s*"([^"]+)"\s*,\s*(?:from:\s*"[^"]+"|\.upToNextMajor\(\s*from:\s*"[^"]+"\s*\)|\.upToNextMinor\(\s*from:\s*"[^"]+"\s*\)|branch:\s*"[^"]+"|revision:\s*"[^"]+"|"[^"]+"\s*(?:\.\.<|\.\.\.)\s*"[^"]+")\s*\)$""",
+    )
+    private val swiftPathPackage = Regex("""^\.package\(\s*${swiftNamePrefix}path:\s*"([^"]+)"\s*\)$""")
+    private val swiftRegistryExact = Regex(
+        """^\.package\(\s*id:\s*"([^"]+)"\s*,\s*(?:exact:\s*"([^"]+)"|\.exact\(\s*"([^"]+)"\s*\))\s*\)$""",
+    )
+    private val swiftRegistryUnchecked = Regex(
+        """^\.package\(\s*id:\s*"([^"]+)"\s*,\s*(?:from:\s*"[^"]+"|\.upToNextMajor\(\s*from:\s*"[^"]+"\s*\)|\.upToNextMinor\(\s*from:\s*"[^"]+"\s*\)|"[^"]+"\s*(?:\.\.<|\.\.\.)\s*"[^"]+")\s*\)$""",
+    )
+    private const val MAX_SWIFT_PACKAGE_CHARS = 4096
+    private const val MAX_SWIFT_PACKAGE_LINES = 32
+
+    private fun checkSwiftPm(project: File): Outcome {
+        val manifestFile = File(project, "Package.swift")
+        val lockFile = File(project, "Package.resolved")
+        if (!present(manifestFile)) return Outcome(emptyList(), "SwiftPM: no Package.swift present.")
+        val declared = parsePackageSwift(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parsePackageResolved(readText(lockFile, LOCK_BYTES).removePrefix("\uFEFF"))
+        val rows = declared.map { decl ->
+            val pin = locked[decl.identity]
+            val status = when {
+                decl.pathOnly -> Status.UNCHECKED
+                pin == null -> Status.MISSING_FROM_LOCK
+                decl.exactVersion == null || pin.version == null -> Status.UNCHECKED
+                pin.version == decl.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("SwiftPM", "package", decl.identity, status)
+        }.sortedBy { it.name }
+        return summary(
+            "SwiftPM",
+            rows,
+            "Only exact Package.swift URL or registry pins compare with Package.resolved versions; " +
+                "from, range, branch, revision, and path requirements stay unchecked. " +
+                "Revision-only pins, lock-only packages, and full resolution are not compared. " +
+                "No swift or SwiftPM command was executed.",
+        )
+    }
+
+    private fun parsePackageSwift(text: String): List<SwiftPmDecl> {
+        require("\"\"\"" !in text) { "Unsupported SwiftPM string" }
+        val cleaned = stripSwiftComments(text)
+        val result = mutableListOf<SwiftPmDecl>()
+        val seen = mutableSetOf<String>()
+        var index = 0
+        while (true) {
+            val start = findSwiftPackageCall(cleaned, index) ?: break
+            val open = start + ".package".length
+            require(open < cleaned.length && cleaned[open] == '(') { "Unsupported SwiftPM package declaration" }
+            val end = matchingSwiftParen(cleaned, open)
+            val slice = cleaned.substring(start, end + 1)
+            require(slice.length <= MAX_SWIFT_PACKAGE_CHARS) { "SwiftPM package declaration is too long" }
+            require(slice.count { it == '\n' } < MAX_SWIFT_PACKAGE_LINES) { "SwiftPM package declaration spans too many lines" }
+            val decl = parseSwiftPackageDecl(slice.replace(Regex("""\s+"""), " ").trim())
+            require(seen.add(decl.identity)) { "Duplicate SwiftPM package" }
+            result += decl
+            require(result.size <= MAX_DECLARATIONS) { "Too many declarations" }
+            index = end + 1
+        }
+        return result
+    }
+
+    private fun parseSwiftPackageDecl(decl: String): SwiftPmDecl {
+        swiftUrlExact.matchEntire(decl)?.let { hit ->
+            val version = hit.groupValues[2].ifEmpty { hit.groupValues[3] }
+            require(swiftExactVersion.matches(version)) { "Unsupported SwiftPM exact version" }
+            return SwiftPmDecl(swiftUrlIdentity(hit.groupValues[1]), version)
+        }
+        swiftUrlUnchecked.matchEntire(decl)?.let { hit ->
+            return SwiftPmDecl(swiftUrlIdentity(hit.groupValues[1]), null)
+        }
+        swiftPathPackage.matchEntire(decl)?.let { hit ->
+            return SwiftPmDecl(swiftPathIdentity(hit.groupValues[1]), null, pathOnly = true)
+        }
+        swiftRegistryExact.matchEntire(decl)?.let { hit ->
+            val version = hit.groupValues[2].ifEmpty { hit.groupValues[3] }
+            require(swiftExactVersion.matches(version)) { "Unsupported SwiftPM exact version" }
+            return SwiftPmDecl(swiftRegistryIdentity(hit.groupValues[1]), version)
+        }
+        swiftRegistryUnchecked.matchEntire(decl)?.let { hit ->
+            return SwiftPmDecl(swiftRegistryIdentity(hit.groupValues[1]), null)
+        }
+        error("Unsupported SwiftPM package declaration")
+    }
+
+    private fun stripSwiftComments(text: String): String {
+        val out = StringBuilder(text.length)
+        var index = 0
+        var inString = false
+        var escape = false
+        var inLine = false
+        var inBlock = false
+        while (index < text.length) {
+            val char = text[index]
+            when {
+                inLine -> {
+                    if (char == '\n') {
+                        inLine = false
+                        out.append(char)
+                    }
+                    index++
+                }
+                inBlock -> {
+                    if (char == '*' && index + 1 < text.length && text[index + 1] == '/') {
+                        inBlock = false
+                        index += 2
+                    } else {
+                        if (char == '\n') out.append(char)
+                        index++
+                    }
+                }
+                inString -> {
+                    out.append(char)
+                    if (escape) escape = false
+                    else if (char == '\\') escape = true
+                    else if (char == '"') inString = false
+                    index++
+                }
+                char == '"' -> {
+                    inString = true
+                    out.append(char)
+                    index++
+                }
+                char == '/' && index + 1 < text.length && text[index + 1] == '/' -> {
+                    inLine = true
+                    index += 2
+                }
+                char == '/' && index + 1 < text.length && text[index + 1] == '*' -> {
+                    inBlock = true
+                    index += 2
+                }
+                else -> {
+                    out.append(char)
+                    index++
+                }
+            }
+        }
+        require(!inString && !inBlock) { "Unterminated SwiftPM string or comment" }
+        return out.toString()
+    }
+
+    private fun findSwiftPackageCall(text: String, from: Int): Int? {
+        var index = from
+        var inString = false
+        var escape = false
+        while (index < text.length) {
+            val char = text[index]
+            if (inString) {
+                if (escape) escape = false
+                else if (char == '\\') escape = true
+                else if (char == '"') inString = false
+                index++
+                continue
+            }
+            if (char == '"') {
+                inString = true
+                index++
+                continue
+            }
+            if (text.startsWith(".package(", index)) return index
+            index++
+        }
+        require(!inString) { "Unterminated SwiftPM string" }
+        return null
+    }
+
+    private fun matchingSwiftParen(text: String, open: Int): Int {
+        var depth = 0
+        var index = open
+        var inString = false
+        var escape = false
+        while (index < text.length) {
+            val char = text[index]
+            if (inString) {
+                if (escape) escape = false
+                else if (char == '\\') escape = true
+                else if (char == '"') inString = false
+                index++
+                continue
+            }
+            when (char) {
+                '"' -> inString = true
+                '(' -> depth++
+                ')' -> {
+                    depth--
+                    if (depth == 0) return index
+                }
+            }
+            index++
+        }
+        error("Unterminated SwiftPM package declaration")
+    }
+
+    private fun swiftUrlIdentity(url: String): String {
+        val trimmed = url.trim().trimEnd('/')
+        require(trimmed.isNotEmpty() && ".." !in trimmed && trimmed.none { it.isWhitespace() })
+        return swiftBasename(trimmed)
+    }
+
+    private fun swiftPathIdentity(path: String): String {
+        val trimmed = path.trim().trimEnd('/')
+        require(trimmed.isNotEmpty() && trimmed.none { it.isWhitespace() })
+        return swiftBasename(trimmed)
+    }
+
+    private fun swiftRegistryIdentity(id: String): String {
+        val identity = id.trim().lowercase()
+        require(identity.isNotEmpty() && identity.length <= 100 && identity.none { it.isWhitespace() || it == '/' })
+        return identity
+    }
+
+    private fun swiftBasename(value: String): String {
+        val name = value.substringAfterLast('/').removeSuffix(".git").lowercase()
+        require(name.isNotEmpty() && name != "." && name != ".." && name.length <= 100 && name.none { it.isWhitespace() })
+        return name
+    }
+
+    private data class SwiftPmPin(val version: String?)
+
+    private fun parsePackageResolved(text: String): Map<String, SwiftPmPin> {
+        assertJsonUniqueObjectKeys(text)
+        val root = JSONObject(text)
+        val version = root.getInt("version")
+        require(version == 1 || version == 2 || version == 3) { "Unsupported Package.resolved version" }
+        val pins = if (version == 1) root.getJSONObject("object").getJSONArray("pins") else root.getJSONArray("pins")
+        require(pins.length() <= MAX_LOCK_ENTRIES)
+        val result = linkedMapOf<String, SwiftPmPin>()
+        for (i in 0 until pins.length()) {
+            val pin = pins.getJSONObject(i)
+            val identity = swiftLockIdentity(pin, version)
+            val state = pin.getJSONObject("state")
+            val resolved = if (state.has("version") && !state.isNull("version")) {
+                state.getString("version").also { require(swiftExactVersion.matches(it)) }
+            } else {
+                null
+            }
+            require(result.put(identity, SwiftPmPin(resolved)) == null) { "Duplicate Package.resolved identity" }
+        }
+        return result
+    }
+
+    private fun swiftLockIdentity(pin: JSONObject, version: Int): String {
+        if (version == 1) return swiftUrlIdentity(pin.getString("repositoryURL"))
+        val kind = if (pin.has("kind") && !pin.isNull("kind")) pin.getString("kind") else ""
+        if (kind == "registry") return swiftRegistryIdentity(pin.getString("identity"))
+        if (pin.has("location") && !pin.isNull("location")) {
+            val location = pin.getString("location")
+            val derived = if (location.contains("://") || location.startsWith("git@")) {
+                swiftUrlIdentity(location)
+            } else if (pin.has("identity") && !pin.isNull("identity")) {
+                swiftRegistryIdentity(pin.getString("identity"))
+            } else {
+                swiftPathIdentity(location)
+            }
+            if (pin.has("identity") && !pin.isNull("identity") && (location.contains("://") || location.startsWith("git@"))) {
+                require(swiftRegistryIdentity(pin.getString("identity")) == derived) {
+                    "Package.resolved identity does not match location"
+                }
+            }
+            return derived
+        }
+        return swiftRegistryIdentity(pin.getString("identity"))
     }
 }
