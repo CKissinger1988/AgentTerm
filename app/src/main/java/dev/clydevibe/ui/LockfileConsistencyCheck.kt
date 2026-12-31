@@ -401,6 +401,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "jsonnetfile.lock.json"))) {
+            val outcome = runCatching { checkJsonnetLock(project) }.getOrElse {
+                Outcome(emptyList(), "jsonnet: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -409,7 +416,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, or helmfile.yaml with helmfile.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, or jsonnetfile.json with jsonnetfile.lock.json)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -7966,4 +7973,132 @@ internal object LockfileConsistencyCheck {
     private val helmfileField = Regex("""^([A-Za-z][A-Za-z0-9]*):\s*(.*)$""")
     private data class HelmfileRelease(val name: String, val lockKey: String?, val exactVersion: String?)
     private data class HelmfileLock(val version: String, val conflict: Boolean)
+
+    private fun checkJsonnetLock(project: File): Outcome {
+        val manifestFile = File(project, "jsonnetfile.json")
+        if (!present(manifestFile)) return Outcome(emptyList(), "jsonnet: no jsonnetfile.json present.")
+        val declared = parseJsonnetDependencies(readText(manifestFile, MANIFEST_BYTES), lock = false)
+        val locked = parseJsonnetDependencies(readText(File(project, "jsonnetfile.lock.json"), LOCK_BYTES), lock = true)
+            .associateBy { it.identity }
+        val rows = declared.map { dep ->
+            val entry = locked[dep.identity]
+            val status = when {
+                entry == null -> Status.MISSING_FROM_LOCK
+                dep.commit == null -> Status.UNCHECKED
+                entry.commit == dep.commit -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("jsonnet", "dependencies", dep.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "jsonnet",
+            rows,
+            "jsonnetfile.json git and local dependencies compare with jsonnetfile.lock.json sources. " +
+                "A 40-character commit compares with the locked commit. " +
+                "A branch, tag, or local directory stays unchecked when the lock contains that source. " +
+                "Sums, lock-only dependencies, and full resolution are not compared. " +
+                "No jb or jsonnet-bundler command was executed.",
+        )
+    }
+
+    private fun parseJsonnetDependencies(text: String, lock: Boolean): List<JsonnetDep> {
+        assertJsonUniqueObjectKeys(text)
+        val root = JSONObject(text)
+        if (root.has("version") && !root.isNull("version")) {
+            val version = root.get("version")
+            require(version is Int || version is Long) { "Unsupported jsonnetfile version" }
+            require(version.toInt() == 1) { "Unsupported jsonnetfile version" }
+        }
+        require(root.has("dependencies") && root.get("dependencies") is JSONArray) { "Missing jsonnet dependencies" }
+        val array = root.getJSONArray("dependencies")
+        require(array.length() <= if (lock) MAX_LOCK_ENTRIES else MAX_DECLARATIONS) { "Too many jsonnet dependencies" }
+        val result = mutableListOf<JsonnetDep>()
+        val identities = mutableSetOf<String>()
+        val names = mutableSetOf<String>()
+        for (index in 0 until array.length()) {
+            val item = array.get(index)
+            require(item is JSONObject) { "Unsupported jsonnet dependency" }
+            val dep = jsonnetDep(item, lock)
+            require(identities.add(dep.identity)) { "Duplicate jsonnet source" }
+            require(names.add(dep.name)) { "Duplicate jsonnet dependency name" }
+            result += dep
+        }
+        return result
+    }
+
+    private fun jsonnetDep(item: JSONObject, lock: Boolean): JsonnetDep {
+        require(item.has("source") && item.get("source") is JSONObject) { "Missing jsonnet source" }
+        require(item.has("version") && item.get("version") is String) { "Missing jsonnet version" }
+        val version = item.getString("version")
+        require(version.length <= 256) { "Unsupported jsonnet version" }
+        val source = item.getJSONObject("source")
+        val kinds = source.keys().asSequence().toList()
+        require(kinds.size == 1) { "Unsupported jsonnet source" }
+        val identity: String
+        val fallback: String
+        when (kinds.single()) {
+            "git" -> {
+                val git = source.get("git")
+                require(git is JSONObject) { "Unsupported jsonnet git source" }
+                require(git.has("remote") && git.get("remote") is String) { "Missing jsonnet remote" }
+                val remote = jsonnetRemote(git.getString("remote"))
+                val subdir = if (!git.has("subdir") || git.isNull("subdir")) "" else {
+                    require(git.get("subdir") is String) { "Unsupported jsonnet subdir" }
+                    jsonnetSubdir(git.getString("subdir"))
+                }
+                identity = "git\n$remote\n$subdir"
+                fallback = if (subdir.isEmpty()) remote else "$remote#$subdir"
+            }
+            "local" -> {
+                require(!lock || version.isEmpty()) { "Unsupported jsonnet local lock version" }
+                val local = source.get("local")
+                require(local is JSONObject) { "Unsupported jsonnet local source" }
+                require(local.has("directory") && local.get("directory") is String) { "Missing jsonnet directory" }
+                val directory = jsonnetDirectory(local.getString("directory"))
+                identity = "local\n$directory"
+                fallback = directory
+            }
+            else -> error("Unsupported jsonnet source")
+        }
+        val name = if (!item.has("name") || item.isNull("name")) fallback else {
+            require(item.get("name") is String) { "Unsupported jsonnet name" }
+            val value = item.getString("name").trim()
+            require(value.isNotEmpty() && value.length <= 256) { "Unsupported jsonnet name" }
+            value
+        }
+        val commit = if (lock) {
+            if (identity.startsWith("local\n")) null else {
+                require(jsonnetCommit.matches(version)) { "Unsupported jsonnet lock commit" }
+                version.lowercase()
+            }
+        } else {
+            version.takeIf { jsonnetCommit.matches(it) }?.lowercase()
+        }
+        return JsonnetDep(name, identity, commit)
+    }
+
+    private fun jsonnetRemote(value: String): String {
+        val trimmed = value.trim().trimEnd('/').removeSuffix(".git").trimEnd('/')
+        require(trimmed.isNotEmpty() && trimmed.length <= 512) { "Unsupported jsonnet remote" }
+        return trimmed
+    }
+
+    private fun jsonnetSubdir(value: String): String {
+        val trimmed = value.trim().trim('/')
+        require(trimmed.length <= 512) { "Unsupported jsonnet subdir" }
+        require(trimmed.isEmpty() || trimmed.split('/').none { it.isEmpty() || it == "." || it == ".." }) {
+            "Unsupported jsonnet subdir"
+        }
+        return trimmed
+    }
+
+    private fun jsonnetDirectory(value: String): String {
+        val trimmed = value.trim().trimEnd('/')
+        require(trimmed.isNotEmpty() && trimmed.length <= 512 && !trimmed.startsWith("/")) { "Unsupported jsonnet directory" }
+        require(trimmed.split('/').none { it.isEmpty() || it == "." || it == ".." }) { "Unsupported jsonnet directory" }
+        return trimmed
+    }
+
+    private val jsonnetCommit = Regex("""[0-9a-fA-F]{40}""")
+    private data class JsonnetDep(val name: String, val identity: String, val commit: String?)
 }
