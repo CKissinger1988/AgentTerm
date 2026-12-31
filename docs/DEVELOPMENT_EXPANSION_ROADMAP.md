@@ -282,6 +282,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Final wake dispatch uses an app-signature receiver permission on all supported Android versions and a short-lived one-use recognition ticket. Only a focused visible activity may claim a ticket, preventing duplicate handling in multiple resumed DeX windows. Environment, API, database, LXQt and calibration screens now support allow-listed navigation and stop-listening actions without executing SQL, HTTP requests, vehicle operations or arbitrary terminal input. Explicit API workbench navigation is also available from terminal, editor and OBD.
 
+- Secondary workbench wake navigation can open project file selection, quick open, file-by-name, project search, Git changes/branches/conflicts/PR views, task and intelligence panels, device history and other allow-listed IDE review views. It passes the current canonical project and bounded existing speech argument, requires an available rootfs-confined directory, and binds fresh terminal/agent launches to that directory. Secondary panels do not directly trigger builds, saves, checkouts, device log streams, SQL/HTTP requests or vehicle writes. Rootfs-wide IDE/API/database navigation requires selecting a project directory rather than implicitly redirecting to `/root`.
+
 **Remaining:** validated offline model availability for supported devices/languages, dedicated wake-word model, deeper context-specific commands in secondary panels, and Galaxy battery/DeX acceptance testing.
 
 ### Phase 12 — OBD / OBD-II vehicle workbench
