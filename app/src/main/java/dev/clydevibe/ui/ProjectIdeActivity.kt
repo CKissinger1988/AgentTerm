@@ -2409,9 +2409,51 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun previewPipfileDependencyMutation(request: PipfileDependencyMutation.Request) =
         previewDependencyManifestPatch("Pipfile", PipfileDependencyMutation.previewCommand(request), "Python and Git")
 
+    private fun showPyprojectDependencyMutation() {
+        if (!repairReady()) return
+        AlertDialog.Builder(this).setTitle("Review pyproject.toml dependency change")
+            .setItems(arrayOf("Add or change exact version in [project] dependencies", "Remove dependency from [project] dependencies")) { _, index ->
+                val action = if (index == 0) PyprojectDependencyMutation.Action.SET else PyprojectDependencyMutation.Action.REMOVE
+                val name = EditText(this).apply {
+                    hint = "Package name (e.g. requests)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(214))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact version (e.g. 2.32.3)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(128))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(name)
+                    if (action == PyprojectDependencyMutation.Action.SET) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare pyproject.toml change")
+                    .setMessage("Edit one exact ==version string in [project] dependencies on a bounded private snapshot. Ranges, markers, extras, inline arrays and nested tables are refused. Other sections are preserved. No pip/uv/poetry command, network or lockfile change runs.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = PyprojectDependencyMutation.validate(name.text.toString().trim(), action,
+                            if (action == PyprojectDependencyMutation.Action.SET) version.text.toString().trim() else null)
+                        if (request == null) name.error = "Enter a valid package name and, for changes, an exact plain version."
+                        else if (repairReady()) {
+                            dialog.dismiss()
+                            previewPyprojectDependencyMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewPyprojectDependencyMutation(request: PyprojectDependencyMutation.Request) =
+        previewDependencyManifestPatch("pyproject.toml", PyprojectDependencyMutation.previewCommand(request), "Python and Git")
+
     /** Dependency flows pass the same single-file, bounded Git patch and explicit review gate. */
     private fun previewDependencyManifestPatch(manifest: String, command: String, toolLabel: String) {
-        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Pipfile", "Gemfile", "Cargo.toml", "composer.json", "pom.xml", GradleVersionCatalogMutation.PATH))
+        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Pipfile", "pyproject.toml", "Gemfile", "Cargo.toml", "composer.json", "pom.xml", GradleVersionCatalogMutation.PATH))
         val dialog = AlertDialog.Builder(this).setTitle("Preparing private manifest diff")
             .setMessage("Preparing a private $manifest snapshot. No packages are installed or downloaded.")
             .setCancelable(false).show()
@@ -5090,6 +5132,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Review Composer dependency change" to { showComposerDependencyMutation() },
             "Review Gemfile gem change" to { showRubygemMutation() },
             "Review Pipfile dependency change" to { showPipfileDependencyMutation() },
+            "Review pyproject.toml dependency change" to { showPyprojectDependencyMutation() },
             "Inspect Go dependency checksum records" to { showGoChecksumInventory() },
             "Review Git changes" to { showPanel(WorkspacePanel.CHANGES) },
             "Open project preview" to { showPanel(WorkspacePanel.PREVIEW); loadPreview() },
