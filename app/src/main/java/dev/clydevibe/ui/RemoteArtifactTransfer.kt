@@ -15,10 +15,15 @@ internal object RemoteArtifactTransfer {
     const val MAX_BYTES = 8 * 1024 * 1024
     const val MAX_OUTPUT_CHARS = 12_000_000
     const val DIRECTORY = ".clydevibe/remote-artifacts"
+    const val MAX_PREVIEW_CHARS = 256
+    const val MAX_PREVIEW_AGE_MS = 5 * 60 * 1000L
+    private const val PREVIEW = "CV_REMOTE_ARTIFACT_PREVIEW"
     private const val BEGIN = "CV_REMOTE_ARTIFACT_BEGIN"
     private const val END = "CV_REMOTE_ARTIFACT_END"
     private val hashPattern = Regex("[0-9a-f]{64}")
     private val namePattern = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+
+    data class Preview(val sha256: String, val size: Int)
 
     data class Transfer(val sha256: String, val size: Int, val bytes: ByteArray) {
         override fun equals(other: Any?): Boolean = other is Transfer &&
@@ -49,12 +54,24 @@ internal object RemoteArtifactTransfer {
 import base64, hashlib, os, stat, sys
 
 limit = 8388608
-root, *parts = sys.argv[1:]
 directory = source = None
 try:
+    args = sys.argv[1:]
+    mode = args.pop(0) if args and args[0] in ('--preview', '--expect') else '--legacy'
+    expected = None
+    if mode == '--expect':
+        expected = (args.pop(0), int(args.pop(0)))
+    root, *parts = args
     if not parts or len(parts) > 32 or any(p in ('', '.', '..') or '/' in p for p in parts):
         raise ValueError('path')
-    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    if not root.startswith('/'): raise ValueError('root')
+    directory = os.open('/', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    for part in root.split('/'):
+        if part in ('', '.'): continue
+        if part == '..': raise ValueError('root')
+        child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+        os.close(directory)
+        directory = child
     for part in parts[:-1]:
         child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
         os.close(directory)
@@ -73,12 +90,21 @@ try:
         if not chunk:
             break
         chunks.extend(chunk)
-    if len(chunks) > limit or len(chunks) != opened.st_size:
+    after = os.fstat(source)
+    identity = lambda st: (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    current = os.stat(name, dir_fd=directory, follow_symlinks=False)
+    if len(chunks) > limit or len(chunks) != opened.st_size or identity(info) != identity(opened) or identity(opened) != identity(after) or identity(after) != identity(current):
         raise ValueError('size')
     data = bytes(chunks)
-    sys.stdout.write('CV_REMOTE_ARTIFACT_BEGIN ' + hashlib.sha256(data).hexdigest() + ' ' + str(len(data)) + '\n')
-    sys.stdout.write(base64.encodebytes(data).decode('ascii'))
-    sys.stdout.write('CV_REMOTE_ARTIFACT_END\n')
+    digest = hashlib.sha256(data).hexdigest()
+    if expected is not None and expected != (digest, len(data)):
+        raise ValueError('reviewed file changed')
+    if mode == '--preview':
+        sys.stdout.write('CV_REMOTE_ARTIFACT_PREVIEW ' + digest + ' ' + str(len(data)) + '\n')
+    else:
+        sys.stdout.write('CV_REMOTE_ARTIFACT_BEGIN ' + digest + ' ' + str(len(data)) + '\n')
+        sys.stdout.write(base64.encodebytes(data).decode('ascii'))
+        sys.stdout.write('CV_REMOTE_ARTIFACT_END\n')
     sys.stdout.flush()
 except Exception:
     print('CV_REMOTE_ARTIFACT_UNAVAILABLE', file=sys.stderr, flush=True)
@@ -90,11 +116,30 @@ finally:
         os.close(directory)
 """.trimIndent()
 
-    fun command(profile: RemoteSshProfile, segments: List<String>): String {
+    fun previewCommand(profile: RemoteSshProfile, segments: List<String>): String =
+        commandWithArgs(profile, segments, listOf("--preview"))
+
+    fun command(profile: RemoteSshProfile, segments: List<String>, preview: Preview? = null): String {
+        require(preview == null || validPreview(preview)) { "Invalid reviewed artifact identity." }
+        return commandWithArgs(profile, segments, preview?.let { listOf("--expect", it.sha256, it.size.toString()) }.orEmpty())
+    }
+
+    private fun validPreview(preview: Preview): Boolean =
+        hashPattern.matches(preview.sha256) && preview.size in 0..MAX_BYTES
+
+    fun parsePreview(output: String): Result<Preview> = runCatching {
+        require(output.length <= MAX_PREVIEW_CHARS) { "Remote preview exceeded its limit." }
+        val header = output.trimEnd('\r', '\n').split(' ')
+        require(header.size == 3 && header[0] == PREVIEW) { "Remote preview is malformed." }
+        val size = header[2].toIntOrNull() ?: error("Remote preview size is invalid.")
+        Preview(header[1], size).also { require(validPreview(it)) { "Remote preview identity is invalid." } }
+    }
+
+    private fun commandWithArgs(profile: RemoteSshProfile, segments: List<String>, extra: List<String>): String {
         require(profile.validationError() == null) { "Invalid SSH profile." }
         require(eligible(segments)) { "That remote file is not eligible for retrieval." }
         val quote = profile::shellQuote
-        val remote = listOf("python3", "-I", "-c", script, profile.remotePath).plus(segments)
+        val remote = (listOf("python3", "-I", "-c", script) + extra + profile.remotePath + segments)
             .joinToString(" ", transform = quote)
         return "timeout --kill-after=3s 90s ssh -T -p ${profile.port} " +
             "-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 -o ConnectionAttempts=1 " +

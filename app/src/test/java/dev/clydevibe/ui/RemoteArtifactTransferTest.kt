@@ -52,13 +52,29 @@ class RemoteArtifactTransferTest {
             val binary = byteArrayOf(0, 1, 2, 3, 127, -1, -2, 65, 66, 10, 13)
             File(remote, "sub").mkdirs()
             val file = File(remote, "sub/artifact.bin").apply { writeBytes(binary) }
-            fun fetch(parts: List<String>): Pair<Int, String> {
-                val command = listOf("python3", "-I", "-c", RemoteArtifactTransfer.script, remote.absolutePath) + parts
+            fun fetch(parts: List<String>, args: List<String> = emptyList()): Pair<Int, String> {
+                val command = listOf("python3", "-I", "-c", RemoteArtifactTransfer.script) + args + remote.absolutePath + parts
                 val process = ProcessBuilder(command).redirectErrorStream(false).start()
                 val output = process.inputStream.bufferedReader().readText()
                 val errors = process.errorStream.bufferedReader().readText()
                 return process.waitFor() to (output + errors)
             }
+            val (previewCode, previewOutput) = fetch(listOf("sub", "artifact.bin"), listOf("--preview"))
+            assertEquals(previewOutput, 0, previewCode)
+            val preview = RemoteArtifactTransfer.parsePreview(previewOutput).getOrThrow()
+            assertEquals(sha(binary), preview.sha256)
+            assertEquals(binary.size, preview.size)
+            assertFalse(previewOutput.contains("CV_REMOTE_ARTIFACT_BEGIN"))
+            assertTrue(RemoteArtifactTransfer.parsePreview(previewOutput + "payload").isFailure)
+            val identity = listOf("--expect", preview.sha256, preview.size.toString())
+            val (reviewedCode, reviewedOutput) = fetch(listOf("sub", "artifact.bin"), identity)
+            assertEquals(reviewedOutput, 0, reviewedCode)
+            assertArrayEquals(binary, RemoteArtifactTransfer.parse(reviewedOutput).getOrThrow().bytes)
+            file.writeBytes(binary.copyOf().apply { this[0] = 42 })
+            val (staleCode, staleOutput) = fetch(listOf("sub", "artifact.bin"), identity)
+            assertNotEquals(0, staleCode)
+            assertFalse(staleOutput.contains("CV_REMOTE_ARTIFACT_BEGIN"))
+            file.writeBytes(binary)
             val (code, output) = fetch(listOf("sub", "artifact.bin"))
             assertEquals(output, 0, code)
             val transfer = RemoteArtifactTransfer.parse(output).getOrThrow()

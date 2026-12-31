@@ -628,6 +628,46 @@ class EnvironmentWorkbenchActivity : Activity() {
             Toast.makeText(this, "That remote file is not eligible for retrieval.", Toast.LENGTH_LONG).show()
             return
         }
+        val reviewedSegments = segments.toList()
+        val reviewedRoot = runCatching { projectRoot.canonicalFile }.getOrElse {
+            Toast.makeText(this, "Local project identity is unavailable.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val command = runCatching { RemoteArtifactTransfer.previewCommand(profile, reviewedSegments) }.getOrElse {
+            Toast.makeText(this, it.message ?: "Invalid remote file.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val progress = AlertDialog.Builder(this).setTitle("Inspecting remote artifact")
+            .setMessage("Checking its size and SHA-256 on the trusted SSH host. No local file is written.")
+            .setCancelable(false).setNegativeButton("Stop") { _, _ -> browseRunner.stop() }.show()
+        val captured = StringBuilder()
+        var overflow = false
+        browseRunner.run(command, object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) {
+                val remaining = RemoteArtifactTransfer.MAX_PREVIEW_CHARS - captured.length
+                if (text.length > remaining) overflow = true
+                if (remaining > 0) captured.append(text.take(remaining))
+            }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (isFinishing || isDestroyed) return
+                progress.dismiss()
+                val preview = if (!overflow && exitCode == 0 && error == null)
+                    RemoteArtifactTransfer.parsePreview(captured.toString()).getOrNull() else null
+                if (preview == null) {
+                    AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle("Artifact inspection unavailable")
+                        .setMessage("The host did not return valid bounded size and digest evidence. No local file was written.")
+                        .setPositiveButton("Close", null).show()
+                    return
+                }
+                reviewRemoteArtifact(profile, reviewedSegments, reviewedRoot, preview, android.os.SystemClock.elapsedRealtime())
+            }
+        })
+    }
+
+    private fun reviewRemoteArtifact(
+        profile: RemoteSshProfile, segments: List<String>, reviewedRoot: File,
+        preview: RemoteArtifactTransfer.Preview, reviewedAt: Long,
+    ) {
         val name = EditText(this).apply {
             setText(segments.last())
             setSingleLine(true)
@@ -636,24 +676,31 @@ class EnvironmentWorkbenchActivity : Activity() {
         }
         val dialog = AlertDialog.Builder(this).setTitle("Retrieve remote file")
             .setMessage("Host: ${profile.displayName}\nRemote path: ${profile.remotePath.trimEnd('/')}/${segments.joinToString("/")}\n\n" +
-                "Saves one regular non-sensitive file up to 8 MiB into this project's .clydevibe/remote-artifacts folder. Existing files are never overwritten. Requires Python 3 on the SSH host; transfer is verified by SHA-256.")
+                "Reviewed size: ${preview.size} bytes\nSHA-256: ${preview.sha256}\n\nSaves only bytes matching this reviewed identity into this project's .clydevibe/remote-artifacts folder. Existing files are never overwritten; this does not establish provenance or executable safety.")
             .setView(name).setNegativeButton("Cancel", null).setPositiveButton("Retrieve", null).create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val requested = name.text.toString().trim()
                 if (!RemoteArtifactTransfer.validName(requested)) {
                     name.error = "Enter a simple file name up to 128 characters (letters, digits, dots, underscores, hyphens)."
+                } else if (runCatching { projectRoot.canonicalFile != reviewedRoot }.getOrDefault(true) ||
+                    android.os.SystemClock.elapsedRealtime() - reviewedAt !in 0..RemoteArtifactTransfer.MAX_PREVIEW_AGE_MS) {
+                    dialog.dismiss()
+                    Toast.makeText(this, "Artifact review expired or project changed. Inspect again.", Toast.LENGTH_LONG).show()
                 } else {
                     dialog.dismiss()
-                    retrieveRemoteFile(profile, segments, requested)
+                    retrieveRemoteFile(profile, segments, requested, reviewedRoot, preview)
                 }
             }
         }
         dialog.show()
     }
 
-    private fun retrieveRemoteFile(profile: RemoteSshProfile, segments: List<String>, requestedName: String) {
-        val command = runCatching { RemoteArtifactTransfer.command(profile, segments) }.getOrElse {
+    private fun retrieveRemoteFile(
+        profile: RemoteSshProfile, segments: List<String>, requestedName: String, reviewedRoot: File,
+        preview: RemoteArtifactTransfer.Preview,
+    ) {
+        val command = runCatching { RemoteArtifactTransfer.command(profile, segments, preview) }.getOrElse {
             Toast.makeText(this, it.message ?: "Invalid remote file.", Toast.LENGTH_LONG).show()
             return
         }
@@ -677,7 +724,7 @@ class EnvironmentWorkbenchActivity : Activity() {
                     val detail = if (overflow) "Remote response exceeded the retrieval limit."
                         else "Transfer did not complete (exit code: ${exitCode ?: "unavailable"})."
                     AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle("Remote retrieval unavailable")
-                        .setMessage("The file may be larger than 8 MiB, not a regular file, missing, or the host may lack Python 3. SSH needs existing trust and noninteractive authentication.\n\n$detail")
+                        .setMessage("The file may have changed since review, may be larger than 8 MiB, not a regular file, missing, or the host may lack Python 3. SSH needs existing trust and noninteractive authentication.\n\n$detail")
                         .setPositiveButton("Close", null).show()
                     return
                 }
@@ -692,7 +739,10 @@ class EnvironmentWorkbenchActivity : Activity() {
                         }
                         return@Thread
                     }
-                    val saved = RemoteArtifactTransfer.save(projectRoot, requestedName, transfer)
+                    val saved = if (transfer.sha256 != preview.sha256 || transfer.size != preview.size ||
+                        runCatching { projectRoot.canonicalFile == reviewedRoot }.getOrDefault(false).not())
+                        Result.failure(IllegalStateException("Artifact or project changed after review. Inspect again."))
+                    else RemoteArtifactTransfer.save(reviewedRoot, requestedName, transfer)
                     runOnUiThread {
                         if (isFinishing || isDestroyed) return@runOnUiThread
                         saved.fold(onSuccess = { file ->
