@@ -245,6 +245,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "stack.yaml.lock"))) {
+            val outcome = runCatching { checkStack(project) }.getOrElse {
+                Outcome(emptyList(), "Stack: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock or uv.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -252,7 +259,7 @@ internal object LockfileConsistencyCheck {
                 "pubspec.yaml with pubspec.lock, Podfile with Podfile.lock, mix.exs with mix.lock, " +
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
-                "shard.yml with shard.lock, or cabal.project with cabal.project.freeze)."
+                "shard.yml with shard.lock, cabal.project with cabal.project.freeze, or stack.yaml with stack.yaml.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -4278,5 +4285,126 @@ internal object LockfileConsistencyCheck {
     private fun stripCabalComment(raw: String): String {
         val index = raw.indexOf("--")
         return if (index < 0) raw else raw.substring(0, index)
+    }
+
+    private data class StackDecl(val name: String, val version: String?)
+
+    private val stackPackage = Regex("""^([A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)-([0-9]+(?:\.[0-9]+)+)$""")
+    private val stackTopLevel = Regex("""^[A-Za-z][A-Za-z0-9_-]*:(?:\s+.*)?$""")
+    private val stackUncheckedSource = Regex("""^(?:git|github|archive|gitlab|bitbucket):\s+\S+""")
+
+    private fun checkStack(project: File): Outcome {
+        val manifestFile = File(project, "stack.yaml")
+        val lockFile = File(project, "stack.yaml.lock")
+        if (!present(manifestFile)) return Outcome(emptyList(), "Stack: no stack.yaml present.")
+        val declared = parseStackExtraDeps(readText(manifestFile, MANIFEST_BYTES))
+        val locked = mutableMapOf<String, String>()
+        for (entry in parseStackLock(readText(lockFile, LOCK_BYTES))) {
+            val version = entry.version ?: continue
+            require(locked.put(entry.name.lowercase(), version) == null) { "Duplicate Stack lock package" }
+        }
+        val rows = declared.map { decl ->
+            val lockVersion = locked[decl.name.lowercase()]
+            val status = when {
+                decl.version == null -> Status.UNCHECKED
+                lockVersion == null -> Status.MISSING_FROM_LOCK
+                lockVersion == decl.version -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("Stack", "extra-deps", decl.name, status)
+        }.sortedBy { it.name.lowercase() }
+        return summary(
+            "Stack",
+            rows,
+            "Only stack.yaml extra-deps Hackage name-version pins compare with stack.yaml.lock completed Hackage versions; " +
+                "Git, archive, and snapshot packages stay unchecked. " +
+                "No stack command was executed; the check does not prove a resolved build plan.",
+        )
+    }
+
+    private fun parseStackExtraDeps(text: String): List<StackDecl> {
+        val result = mutableListOf<StackDecl>()
+        val seen = mutableSetOf<String>()
+        var inExtra = false
+        var pendingUnchecked: String? = null
+        fun add(decl: StackDecl) {
+            require(seen.add(decl.name.lowercase())) { "Duplicate Stack extra-dep" }
+            result += decl
+            require(result.size <= MAX_DECLARATIONS) { "Too many declarations" }
+        }
+        for (raw in text.lineSequence()) {
+            val line = stripStackComment(raw)
+            if (line.isBlank()) continue
+            if (!line.first().isWhitespace() && !line.startsWith("-")) {
+                pendingUnchecked = null
+                inExtra = line.trim() == "extra-deps:"
+                if (!inExtra) require(stackTopLevel.matches(line.trim())) { "Unsupported stack.yaml line" }
+                continue
+            }
+            if (!inExtra) continue
+            val trimmed = line.trim()
+            if (trimmed.startsWith("- ")) {
+                pendingUnchecked = null
+                val item = trimmed.removePrefix("- ").trim().removePrefix("hackage:").trim()
+                if (stackUncheckedSource.matches(trimmed.removePrefix("- ").trim())) {
+                    val label = trimmed.removePrefix("- ").substringBefore(':').trim()
+                    pendingUnchecked = label
+                    add(StackDecl(label + result.size, null))
+                    continue
+                }
+                val pin = item.substringBefore('@').trim()
+                val match = stackPackage.matchEntire(pin) ?: error("Unsupported stack.yaml extra-dep")
+                add(StackDecl(match.groupValues[1], match.groupValues[2]))
+                continue
+            }
+            require(pendingUnchecked != null) { "Unsupported stack.yaml extra-dep field" }
+        }
+        return result
+    }
+
+    private fun parseStackLock(text: String): List<StackDecl> {
+        val result = mutableListOf<StackDecl>()
+        var inPackages = false
+        var inCompleted = false
+        for (raw in text.lineSequence()) {
+            val line = stripStackComment(raw)
+            if (line.isBlank()) continue
+            if (!line.first().isWhitespace() && !line.startsWith("-")) {
+                inPackages = line.trim() == "packages:"
+                inCompleted = false
+                if (!inPackages) require(stackTopLevel.matches(line.trim())) { "Unsupported stack.yaml.lock line" }
+                continue
+            }
+            if (!inPackages) continue
+            val trimmed = line.trim()
+            if (trimmed == "- completed:" || trimmed.startsWith("- completed:")) {
+                inCompleted = true
+                continue
+            }
+            if (trimmed.startsWith("- ") || trimmed == "original:" || trimmed.startsWith("original:")) {
+                inCompleted = false
+                continue
+            }
+            if (!inCompleted) continue
+            if (trimmed.startsWith("hackage:")) {
+                val pin = trimmed.removePrefix("hackage:").trim().substringBefore('@').trim()
+                val match = stackPackage.matchEntire(pin) ?: error("Unsupported stack.yaml.lock Hackage pin")
+                result += StackDecl(match.groupValues[1], match.groupValues[2])
+                require(result.size <= MAX_LOCK_ENTRIES) { "Too many lock entries" }
+            }
+        }
+        return result
+    }
+
+    private fun stripStackComment(raw: String): String {
+        var quoted: Char? = null
+        for (index in raw.indices) {
+            val char = raw[index]
+            if (quoted != null) {
+                if (char == quoted) quoted = null
+            } else if (char == '"' || char == '\'') quoted = char
+            else if (char == '#') return raw.substring(0, index)
+        }
+        return raw
     }
 }
