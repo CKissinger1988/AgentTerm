@@ -331,6 +331,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "conda-lock.yml"))) {
+            val outcome = runCatching { checkCondaLock(project) }.getOrElse {
+                Outcome(emptyList(), "conda-lock: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -339,7 +346,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, or Brewfile with Brewfile.lock.json)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, or environment.yml with conda-lock.yml)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -5937,4 +5944,238 @@ internal object LockfileConsistencyCheck {
         require(brewName.matches(normalized)) { "Unsupported Brewfile tap" }
         return normalized
     }
+
+    /** Compares root environment.yml conda and pip declarations with conda-lock.yml. */
+    private fun checkCondaLock(project: File): Outcome {
+        val manifestFile = condaEnvironmentFile(project)
+        val lockFile = File(project, "conda-lock.yml")
+        if (manifestFile == null) return Outcome(emptyList(), "conda-lock: no environment.yml present.")
+        val declared = parseCondaEnvironment(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseCondaLock(readText(lockFile, LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val section = locked[dep.section].orEmpty()
+            val entry = section[dep.name]
+            if (dep.exactVersion != null && entry?.conflict == true) error("Conflicting conda-lock versions")
+            val status = when {
+                entry == null -> Status.MISSING_FROM_LOCK
+                dep.exactVersion == null -> Status.UNCHECKED
+                entry.version == dep.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("conda-lock", dep.section, dep.name, status)
+        }.sortedWith(compareBy({ it.section }, { it.name }))
+        return summary(
+            "conda-lock",
+            rows,
+            "environment.yml conda and pip names compare with conda-lock.yml package versions. " +
+                "An == pin compares with the locked version; a bare name, a conda = pin, and a range stay unchecked when the lock contains the package. " +
+                "Pip names compare after PEP 503 normalization. " +
+                "Channels, platforms, hashes, lock-only packages, and full resolution are not compared. " +
+                "No conda, conda-lock, or package manager command was executed.",
+        )
+    }
+
+    private fun condaEnvironmentFile(project: File): File? {
+        val yml = File(project, "environment.yml")
+        val yaml = File(project, "environment.yaml")
+        val hasYml = present(yml)
+        val hasYaml = present(yaml)
+        require(!(hasYml && hasYaml)) { "Both environment.yml and environment.yaml are present" }
+        return when {
+            hasYml -> yml
+            hasYaml -> yaml
+            else -> null
+        }
+    }
+
+    private fun parseCondaEnvironment(text: String): List<CondaDecl> {
+        val result = mutableListOf<CondaDecl>()
+        val seen = mutableSetOf<String>()
+        var section: String? = null
+        var pipIndent: Int? = null
+        var sawDependencies = false
+        for (raw in text.lineSequence()) {
+            require(!raw.contains('\t')) { "Unsupported environment.yml indentation" }
+            val line = stripYamlComment(raw)
+            if (line.isBlank()) continue
+            val indent = line.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) line.length else it }
+            val trimmed = line.trim()
+            if (indent == 0) {
+                pipIndent = null
+                val key = trimmed.substringBefore(':').trim()
+                require(trimmed.contains(':')) { "Unsupported environment.yml line" }
+                require(key in condaEnvironmentKeys) { "Unsupported environment.yml key" }
+                section = if (key == "dependencies") "dependencies" else key
+                if (key == "dependencies") {
+                    require(!sawDependencies) { "Duplicate environment.yml dependencies" }
+                    sawDependencies = true
+                    require(trimmed == "dependencies:") { "Unsupported environment.yml dependencies" }
+                }
+                continue
+            }
+            require(section != null) { "Unsupported environment.yml line" }
+            if (section != "dependencies") continue
+            if (pipIndent != null && indent > pipIndent!!) {
+                require(trimmed.startsWith("- ")) { "Unsupported environment.yml pip entry" }
+                addCondaDecl(result, seen, "pip", trimmed.removePrefix("- ").trim())
+                continue
+            }
+            pipIndent = null
+            require(trimmed.startsWith("- ")) { "Unsupported environment.yml dependency" }
+            val item = trimmed.removePrefix("- ").trim()
+            if (item == "pip:") {
+                pipIndent = indent
+                continue
+            }
+            addCondaDecl(result, seen, "conda", item)
+        }
+        require(sawDependencies) { "environment.yml has no dependencies" }
+        require(pipIndent == null || result.any { it.section == "pip" }) { "environment.yml pip section is empty" }
+        return result
+    }
+
+    private fun addCondaDecl(result: MutableList<CondaDecl>, seen: MutableSet<String>, section: String, raw: String) {
+        val spec = unquoteYaml(raw)
+        val parsed = parseCondaSpec(spec, section)
+        require(seen.add("$section:${parsed.name}")) { "Duplicate environment.yml dependency" }
+        result += parsed
+        require(result.size <= MAX_DECLARATIONS) { "Too many environment.yml dependencies" }
+    }
+
+    private fun parseCondaSpec(raw: String, section: String): CondaDecl {
+        val separator = raw.indexOf("::")
+        val body = if (separator < 0) raw.trim() else {
+            require(condaChannel.matches(raw.substring(0, separator))) { "Unsupported environment.yml channel" }
+            raw.substring(separator + 2).trim()
+        }
+        require(body.isNotEmpty()) { "Unsupported environment.yml dependency" }
+        val nameEnd = body.indexOfFirst { it == '=' || it == '<' || it == '>' || it == '!' || it == '~' || it.isWhitespace() }
+        val rawName = if (nameEnd < 0) body else body.substring(0, nameEnd)
+        require(condaName.matches(rawName)) { "Unsupported environment.yml package name" }
+        val name = normalizeCondaName(rawName, section)
+        if (nameEnd < 0) return CondaDecl(section, name, null)
+        val rest = body.substring(nameEnd).trim()
+        if (rest.startsWith("==")) {
+            val version = rest.removePrefix("==").trim()
+            require(condaVersion.matches(version)) { "Unsupported environment.yml exact version" }
+            return CondaDecl(section, name, version)
+        }
+        require(rest.isNotEmpty()) { "Unsupported environment.yml dependency" }
+        return CondaDecl(section, name, null)
+    }
+
+    private fun parseCondaLock(text: String): Map<String, Map<String, CondaLockEntry>> {
+        val versions = mutableMapOf("conda" to linkedMapOf<String, String>(), "pip" to linkedMapOf<String, String>())
+        val conflicts = mutableMapOf("conda" to mutableSetOf<String>(), "pip" to mutableSetOf<String>())
+        val seenPlatform = mutableSetOf<String>()
+        var inPackage = false
+        var sawPackage = false
+        var sawVersion = false
+        var current: MutableMap<String, String>? = null
+        var entries = 0
+        fun finish() {
+            val item = current ?: return
+            val name = item["name"] ?: error("conda-lock package is missing a name")
+            val version = item["version"] ?: error("conda-lock package is missing a version")
+            val manager = item["manager"] ?: error("conda-lock package is missing a manager")
+            val platform = item["platform"] ?: error("conda-lock package is missing a platform")
+            require(manager == "conda" || manager == "pip") { "Unsupported conda-lock manager" }
+            require(condaName.matches(name)) { "Unsupported conda-lock package name" }
+            require(condaVersion.matches(version)) { "Unsupported conda-lock version" }
+            require(condaPlatform.matches(platform)) { "Unsupported conda-lock platform" }
+            val normalized = normalizeCondaName(name, manager)
+            require(seenPlatform.add("$manager:$normalized:$platform")) { "Duplicate conda-lock package" }
+            val previous = versions.getValue(manager).put(normalized, version)
+            if (previous != null && previous != version) conflicts.getValue(manager) += normalized
+            entries++
+            require(entries <= MAX_LOCK_ENTRIES) { "Too many conda-lock packages" }
+            current = null
+        }
+        for (raw in text.lineSequence()) {
+            require(!raw.contains('\t')) { "Unsupported conda-lock indentation" }
+            val line = stripYamlComment(raw)
+            if (line.isBlank()) continue
+            if (!line.startsWith(" ") && !line.startsWith("-")) {
+                finish()
+                inPackage = false
+                val key = line.substringBefore(':').trim()
+                require(line.contains(':')) { "Unsupported conda-lock line" }
+                when (key) {
+                    "metadata" -> require(line.trim() == "metadata:") { "Unsupported conda-lock metadata" }
+                    "package" -> {
+                        require(!sawPackage) { "Duplicate conda-lock package section" }
+                        require(line.trim() == "package:") { "Unsupported conda-lock package section" }
+                        sawPackage = true
+                        inPackage = true
+                    }
+                    "version" -> {
+                        require(!sawVersion) { "Duplicate conda-lock version" }
+                        require(yamlScalarValue(line.substringAfter(':').trim()) == "1") { "Unsupported conda-lock version" }
+                        sawVersion = true
+                    }
+                    else -> error("Unsupported conda-lock key")
+                }
+                continue
+            }
+            if (!inPackage) continue
+            if (line.startsWith("- ")) {
+                finish()
+                current = linkedMapOf()
+                readCondaLockField(current!!, line.removePrefix("- ").trim())
+                continue
+            }
+            require(line.startsWith("  ") && !line.startsWith("   ") || line.startsWith("    ")) { "Unsupported conda-lock indentation" }
+            if (line.startsWith("  ") && !line.startsWith("   ")) {
+                val item = current ?: error("conda-lock field outside a package")
+                readCondaLockField(item, line.trim())
+            }
+        }
+        finish()
+        require(sawPackage && sawVersion) { "conda-lock.yml is missing package or version" }
+        return versions.mapValues { (manager, values) ->
+            values.mapValues { (name, version) -> CondaLockEntry(version, name in conflicts.getValue(manager)) }
+        }
+    }
+
+    private fun readCondaLockField(item: MutableMap<String, String>, field: String) {
+        if (field.isEmpty() || !field.contains(':')) return
+        val key = field.substringBefore(':').trim()
+        if (key !in condaLockFields) return
+        require(item.put(key, yamlScalarValue(field.substringAfter(':').trim())) == null) { "Duplicate conda-lock field" }
+    }
+
+    private fun normalizeCondaName(name: String, section: String): String {
+        val lowered = name.lowercase()
+        return if (section == "pip") lowered.replace(pepNormalize, "-") else lowered
+    }
+
+    private fun unquoteYaml(raw: String): String {
+        val value = raw.trim()
+        if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith('\'') && value.endsWith('\''))) {
+            return yamlScalarValue(value)
+        }
+        require(!value.contains('#') && value.isNotEmpty()) { "Unsupported environment.yml dependency" }
+        return value
+    }
+
+    private fun stripYamlComment(line: String): String {
+        var quote: Char? = null
+        for (index in line.indices) {
+            val char = line[index]
+            if (quote == null && (char == '\'' || char == '"')) quote = char
+            else if (char == quote) quote = null
+            if (char == '#' && quote == null) return line.substring(0, index)
+        }
+        require(quote == null) { "Unterminated environment string" }
+        return line
+    }
+
+    private val condaEnvironmentKeys = setOf("name", "channels", "dependencies", "platform", "variables", "prefix")
+    private val condaLockFields = setOf("name", "version", "manager", "platform")
+    private val condaChannel = Regex("""[A-Za-z0-9][A-Za-z0-9._/-]{0,127}""")
+    private val condaName = Regex("""[A-Za-z0-9_][A-Za-z0-9._-]{0,127}""")
+    private val condaVersion = Regex("""[A-Za-z0-9][A-Za-z0-9._+!-]{0,127}""")
+    private val condaPlatform = Regex("""[A-Za-z0-9][A-Za-z0-9._-]{0,63}""")
+    private data class CondaDecl(val section: String, val name: String, val exactVersion: String?)
+    private data class CondaLockEntry(val version: String, val conflict: Boolean)
 }
