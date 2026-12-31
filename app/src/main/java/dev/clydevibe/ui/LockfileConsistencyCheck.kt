@@ -1,0 +1,381 @@
+package dev.clydevibe.ui
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.nio.file.Files
+import java.nio.file.LinkOption
+
+/** Static, read-only comparison of root manifest declarations with lockfile entries. No resolver. */
+internal object LockfileConsistencyCheck {
+    const val MANIFEST_BYTES = 256 * 1024
+    const val LOCK_BYTES = 2 * 1024 * 1024
+    private const val MAX_DECLARATIONS = 2_000
+    private const val MAX_LOCK_ENTRIES = 20_000
+
+    enum class Status { MATCH, DIFFERENT, MISSING_FROM_LOCK, UNCHECKED }
+    data class Row(val ecosystem: String, val section: String, val name: String, val status: Status)
+    data class Report(val notes: List<String>, val rows: List<Row>)
+    private data class Outcome(val rows: List<Row>, val note: String)
+
+    private val composerName = Regex("""[a-zA-Z0-9][a-zA-Z0-9_.-]{0,98}/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,98}""")
+    private val cargoName = Regex("""[A-Za-z][A-Za-z0-9_-]{0,63}""")
+    private val cargoVersion = Regex("""(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?""")
+    private val stableSemver = Regex("""(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)""")
+    private val pepName = Regex("""[A-Za-z0-9](?:[A-Za-z0-9._-]{0,211}[A-Za-z0-9])?""")
+    private val pepVersion = Regex("""(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))*(?:(?:a|b|rc)(?:0|[1-9][0-9]*))?(?:\.post(?:0|[1-9][0-9]*))?(?:\.dev(?:0|[1-9][0-9]*))?""")
+    private val pepNormalize = Regex("""[-_.]+""")
+    private val gemName = Regex("""[A-Za-z0-9][A-Za-z0-9._-]{0,99}""")
+    private val gemExact = Regex("""[0-9]+(?:\.[0-9A-Za-z]+)+""")
+    private val lockValue = Regex("""[A-Za-z0-9][A-Za-z0-9._+~:-]{0,127}""")
+
+    fun inspectAll(root: File): Report {
+        val project = runCatching { root.canonicalFile }.getOrElse {
+            return Report(listOf("Comparison unavailable: invalid project path."), emptyList())
+        }
+        val outcomes = mutableListOf<Outcome>()
+        val notes = mutableListOf<String>()
+        val checks = listOf(
+            Triple("composer.json", "Composer", ::checkComposer),
+            Triple("Cargo.toml", "Cargo", ::checkCargo),
+            Triple("Pipfile", "Pipfile", ::checkPipfile),
+            Triple("Gemfile", "Bundler", ::checkBundler),
+        )
+        for ((manifest, label, check) in checks) {
+            val file = File(project, manifest)
+            if (!present(file)) continue
+            val outcome = runCatching { check(project) }.getOrElse {
+                Outcome(emptyList(), "$label: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
+        if (outcomes.isEmpty()) {
+            return Report(listOf("No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile)."), emptyList())
+        }
+        return Report(notes, outcomes.flatMap { it.rows })
+    }
+
+    private fun summary(ecosystem: String, rows: List<Row>, detail: String): Outcome {
+        val counts = Status.entries.associateWith { status -> rows.count { it.status == status } }
+        return Outcome(rows, "$ecosystem: ${counts[Status.MATCH]} matching, ${counts[Status.DIFFERENT]} different, " +
+            "${counts[Status.MISSING_FROM_LOCK]} missing from lock, ${counts[Status.UNCHECKED]} unchecked. $detail")
+    }
+
+    private fun checkComposer(project: File): Outcome {
+        val manifestFile = File(project, "composer.json")
+        val lockFile = File(project, "composer.lock")
+        if (!present(lockFile)) return Outcome(emptyList(), "Composer: no composer.lock present.")
+        val manifest = readJsonObject(manifestFile, MANIFEST_BYTES)
+        val lock = readJsonObject(lockFile, LOCK_BYTES)
+        val locked = mapOf(
+            "require" to composerLockSection(lock, "packages"),
+            "require-dev" to composerLockSection(lock, "packages-dev"),
+        )
+        val rows = mutableListOf<Row>()
+        for (section in listOf("require", "require-dev")) {
+            if (!manifest.has(section)) continue
+            val declared = manifest.getJSONObject(section)
+            if (rows.size + declared.length() > MAX_DECLARATIONS) error("Too many declarations")
+            for (name in declared.keys().asSequence().sorted()) {
+                val value = declared.get(name)
+                require(value is String && value.length <= 256)
+                if (!name.contains('/')) continue
+                require(name.length <= 214 && composerName.matches(name))
+                val lockVersion = locked.getValue(section)[name]
+                val status = when {
+                    lockVersion == null -> Status.MISSING_FROM_LOCK
+                    !ComposerDependencyMutation.validVersion(value) -> Status.UNCHECKED
+                    lockVersion.removePrefix("v") == value.removePrefix("v") -> Status.MATCH
+                    else -> Status.DIFFERENT
+                }
+                rows += Row("Composer", section, name, status)
+            }
+        }
+        return summary("Composer", rows.sortedWith(compareBy<Row> { it.section }.thenBy { it.name }),
+            "Exact plain requirements compare with composer.lock; platform requirements and ranges are not resolved. Lock-only transitive packages are not listed. No Composer command was executed.")
+    }
+
+    private fun composerLockSection(lock: JSONObject, key: String): Map<String, String> {
+        if (!lock.has(key)) return emptyMap()
+        val array = lock.getJSONArray(key)
+        require(array.length() <= MAX_LOCK_ENTRIES)
+        val result = linkedMapOf<String, String>()
+        for (i in 0 until array.length()) {
+            val item = array.getJSONObject(i)
+            val name = item.getString("name")
+            val version = item.getString("version")
+            require(name.length <= 214 && composerName.matches(name) && version.length <= 128 && lockValue.matches(version))
+            require(result.put(name, version) == null)
+        }
+        return result
+    }
+
+    private data class CargoRequirement(val kind: Kind, val version: String?) {
+        enum class Kind { EXACT, CARET, UNCHECKED }
+    }
+
+    private fun cargoRequirement(raw: String): CargoRequirement {
+        val value = raw.trim()
+        if (value.startsWith("=")) {
+            val version = value.substring(1)
+            return CargoRequirement(CargoRequirement.Kind.EXACT, version.takeIf { cargoVersion.matches(it) })
+        }
+        val plain = value.removePrefix("^")
+        return if (stableSemver.matches(plain)) CargoRequirement(CargoRequirement.Kind.CARET, plain)
+        else CargoRequirement(CargoRequirement.Kind.UNCHECKED, null)
+    }
+
+    private fun checkCargo(project: File): Outcome {
+        val manifestFile = File(project, "Cargo.toml")
+        val lockFile = File(project, "Cargo.lock")
+        if (!present(lockFile)) return Outcome(emptyList(), "Cargo: no Cargo.lock present.")
+        val declared = parseCargoManifest(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseCargoLock(readText(lockFile, LOCK_BYTES))
+        val rows = declared.map { (section, name, raw) ->
+            val requirement = cargoRequirement(raw)
+            val versions = locked[name]
+            val status = when {
+                versions.isNullOrEmpty() -> Status.MISSING_FROM_LOCK
+                requirement.kind == CargoRequirement.Kind.UNCHECKED -> Status.UNCHECKED
+                requirement.kind == CargoRequirement.Kind.EXACT -> if (versions.any { it == requirement.version }) Status.MATCH else Status.DIFFERENT
+                else -> if (versions.any { cargoCaretMatches(requirement.version!!, it) }) Status.MATCH else Status.DIFFERENT
+            }
+            Row("Cargo", section, name, status)
+        }.sortedWith(compareBy<Row> { it.section }.thenBy { it.name })
+        return summary("Cargo", rows,
+            "Only simple string dependency declarations are evaluated; exact =versions and plain stable caret versions are compared with Cargo.lock. Lock-only transitive crates, features, target rules, workspaces, patches and replacements are not evaluated. No Cargo command was executed.")
+    }
+
+    private fun cargoCaretMatches(required: String, locked: String): Boolean {
+        val req = stableSemver.matchEntire(required)?.groupValues ?: return false
+        val lock = stableSemver.matchEntire(locked)?.groupValues ?: return false
+        val r = listOf(req[1].toLong(), req[2].toLong(), req[3].toLong())
+        val l = listOf(lock[1].toLong(), lock[2].toLong(), lock[3].toLong())
+        if (r[0] > 0) return l[0] == r[0] && compareTriple(l, r) >= 0
+        if (r[1] > 0) return l[0] == 0L && l[1] == r[1] && compareTriple(l, r) >= 0
+        return l == r
+    }
+
+    private fun compareTriple(a: List<Long>, b: List<Long>): Int {
+        for (i in 0..2) if (a[i] != b[i]) return a[i].compareTo(b[i])
+        return 0
+    }
+
+    private fun parseCargoManifest(text: String): List<Triple<String, String, String>> {
+        require(!text.contains("\"\"\"") && !text.contains("'''"))
+        val sections = setOf("dependencies", "dev-dependencies", "build-dependencies")
+        val header = Regex("""^\s*\[(?!\[)\s*([^\[\]]*?)\s*\]\s*(?:#.*)?$""")
+        val entry = Regex("""^\s*(?:"([^"]+)"|([A-Za-z][A-Za-z0-9_-]*))\s*=\s*"([^"\\]*)"\s*(?:#.*)?$""")
+        val result = mutableListOf<Triple<String, String, String>>()
+        val seen = mutableSetOf<String>()
+        var table: String? = null
+        for (raw in text.lineSequence()) {
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith('#')) continue
+            val head = header.matchEntire(raw)
+            if (head != null) { table = head.groupValues[1]; continue }
+            if (raw.trimStart().startsWith("[[")) { table = null; continue }
+            val section = table ?: continue
+            if (section !in sections) continue
+            val hit = entry.matchEntire(raw) ?: error("Unsupported Cargo dependency entry")
+            val name = hit.groupValues[1].ifEmpty { hit.groupValues[2] }
+            val key = section + "\u0000" + name.lowercase()
+            require(name.length <= 64 && cargoName.matches(name) && seen.add(key))
+            result += Triple(section, name, hit.groupValues[3])
+            require(result.size <= MAX_DECLARATIONS)
+        }
+        return result
+    }
+
+    private fun parseCargoLock(text: String): Map<String, List<String>> {
+        val result = linkedMapOf<String, MutableList<String>>()
+        var inPackage = false
+        var name: String? = null
+        var version: String? = null
+        var count = 0
+        fun flush() {
+            if (!inPackage) return
+            val pkg = name
+            val ver = version
+            require(pkg != null && ver != null && cargoName.matches(pkg) && cargoVersion.matches(ver))
+            if (++count > MAX_LOCK_ENTRIES) error("Too many Cargo.lock packages")
+            val versions = result.getOrPut(pkg) { mutableListOf() }
+            require(ver !in versions)
+            versions += ver
+        }
+        for (raw in text.lineSequence()) {
+            val line = raw.trim()
+            when {
+                line == "[[package]]" -> { flush(); inPackage = true; name = null; version = null }
+                line.startsWith("[") -> { flush(); inPackage = false; name = null; version = null }
+                inPackage -> {
+                    val n = Regex("""^name\s*=\s*"([^"]+)"\s*$""").matchEntire(line)
+                    val v = Regex("""^version\s*=\s*"([^"]+)"\s*$""").matchEntire(line)
+                    if (n != null) { require(name == null); name = n.groupValues[1] }
+                    else if (v != null) { require(version == null); version = v.groupValues[1] }
+                }
+            }
+        }
+        flush()
+        return result
+    }
+
+    private fun checkPipfile(project: File): Outcome {
+        val manifestFile = File(project, "Pipfile")
+        val lockFile = File(project, "Pipfile.lock")
+        if (!present(lockFile)) return Outcome(emptyList(), "Pipfile: no Pipfile.lock present.")
+        val declared = parsePipfile(readText(manifestFile, MANIFEST_BYTES))
+        val lock = readJsonObject(lockFile, LOCK_BYTES)
+        val defaultLocked = pipfileLockSection(lock, "default")
+        val developLocked = pipfileLockSection(lock, "develop")
+        val rows = mutableListOf<Row>()
+        for ((section, name, constraint) in declared) {
+            val lockedName = pepNormalize.replace(name, "-").lowercase()
+            val locked = (if (section == "packages") defaultLocked else developLocked)[lockedName]
+            val status = when {
+                locked == null -> Status.MISSING_FROM_LOCK
+                constraint == "*" -> Status.MATCH
+                constraint.startsWith("==") && pepVersion.matches(constraint.substring(2)) ->
+                    if (locked == constraint) Status.MATCH else Status.DIFFERENT
+                else -> Status.UNCHECKED
+            }
+            rows += Row("Pipfile", section, name, status)
+        }
+        return summary("Pipfile", rows.sortedWith(compareBy<Row> { it.section }.thenBy { it.name }),
+            "Exact ==version and wildcard declarations are compared with Pipfile.lock; other constraints are unchecked. Lock-only transitive packages are not listed. No pipenv or pip command was executed.")
+    }
+
+    private fun pipfileLockSection(lock: JSONObject, key: String): Map<String, String> {
+        if (!lock.has(key)) return emptyMap()
+        val obj = lock.getJSONObject(key)
+        require(obj.length() <= MAX_LOCK_ENTRIES)
+        val result = linkedMapOf<String, String>()
+        for (name in obj.keys()) {
+            val norm = pepNormalize.replace(name, "-").lowercase()
+            require(norm.isNotEmpty() && norm.length <= 214 && lockValue.matches(name))
+            val item = obj.getJSONObject(name)
+            val version = item.getString("version")
+            require(version.startsWith("==") && version.length <= 130 && version.substring(2).let { pepVersion.matches(it) })
+            require(result.put(norm, version) == null)
+        }
+        return result
+    }
+
+    private fun parsePipfile(text: String): List<Triple<String, String, String>> {
+        require(!text.contains("\"\"\"") && !text.contains("'''"))
+        val sections = listOf("packages", "dev-packages")
+        val header = Regex("""^\s*\[\[?\s*([^\[\]]*?)\s*\]\]?\s*(?:#.*)?$""")
+        val entry = Regex("""^\s*([A-Za-z0-9][A-Za-z0-9._-]{0,211})\s*=\s*(?:"([^"\\]*)"|'([^'\\]*)')\s*(?:#.*)?$""")
+        val result = mutableListOf<Triple<String, String, String>>()
+        val seen = mutableSetOf<String>()
+        var table: String? = null
+        for (raw in text.lineSequence()) {
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith('#')) continue
+            if (line.startsWith("[")) {
+                val hit = header.matchEntire(raw) ?: error("Unsupported Pipfile table")
+                table = hit.groupValues[1].takeIf { it in sections }
+                continue
+            }
+            val section = table ?: continue
+            val hit = entry.matchEntire(raw) ?: error("Unsupported Pipfile dependency entry")
+            val name = hit.groupValues[1]
+            val constraint = hit.groupValues[2].ifEmpty { hit.groupValues[3] }
+            require(pepName.matches(name) && constraint.length <= 256)
+            val key = section + "\u0000" + pepNormalize.replace(name, "-").lowercase()
+            require(seen.add(key))
+            result += Triple(section, name, constraint)
+            require(result.size <= MAX_DECLARATIONS)
+        }
+        return result
+    }
+
+    private fun checkBundler(project: File): Outcome {
+        val manifestFile = File(project, "Gemfile")
+        val lockFile = File(project, "Gemfile.lock")
+        if (!present(lockFile)) return Outcome(emptyList(), "Bundler: no Gemfile.lock present.")
+        val declared = parseGemfile(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseGemfileLock(readText(lockFile, LOCK_BYTES))
+        val rows = declared.map { (name, constraint) ->
+            val versions = locked[name]
+            val status = when {
+                versions.isNullOrEmpty() -> Status.MISSING_FROM_LOCK
+                constraint == null -> Status.UNCHECKED
+                constraint == "*" -> Status.MATCH
+                gemExact.matches(constraint) -> if (versions.any { it == constraint }) Status.MATCH else Status.DIFFERENT
+                else -> Status.UNCHECKED
+            }
+            Row("Bundler", "gem", name, status)
+        }.sortedBy { it.name }
+        return summary("Bundler", rows,
+            "Only simple Gemfile gem declarations with an exact version are compared with Gemfile.lock; options, groups and ranges are unchecked or ignored. Lock-only transitive gems are not listed. No Bundler command was executed.")
+    }
+
+    private fun parseGemfile(text: String): List<Pair<String, String?>> {
+        val lineStart = Regex("""^\s*gem\s*\(?\s*(?:"([^"]+)"|'([^']+)')(.*)$""")
+        val simpleRest = Regex("""^(?:#.*)?$""")
+        val constraintOnly = Regex("""^,\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?$""")
+        val result = mutableListOf<Pair<String, String?>>()
+        val seen = mutableSetOf<String>()
+        for (raw in text.lineSequence()) {
+            val hit = lineStart.matchEntire(raw) ?: continue
+            val name = hit.groupValues[1].ifEmpty { hit.groupValues[2] }
+            require(name.length <= 100 && gemName.matches(name) && seen.add(name))
+            val rest = hit.groupValues[3].trim()
+            val constraint: String = when {
+                simpleRest.matches(rest) -> "*"
+                else -> {
+                    val c = constraintOnly.matchEntire(rest) ?: continue
+                    c.groupValues[1].ifEmpty { c.groupValues[2] }.takeIf { it.length <= 128 } ?: error("Invalid gem constraint")
+                }
+            }
+            result += name to constraint
+            require(result.size <= MAX_DECLARATIONS)
+        }
+        return result
+    }
+
+    private fun parseGemfileLock(text: String): Map<String, List<String>> {
+        val spec = Regex("""^ {4}([A-Za-z0-9][A-Za-z0-9._-]{0,99}) \(([^)]+)\)\s*$""")
+        val result = linkedMapOf<String, MutableList<String>>()
+        var count = 0
+        for (raw in text.lineSequence()) {
+            val hit = spec.matchEntire(raw) ?: continue
+            val name = hit.groupValues[1]
+            val version = hit.groupValues[2]
+            require(lockValue.matches(version))
+            if (++count > MAX_LOCK_ENTRIES) error("Too many Gemfile.lock specs")
+            val versions = result.getOrPut(name) { mutableListOf() }
+            require(version !in versions)
+            versions += version
+        }
+        return result
+    }
+
+    private fun present(file: File): Boolean = Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+
+    private fun readText(file: File, limit: Int): String {
+        val path = file.toPath()
+        require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && file.canonicalFile == file.absoluteFile && file.length() <= limit)
+        val bytes = ByteArrayOutputStream()
+        Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { input ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                require(count > 0 && bytes.size() + count <= limit)
+                bytes.write(buffer, 0, count)
+            }
+        }
+        val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes.toByteArray())).toString()
+        require('\u0000' !in text)
+        return text
+    }
+
+    private fun readJsonObject(file: File, limit: Int): JSONObject = JSONObject(readText(file, limit))
+}
