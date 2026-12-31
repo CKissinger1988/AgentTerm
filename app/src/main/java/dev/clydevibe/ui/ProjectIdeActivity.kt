@@ -525,6 +525,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "create_pr" -> { showPanel(WorkspacePanel.CHANGES); showCreatePullRequestDialog() }
             "diagnosis" -> { showPanel(WorkspacePanel.TASKS); copyLatestFailureDiagnosis() }
             "lockfile" -> showLockfileConsistencyCheck()
+            "npm_audit" -> showNpmDependencyAudit()
             "close_tab" -> runEditorAction { closeActiveTab() }
             "next_tab" -> runEditorAction { cycleOpenTab(1) }
             "previous_tab" -> runEditorAction { cycleOpenTab(-1) }
