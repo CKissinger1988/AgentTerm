@@ -366,6 +366,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "channels-lock.scm")) || present(File(project, "channels.locked.scm"))) {
+            val outcome = runCatching { checkGuixChannels(project) }.getOrElse {
+                Outcome(emptyList(), "guix: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -374,7 +381,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, or spack.yaml with spack.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, or channels.scm with channels-lock.scm or channels.locked.scm)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -6852,4 +6859,180 @@ internal object LockfileConsistencyCheck {
     private val spackHash = Regex("""[a-z0-9]{8,64}""")
     private data class SpackDecl(val name: String, val exactVersion: String?, val hashPrefix: String?)
     private data class SpackLockEntry(val version: String, val hash: String)
+
+    /** Compares root channels.scm declarations with a Guix channel lock. */
+    private fun checkGuixChannels(project: File): Outcome {
+        val manifestFile = File(project, "channels.scm")
+        val dashed = File(project, "channels-lock.scm")
+        val dotted = File(project, "channels.locked.scm")
+        if (present(dashed) && present(dotted)) error("Both Guix channel lock names are present")
+        val lockFile = if (present(dashed)) dashed else dotted
+        if (!present(manifestFile)) return Outcome(emptyList(), "guix: no channels.scm present.")
+        val declared = parseGuixChannels(readText(manifestFile, MANIFEST_BYTES), locked = false)
+        val locked = parseGuixChannels(readText(lockFile, LOCK_BYTES), locked = true).associateBy { it.name }
+        val rows = declared.map { channel ->
+            val entry = locked[channel.name]
+            val status = when {
+                entry == null -> Status.MISSING_FROM_LOCK
+                channel.url != entry.url -> Status.UNCHECKED
+                channel.commit == null -> Status.UNCHECKED
+                channel.commit == entry.commit -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("guix", "channels", channel.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "guix",
+            rows,
+            "channels.scm names compare with the Guix channel lock. " +
+                "A channel that pins a commit compares with the locked commit when the URL matches. " +
+                "A channel without a commit stays unchecked when the lock contains it. " +
+                "A URL difference stays unchecked. " +
+                "Branches, introductions, lock-only channels, and package manifests are not compared. " +
+                "No guix or package manager command was executed.",
+        )
+    }
+
+    private fun parseGuixChannels(text: String, locked: Boolean): List<GuixChannel> {
+        val reader = GuixReader(stripGuixComments(text))
+        reader.expect("(list")
+        val result = mutableListOf<GuixChannel>()
+        val seen = mutableSetOf<String>()
+        while (!reader.consume(")")) {
+            reader.expect("(channel")
+            var name: String? = null
+            var url: String? = null
+            var commit: String? = null
+            while (!reader.consume(")")) {
+                when (reader.readField()) {
+                    "name" -> {
+                        require(name == null) { "Duplicate Guix channel name field" }
+                        name = reader.readSymbol()
+                    }
+                    "url" -> {
+                        require(url == null) { "Duplicate Guix channel url field" }
+                        url = reader.readString()
+                    }
+                    "branch" -> reader.readString()
+                    "commit" -> {
+                        require(commit == null) { "Duplicate Guix channel commit field" }
+                        commit = reader.readString().lowercase()
+                        require(guixCommit.matches(commit)) { "Unsupported Guix channel commit" }
+                    }
+                    "introduction" -> reader.skipForm()
+                    else -> error("Unsupported Guix channel field")
+                }
+            }
+            require(name != null && guixName.matches(name)) { "Unsupported Guix channel name" }
+            require(url != null && url.isNotBlank() && url.length <= 512) { "Unsupported Guix channel url" }
+            if (locked) require(commit != null) { "Guix channel lock is missing a commit" }
+            require(seen.add(name)) { "Duplicate Guix channel" }
+            result += GuixChannel(name, url, commit)
+            require(result.size <= MAX_DECLARATIONS) { "Too many Guix channels" }
+        }
+        reader.expectEnd()
+        return result
+    }
+
+    private fun stripGuixComments(text: String): String {
+        val out = StringBuilder()
+        var quote = false
+        var i = 0
+        while (i < text.length) {
+            val char = text[i]
+            if (char == '"' && (i == 0 || text[i - 1] != '\\')) quote = !quote
+            if (char == ';' && !quote) {
+                while (i < text.length && text[i] != '\n') i++
+                continue
+            }
+            out.append(char)
+            i++
+        }
+        require(!quote) { "Unterminated Guix string" }
+        return out.toString()
+    }
+
+    private class GuixReader(private val text: String) {
+        private var index = 0
+        fun expect(token: String) {
+            skip()
+            require(text.startsWith(token, index)) { "Unsupported Guix channel syntax" }
+            index += token.length
+            if (token.last().isLetter()) {
+                require(index == text.length || !text[index].isLetterOrDigit()) { "Unsupported Guix channel syntax" }
+            }
+        }
+        fun consume(token: String): Boolean {
+            skip()
+            if (!text.startsWith(token, index)) return false
+            index += token.length
+            return true
+        }
+        fun readField(): String {
+            expect("(")
+            skip()
+            val start = index
+            while (index < text.length && text[index].isLetter()) index++
+            require(index > start) { "Unsupported Guix channel field" }
+            return text.substring(start, index)
+        }
+        fun readSymbol(): String {
+            skip()
+            require(index < text.length && text[index] == '\'') { "Unsupported Guix channel name" }
+            index++
+            val start = index
+            while (index < text.length && (text[index].isLetterOrDigit() || text[index] == '-' || text[index] == '_')) index++
+            require(index > start) { "Unsupported Guix channel name" }
+            expect(")")
+            return text.substring(start, index - 1)
+        }
+        fun readString(): String {
+            skip()
+            require(index < text.length && text[index] == '"') { "Unsupported Guix channel string" }
+            index++
+            val start = index
+            while (index < text.length && text[index] != '"') {
+                require(text[index] != '\\' && text[index] != '\n') { "Unsupported Guix channel string" }
+                index++
+            }
+            require(index < text.length) { "Unterminated Guix string" }
+            val value = text.substring(start, index)
+            index++
+            expect(")")
+            return value
+        }
+        fun skipForm() {
+            skip()
+            require(index < text.length && text[index] == '(') { "Unsupported Guix introduction" }
+            var depth = 0
+            var quote = false
+            while (index < text.length) {
+                val char = text[index]
+                if (char == '"') quote = !quote
+                if (!quote && char == '(') depth++
+                if (!quote && char == ')') {
+                    depth--
+                    index++
+                    if (depth == 0) {
+                        expect(")")
+                        return
+                    }
+                    continue
+                }
+                index++
+            }
+            error("Unterminated Guix introduction")
+        }
+        fun expectEnd() {
+            skip()
+            require(index == text.length) { "Trailing Guix channel content" }
+        }
+        private fun skip() {
+            while (index < text.length && text[index].isWhitespace()) index++
+        }
+    }
+
+    private val guixName = Regex("""[A-Za-z0-9][A-Za-z0-9_-]{0,127}""")
+    private val guixCommit = Regex("""[0-9a-f]{40}""")
+    private data class GuixChannel(val name: String, val url: String, val commit: String?)
 }
