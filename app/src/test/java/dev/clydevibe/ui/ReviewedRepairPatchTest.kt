@@ -727,4 +727,67 @@ class ReviewedRepairPatchTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun renameAndCopyModeChangesRequireConfirmationAndVerifyDestinationMode() {
+        val renameMode = "diff --git a/run.sh b/tool.sh\nold mode 100644\nnew mode 100755\nsimilarity index 100%\nrename from run.sh\nrename to tool.sh\n"
+        val patch = ReviewedRepairPatch.parse(renameMode).getOrThrow()
+        val change = patch.changes.single()
+        assertEquals(ReviewedRepairPatch.Operation.RENAME, change.operation)
+        assertEquals("100644", change.fromMode)
+        assertEquals("100755", change.toMode)
+        assertEquals("Rename run.sh → tool.sh and change mode 100644 → 100755", change.description)
+        assertTrue(change.destructive)
+        assertTrue(ReviewedRepairPatch.parse(renameMode.replace("100755", "100600")).isFailure)
+        assertTrue(ReviewedRepairPatch.parse(renameMode.replace("new mode 100755", "new mode 100644")).isFailure)
+        val renameEditMode = "diff --git a/old.txt b/new.txt\nold mode 100644\nnew mode 100755\nsimilarity index 60%\nrename from old.txt\nrename to new.txt\n--- a/old.txt\n+++ b/new.txt\n@@ -1 +1 @@\n-old\n+new\n"
+        assertEquals(ReviewedRepairPatch.Operation.RENAME_EDIT, ReviewedRepairPatch.parse(renameEditMode).getOrThrow().changes.single().operation)
+        assumeTrue(runCatching { ProcessBuilder("git", "--version").start().waitFor() == 0 }.getOrDefault(false))
+        val root = Files.createTempDirectory("repair-rename-mode").toFile()
+        try {
+            fun run(command: String): Pair<Int, String> {
+                val process = ProcessBuilder("bash", "-c", command).directory(root).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().readText()
+                return process.waitFor() to output
+            }
+            fun ok(command: String): String {
+                val (status, output) = run(command)
+                assertEquals(output, 0, status)
+                return output
+            }
+            ok("git init -q && git config user.name Test && git config user.email test@example.invalid && git config commit.gpgsign false")
+            val source = File(root, "run.sh").apply { writeText("echo hi\n") }
+            ok("git add . && git commit -qm initial")
+            val head = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(patch)))!!
+            source.setExecutable(true)
+            assertNotEquals(0, run(ReviewedRepairPatch.command(patch, head)).first)
+            source.setExecutable(false)
+            ok(ReviewedRepairPatch.command(patch, head))
+            val destination = File(root, "tool.sh")
+            assertFalse(source.exists())
+            assertTrue(destination.canExecute())
+            assertEquals("echo hi\n", destination.readText())
+            assertTrue(ok("git diff --cached --name-only").isBlank())
+            ok(ReviewedRepairPatch.verificationPrefix(patch, head))
+            destination.setExecutable(false)
+            assertNotEquals(0, run(ReviewedRepairPatch.verificationPrefix(patch, head)).first)
+            destination.setExecutable(true)
+            ok(ReviewedRepairPatch.verificationPrefix(patch, head))
+
+            ok("git reset --hard -q HEAD && git clean -fdq")
+            val copyMode = "diff --git a/run.sh b/copy.sh\nold mode 100644\nnew mode 100755\nsimilarity index 100%\ncopy from run.sh\ncopy to copy.sh\n"
+            val copyPatch = ReviewedRepairPatch.parse(copyMode).getOrThrow()
+            assertEquals(ReviewedRepairPatch.Operation.COPY, copyPatch.changes.single().operation)
+            val copyHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(copyPatch)))!!
+            ok(ReviewedRepairPatch.command(copyPatch, copyHead))
+            assertTrue(File(root, "run.sh").exists())
+            assertFalse(File(root, "run.sh").canExecute())
+            assertTrue(File(root, "copy.sh").canExecute())
+            assertEquals("echo hi\n", File(root, "copy.sh").readText())
+            ok(ReviewedRepairPatch.verificationPrefix(copyPatch, copyHead))
+            File(root, "copy.sh").setExecutable(false)
+            assertNotEquals(0, run(ReviewedRepairPatch.verificationPrefix(copyPatch, copyHead)).first)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

@@ -26,10 +26,20 @@ internal object ReviewedRepairPatch {
             Operation.CREATE -> if (binary) "Create binary $destination" else "Create $destination"
             Operation.CREATE_EXECUTABLE -> if (binary) "Create executable binary $destination" else "Create executable $destination"
             Operation.DELETE -> if (binary) "Delete binary $source" else "Delete $source"
-            Operation.RENAME -> "Rename $source → $destination"
-            Operation.RENAME_EDIT -> if (binary) "Rename and edit binary $source → $destination" else "Rename and edit $source → $destination"
-            Operation.COPY -> "Copy $source → $destination"
-            Operation.COPY_EDIT -> if (binary) "Copy and edit binary $source → $destination" else "Copy and edit $source → $destination"
+            Operation.RENAME -> if (toMode != null) "Rename $source → $destination and change mode $fromMode → $toMode" else "Rename $source → $destination"
+            Operation.RENAME_EDIT -> when {
+                binary && toMode != null -> "Rename and edit binary $source → $destination and change mode $fromMode → $toMode"
+                binary -> "Rename and edit binary $source → $destination"
+                toMode != null -> "Rename and edit $source → $destination and change mode $fromMode → $toMode"
+                else -> "Rename and edit $source → $destination"
+            }
+            Operation.COPY -> if (toMode != null) "Copy $source → $destination and change mode $fromMode → $toMode" else "Copy $source → $destination"
+            Operation.COPY_EDIT -> when {
+                binary && toMode != null -> "Copy and edit binary $source → $destination and change mode $fromMode → $toMode"
+                binary -> "Copy and edit binary $source → $destination"
+                toMode != null -> "Copy and edit $source → $destination and change mode $fromMode → $toMode"
+                else -> "Copy and edit $source → $destination"
+            }
             Operation.MODE -> "Change mode $source $fromMode → $toMode"
             Operation.MODE_EDIT -> if (binary) "Change mode and edit binary $source $fromMode → $toMode" else "Change mode and edit $source $fromMode → $toMode"
         }
@@ -58,6 +68,17 @@ internal object ReviewedRepairPatch {
             require(safePath(source) && safePath(destination)) { "Only safe repository-relative paths are supported." }
             val change = when {
                 source != destination -> {
+                    var fromMode: String? = null
+                    var toMode: String? = null
+                    if (lines.getOrNull(i)?.startsWith("old mode ") == true) {
+                        fromMode = lines[i].removePrefix("old mode ")
+                        toMode = lines.getOrNull(i + 1)?.removePrefix("new mode ").orEmpty()
+                        require(lines.getOrNull(i + 1) == "new mode $toMode") { "Expected matching old and new file modes." }
+                        require(fromMode in supportedModes && toMode in supportedModes && fromMode != toMode) {
+                            "Only 100644 and 100755 mode changes are supported."
+                        }
+                        i += 2
+                    }
                     val similarity = Regex("similarity index (0|[1-9][0-9]?|100)%")
                         .matchEntire(lines.getOrNull(i++).orEmpty())?.groupValues?.get(1)?.toInt()
                         ?: error("Expected a valid Git similarity index.")
@@ -66,11 +87,11 @@ internal object ReviewedRepairPatch {
                     when {
                         from == "rename from $source" && to == "rename to $destination" -> {
                             i += 2
-                            Change(if (similarity == 100) Operation.RENAME else Operation.RENAME_EDIT, source, destination)
+                            Change(if (similarity == 100) Operation.RENAME else Operation.RENAME_EDIT, source, destination, fromMode, toMode)
                         }
                         from == "copy from $source" && to == "copy to $destination" -> {
                             i += 2
-                            Change(if (similarity == 100) Operation.COPY else Operation.COPY_EDIT, source, destination)
+                            Change(if (similarity == 100) Operation.COPY else Operation.COPY_EDIT, source, destination, fromMode, toMode)
                         }
                         else -> error("Expected matching rename or copy source and destination.")
                     }
@@ -278,7 +299,16 @@ internal object ReviewedRepairPatch {
                 val source = quote(requireNotNull(change.source))
                 val destination = quote(requireNotNull(change.destination))
                 appendLine("test -f $source && test ! -L $source && test -f $destination && test ! -L $destination || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
-                appendLine("test \"\$(stat -c %a -- $source)\" = \"\$(stat -c %a -- $destination)\" || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
+                if (change.toMode == null) {
+                    appendLine("test \"\$(stat -c %a -- $source)\" = \"\$(stat -c %a -- $destination)\" || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
+                } else {
+                    val toMode = change.toMode
+                    if (toMode == "100755") {
+                        appendLine("test -x $destination || { echo 'Verification blocked: reviewed copy mode not present.'; exit 2; }")
+                    } else {
+                        appendLine("test ! -x $destination || { echo 'Verification blocked: reviewed copy mode not present.'; exit 2; }")
+                    }
+                }
                 if (change.operation == Operation.COPY) {
                     appendLine("cmp -s $source $destination || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
                 } else if (change.binary) {
@@ -289,8 +319,9 @@ internal object ReviewedRepairPatch {
             }
         }
         for (change in patch.changes) {
-            if (change.operation != Operation.MODE && change.operation != Operation.MODE_EDIT) continue
-            val path = quote(requireNotNull(change.source))
+            val renamed = change.operation in setOf(Operation.RENAME, Operation.RENAME_EDIT, Operation.COPY, Operation.COPY_EDIT)
+            if (change.operation != Operation.MODE && change.operation != Operation.MODE_EDIT && !(renamed && change.toMode != null)) continue
+            val path = quote(requireNotNull(if (renamed) change.destination else change.source))
             val toMode = requireNotNull(change.toMode)
             appendLine("test -f $path && test ! -L $path || { echo 'Verification blocked: reviewed mode change not present.'; exit 2; }")
             if (toMode == "100755") {
