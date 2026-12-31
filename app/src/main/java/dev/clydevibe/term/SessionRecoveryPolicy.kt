@@ -12,6 +12,14 @@ internal object SessionRecoveryPolicy {
         return runCatching { dev.clydevibe.env.LinuxWorkingDirectory.resolve(rootfs, savedPath) }.getOrNull()
     }
 
+    /** A reviewed canonical path must still resolve to itself and to the workbench's project. */
+    fun reviewedRemoteProjectCurrent(rootfs: java.io.File, reviewedPath: String?, currentDirectory: java.io.File): Boolean =
+        reviewedPath != null && remoteProject(rootfs, reviewedPath) == reviewedPath && runCatching {
+            val root = rootfs.canonicalFile
+            currentDirectory.absoluteFile == java.io.File(root, reviewedPath.trimStart('/')).absoluteFile &&
+                currentDirectory.absoluteFile == currentDirectory.canonicalFile && currentDirectory.isDirectory
+        }.getOrDefault(false)
+
     fun retainFailedLaunch(restored: Boolean, userClosed: Boolean, exitCode: Int, runtimeMs: Long): Boolean =
         restored && !userClosed && exitCode != 0 && runtimeMs in 0L..10_000L
 }
