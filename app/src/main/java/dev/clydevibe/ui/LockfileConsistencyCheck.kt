@@ -74,6 +74,8 @@ internal object LockfileConsistencyCheck {
     private val gradleGroovyProjectOrFile = Regex(
         """^\s*(implementation|api|compileOnly|runtimeOnly|testImplementation|annotationProcessor|kapt)\s+(?:project|files|fileTree)\s*\(.*\)\s*$""",
     )
+    private val pubspecPackageName = Regex("""[a-z][a-z0-9_]{0,63}""")
+    private val pubspecExactVersion = Regex("""[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?""")
 
     fun inspectAll(root: File): Report {
         val project = runCatching { root.canonicalFile }.getOrElse {
@@ -141,10 +143,18 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "pubspec.lock"))) {
+            val outcome = runCatching { checkPubspec(project) }.getOrElse {
+                Outcome(emptyList(), "Pubspec: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock or uv.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
-                "root build.gradle or build.gradle.kts with gradle.lockfile, or a root *.csproj with packages.lock.json)."
+                "root build.gradle or build.gradle.kts with gradle.lockfile, a root *.csproj with packages.lock.json, " +
+                "or pubspec.yaml with pubspec.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -2409,5 +2419,288 @@ internal object LockfileConsistencyCheck {
         if ('*' in version || '+' in version || ',' in version) return false
         if ('>' in version || '<' in version) return false
         return lockValue.matches(version)
+    }
+
+    private data class PubspecDecl(val section: String, val name: String, val exactVersion: String?)
+
+    private fun checkPubspec(project: File): Outcome {
+        val manifestFile = File(project, "pubspec.yaml")
+        val lockFile = File(project, "pubspec.lock")
+        if (!present(manifestFile)) {
+            return Outcome(emptyList(), "Pubspec: no pubspec.yaml present.")
+        }
+        val declared = parsePubspecManifest(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parsePubspecLock(readText(lockFile, LOCK_BYTES))
+        val rows = declared.map { decl ->
+            val status = when (val exact = decl.exactVersion) {
+                null -> Status.UNCHECKED
+                else -> {
+                    val lockVersion = locked[decl.name]
+                    when {
+                        lockVersion == null -> Status.MISSING_FROM_LOCK
+                        lockVersion == exact -> Status.MATCH
+                        else -> Status.DIFFERENT
+                    }
+                }
+            }
+            Row("Pubspec", decl.section, decl.name, status)
+        }.sortedWith(compareBy<Row> { it.section }.thenBy { it.name })
+        return summary(
+            "Pubspec",
+            rows,
+            "Declared dependencies and dev_dependencies with exact hosted version pins compare with direct hosted pubspec.lock entries only; " +
+                "path, git, and sdk declarations, version ranges and constraints, dependency_overrides, transitive and lock-only packages " +
+                "are not compared. No pub, dart or flutter command was executed.",
+        )
+    }
+
+    private fun assertPubspecYamlBounded(text: String) {
+        require("---" !in text)
+        require('\t' !in text)
+        require(!text.contains("\"\"\"") && !text.contains("'''"))
+        for (raw in text.lineSequence()) {
+            val line = raw.substringBefore('#')
+            require(!Regex("""(?:^|[\s\[{,])[&*][A-Za-z0-9_-]+""").containsMatchIn(line) && !line.contains("<<"))
+            if ('[' in line || ']' in line || '{' in line || '}' in line) error("Flow YAML syntax")
+            if (Regex(""":\s*[|>]\s*$""").containsMatchIn(line)) error("Multi-line string")
+        }
+    }
+
+    private fun pubspecUnquoteScalar(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.length >= 2 &&
+            ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith('\'') && trimmed.endsWith('\'')))
+        ) {
+            return trimmed.substring(1, trimmed.length - 1)
+        }
+        return trimmed
+    }
+
+    private fun pubspecScalarIsUncheckedConstraint(raw: String): Boolean {
+        val value = pubspecUnquoteScalar(raw)
+        if (value.isEmpty()) return true
+        if (value == "any") return true
+        if (pubspecExactVersion.matches(value)) return false
+        return true
+    }
+
+    private fun pubspecScalarExactVersion(raw: String): String? {
+        if (pubspecScalarIsUncheckedConstraint(raw)) return null
+        val value = pubspecUnquoteScalar(raw)
+        return value.takeIf { pubspecExactVersion.matches(it) }
+    }
+
+    private fun parsePubspecManifest(text: String): List<PubspecDecl> {
+        assertPubspecYamlBounded(text)
+        val lines = text.lineSequence().toList()
+        val result = mutableListOf<PubspecDecl>()
+        val seenPerSection = mutableMapOf<String, MutableSet<String>>()
+        val exactByName = mutableMapOf<String, String>()
+        var section: String? = null
+        var index = 0
+        while (index < lines.size) {
+            val raw = lines[index]
+            val content = raw.substringBefore('#')
+            if (content.trim().isEmpty()) {
+                index++
+                continue
+            }
+            val indent = content.takeWhile { it == ' ' }.length
+            require(indent % 2 == 0) { "Malformed indentation" }
+            val trimmed = content.trim()
+            if (indent == 0) {
+                section = when {
+                    trimmed == "dependency_overrides:" || trimmed.startsWith("dependency_overrides:") ->
+                        error("dependency_overrides present")
+                    trimmed == "dependencies:" -> "dependencies"
+                    trimmed == "dev_dependencies:" -> "dev_dependencies"
+                    else -> null
+                }
+                index++
+                continue
+            }
+            val current = section ?: run { index++; continue }
+            require(indent == 2) { "Malformed dependency indentation" }
+            val entry = Regex("""^([a-z][a-z0-9_]{0,63}):\s*(.*)$""").matchEntire(trimmed)
+                ?: error("Unsupported dependency entry")
+            val name = entry.groupValues[1]
+            require(pubspecPackageName.matches(name))
+            val rest = entry.groupValues[2].trim()
+            val exact: String?
+            if (rest.isNotEmpty()) {
+                if (pubspecScalarIsUncheckedConstraint(rest)) {
+                    exact = null
+                } else {
+                    exact = pubspecScalarExactVersion(rest) ?: error("Unsupported dependency version")
+                }
+            } else {
+                val block = mutableListOf<String>()
+                index++
+                while (index < lines.size) {
+                    val nextRaw = lines[index]
+                    val nextContent = nextRaw.substringBefore('#')
+                    if (nextContent.trim().isEmpty()) {
+                        index++
+                        continue
+                    }
+                    val nextIndent = nextContent.takeWhile { it == ' ' }.length
+                    if (nextIndent <= 2) break
+                    require(nextIndent >= 4) { "Malformed dependency block" }
+                    block += nextContent
+                    index++
+                }
+                exact = parsePubspecDependencyBlock(block)
+                index--
+            }
+            val sectionNames = seenPerSection.getOrPut(current) { mutableSetOf() }
+            require(sectionNames.add(name)) { "Duplicate package name" }
+            if (exact != null) {
+                val prior = exactByName[name]
+                if (prior != null && prior != exact) error("Conflicting exact versions across sections")
+                exactByName[name] = exact
+            }
+            result += PubspecDecl(current, name, exact)
+            require(result.size <= MAX_DECLARATIONS) { "Too many declarations" }
+            index++
+        }
+        return result
+    }
+
+    private fun parsePubspecDependencyBlock(block: List<String>): String? {
+        var versionExact: String? = null
+        var unchecked = false
+        var nested = false
+        for (line in block) {
+            val indent = line.takeWhile { it == ' ' }.length
+            if (nested) {
+                if (indent >= 6) continue
+                nested = false
+            }
+            require(indent == 4) { "Malformed dependency block" }
+            val trimmed = line.trim()
+            val kv = Regex("""^([a-z][a-z0-9_]*):\s*(.*)$""").matchEntire(trimmed)
+                ?: error("Unsupported dependency block entry")
+            val key = kv.groupValues[1]
+            val value = kv.groupValues[2].trim()
+            when (key) {
+                "version" -> {
+                    if (pubspecScalarIsUncheckedConstraint(value)) unchecked = true
+                    else versionExact = pubspecScalarExactVersion(value) ?: error("Unsupported version")
+                }
+                "hosted" -> nested = value.isEmpty()
+                "path", "git", "sdk" -> {
+                    unchecked = true
+                    nested = value.isEmpty()
+                }
+                else -> error("Unsupported dependency block key")
+            }
+        }
+        if (unchecked) return null
+        return versionExact
+    }
+
+    private fun parsePubspecLock(text: String): Map<String, String> {
+        assertPubspecYamlBounded(text)
+        val lines = text.lineSequence().toList()
+        var inPackages = false
+        var packagesSeen = false
+        val directHosted = linkedMapOf<String, String>()
+        val seenLockPackages = mutableSetOf<String>()
+        var entryCount = 0
+        var index = 0
+        fun pubspecLockScalar(value: String): String {
+            val trimmed = value.trim()
+            require(trimmed.isNotEmpty())
+            return pubspecUnquoteScalar(trimmed)
+        }
+        fun flushPackage(
+            name: String?,
+            dependency: String?,
+            source: String?,
+            version: String?,
+        ) {
+            if (name == null) return
+            require(dependency != null && source != null && version != null) { "Incomplete lock package" }
+            if ((dependency == "direct main" || dependency == "direct dev") && source == "hosted") {
+                require(pubspecExactVersion.matches(version))
+                require(directHosted.put(name, version) == null) { "Duplicate direct hosted lock entry" }
+                if (++entryCount > MAX_LOCK_ENTRIES) error("Too many lock entries")
+            } else if (++entryCount > MAX_LOCK_ENTRIES) {
+                error("Too many lock entries")
+            }
+        }
+        var currentName: String? = null
+        var dependency: String? = null
+        var source: String? = null
+        var version: String? = null
+        while (index < lines.size) {
+            val raw = lines[index]
+            val content = raw.substringBefore('#')
+            if (content.trim().isEmpty()) {
+                index++
+                continue
+            }
+            val indent = content.takeWhile { it == ' ' }.length
+            require(indent % 2 == 0) { "Malformed lock indentation" }
+            val trimmed = content.trim()
+            if (indent == 0) {
+                flushPackage(currentName, dependency, source, version)
+                currentName = null
+                dependency = null
+                source = null
+                version = null
+                inPackages = trimmed == "packages:" || trimmed.startsWith("packages:")
+                if (inPackages) packagesSeen = true
+                index++
+                continue
+            }
+            if (!inPackages) {
+                index++
+                continue
+            }
+            if (indent == 2) {
+                flushPackage(currentName, dependency, source, version)
+                dependency = null
+                source = null
+                version = null
+                val nameMatch = Regex("""^([a-z][a-z0-9_]{0,63}):\s*$""").matchEntire(trimmed)
+                    ?: error("Malformed packages entry")
+                currentName = nameMatch.groupValues[1]
+                require(pubspecPackageName.matches(currentName))
+                require(seenLockPackages.add(currentName)) { "Duplicate lock package" }
+            } else if (indent == 4) {
+                require(currentName != null)
+                val field = Regex("""^([a-z][a-z0-9_]*):\s*(.*)$""").matchEntire(trimmed)
+                    ?: error("Malformed lock field")
+                when (field.groupValues[1]) {
+                    "dependency" -> {
+                        require(dependency == null)
+                        dependency = pubspecLockScalar(field.groupValues[2])
+                        require(
+                            dependency == "direct main" || dependency == "direct dev" ||
+                                dependency == "transitive" || dependency == "direct overridden",
+                        )
+                    }
+                    "source" -> {
+                        require(source == null)
+                        source = pubspecLockScalar(field.groupValues[2])
+                    }
+                    "version" -> {
+                        require(version == null)
+                        version = pubspecLockScalar(field.groupValues[2])
+                    }
+                    "description" -> Unit
+                    else -> error("Unsupported lock field")
+                }
+            } else if (indent >= 6) {
+                require(currentName != null)
+            } else {
+                error("Malformed lock entry")
+            }
+            index++
+        }
+        flushPackage(currentName, dependency, source, version)
+        require(packagesSeen) { "Missing packages section" }
+        return directHosted
     }
 }
