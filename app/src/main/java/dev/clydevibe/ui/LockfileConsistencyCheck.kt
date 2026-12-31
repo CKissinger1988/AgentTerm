@@ -210,12 +210,20 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "Cartfile.resolved"))) {
+            val outcome = runCatching { checkCarthage(project) }.getOrElse {
+                Outcome(emptyList(), "Carthage: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock or uv.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
                 "root build.gradle or build.gradle.kts with gradle.lockfile, a root *.csproj with packages.lock.json, " +
                 "pubspec.yaml with pubspec.lock, Podfile with Podfile.lock, mix.exs with mix.lock, " +
-                "Package.swift with Package.resolved, deno.json with deno.lock, or conanfile.txt with conan.lock)."
+                "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
+                "or Cartfile with Cartfile.resolved)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -3603,5 +3611,147 @@ internal object LockfileConsistencyCheck {
         val userChannel = if (at >= 0) rest.substring(at + 1).also { rest = rest.substring(0, at) } else null
         require(conanExactVersion.matches(rest)) { "Unsupported conan.lock version" }
         return Triple(name, rest, userChannel)
+    }
+
+    private data class CarthageDecl(val kind: String, val identity: String, val exactVersion: String?)
+
+    private val carthageGithubRepo = Regex("""[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+""")
+    private val carthageExactVersion = Regex("""[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?""")
+    private val carthagePlatformLine = Regex("""(?i)^\s*platform\s+.+$""")
+    private val carthageQuotedLocation = Regex("""^\s*(github|git|binary)\s+"([^"]{1,512})"\s*(.*)$""")
+    private val carthageUnquotedLocation = Regex("""^\s*(github|git|binary)\s+(\S+)(?:\s+(.*))?$""")
+
+    private fun checkCarthage(project: File): Outcome {
+        val manifestFile = File(project, "Cartfile")
+        val lockFile = File(project, "Cartfile.resolved")
+        if (!present(manifestFile)) return Outcome(emptyList(), "Carthage: no Cartfile present.")
+        val declared = parseCartfile(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseCartfileResolved(readText(lockFile, LOCK_BYTES))
+        val rows = declared.map { decl ->
+            val lockVersion = locked[decl.identity]
+            val status = when {
+                decl.exactVersion == null -> Status.UNCHECKED
+                lockVersion == null -> Status.MISSING_FROM_LOCK
+                !carthageExactVersion.matches(lockVersion) -> Status.UNCHECKED
+                lockVersion == decl.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("Carthage", decl.kind, decl.identity, status)
+        }.sortedWith(compareBy({ it.section }, { it.name }))
+        return summary(
+            "Carthage",
+            rows,
+            "Only exact quoted github, git, and binary Cartfile declarations compare with Cartfile.resolved versions; " +
+                "ranges, branches, commit pins, and unquoted locations stay unchecked. " +
+                "Resolved commit hashes and other non-version lock tokens stay unchecked. " +
+                "Lock-only dependencies and full resolution are not compared. No carthage command was executed.",
+        )
+    }
+
+    private fun parseCartfile(text: String): List<CarthageDecl> {
+        val result = mutableListOf<CarthageDecl>()
+        val seen = mutableSetOf<String>()
+        for (raw in text.lineSequence()) {
+            val line = stripCartfileLineComment(raw).trim()
+            if (line.isEmpty()) continue
+            if (carthagePlatformLine.matches(line)) continue
+            val quoted = carthageQuotedLocation.matchEntire(line)
+            val unquoted = if (quoted == null) carthageUnquotedLocation.matchEntire(line) else null
+            val kind: String
+            val location: String
+            val rest: String
+            when {
+                quoted != null -> {
+                    kind = quoted.groupValues[1].lowercase()
+                    location = quoted.groupValues[2]
+                    rest = quoted.groupValues[3].trim()
+                }
+                unquoted != null -> {
+                    kind = unquoted.groupValues[1].lowercase()
+                    location = unquoted.groupValues[2]
+                    rest = unquoted.groupValues[3].orEmpty().trim()
+                }
+                else -> error("Unsupported Cartfile line")
+            }
+            val identity = if (quoted != null) {
+                carthageIdentity(kind, location)
+            } else {
+                runCatching { carthageIdentity(kind, location) }.getOrElse {
+                    val fallback = location.lowercase()
+                    require(fallback.length in 1..512 && fallback.none { it.isWhitespace() })
+                    fallback
+                }
+            }
+            if (quoted == null) require(!rest.contains('"')) { "Unsupported Cartfile line" }
+            val exact = when {
+                quoted == null -> null
+                rest.isEmpty() -> null
+                rest.startsWith("==") -> {
+                    val version = rest.removePrefix("==").trim()
+                    require(version.isNotEmpty() && !version.contains(' ') && carthageExactVersion.matches(version))
+                    version
+                }
+                rest.startsWith("\"") -> null
+                else -> {
+                    require(!rest.contains('"')) { "Unsupported Cartfile line" }
+                    null
+                }
+            }
+            require(seen.add(identity)) { "Duplicate Cartfile dependency" }
+            result += CarthageDecl(kind, identity, exact)
+            require(result.size <= MAX_DECLARATIONS) { "Too many declarations" }
+        }
+        return result
+    }
+
+    private fun parseCartfileResolved(text: String): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        for (raw in text.lineSequence()) {
+            val line = stripCartfileLineComment(raw).trim()
+            if (line.isEmpty()) continue
+            val match = Regex("""^\s*(github|git|binary)\s+"([^"]{1,512})"\s+"([^"]{1,256})"\s*$""")
+                .matchEntire(line) ?: error("Unsupported Cartfile.resolved line")
+            val kind = match.groupValues[1].lowercase()
+            val location = match.groupValues[2]
+            val version = match.groupValues[3]
+            val identity = carthageIdentity(kind, location)
+            require(result.put(identity, version) == null) { "Duplicate Cartfile.resolved dependency" }
+            require(result.size <= MAX_LOCK_ENTRIES)
+        }
+        return result
+    }
+
+    private fun stripCartfileLineComment(raw: String): String {
+        val builder = StringBuilder()
+        var inQuotes = false
+        for (char in raw) {
+            when {
+                char == '"' -> {
+                    inQuotes = !inQuotes
+                    builder.append(char)
+                }
+                char == '#' && !inQuotes -> break
+                else -> builder.append(char)
+            }
+        }
+        if (inQuotes) error("Unterminated Cartfile quote")
+        return builder.toString()
+    }
+
+    private fun carthageIdentity(kind: String, location: String): String = when (kind) {
+        "github" -> {
+            require(carthageGithubRepo.matches(location)) { "Unsupported github Cartfile location" }
+            location.lowercase()
+        }
+        "git", "binary" -> normalizeCarthageUrl(location)
+        else -> error("Unsupported Cartfile kind")
+    }
+
+    private fun normalizeCarthageUrl(url: String): String {
+        require(url.length in 8..512 && url.none { it.isWhitespace() })
+        require(url.startsWith("https://") || url.startsWith("http://")) { "Unsupported Cartfile URL" }
+        var normalized = url.lowercase().trimEnd('/')
+        if (normalized.endsWith(".git")) normalized = normalized.removeSuffix(".git")
+        return normalized
     }
 }
