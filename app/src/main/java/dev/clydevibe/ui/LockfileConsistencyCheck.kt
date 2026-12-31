@@ -317,6 +317,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "cpanfile.snapshot"))) {
+            val outcome = runCatching { checkCpanfile(project) }.getOrElse {
+                Outcome(emptyList(), "cpanfile: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -325,7 +332,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, or a root *.opam with a matching *.opam.locked)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, or cpanfile with cpanfile.snapshot)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -5676,6 +5683,143 @@ internal object LockfileConsistencyCheck {
             if (char == '#' && !quoted) return line.substring(0, index)
         }
         require(!quoted) { "Unterminated opam string" }
+        return line
+    }
+
+    private val cpanModule = Regex("""[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z0-9_]+)*""")
+    private val cpanVersion = Regex("""[vV]?[0-9]+(?:[._][0-9]+)*""")
+    private val cpanRange = Regex("""(?:>=|<=|!=|>|<)\s*([vV]?[0-9]+(?:[._][0-9]+)*)""")
+    private val cpanBlock = Regex("""^(on|feature)\s+(?:'([^']+)'|"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))\s*=>\s*sub\s*\{$""")
+    private val cpanDeclaration = Regex(
+        """^(requires|test_requires|author_requires|recommends|suggests|conflicts)\s+(['"])([^'"]+)\2(?:\s*(?:,|=>)\s*(['"])([^'"]+)\4)?\s*;$""",
+    )
+
+    private data class CpanDecl(val section: String, val name: String, val exactVersion: String?)
+
+    /** Compares exact cpanfile pins with module versions provided by cpanfile.snapshot. */
+    private fun checkCpanfile(project: File): Outcome {
+        val manifestFile = File(project, "cpanfile")
+        val lockFile = File(project, "cpanfile.snapshot")
+        if (!present(manifestFile)) return Outcome(emptyList(), "cpanfile: no cpanfile present.")
+        val declared = parseCpanfile(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseCpanSnapshot(readText(lockFile, LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val lockVersion = locked.versions[dep.name]
+            val status = when {
+                dep.exactVersion == null -> Status.UNCHECKED
+                dep.name in locked.conflicts -> error("Conflicting snapshot module versions")
+                lockVersion == null -> Status.MISSING_FROM_LOCK
+                lockVersion == "undef" -> error("Snapshot module version is undefined")
+                lockVersion == dep.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("cpanfile", dep.section, dep.name, status)
+        }.sortedWith(compareBy({ it.section }, { it.name }))
+        return summary(
+            "cpanfile",
+            rows,
+                "Only requires, test_requires, and author_requires entries pinned as '== version' compare with the " +
+                "cpanfile.snapshot provides version; bare names, bare minimum versions, and range operators stay unchecked. " +
+                "The perl requirement is ignored. recommends, suggests, conflicts, lock-only modules, and full resolution are not compared. " +
+                "No carton, cpanm, or package manager command was executed.",
+        )
+    }
+
+    private fun parseCpanfile(text: String): List<CpanDecl> {
+        val result = mutableListOf<CpanDecl>()
+        val seen = mutableSetOf<String>()
+        var depth = 0
+        for (raw in text.lineSequence()) {
+            val line = stripCpanComment(raw).trim()
+            if (line.isEmpty() || line == "use strict;" || line == "use warnings;") continue
+            if (cpanBlock.matches(line)) {
+                require(depth == 0) { "Nested cpanfile block" }
+                depth = 1
+                continue
+            }
+            if (line == "};") {
+                require(depth == 1) { "Unmatched cpanfile block end" }
+                depth = 0
+                continue
+            }
+            val match = cpanDeclaration.matchEntire(line) ?: error("Unsupported cpanfile line")
+            val kind = match.groupValues[1]
+            if (kind !in setOf("requires", "test_requires", "author_requires")) continue
+            val name = match.groupValues[3]
+            require(cpanModule.matches(name)) { "Unsupported cpanfile module name" }
+            if (name == "perl") continue
+            require(seen.add(name)) { "Duplicate cpanfile module" }
+            val requirement = match.groupValues[5]
+            val exact = when {
+                requirement.isEmpty() -> null
+                requirement.startsWith("==") -> {
+                    val version = requirement.removePrefix("==").trim()
+                    require(cpanVersion.matches(version)) { "Unsupported cpanfile exact version" }
+                    version
+                }
+                else -> {
+                    require(cpanVersion.matches(requirement) || cpanRange.matches(requirement)) { "Unsupported cpanfile version" }
+                    null
+                }
+            }
+            result += CpanDecl(kind, name, exact)
+            require(result.size <= MAX_DECLARATIONS) { "Too many cpanfile dependencies" }
+        }
+        require(depth == 0) { "Unterminated cpanfile block" }
+        return result
+    }
+
+    private data class CpanSnapshot(val versions: Map<String, String>, val conflicts: Set<String>)
+
+    private fun parseCpanSnapshot(text: String): CpanSnapshot {
+        val lines = text.lineSequence().toList()
+        require(lines.isNotEmpty() && lines[0] == "# carton snapshot format: version 1.0") { "Unsupported cpanfile.snapshot header" }
+        require(lines.getOrNull(1) == "DISTRIBUTIONS") { "Missing cpanfile.snapshot distributions" }
+        val result = linkedMapOf<String, String>()
+        val conflicts = mutableSetOf<String>()
+        var section: String? = null
+        var sawDistribution = false
+        for (line in lines.drop(2)) {
+            if (line.isEmpty()) continue
+            when {
+                line.startsWith("  ") && !line.startsWith("    ") -> {
+                    require(line.trim() == line.removePrefix("  ") && line.none { it == ':' }) { "Unsupported snapshot distribution" }
+                    sawDistribution = true
+                    section = null
+                }
+                line.startsWith("    ") && !line.startsWith("      ") && line.trim().endsWith(":") -> {
+                    require(sawDistribution) { "Snapshot section before a distribution" }
+                    section = line.trim()
+                }
+                line.startsWith("      ") && section == "provides:" -> {
+                    val split = line.trim().lastIndexOf(' ')
+                    require(split > 0) { "Malformed snapshot provides entry" }
+                    val name = line.trim().substring(0, split)
+                    val version = line.trim().substring(split + 1)
+                    require(cpanModule.matches(name)) { "Unsupported snapshot module name" }
+                    require(version == "undef" || cpanVersion.matches(version)) { "Unsupported snapshot module version" }
+                    val previous = result.putIfAbsent(name, version)
+                    if (previous != null && previous != version) conflicts += name
+                    require(result.size <= MAX_LOCK_ENTRIES) { "Too many cpanfile.snapshot modules" }
+                }
+                line.startsWith("      ") -> require(sawDistribution && section != null) { "Snapshot entry outside a section" }
+                line.startsWith("    ") -> require(sawDistribution) { "Snapshot field before a distribution" }
+                else -> error("Unsupported cpanfile.snapshot line")
+            }
+        }
+        require(sawDistribution) { "Empty cpanfile.snapshot" }
+        return CpanSnapshot(result, conflicts)
+    }
+
+    private fun stripCpanComment(line: String): String {
+        var quote: Char? = null
+        for (index in line.indices) {
+            val char = line[index]
+            if (quote == null && (char == '\'' || char == '"')) quote = char
+            else if (char == quote) quote = null
+            if (char == '#' && quote == null) return line.substring(0, index)
+        }
+        require(quote == null) { "Unterminated cpanfile string" }
         return line
     }
 }
