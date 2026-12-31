@@ -21,6 +21,7 @@ class CargoDependencyMutationTest {
         assertNull(CargoDependencyMutation.validate("serde", set, "01.0.0"))
         assertNull(CargoDependencyMutation.validate("serde", set, "1.0.0-01"))
         assertNull(CargoDependencyMutation.validate("serde", remove, "1.0.0"))
+        assertNull(CargoDependencyMutation.validate("serde", set, "1.0.0", "target.foo"))
     }
 
     @Test fun commandIsPrivateOfflineAndNeverAppliesDiff() {
@@ -81,6 +82,28 @@ class CargoDependencyMutationTest {
             val (changeCode, changeOutput) = run(CargoDependencyMutation.previewCommand(set(version = "1.0.220")))
             assertEquals(changeOutput, 0, changeCode)
             assertTrue(changeOutput.contains("+serde = \"=1.0.220\"  # keep annotation"))
+
+            manifest.writeText(original)
+            val dev = CargoDependencyMutation.validate("serde", CargoDependencyMutation.Action.SET, "1.0.220", "dev-dependencies")!!
+            val (devCode, devOutput) = run(CargoDependencyMutation.previewCommand(dev))
+            assertEquals(devOutput, 0, devCode)
+            assertEquals(original, manifest.readText())
+            File(root, "dev.patch").writeText(ReviewedRepairPatch.parse(devOutput).getOrThrow().text)
+            assertEquals(0, run("git apply dev.patch").first)
+            assertEquals(original.replace("[dev-dependencies]\nserde = \"1.0\"", "[dev-dependencies]\nserde = \"=1.0.220\""), manifest.readText())
+            val build = CargoDependencyMutation.validate("cc", CargoDependencyMutation.Action.SET, "1.0.99", "build-dependencies")!!
+            val (buildCode, buildOutput) = run(CargoDependencyMutation.previewCommand(build))
+            assertEquals(buildOutput, 0, buildCode)
+            File(root, "build.patch").writeText(ReviewedRepairPatch.parse(buildOutput).getOrThrow().text)
+            assertEquals(0, run("git apply build.patch").first)
+            assertTrue(manifest.readText().contains("[build-dependencies]\ncc = \"=1.0.99\""))
+            val removeBuild = CargoDependencyMutation.validate("cc", CargoDependencyMutation.Action.REMOVE, null, "build-dependencies")!!
+            val (removeBuildCode, removeBuildOutput) = run(CargoDependencyMutation.previewCommand(removeBuild))
+            assertEquals(removeBuildOutput, 0, removeBuildCode)
+            File(root, "remove-build.patch").writeText(ReviewedRepairPatch.parse(removeBuildOutput).getOrThrow().text)
+            assertEquals(0, run("git apply remove-build.patch").first)
+            assertFalse(manifest.readText().contains("cc = "))
+            assertTrue(manifest.readText().contains("serde = \"1.0\"  # keep annotation"))
 
             manifest.writeText(original)
             val remove = CargoDependencyMutation.validate("serde", CargoDependencyMutation.Action.REMOVE, null)!!
