@@ -429,6 +429,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "dependencies.lock"))) {
+            val outcome = runCatching { checkIdfLock(project) }.getOrElse {
+                Outcome(emptyList(), "idf: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -437,7 +444,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, or Berksfile with Berksfile.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, or idf_component.yml with dependencies.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -8708,4 +8715,191 @@ internal object LockfileConsistencyCheck {
     private val berksGraph = Regex("""^([A-Za-z0-9][A-Za-z0-9._-]{0,63}) \(([0-9]+(?:\.[0-9A-Za-z]+)*)\)$""")
     private val berksOptionKeys = setOf("git", "ref", "path", "branch", "tag", "github")
     private data class BerksDecl(val name: String, val exact: String?)
+
+    private fun checkIdfLock(project: File): Outcome {
+        val rootManifest = File(project, "idf_component.yml")
+        val mainDir = File(project, "main")
+        val mainManifest = File(mainDir, "idf_component.yml")
+        val hasRoot = present(rootManifest)
+        val hasMain = present(mainManifest)
+        require(!(hasRoot && hasMain)) { "Both ESP-IDF component manifests are present" }
+        if (!hasRoot && !hasMain) return Outcome(emptyList(), "idf: no idf_component.yml present.")
+        if (hasMain) {
+            require(Files.isDirectory(mainDir.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                mainDir.canonicalFile == mainDir.absoluteFile) { "ESP-IDF main directory must be a real directory" }
+        }
+        val manifestFile = if (hasRoot) rootManifest else mainManifest
+        val declared = parseIdfManifest(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseIdfLock(readText(File(project, "dependencies.lock"), LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val version = locked[dep.name]
+            val status = when {
+                version == null -> Status.MISSING_FROM_LOCK
+                dep.kind == IdfKind.UNCHECKED -> Status.UNCHECKED
+                dep.kind == IdfKind.EXACT -> if (idfComparable(version) == dep.version) Status.MATCH else Status.DIFFERENT
+                else -> if (cargoCaretMatches(dep.version!!, idfComparable(version))) Status.MATCH else Status.DIFFERENT
+            }
+            Row("idf", "dependencies", dep.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "idf",
+            rows,
+            "idf_component.yml dependency versions compare with dependencies.lock. " +
+                "A caret version compares with Cargo caret rules, and an exact version compares directly. " +
+                "A trailing ~ rebuild suffix on the locked version is ignored. " +
+                "A range, git, or path dependency stays unchecked when the lock contains that component. " +
+                "Component manifests outside the project root and main/, lock-only components, and full resolution are not compared. " +
+                "No idf.py command was executed.",
+        )
+    }
+
+    private fun parseIdfManifest(text: String): List<IdfDecl> {
+        val result = mutableListOf<IdfDecl>()
+        val seen = mutableSetOf<String>()
+        var inDependencies = false
+        var current: String? = null
+        var version: String? = null
+        var sourced = false
+        fun flush() {
+            val name = current ?: return
+            require(idfName.matches(name) && seen.add(name)) { "Unsupported or duplicate ESP-IDF dependency" }
+            val declared = version
+            val kind = when {
+                sourced || declared == null -> IdfKind.UNCHECKED
+                declared.startsWith("^") && stableSemver.matches(declared.substring(1)) -> IdfKind.CARET
+                stableSemver.matches(declared) -> IdfKind.EXACT
+                else -> IdfKind.UNCHECKED
+            }
+            val comparable = if (kind == IdfKind.CARET) declared!!.substring(1) else declared
+            result += IdfDecl(name, kind, comparable)
+            require(result.size <= MAX_DECLARATIONS) { "Too many ESP-IDF dependencies" }
+            current = null
+            version = null
+            sourced = false
+        }
+        for (raw in text.lineSequence()) {
+            val line = stripIdfComment(raw)
+            if (line.isBlank()) continue
+            val indent = line.indexOfFirst { it != ' ' }.let { if (it < 0) line.length else it }
+            val trimmed = line.trim()
+            if (indent == 0) {
+                flush()
+                inDependencies = trimmed == "dependencies:"
+                if (!inDependencies) require(trimmed.endsWith(":")) { "Unsupported ESP-IDF manifest line" }
+                continue
+            }
+            if (!inDependencies) continue
+            if (indent == 2) {
+                flush()
+                val parts = trimmed.split(":", limit = 2)
+                require(parts.size == 2) { "Unsupported ESP-IDF dependency" }
+                current = parts[0].trim().removeSurrounding("\"")
+                val value = parts[1].trim()
+                if (value.isNotEmpty()) version = idfScalar(value)
+                continue
+            }
+            require(current != null && indent >= 4) { "Unsupported ESP-IDF dependency indent" }
+            if (indent > 4) continue
+            val parts = trimmed.split(":", limit = 2)
+            require(parts.size == 2) { "Unsupported ESP-IDF dependency field" }
+            when (parts[0].trim()) {
+                "version" -> {
+                    require(version == null) { "Duplicate ESP-IDF dependency version" }
+                    version = idfScalar(parts[1].trim())
+                }
+                "git", "path", "override_path" -> sourced = true
+                else -> {}
+            }
+        }
+        flush()
+        return result
+    }
+
+    private fun parseIdfLock(text: String): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        var section = ""
+        var current: String? = null
+        var version: String? = null
+        var lockVersion = false
+        fun flush() {
+            val name = current ?: return
+            val ver = version
+            require(idfName.matches(name) && ver != null && idfLockVersion.matches(ver)) { "Unsupported dependencies.lock component" }
+            require(result.put(name, ver) == null) { "Duplicate dependencies.lock component" }
+            require(result.size <= MAX_LOCK_ENTRIES) { "Too many dependencies.lock components" }
+            current = null
+            version = null
+        }
+        for (raw in text.lineSequence()) {
+            val line = stripIdfComment(raw)
+            if (line.isBlank()) continue
+            val indent = line.indexOfFirst { it != ' ' }.let { if (it < 0) line.length else it }
+            val trimmed = line.trim()
+            if (indent == 0) {
+                if (trimmed.startsWith("- ")) {
+                    require(section in setOf("direct_dependencies", "targets")) { "Unsupported dependencies.lock list" }
+                    continue
+                }
+                flush()
+                val parts = trimmed.split(":", limit = 2)
+                require(parts.size == 2) { "Unsupported dependencies.lock line" }
+                section = parts[0].trim()
+                require(section in setOf("dependencies", "direct_dependencies", "manifest_hash", "targets", "target", "version")) {
+                    "Unsupported dependencies.lock section"
+                }
+                if (section == "version") {
+                    require(!lockVersion && parts[1].trim() in setOf("1.0.0", "2.0.0", "3.0.0")) { "Unsupported dependencies.lock version" }
+                    lockVersion = true
+                }
+                continue
+            }
+            if (section != "dependencies") continue
+            if (indent == 2) {
+                flush()
+                require(trimmed.endsWith(":")) { "Unsupported dependencies.lock component" }
+                current = trimmed.removeSuffix(":").trim().removeSurrounding("\"")
+                continue
+            }
+            require(current != null) { "Unsupported dependencies.lock indent" }
+            if (indent > 4) continue
+            require(indent == 4) { "Unsupported dependencies.lock indent" }
+            if (trimmed.startsWith("version:")) {
+                require(version == null) { "Duplicate dependencies.lock version" }
+                version = idfScalar(trimmed.substringAfter(":").trim())
+            }
+        }
+        flush()
+        require(lockVersion && result.isNotEmpty()) { "dependencies.lock has no components" }
+        return result
+    }
+
+    private fun idfComparable(version: String): String = version.replace(Regex("""~[0-9]+$"""), "")
+
+    private fun idfScalar(raw: String): String {
+        val value = raw.trim()
+        require(value.isNotEmpty() && value.length <= 128) { "Unsupported ESP-IDF version" }
+        if ((value.startsWith("\"") && value.endsWith("\"")) || (value.startsWith("'") && value.endsWith("'"))) {
+            return value.substring(1, value.length - 1)
+        }
+        require(!value.startsWith("\"") && !value.startsWith("'")) { "Unterminated ESP-IDF quote" }
+        return value
+    }
+
+    private fun stripIdfComment(raw: String): String {
+        var quoted: Char? = null
+        for (index in raw.indices) {
+            val char = raw[index]
+            if (quoted != null) {
+                if (char == quoted) quoted = null
+            } else if (char == '"' || char == '\'') quoted = char
+            else if (char == '#') return raw.substring(0, index)
+        }
+        require(quoted == null) { "Unterminated ESP-IDF quote" }
+        return raw
+    }
+
+    private val idfName = Regex("""[A-Za-z0-9][A-Za-z0-9._/-]{0,127}""")
+    private val idfLockVersion = Regex("""[0-9]+(?:\.[0-9A-Za-z]+)*(?:~[0-9]+)?""")
+    private enum class IdfKind { EXACT, CARET, UNCHECKED }
+    private data class IdfDecl(val name: String, val kind: IdfKind, val version: String?)
 }
