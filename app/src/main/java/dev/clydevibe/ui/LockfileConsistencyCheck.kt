@@ -217,13 +217,20 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "paket.lock"))) {
+            val outcome = runCatching { checkPaket(project) }.getOrElse {
+                Outcome(emptyList(), "Paket: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock or uv.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
                 "root build.gradle or build.gradle.kts with gradle.lockfile, a root *.csproj with packages.lock.json, " +
                 "pubspec.yaml with pubspec.lock, Podfile with Podfile.lock, mix.exs with mix.lock, " +
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
-                "or Cartfile with Cartfile.resolved)."
+                "Cartfile with Cartfile.resolved, or paket.dependencies with paket.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -3753,5 +3760,147 @@ internal object LockfileConsistencyCheck {
         var normalized = url.lowercase().trimEnd('/')
         if (normalized.endsWith(".git")) normalized = normalized.removeSuffix(".git")
         return normalized
+    }
+
+    private data class PaketDecl(val section: String, val name: String, val exactVersion: String?)
+
+    private val paketPackageName = Regex("""[A-Za-z0-9_.-]+""")
+    private val paketExactVersion = Regex("""[0-9]+\.[0-9]+(?:\.[0-9]+)*(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?""")
+    private val paketIgnoredDirective = Regex(
+        """^(?:source|framework|storage|redirects|strategy|lowest_matching|highest_matching|generate_load_scripts|references|content|copy_local|import_targets|frameworkRestriction|license_download)\b.*""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val paketNugetDeclaration = Regex("""(?i)^nuget\s+([A-Za-z0-9_.-]+)(?:\s+(.*))?$""")
+    private val paketUncheckedSource = Regex("""(?i)^(github|git|gist|http|clitool)\s+(\S+)(?:\s+.*)?$""")
+    private val paketLockGroupHeader = Regex("""^[A-Z][A-Z0-9_]*\s*$""")
+    private val paketLockRemote = Regex("""^ {2}remote:\s+\S+\s*$""")
+    private val paketLockSpecs = Regex("""^ {2}specs:\s*$""")
+    private val paketLockNugetEntry = Regex("""^ {4}([A-Za-z0-9_.-]+)\s+\(([^)]+)\)(?:\s+-.*)?\s*$""")
+    private val paketLockNested = Regex("""^ {6,}[A-Za-z0-9_.-]+\s+\([^)]+\)\s*$""")
+
+    private fun checkPaket(project: File): Outcome {
+        val depsFile = File(project, "paket.dependencies")
+        val lockFile = File(project, "paket.lock")
+        if (!present(depsFile)) return Outcome(emptyList(), "Paket: no paket.dependencies present.")
+        val declared = parsePaketDependencies(readText(depsFile, MANIFEST_BYTES))
+        val locked = parsePaketLock(readText(lockFile, LOCK_BYTES))
+        val rows = declared.map { decl ->
+            val lockVersion = locked[decl.name.lowercase()]
+            val status = when {
+                decl.exactVersion == null -> Status.UNCHECKED
+                lockVersion == null -> Status.MISSING_FROM_LOCK
+                !paketExactVersion.matches(lockVersion) -> Status.UNCHECKED
+                lockVersion == decl.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("Paket", decl.section, decl.name, status)
+        }.sortedWith(compareBy({ it.section }, { it.name.lowercase() }))
+        return summary(
+            "Paket",
+            rows,
+            "Only exact nuget declarations in paket.dependencies compare with paket.lock NUGET versions; " +
+                "ranges, non-nuget sources, group sections, and lock-only packages are not compared. " +
+                "Non-exact lock versions stay unchecked. No paket command was executed; the check does not prove restored packages.",
+        )
+    }
+
+    private fun parsePaketDependencies(text: String): List<PaketDecl> {
+        if (text.lineSequence().any { stripPaketLineComment(it).trim().matches(Regex("""(?i)^group\b.*""")) }) {
+            error("Paket group sections are not supported")
+        }
+        val result = mutableListOf<PaketDecl>()
+        val seen = mutableSetOf<String>()
+        for (raw in text.lineSequence()) {
+            val line = stripPaketLineComment(raw).trim()
+            if (line.isEmpty() || paketIgnoredDirective.matches(line)) continue
+            val nuget = paketNugetDeclaration.matchEntire(line)
+            if (nuget != null) {
+                val name = nuget.groupValues[1]
+                require(paketPackageName.matches(name)) { "Unsupported paket.dependencies nuget line" }
+                val rest = nuget.groupValues[2].trim()
+                val exact = when {
+                    rest.isEmpty() -> null
+                    rest.startsWith("==") -> {
+                        val version = rest.removePrefix("==").trim()
+                        require(version.isNotEmpty() && !version.contains(' ') && paketExactVersion.matches(version)) {
+                            "Unsupported paket.dependencies nuget line"
+                        }
+                        version
+                    }
+                    !rest.contains(' ') && paketExactVersion.matches(rest) -> rest
+                    else -> {
+                        require(rest.length <= 256) { "Unsupported paket.dependencies nuget line" }
+                        null
+                    }
+                }
+                val identity = name.lowercase()
+                require(seen.add(identity)) { "Duplicate paket.dependencies dependency" }
+                result += PaketDecl("nuget", name, exact)
+                require(result.size <= MAX_DECLARATIONS) { "Too many declarations" }
+                continue
+            }
+            val other = paketUncheckedSource.matchEntire(line)
+            if (other != null) {
+                val section = other.groupValues[1].lowercase()
+                val label = other.groupValues[2]
+                require(label.length in 1..512 && label.none { it.isWhitespace() }) { "Unsupported paket.dependencies source line" }
+                val identity = "$section:$label".lowercase()
+                require(seen.add(identity)) { "Duplicate paket.dependencies dependency" }
+                result += PaketDecl(section, label, null)
+                require(result.size <= MAX_DECLARATIONS) { "Too many declarations" }
+                continue
+            }
+            error("Unsupported paket.dependencies line")
+        }
+        return result
+    }
+
+    private fun parsePaketLock(text: String): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        var inNuget = false
+        var inSpecs = false
+        for (raw in text.lineSequence()) {
+            if (raw.isBlank()) continue
+            require(!raw.trimStart().startsWith("GROUP", ignoreCase = true)) { "Paket group sections are not supported" }
+            if (!raw.first().isWhitespace()) {
+                val header = raw.trim()
+                require(paketLockGroupHeader.matches(header)) { "Unsupported paket.lock header" }
+                inNuget = header == "NUGET"
+                inSpecs = false
+                continue
+            }
+            if (!inNuget) continue
+            if (inSpecs) {
+                require(raw.first() == ' ') { "Unsupported paket.lock specs line" }
+                continue
+            }
+            when {
+                paketLockRemote.matches(raw) || paketLockSpecs.matches(raw) -> inSpecs = paketLockSpecs.matches(raw)
+                paketLockNested.matches(raw) -> Unit
+                else -> {
+                    val match = paketLockNugetEntry.matchEntire(raw) ?: error("Unsupported paket.lock NUGET line")
+                    val name = match.groupValues[1]
+                    val version = match.groupValues[2].trim()
+                    require(paketPackageName.matches(name) && version.isNotEmpty() && version.length <= 256) {
+                        "Unsupported paket.lock NUGET entry"
+                    }
+                    val identity = name.lowercase()
+                    require(result.put(identity, version) == null) { "Duplicate paket.lock NUGET entry" }
+                    require(result.size <= MAX_LOCK_ENTRIES)
+                }
+            }
+        }
+        return result
+    }
+
+    private fun stripPaketLineComment(raw: String): String {
+        var index = 0
+        while (index < raw.length - 1) {
+            if (raw[index] == '/' && raw[index + 1] == '/' && (index == 0 || raw[index - 1] != ':')) {
+                return raw.substring(0, index)
+            }
+            index++
+        }
+        return raw
     }
 }
