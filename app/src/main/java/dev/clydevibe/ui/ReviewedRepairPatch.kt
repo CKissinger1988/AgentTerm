@@ -50,6 +50,8 @@ internal object ReviewedRepairPatch {
         val changes = mutableListOf<Change>()
         var i = 0
         while (i < lines.size) {
+            while (i < lines.size && lines[i].isEmpty()) i++
+            if (i == lines.size) break
             val match = header.matchEntire(lines[i++]) ?: error("Expected a standard diff --git header.")
             val source = match.groupValues[1]
             val destination = match.groupValues[2]

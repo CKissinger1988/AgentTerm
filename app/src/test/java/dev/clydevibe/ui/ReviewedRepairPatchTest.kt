@@ -528,6 +528,22 @@ class ReviewedRepairPatchTest {
             assertFalse(blob.exists())
             assertTrue(ok("git diff --cached --name-only").isBlank())
             ok(ReviewedRepairPatch.verificationPrefix(delete, deleteHead))
+            ok("git checkout -- blob.bin")
+
+            File(root, "note.txt").writeText("old\n")
+            ok("git add note.txt && git commit -qm note")
+            blob.writeBytes(byteArrayOf(4, 3, 2, 1, 0))
+            File(root, "note.txt").writeText("new\n")
+            val mixedText = gitDiff()
+            ok("git checkout -- blob.bin note.txt")
+            val mixed = ReviewedRepairPatch.parse(mixedText).getOrThrow()
+            assertEquals(2, mixed.changes.size)
+            assertTrue(mixed.changes.any { it.binary })
+            val mixedHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(mixed)))!!
+            ok(ReviewedRepairPatch.command(mixed, mixedHead))
+            assertArrayEquals(byteArrayOf(4, 3, 2, 1, 0), blob.readBytes())
+            assertEquals("new\n", File(root, "note.txt").readText())
+            ok(ReviewedRepairPatch.verificationPrefix(mixed, mixedHead))
         } finally {
             root.deleteRecursively()
         }
