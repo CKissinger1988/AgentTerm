@@ -176,4 +176,40 @@ class LockfileConsistencyCheckTest {
         assertEquals(LockfileConsistencyCheck.Status.UNCHECKED, s["Pipfile" to "requests"])
         assertEquals(LockfileConsistencyCheck.Status.MISSING_FROM_LOCK, s["Pipfile" to "missing"])
     }
+    @Test fun sharedComposerDevDependencyAndCargoMetadataDoNotCreateFalseMismatches() {
+        put("composer.json", """{"require":{"acme/shared":"1.0.0"},"require-dev":{"acme/shared":"1.0.0"}}""")
+        put("composer.lock", """{"packages":[{"name":"acme/shared","version":"v1.0.0"}],"packages-dev":[]}""")
+        put("Cargo.toml", "[dependencies]\nexact = \"= 1.2.3\"\ncaret = \"1.2.3\"\ninvalid = \"=not-a-version\"\n")
+        put("Cargo.lock", """
+            [[package]]
+            name = "exact"
+            version = "1.2.3+build"
+            [[package]]
+            name = "caret"
+            version = "1.3.0+build"
+            [[package]]
+            name = "invalid"
+            version = "1.0.0"
+        """.trimIndent())
+        val rows = LockfileConsistencyCheck.inspectAll(temp.root).rows
+        assertEquals(2, rows.count { it.ecosystem == "Composer" && it.status == LockfileConsistencyCheck.Status.MATCH })
+        val s = rows.associate { it.name to it.status }
+        assertEquals(LockfileConsistencyCheck.Status.MATCH, s["exact"])
+        assertEquals(LockfileConsistencyCheck.Status.MATCH, s["caret"])
+        assertEquals(LockfileConsistencyCheck.Status.UNCHECKED, s["invalid"])
+    }
+
+    @Test fun parenthesizedGemCallsAreComparedButBlockCommentsIgnored() {
+        put("Gemfile", """
+            =begin
+            gem "ignored", "1.0.0"
+            =end
+            gem("rake", "13.1.0") # simple call
+            gem("other")
+        """.trimIndent())
+        put("Gemfile.lock", "GEM\n  specs:\n    rake (13.1.0)\n    other (1.0.0)\n")
+        val rows = LockfileConsistencyCheck.inspectAll(temp.root).rows
+        assertEquals(setOf("rake", "other"), rows.map { it.name }.toSet())
+        assertTrue(rows.all { it.status == LockfileConsistencyCheck.Status.MATCH })
+    }
 }
