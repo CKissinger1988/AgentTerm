@@ -98,7 +98,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Reviewed repair now also accepts bounded rename-and-text-edit diffs with explicit destructive-operation confirmation, matching rename headers, validated text hunks, unchanged mode, collision checks and real Git check/apply/reverse-check regression coverage. Binary and mode changes remain rejected.
 
-**Remaining:** deeper execution-path analysis, broader repair formats, and independently verified review evidence beyond the user-reported patch review.
+- Bounded execution-path analysis for retained redacted task logs: extracts failing Gradle tasks, the last 12 task steps, up to 40 relative source locations (Kotlin/Java, TypeScript, C/C++/Go-style colon diagnostics, Rust arrows, Python tracebacks), up to 20 failed test identities and a small exception chain. Unsafe, absolute, hidden or traversal paths are refused. Task triage and diagnosis prompts include the clues; source locations open only through the guarded project file check and select the reported line only after the file opens. Clues are not a verified root cause.
+
+**Remaining:** deeper execution-path analysis (structured task/source clues implemented above; cross-task causal graphs and post-repair verification links remain), broader repair formats, and independently verified review evidence beyond the user-reported patch review.
 
 
 ### Phase 5 — Android device bridge and visual debugging

@@ -83,6 +83,7 @@ internal class UsbPermissionBridge(
 ) {
     private val server = AtomicReference<ServerSocket?>(null)
     private val activeClient = AtomicReference<Socket?>(null)
+    val isReady: Boolean get() = server.get()?.isClosed == false
 
     @Synchronized
     fun start() {

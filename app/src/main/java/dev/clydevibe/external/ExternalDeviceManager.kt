@@ -645,7 +645,7 @@ class ExternalDeviceManager(private val context: Context) {
     }
 
     fun status(): String =
-        "Bridge: ${if (tcpReady) "127.0.0.1:$TCP_PORT" else tcpError ?: "starting"}\nActive: $activeName"
+        "Bridge: ${if (tcpReady) "127.0.0.1:$TCP_PORT" else tcpError ?: "starting"} (USB permission control: ${if (usbPermissionBridge?.isReady == true) "127.0.0.1:${UsbPermissionBridgePolicy.PORT}" else "unavailable"})\nActive: $activeName"
 
     private fun startTcpServer() {
         try {

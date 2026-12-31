@@ -4639,6 +4639,8 @@ jobs:
                 } else refreshExternalDeviceStatus()
             }
         }
+        labels.add("USB permission bridge status (Linux shell)")
+        actions.add { showUsbPermissionBridgeStatus() }
         labels.add("Scan for BLE UART / OBD-II adapters")
         actions.add { scanBleAdapters() }
         if (usb.isEmpty()) labels.add("USB: no devices found")
@@ -4646,7 +4648,7 @@ jobs:
 
         AlertDialog.Builder(this)
             .setTitle("External devices")
-            .setMessage("${manager.status()}\n\nBluetooth supports paired SPP plus BLE UART adapters. USB serial support uses chipset drivers for FTDI, CP210x, CH34x, PL2303, CDC-ACM, and others. After connecting, use `clydevibe-device` in OpenCode or a shell.")
+            .setMessage("${manager.status()}\n\nBluetooth supports paired SPP plus BLE UART adapters. USB serial support uses chipset drivers for FTDI, CP210x, CH34x, PL2303, CDC-ACM, and others. Linux/PRoot sessions can inspect/request Android USB permission with `clydevibe-usb list|status|request VID:PID` (Android system dialog still required); serial data remains on localhost 35001 after approval. Use `clydevibe-device` in OpenCode or a shell for the data bridge.")
             .setItems(labels.toTypedArray()) { _, index ->
                 if (index in actions.indices) actions[index]()
             }
@@ -4692,6 +4694,40 @@ jobs:
     private fun refreshExternalDeviceStatus() {
         val status = service?.externalDevices?.status() ?: "Device bridge unavailable"
         Toast.makeText(this, status, Toast.LENGTH_LONG).show()
+    }
+
+    private fun showUsbPermissionBridgeStatus() {
+        val manager = service?.externalDevices
+        if (manager == null) {
+            Toast.makeText(this, "Device bridge is starting…", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val detail = StringBuilder()
+        detail.append(manager.status())
+        detail.append("\n\nLinux/PRoot permission control (localhost ")
+        detail.append(dev.clydevibe.external.UsbPermissionBridgePolicy.PORT)
+        detail.append("):\n")
+        val usb = manager.usbDevices()
+        if (usb.isEmpty()) {
+            detail.append("No USB serial devices detected.\n")
+        } else {
+            usb.forEach { device ->
+                detail.append("• ")
+                detail.append(dev.clydevibe.external.UsbPermissionBridgePolicy.deviceId(device))
+                detail.append(" ")
+                detail.append(device.productName ?: "USB device")
+                detail.append(" [")
+                detail.append(manager.usbDriverName(device))
+                detail.append("]\n")
+            }
+        }
+        detail.append("\nUse in Linux shell: clydevibe-usb list | status VID:PID | request VID:PID")
+        detail.append("\nRequest triggers Android's normal USB permission dialog; no permission is bypassed.")
+        AlertDialog.Builder(this)
+            .setTitle("USB permission bridge")
+            .setMessage(detail.toString())
+            .setPositiveButton("OK", null)
+            .show()
     }
 
     private fun requestStorage() {
