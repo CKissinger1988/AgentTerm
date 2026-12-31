@@ -2434,6 +2434,48 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun previewPubspecDependencyMutation(request: PubspecDependencyMutation.Request) =
         previewDependencyManifestPatch("pubspec.yaml", PubspecDependencyMutation.previewCommand(request), "Python and Git")
 
+    private fun showNuGetDependencyMutation() {
+        if (!repairReady()) return
+        AlertDialog.Builder(this).setTitle("Review NuGet PackageReference change")
+            .setItems(arrayOf("Add or change exact version", "Remove PackageReference")) { _, index ->
+                val action = if (index == 0) NuGetDependencyMutation.Action.SET else NuGetDependencyMutation.Action.REMOVE
+                val name = EditText(this).apply {
+                    hint = "Package id (e.g. Newtonsoft.Json)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(128))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact version (e.g. 13.0.3)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(name)
+                    if (action == NuGetDependencyMutation.Action.SET) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare csproj change")
+                    .setMessage("Edit one PackageReference in the single root csproj on a private snapshot. Exact literal versions only. Ranges, MSBuild properties, conditioned references, duplicate package ids, and Directory.Packages.props are refused. No dotnet or NuGet command runs, and packages.lock.json is not changed.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = NuGetDependencyMutation.validate(name.text.toString().trim(), action,
+                            if (action == NuGetDependencyMutation.Action.SET) version.text.toString().trim() else null)
+                        if (request == null) name.error = "Enter a package id and, for changes, an exact version."
+                        else if (repairReady()) {
+                            dialog.dismiss()
+                            previewNuGetDependencyMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewNuGetDependencyMutation(request: NuGetDependencyMutation.Request) =
+        previewDependencyManifestPatch(NuGetDependencyMutation.MANIFEST, NuGetDependencyMutation.previewCommand(request), "Python and Git")
+
     private fun showPipfileDependencyMutation() {
         if (!repairReady()) return
         AlertDialog.Builder(this).setTitle("Review Pipfile declaration change")
@@ -2524,7 +2566,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     /** Dependency flows pass the same single-file, bounded Git patch and explicit review gate. */
     private fun previewDependencyManifestPatch(manifest: String, command: String, toolLabel: String) {
-        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Pipfile", "pyproject.toml", "Gemfile", "Cargo.toml", "composer.json", "pom.xml", "pubspec.yaml", GradleVersionCatalogMutation.PATH))
+        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Pipfile", "pyproject.toml", "Gemfile", "Cargo.toml", "composer.json", "pom.xml", "pubspec.yaml", NuGetDependencyMutation.MANIFEST, GradleVersionCatalogMutation.PATH))
         val dialog = AlertDialog.Builder(this).setTitle("Preparing private manifest diff")
             .setMessage("Preparing a private $manifest snapshot. No packages are installed or downloaded.")
             .setCancelable(false).show()
@@ -2538,7 +2580,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 if (isFinishing || isDestroyed) return
                 dialog.dismiss()
                 val patch = if (exitCode == 0 && error == null) ReviewedRepairPatch.parse(output.toString()).getOrNull() else null
-                if (patch == null || patch.paths != listOf(manifest) ||
+                val pathAccepted = if (manifest == NuGetDependencyMutation.MANIFEST) {
+                    patch?.paths?.singleOrNull()?.let(NuGetDependencyMutation::acceptsPatchPath) == true
+                } else patch?.paths == listOf(manifest)
+                if (patch == null || !pathAccepted ||
                     patch.changes.singleOrNull()?.operation != ReviewedRepairPatch.Operation.MODIFY) {
                     Toast.makeText(this@ProjectIdeActivity,
                         "No bounded $manifest diff was prepared. Check $toolLabel and Git availability and the declaration.", Toast.LENGTH_LONG).show()
@@ -5505,6 +5550,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Review Composer dependency change" to { showComposerDependencyMutation() },
             "Review Gemfile gem change" to { showRubygemMutation() },
             "Review pubspec.yaml dependency change" to { showPubspecDependencyMutation() },
+            "Review NuGet PackageReference change" to { showNuGetDependencyMutation() },
             "Review Pipfile dependency change" to { showPipfileDependencyMutation() },
             "Review pyproject.toml dependency change" to { showPyprojectDependencyMutation() },
             "Inspect Go dependency checksum records" to { showGoChecksumInventory() },
