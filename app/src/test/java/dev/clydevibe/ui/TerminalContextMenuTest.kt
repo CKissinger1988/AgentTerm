@@ -58,6 +58,9 @@ class TerminalContextMenuTest {
             TerminalContextMenu.State(false, false, supportedActions = supportedWithSplit, canSplit = true)
         )
         assertTrue(withSplit.contains(TerminalContextMenu.Action.SPLIT_PANE))
+        assertFalse(TerminalContextMenu.Action.SPLIT_PANE in TerminalContextMenu.actions(
+            TerminalContextMenu.State(false, false, supportedActions = supportedWithSplit, canSplit = false)
+        ))
     }
 
     @Test fun rejectsUnsafeLinkSchemes() {
