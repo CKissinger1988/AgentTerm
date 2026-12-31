@@ -4,6 +4,7 @@ package dev.clydevibe.ui
 internal object WorkflowReviewTrigger {
     enum class Kind(val label: String) {
         SCHEDULED("Scheduled review"), BUILD_SUCCESS("After standalone successful build"),
+        BUILD_FAILURE("After standalone failed build"), TEST_SUCCESS("After standalone successful test"),
         TEST_FAILURE("After standalone failed test"), TASK_FAILURE("After any standalone task failure")
     }
     data class Trigger(val kind: Kind, val dueAt: Long? = null) {
@@ -13,6 +14,8 @@ internal object WorkflowReviewTrigger {
             val matched = when (kind) {
                 Kind.SCHEDULED -> false
                 Kind.BUILD_SUCCESS -> task == "build" && exitCode == 0
+                Kind.BUILD_FAILURE -> task == "build" && exitCode != 0
+                Kind.TEST_SUCCESS -> task == "test" && exitCode == 0
                 Kind.TEST_FAILURE -> task == "test" && exitCode != 0
                 Kind.TASK_FAILURE -> task in WorkflowRecipe.allowed && exitCode != 0
             }
