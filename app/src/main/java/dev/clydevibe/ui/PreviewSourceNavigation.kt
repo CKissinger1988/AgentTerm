@@ -129,7 +129,9 @@ internal object PreviewSourceNavigation {
         val names = linkedSetOf<String>()
         for (prefix in routeRoots) {
             val directory = confinedDirectory(root, (prefix + parent).joinToString("/")) ?: continue
-            directory.listFiles()?.forEach { child ->
+            val children = directory.listFiles() ?: continue
+            if (children.size > 400) return emptyList()
+            children.forEach { child ->
                 if (java.nio.file.Files.isSymbolicLink(child.toPath())) return@forEach
                 val name = child.name
                 val bare = name.substringBeforeLast('.', name)

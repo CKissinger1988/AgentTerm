@@ -144,7 +144,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Preview source navigation offers explicit existing local file and directory index candidates, opening selected files through the guarded editor. Remote URLs, hidden paths, symlink aliases, traversal and unresolvable dynamic routes are excluded; users can open Project Intelligence to locate other sources. No JavaScript injection or source-map claims.
 
-- Preview source navigation also offers existing extensionless route files (`about.html`, `pages/about.tsx`, `app/about/page.tsx`, and the same paths under `src/` or `public/`). A single numeric or UUID path segment may match one existing `[param]` file or directory. Two parameter names, a nonnumeric segment, symlinks, and missing files fail closed. The dialog does not claim rendered preview pixels or that a running framework served that file.
+- Preview source navigation also offers existing extensionless route files (`about.html`, `pages/about.tsx`, `app/about/page.tsx`, and the same paths under `src/` or `public/`). A single numeric or UUID path segment may match one existing `[param]` file or directory. Two parameter names, a nonnumeric segment, symlinks, missing files, and a route directory with more than 400 entries fail closed. The dialog does not claim rendered preview pixels or that a running framework served that file.
 
 **Implemented next slice:** named API environments are encrypted with an Android Keystore AES-GCM key and can be saved, loaded, and deleted independently of request collections.
 

@@ -39,6 +39,12 @@ class PreviewSourceNavigationTest {
         assertEquals(listOf("pages/profile/123.tsx"), PreviewSourceNavigation.candidates(temporary.root, "http://localhost/profile/123"))
     }
 
+    @Test fun refusesDynamicRouteLookupInAnOversizedDirectory() {
+        write("pages/wide/[id].tsx")
+        repeat(401) { write("pages/wide/file$it.txt") }
+        assertTrue(PreviewSourceNavigation.candidates(temporary.root, "http://localhost/wide/123").isEmpty())
+    }
+
     @Test fun findsDeterministicLocalAssetsLinkedByHtml() {
         write("public/index.html")
         write("public/styles/site.css")
