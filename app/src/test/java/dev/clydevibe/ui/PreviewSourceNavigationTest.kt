@@ -55,6 +55,25 @@ class PreviewSourceNavigationTest {
         assertTrue(PreviewSourceNavigation.linkedCandidates(temporary.root, ".hidden/index.html", "<script src='x.js'>").isEmpty())
     }
 
+    @Test fun htmlAssetParserIgnoresCommentsScriptTextAndLookalikeAttributes() {
+        write("real.js")
+        write("comment.js")
+        write("string.js")
+        write("lookalike.js")
+        val html = """
+            <!-- <script src="comment.js"></script> -->
+            <script>const fake = '<img src="string.js">';</script>
+            <script data-src="lookalike.js" type="module"></script>
+            <script type="module" src="real.js"></script>
+            <img alt="a > b" data-href="lookalike.js" src='real.js'>
+            <div src="lookalike.js"></div>
+            <textarea><img src="lookalike.js"></textarea>
+            <script src="real.js" src="lookalike.js"></script>
+            <script src="lookalike.js"
+        """.trimIndent()
+        assertEquals(listOf("real.js"), PreviewSourceNavigation.linkedCandidates(temporary.root, "index.html", html))
+    }
+
     @Test fun findsDeterministicLocalAssetsLinkedByCss() {
         write("public/styles/site.css")
         write("public/styles/theme.css")

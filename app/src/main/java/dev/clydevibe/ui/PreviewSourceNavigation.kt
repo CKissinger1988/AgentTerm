@@ -7,11 +7,72 @@ import java.net.URLDecoder
 /** Only deterministic, existing local file candidates; never claim dynamic route source mapping. */
 internal object PreviewSourceNavigation {
     private val textExtensions = setOf("html", "htm", "css", "js", "jsx", "ts", "tsx", "vue", "svelte", "json", "md", "svg")
-    private val assetTag = Regex(
-        "<(script|link|img|source)\\b[^>]*?\\b(?:src|href)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))",
-        RegexOption.IGNORE_CASE,
-    )
     private val scheme = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
+
+    /** Read actual opening-tag attributes, skipping comments and raw script/style text. */
+    private fun htmlAssetReferences(html: String): Sequence<String> = sequence {
+        var cursor = 0
+        while (cursor < html.length) {
+            val open = html.indexOf('<', cursor)
+            if (open < 0) break
+            if (html.startsWith("<!--", open)) {
+                val end = html.indexOf("-->", open + 4)
+                if (end < 0) break
+                cursor = end + 3
+                continue
+            }
+            var i = open + 1
+            if (i >= html.length || html[i] == '/' || html[i] == '!' || html[i] == '?') {
+                cursor = i + 1
+                continue
+            }
+            val nameStart = i
+            while (i < html.length && (html[i].isLetterOrDigit() || html[i] == '-' || html[i] == ':')) i++
+            if (i == nameStart) { cursor = open + 1; continue }
+            val tag = html.substring(nameStart, i).lowercase()
+            var rawEnd = i
+            var foundEnd = false
+            var assetValue: String? = null
+            while (rawEnd < html.length) {
+                val c = html[rawEnd]
+                if (c == '>') { rawEnd++; foundEnd = true; break }
+                if (c.isWhitespace() || c == '/') { rawEnd++; continue }
+                val attrStart = rawEnd
+                while (rawEnd < html.length && !html[rawEnd].isWhitespace() && html[rawEnd] != '=' && html[rawEnd] != '>' && html[rawEnd] != '/') rawEnd++
+                if (rawEnd == attrStart) { rawEnd++; continue }
+                val attr = html.substring(attrStart, rawEnd).lowercase()
+                while (rawEnd < html.length && html[rawEnd].isWhitespace()) rawEnd++
+                if (rawEnd >= html.length || html[rawEnd] != '=') continue
+                rawEnd++
+                while (rawEnd < html.length && html[rawEnd].isWhitespace()) rawEnd++
+                if (rawEnd >= html.length) break
+                val quote = html[rawEnd].takeIf { it == '"' || it == '\'' }
+                val value: String
+                if (quote != null) {
+                    val valueStart = ++rawEnd
+                    while (rawEnd < html.length && html[rawEnd] != quote) rawEnd++
+                    value = html.substring(valueStart, rawEnd)
+                    if (rawEnd < html.length) rawEnd++
+                } else {
+                    val valueStart = rawEnd
+                    while (rawEnd < html.length && !html[rawEnd].isWhitespace() && html[rawEnd] != '>') rawEnd++
+                    value = html.substring(valueStart, rawEnd)
+                }
+                val isAssetAttribute = (tag == "link" && attr == "href") ||
+                    (tag in setOf("script", "img", "source") && attr == "src")
+                if (isAssetAttribute && assetValue == null) assetValue = value
+            }
+            if (foundEnd) assetValue?.let { yield(it) }
+            cursor = rawEnd.coerceAtLeast(open + 1)
+            if (foundEnd && tag in setOf("script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes")) {
+                val close = Regex("</${Regex.escape(tag)}(?=[\\s/>])", RegexOption.IGNORE_CASE).find(html, cursor)
+                if (close == null) break
+                val closeEnd = html.indexOf('>', close.range.first)
+                if (closeEnd < 0) break
+                cursor = closeEnd + 1
+            }
+        }
+    }
 
     private fun validSegment(segment: String): Boolean = segment.isNotEmpty() && segment.length <= 200 &&
         segment != "." && segment != ".." && !segment.startsWith(".") &&
@@ -52,9 +113,9 @@ internal object PreviewSourceNavigation {
         val baseSegments = sourceSegments.dropLast(1)
         val choices = linkedSetOf<String>()
         var references = 0
-        for (match in assetTag.findAll(html)) {
+        for (rawReference in htmlAssetReferences(html)) {
             if (references++ >= 200 || choices.size >= 40) break
-            val raw = match.groupValues[2].ifEmpty { match.groupValues[3] }.ifEmpty { match.groupValues[4] }.trim()
+            val raw = rawReference.trim()
             if (raw.isEmpty() || raw.length > 1024 || raw.startsWith("//") || raw.contains('\\')) continue
             val pathOnly = raw.substringBefore('#').substringBefore('?')
             if (pathOnly.isEmpty() || scheme.containsMatchIn(pathOnly) ||
