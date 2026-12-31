@@ -129,8 +129,9 @@ internal object PreviewSourceNavigation {
                 i++
                 digits++
             }
-            if (digits == 0) i++
-            else if (i < css.length && isSpace(css[i])) {
+            if (digits == 0) {
+                if (css[i++] == '\r' && css.getOrNull(i) == '\n') i++
+            } else if (i < css.length && isSpace(css[i])) {
                 if (css[i++] == '\r' && css.getOrNull(i) == '\n') i++
             }
         }

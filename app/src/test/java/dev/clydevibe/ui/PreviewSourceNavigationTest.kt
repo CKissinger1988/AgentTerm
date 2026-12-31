@@ -100,6 +100,9 @@ class PreviewSourceNavigationTest {
             PreviewSourceNavigation.linkedCssCandidates(temporary.root, "styles/site.css", css))
         assertTrue(PreviewSourceNavigation.linkedCssCandidates(temporary.root, "styles/site.css",
             "a{background:url(real.svg)} /* unterminated").isEmpty())
+        val continued = "a{content:\"first\\\r\nurl(false.svg)\";background:url(real.svg)}"
+        assertEquals(listOf("styles/real.svg"),
+            PreviewSourceNavigation.linkedCssCandidates(temporary.root, "styles/site.css", continued))
     }
 
     @Test fun excludesRemoteTraversalHiddenAndLinkedFiles() {
