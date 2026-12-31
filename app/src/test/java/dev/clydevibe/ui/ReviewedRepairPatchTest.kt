@@ -974,4 +974,76 @@ class ReviewedRepairPatchTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun exactSymlinkRenameAndCopyKeepTargetAndRejectRetarget() {
+        assumeTrue(runCatching { ProcessBuilder("git", "--version").start().waitFor() == 0 }.getOrDefault(false))
+        val root = Files.createTempDirectory("repair-symlink-rename").toFile()
+        try {
+            fun run(command: String): Pair<Int, String> {
+                val process = ProcessBuilder("bash", "-c", command).directory(root).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().readText()
+                return process.waitFor() to output
+            }
+            fun ok(command: String): String {
+                val (status, output) = run(command)
+                assertEquals(output, 0, status)
+                return output
+            }
+            fun gitDiff(vararg args: String): String {
+                val process = ProcessBuilder(listOf("git") + args).directory(root).start()
+                val output = process.inputStream.bufferedReader().readText()
+                assertEquals(output, 0, process.waitFor())
+                return output
+            }
+            ok("git init -q && git config user.name Test && git config user.email test@example.invalid && git config commit.gpgsign false")
+            File(root, "target.txt").writeText("one\n")
+            File(root, "other.txt").writeText("two\n")
+            java.nio.file.Files.createSymbolicLink(File(root, "link.txt").toPath(), File("target.txt").toPath())
+            ok("git add . && git commit -qm initial")
+
+            ok("git mv link.txt renamed.txt")
+            val renameDiff = gitDiff("diff", "--cached")
+            assertFalse(renameDiff.contains("120000"))
+            val rename = ReviewedRepairPatch.parse(renameDiff).getOrThrow()
+            assertEquals(ReviewedRepairPatch.Operation.RENAME, rename.changes.single().operation)
+            assertTrue(rename.destructive)
+            ok("git reset --hard -q HEAD")
+            val renameHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(rename)))!!
+            ok(ReviewedRepairPatch.command(rename, renameHead))
+            assertFalse(File(root, "link.txt").exists())
+            assertEquals("target.txt", java.nio.file.Files.readSymbolicLink(File(root, "renamed.txt").toPath()).toString())
+            ok(ReviewedRepairPatch.verificationPrefix(rename, renameHead))
+            java.nio.file.Files.delete(File(root, "renamed.txt").toPath())
+            java.nio.file.Files.createSymbolicLink(File(root, "renamed.txt").toPath(), File("other.txt").toPath())
+            assertNotEquals(0, run(ReviewedRepairPatch.verificationPrefix(rename, renameHead)).first)
+            ok("git reset --hard -q HEAD")
+
+            java.nio.file.Files.createSymbolicLink(File(root, "copied.txt").toPath(), File("target.txt").toPath())
+            ok("git add copied.txt")
+            val copyDiff = gitDiff("diff", "--cached", "-C", "-C")
+            assertTrue(copyDiff.contains("copy from link.txt"))
+            val copy = ReviewedRepairPatch.parse(copyDiff).getOrThrow()
+            assertEquals(ReviewedRepairPatch.Operation.COPY, copy.changes.single().operation)
+            ok("git reset --hard -q HEAD && git clean -fdq")
+            val copyHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(copy)))!!
+            ok(ReviewedRepairPatch.command(copy, copyHead))
+            assertEquals("target.txt", java.nio.file.Files.readSymbolicLink(File(root, "link.txt").toPath()).toString())
+            assertEquals("target.txt", java.nio.file.Files.readSymbolicLink(File(root, "copied.txt").toPath()).toString())
+            ok(ReviewedRepairPatch.verificationPrefix(copy, copyHead))
+            java.nio.file.Files.delete(File(root, "copied.txt").toPath())
+            java.nio.file.Files.createSymbolicLink(File(root, "copied.txt").toPath(), File("other.txt").toPath())
+            assertNotEquals(0, run(ReviewedRepairPatch.verificationPrefix(copy, copyHead)).first)
+            ok("git reset --hard -q HEAD && git clean -fdq")
+
+            java.nio.file.Files.delete(File(root, "link.txt").toPath())
+            java.nio.file.Files.createSymbolicLink(File(root, "link.txt").toPath(), File("../escape").toPath())
+            ok("git add link.txt && git commit -qm unsafe")
+            ok("git mv link.txt moved.txt")
+            val unsafe = ReviewedRepairPatch.parse(gitDiff("diff", "--cached")).getOrThrow()
+            ok("git reset --hard -q HEAD")
+            assertNotEquals(0, run(ReviewedRepairPatch.command(unsafe)).first)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

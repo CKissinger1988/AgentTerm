@@ -281,6 +281,17 @@ internal object ReviewedRepairPatch {
         if (value.isEmpty()) 1 else value.toIntOrNull()?.takeIf { it in 0..MAX_CHARS }
             ?: error("Unsupported hunk length.")
 
+    /** Same bounded relative-target rule used when reviewing a symlink patch. */
+    private const val SAFE_SYMLINK_TARGET = """
+import sys
+target = sys.argv[1]
+if not target or len(target) > 240 or target.startswith("/") or any(ord(char) < 32 for char in target):
+    raise SystemExit(1)
+parts = target.split("/")
+if any(part in ("", ".", "..") or part.lower() == ".git" for part in parts):
+    raise SystemExit(1)
+"""
+
     private fun safeSymlinkTarget(target: String): String {
         require(target.isNotEmpty() && target.length <= 240 && !target.startsWith("/") && target.none { it.isISOControl() }) {
             "Only a bounded relative symlink target is supported."
@@ -486,10 +497,19 @@ internal object ReviewedRepairPatch {
                     } else {
                         appendLine("test ! -x ${quote(path)} || { echo 'Patch source mode does not match the reviewed old mode.'; exit 1; }")
                     }
+                } else if (change.operation == Operation.RENAME || change.operation == Operation.COPY) {
+                    // Git records a 100% symlink rename or copy without a mode line.
+                    appendLine("case \"\$entry\" in")
+                    appendLine("  100644\\ *|100755\\ *) test -f ${quote(path)} && test ! -L ${quote(path)} || { echo 'Patch source is not a regular file.'; exit 1; } ;;")
+                    appendLine("  120000\\ *)")
+                    appendLine("    test -L ${quote(path)} || { echo 'Patch source is not a symlink.'; exit 1; }")
+                    appendLine("    target=\$(readlink -- ${quote(path)}) || { echo 'Patch source symlink target is unreadable.'; exit 1; }")
+                    appendLine("    python3 -I -c ${quote(SAFE_SYMLINK_TARGET)} \"\$target\" || { echo 'Only a bounded relative symlink target is supported.'; exit 1; }")
+                    appendLine("    ;;")
+                    appendLine("  *) echo 'Patch source is not a tracked regular file or symlink.'; exit 1 ;;")
+                    appendLine("esac")
                 } else {
                     appendLine("case \"\$entry\" in 100644\\ *|100755\\ *) ;; *) echo 'Patch source is not a tracked regular file.'; exit 1;; esac")
-                }
-                if (!change.symlink) {
                     appendLine("test -f ${quote(path)} && test ! -L ${quote(path)} || { echo 'Patch source is not a regular file.'; exit 1; }")
                 }
             }
@@ -526,24 +546,30 @@ internal object ReviewedRepairPatch {
             for (change in copies) {
                 val source = quote(requireNotNull(change.source))
                 val destination = quote(requireNotNull(change.destination))
-                appendLine("test -f $source && test ! -L $source && test -f $destination && test ! -L $destination || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
+                appendLine("if test -L $source; then")
+                appendLine("  test -L $destination || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
+                appendLine("  test \"\$(readlink -- $source)\" = \"\$(readlink -- $destination)\" || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
+                appendLine("  python3 -I -c ${quote(SAFE_SYMLINK_TARGET)} \"\$(readlink -- $destination)\" || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
+                appendLine("else")
+                appendLine("  test -f $source && test ! -L $source && test -f $destination && test ! -L $destination || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
                 if (change.toMode == null) {
-                    appendLine("test \"\$(stat -c %a -- $source)\" = \"\$(stat -c %a -- $destination)\" || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
+                    appendLine("  test \"\$(stat -c %a -- $source)\" = \"\$(stat -c %a -- $destination)\" || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
                 } else {
                     val toMode = change.toMode
                     if (toMode == "100755") {
-                        appendLine("test -x $destination || { echo 'Verification blocked: reviewed copy mode not present.'; exit 2; }")
+                        appendLine("  test -x $destination || { echo 'Verification blocked: reviewed copy mode not present.'; exit 2; }")
                     } else {
-                        appendLine("test ! -x $destination || { echo 'Verification blocked: reviewed copy mode not present.'; exit 2; }")
+                        appendLine("  test ! -x $destination || { echo 'Verification blocked: reviewed copy mode not present.'; exit 2; }")
                     }
                 }
                 if (change.operation == Operation.COPY) {
-                    appendLine("cmp -s $source $destination || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
+                    appendLine("  cmp -s $source $destination || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
                 } else if (change.binary) {
-                    appendLine("printf '%s' ${quote(patch.text)} | python3 -I -c ${quote(BINARY_COPY_EDIT_VERIFY)} $source $destination || { echo 'Verification blocked: reviewed copy edit not present.'; exit 2; }")
+                    appendLine("  printf '%s' ${quote(patch.text)} | python3 -I -c ${quote(BINARY_COPY_EDIT_VERIFY)} $source $destination || { echo 'Verification blocked: reviewed copy edit not present.'; exit 2; }")
                 } else {
-                    appendLine("printf '%s' ${quote(patch.text)} | python3 -I -c ${quote(COPY_EDIT_VERIFY)} $source $destination || { echo 'Verification blocked: reviewed copy edit not present.'; exit 2; }")
+                    appendLine("  printf '%s' ${quote(patch.text)} | python3 -I -c ${quote(COPY_EDIT_VERIFY)} $source $destination || { echo 'Verification blocked: reviewed copy edit not present.'; exit 2; }")
                 }
+                appendLine("fi")
             }
         }
         for (change in patch.changes) {
@@ -570,6 +596,18 @@ internal object ReviewedRepairPatch {
                 val target = quote(requireNotNull(change.symlinkTarget))
                 appendLine("test -L $path && test \"\$(readlink -- $path)\" = $target || { echo 'Verification blocked: reviewed symlink change not present.'; exit 2; }")
             }
+        }
+        // Git reverse-check can succeed after a renamed symlink is retargeted or replaced with a file.
+        for (change in patch.changes.filter { it.operation == Operation.RENAME }) {
+            val source = quote(requireNotNull(change.source))
+            val destination = quote(requireNotNull(change.destination))
+            appendLine("case \"\$(git ls-tree HEAD -- $source)\" in")
+            appendLine("  120000\\ *)")
+            appendLine("    test ! -e $source && test ! -L $source && test -L $destination || { echo 'Verification blocked: reviewed symlink rename not present.'; exit 2; }")
+            appendLine("    test \"\$(readlink -- $destination)\" = \"\$(git cat-file blob HEAD:$source)\" || { echo 'Verification blocked: reviewed symlink rename not present.'; exit 2; }")
+            appendLine("    python3 -I -c ${quote(SAFE_SYMLINK_TARGET)} \"\$(readlink -- $destination)\" || { echo 'Verification blocked: reviewed symlink rename not present.'; exit 2; }")
+            appendLine("    ;;")
+            appendLine("esac")
         }
         appendLine("echo 'Reviewed repair preflight passed; starting configured task.'")
     }
