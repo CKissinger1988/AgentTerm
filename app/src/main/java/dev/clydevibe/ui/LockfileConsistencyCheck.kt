@@ -485,6 +485,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "glide.lock"))) {
+            val outcome = runCatching { checkGlideLock(project) }.getOrElse {
+                Outcome(emptyList(), "glide: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -493,7 +500,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, spago.yaml with spago.lock, buf.yaml with buf.lock, or Gopkg.toml with Gopkg.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, spago.yaml with spago.lock, buf.yaml with buf.lock, Gopkg.toml with Gopkg.lock, or glide.yaml with glide.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -9907,4 +9914,147 @@ internal object LockfileConsistencyCheck {
     private val gopkgExact = Regex("""v?[0-9][0-9A-Za-z.+_-]{0,63}""")
     private data class GopkgDep(val section: String, val name: String, val exact: String?, val revision: String?)
     private data class GopkgProject(val version: String?, val revision: String)
+
+    private fun checkGlideLock(project: File): Outcome {
+        val manifestFile = File(project, "glide.yaml")
+        require(present(manifestFile)) { "glide.yaml is required" }
+        val lockFile = File(project, "glide.lock")
+        require(present(lockFile)) { "glide.lock is required" }
+        val declared = parseGlideManifest(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseGlideLock(readText(lockFile, LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val entry = locked[dep.section]?.get(dep.name)
+            val status = when {
+                entry == null -> Status.MISSING_FROM_LOCK
+                dep.commit != null && glideCommit.matches(entry) && dep.commit.equals(entry, ignoreCase = true) -> Status.MATCH
+                dep.commit != null && glideCommit.matches(entry) -> Status.DIFFERENT
+                else -> Status.UNCHECKED
+            }
+            Row("glide", dep.section, dep.name, status)
+        }
+        return Outcome(
+            rows,
+            "glide: compared ${declared.size} root glide.yaml imports with glide.lock. " +
+                "A 40-character version compares with the locked version when the lock also stores a commit. " +
+                "A range, branch, tag, or unversioned import stays unchecked when the lock contains that package. " +
+                "A missing declared package is reported. Duplicate names, symlinks, and malformed entries fail closed. " +
+                "Lock-only packages and full resolution are not compared. No glide command was executed and no file was changed.",
+        )
+    }
+
+    private fun parseGlideManifest(text: String): List<GlideDep> {
+        require(!text.contains('\t') && !text.contains('\u0000'))
+        val deps = mutableListOf<GlideDep>()
+        var section: String? = null
+        var name: String? = null
+        var version: String? = null
+        var inSubpackages = false
+        fun flush() {
+            val current = name ?: return
+            require(glideName.matches(current))
+            require(deps.none { it.section == section && it.name == current })
+            if (deps.size >= MAX_DECLARATIONS) error("Too many glide imports")
+            deps += GlideDep(section!!, current, version?.takeIf { glideCommit.matches(it) })
+            name = null
+            version = null
+            inSubpackages = false
+        }
+        for (raw in text.lineSequence()) {
+            val line = raw.substringBefore(" #").trimEnd()
+            if (line.isBlank() || line.trimStart().startsWith("#")) continue
+            val trimmed = line.trim()
+            val column0 = !line.startsWith(" ") && !line.startsWith("-")
+            when {
+                column0 && (trimmed == "import:" || trimmed == "testImport:") -> {
+                    flush()
+                    section = if (trimmed.startsWith("test")) "testImport" else "import"
+                    inSubpackages = false
+                }
+                column0 && trimmed.endsWith(":") -> {
+                    flush()
+                    section = null
+                    inSubpackages = false
+                }
+                section != null && trimmed.startsWith("- package:") -> {
+                    flush()
+                    name = trimmed.substringAfter(':').trim()
+                    require(name!!.isNotEmpty())
+                }
+                section != null && inSubpackages && trimmed.startsWith("- ") -> Unit
+                section != null && trimmed == "subpackages:" -> inSubpackages = true
+                section != null && trimmed.startsWith("version:") -> {
+                    require(name != null && version == null)
+                    version = trimmed.substringAfter(':').trim()
+                    inSubpackages = false
+                }
+                section != null && (trimmed.startsWith("repo:") || trimmed.startsWith("vcs:") || trimmed.startsWith("os:") || trimmed.startsWith("arch:")) -> {
+                    inSubpackages = false
+                }
+                section != null -> error("Unsupported glide import field")
+            }
+        }
+        flush()
+        return deps
+    }
+
+    private fun parseGlideLock(text: String): Map<String, Map<String, String>> {
+        require(!text.contains('\t') && !text.contains('\u0000'))
+        val locked = mutableMapOf("import" to linkedMapOf<String, String>(), "testImport" to linkedMapOf())
+        var section: String? = null
+        var name: String? = null
+        var version: String? = null
+        var inSubpackages = false
+        fun flush() {
+            val current = name ?: return
+            require(glideName.matches(current) && version != null && version!!.isNotEmpty())
+            val bucket = locked.getValue(section!!)
+            require(current !in bucket)
+            if (bucket.size >= MAX_LOCK_ENTRIES) error("Too many glide lock imports")
+            bucket[current] = version!!
+            name = null
+            version = null
+            inSubpackages = false
+        }
+        for (raw in text.lineSequence()) {
+            val line = raw.substringBefore(" #").trimEnd()
+            if (line.isBlank() || line.trimStart().startsWith("#")) continue
+            val trimmed = line.trim()
+            when {
+                trimmed == "imports:" || trimmed == "testImports:" -> {
+                    flush()
+                    section = if (trimmed.startsWith("test")) "testImport" else "import"
+                    inSubpackages = false
+                }
+                trimmed == "imports: []" || trimmed == "testImports: []" -> {
+                    flush()
+                    section = null
+                }
+                trimmed.startsWith("hash:") || trimmed.startsWith("updated:") -> {
+                    flush()
+                    section = null
+                }
+                section != null && trimmed.startsWith("- name:") -> {
+                    flush()
+                    name = trimmed.substringAfter(':').trim()
+                }
+                section != null && inSubpackages && trimmed.startsWith("- ") -> Unit
+                section != null && trimmed == "subpackages:" -> inSubpackages = true
+                section != null && trimmed.startsWith("version:") -> {
+                    require(name != null && version == null)
+                    version = trimmed.substringAfter(':').trim()
+                    inSubpackages = false
+                }
+                section != null && (trimmed.startsWith("repo:") || trimmed.startsWith("vcs:") || trimmed.startsWith("os:") || trimmed.startsWith("arch:")) -> {
+                    inSubpackages = false
+                }
+                else -> error("Unsupported glide.lock line")
+            }
+        }
+        flush()
+        return locked
+    }
+
+    private val glideName = Regex("""[A-Za-z0-9][A-Za-z0-9._~/-]{0,200}""")
+    private val glideCommit = Regex("""[0-9a-fA-F]{40}""")
+    private data class GlideDep(val section: String, val name: String, val commit: String?)
 }
