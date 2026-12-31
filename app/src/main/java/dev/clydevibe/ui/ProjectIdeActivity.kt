@@ -2186,9 +2186,51 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun previewCargoDependencyMutation(request: CargoDependencyMutation.Request) =
         previewDependencyManifestPatch("Cargo.toml", CargoDependencyMutation.previewCommand(request), "Python and Git")
 
+    private fun showGradleCatalogMutation() {
+        if (!repairReady()) return
+        AlertDialog.Builder(this).setTitle("Review Gradle catalog version change")
+            .setItems(arrayOf("Add or change exact version", "Remove version alias")) { _, index ->
+                val action = if (index == 0) GradleVersionCatalogMutation.Action.SET else GradleVersionCatalogMutation.Action.REMOVE
+                val alias = EditText(this).apply {
+                    hint = "Version alias (e.g. agp or composeBom)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact version (e.g. 8.7.3)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(128))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(alias)
+                    if (action == GradleVersionCatalogMutation.Action.SET) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare catalog change")
+                    .setMessage("Prepare a bounded private diff for ${GradleVersionCatalogMutation.PATH} [versions] only. Removing an alias still referenced by version.ref is refused. No Gradle command, dependency resolution or lockfile change runs.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = GradleVersionCatalogMutation.validate(alias.text.toString().trim(), action,
+                            if (action == GradleVersionCatalogMutation.Action.SET) version.text.toString().trim() else null)
+                        if (request == null) alias.error = "Enter a valid version alias and, for changes, a full semantic version."
+                        else if (repairReady()) {
+                            dialog.dismiss()
+                            previewGradleCatalogMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewGradleCatalogMutation(request: GradleVersionCatalogMutation.Request) =
+        previewDependencyManifestPatch(GradleVersionCatalogMutation.PATH, GradleVersionCatalogMutation.previewCommand(request), "Python and Git")
+
     /** Dependency flows pass the same single-file, bounded Git patch and explicit review gate. */
     private fun previewDependencyManifestPatch(manifest: String, command: String, toolLabel: String) {
-        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Cargo.toml"))
+        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Cargo.toml", GradleVersionCatalogMutation.PATH))
         val dialog = AlertDialog.Builder(this).setTitle("Preparing private manifest diff")
             .setMessage("Preparing a private $manifest snapshot. No packages are installed or downloaded.")
             .setCancelable(false).show()
@@ -4842,6 +4884,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Review Python requirements pin change" to { showPythonRequirementMutation() },
             "Review Go dependency declaration change" to { showGoDependencyMutation() },
             "Review Cargo dependency declaration change" to { showCargoDependencyMutation() },
+            "Review Gradle version catalog change" to { showGradleCatalogMutation() },
             "Inspect Go dependency checksum records" to { showGoChecksumInventory() },
             "Review Git changes" to { showPanel(WorkspacePanel.CHANGES) },
             "Open project preview" to { showPanel(WorkspacePanel.PREVIEW); loadPreview() },
