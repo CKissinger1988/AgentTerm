@@ -26,15 +26,20 @@ def read_exact(sock, size):
     return bytes(data)
 
 
-def send_extended_update(client, reason, result, width, height, screen_id=7, flags=5, multi=False):
+def send_extended_update(client, reason, result, width, height, screen_id=7, flags=5,
+                         multi=False, records=None):
     # ExtendedDesktopSize plus a 1x1 Raw pixel, as a real bounded update can contain both.
-    screen_count = 2 if multi else 1
-    client.sendall(b"\x00\x00\x00\x02")
-    client.sendall(struct.pack("!HHHHi", reason, result, width, height, -308))
-    client.sendall(bytes([screen_count]) + b"\x00\x00\x00")
-    client.sendall(struct.pack("!IHHHHI", screen_id, 0, 0, width, height, flags))
-    if multi:
-        client.sendall(struct.pack("!IHHHHI", screen_id + 1, 0, 0, width, height, 0))
+    if records is None:
+        screens = [(screen_id, 0, 0, width, height, flags)]
+        if multi:
+            screens.append((screen_id + 1, 0, 0, width, height, 0))
+        records = [(reason, result, width, height, screens)]
+    client.sendall(b"\x00\x00" + struct.pack("!H", len(records) + 1))
+    for rec_reason, rec_result, rec_width, rec_height, screens in records:
+        client.sendall(struct.pack("!HHHHi", rec_reason, rec_result, rec_width, rec_height, -308))
+        client.sendall(bytes([len(screens)]) + b"\x00\x00\x00")
+        for sid, sx, sy, sw, sh, sflags in screens:
+            client.sendall(struct.pack("!IHHHHI", sid, sx, sy, sw, sh, sflags))
     client.sendall(struct.pack("!HHHHi", 0, 0, 1, 1, 0) + bytes(4))
 
 
@@ -74,9 +79,18 @@ class FakeRfbServer:
                 self.assert_equal(struct.unpack("!ii", encodings[4:]), (-308, 0))
                 initial_request = read_exact(client, 10)
                 self.assert_equal(initial_request, struct.pack("!BBHHHH", 3, 0, 0, 0, 1, 1))
-                send_extended_update(client, 0, 0, 1280, 720, multi=self.response == "multi-initial")
+                initial = (0, 0, 1280, 720, [(7, 0, 0, 1280, 720, 5)])
                 if self.response == "multi-initial":
+                    send_extended_update(client, 0, 0, 1280, 720, multi=True)
                     return
+                if self.response == "duplicate-initial":
+                    send_extended_update(client, 0, 0, 1280, 720, records=[initial, initial])
+                elif self.response == "conflicting-initial":
+                    conflicting = (0, 0, 1280, 719, [(7, 0, 0, 1280, 719, 5)])
+                    send_extended_update(client, 0, 0, 1280, 720, records=[initial, conflicting])
+                    return
+                else:
+                    send_extended_update(client, 0, 0, 1280, 720)
 
                 resize_header = read_exact(client, 8)
                 self.assert_equal(resize_header, struct.pack("!BBHHBB", 251, 0, 1300, 760, 1, 0))
@@ -85,8 +99,23 @@ class FakeRfbServer:
                 update_request = read_exact(client, 10)
                 self.assert_equal(update_request, struct.pack("!BBHHHH", 3, 0, 0, 0, 1, 1))
 
-                if self.response == "success":
+                if self.response in ("success", "duplicate-initial"):
                     send_extended_update(client, 1, 0, 1300, 760)
+                elif self.response == "ack-unrelated":
+                    records = [
+                        (0, 0, 1280, 720, [(7, 0, 0, 1280, 720, 5)]),
+                        (2, 0, 1300, 760, [(7, 0, 0, 1300, 760, 5)]),
+                        (1, 0, 1300, 760, [(7, 0, 0, 1300, 760, 5)]),
+                    ]
+                    send_extended_update(client, 1, 0, 1300, 760, records=records)
+                elif self.response == "ack-conflicting":
+                    records = [
+                        (2, 0, 1280, 720, [(7, 0, 0, 1280, 720, 5)]),
+                        (1, 0, 1300, 760, [(7, 0, 0, 1300, 760, 5)]),
+                    ]
+                    send_extended_update(client, 1, 0, 1300, 760, records=records)
+                elif self.response == "contradictory-ack":
+                    send_extended_update(client, 1, 0, 1301, 760)
                 elif self.response == "basic":
                     client.sendall(b"\x00\x00\x00\x01" + struct.pack("!HHHHi", 1, 0, 1300, 760, -223))
                 elif self.response == "failed":
@@ -104,13 +133,14 @@ class FakeRfbServer:
 class ProbeTests(unittest.TestCase):
     def run_probe(self, response):
         server = FakeRfbServer(response)
-        with socket.create_connection(("127.0.0.1", server.port), timeout=1) as client:
-            client.settimeout(1)
-            result = probe.send_resize_request(client, 1300, 760)
-        server.thread.join(1)
-        self.assertFalse(server.thread.is_alive())
-        self.assertIsNone(server.error)
-        return result
+        try:
+            with socket.create_connection(("127.0.0.1", server.port), timeout=1) as client:
+                client.settimeout(1)
+                return probe.send_resize_request(client, 1300, 760)
+        finally:
+            server.thread.join(1)
+            self.assertFalse(server.thread.is_alive())
+            self.assertIsNone(server.error)
 
     def test_exact_extended_desktop_size_ack_confirms_dimensions(self):
         self.assertEqual(self.run_probe("success"), (1300, 760))
@@ -120,7 +150,7 @@ class ProbeTests(unittest.TestCase):
             self.run_probe("basic")
 
     def test_failed_extended_desktop_size_result_is_rejected(self):
-        with self.assertRaisesRegex(probe.ProbeUnavailable, "rejected SetDesktopSize"):
+        with self.assertRaisesRegex(probe.ProbeUnavailable, "client resize failed"):
             self.run_probe("failed")
 
     def test_malformed_or_unrelated_response_is_rejected(self):
@@ -132,6 +162,18 @@ class ProbeTests(unittest.TestCase):
     def test_multi_screen_initial_layout_is_rejected(self):
         with self.assertRaisesRegex(probe.ProbeUnavailable, "multi-screen"):
             self.run_probe("multi-initial")
+
+    def test_identical_initial_records_are_tolerated_but_conflicts_are_not(self):
+        self.assertEqual(self.run_probe("duplicate-initial"), (1300, 760))
+        with self.assertRaisesRegex(probe.ProbeUnavailable, "conflicting initialization"):
+            self.run_probe("conflicting-initial")
+
+    def test_unrelated_noncontradictory_ack_records_are_tolerated(self):
+        self.assertEqual(self.run_probe("ack-unrelated"), (1300, 760))
+        with self.assertRaisesRegex(probe.ProbeUnavailable, "conflicting server layout"):
+            self.run_probe("ack-conflicting")
+        with self.assertRaisesRegex(probe.ProbeUnavailable, "contradictory client"):
+            self.run_probe("contradictory-ack")
 
     def test_server_must_offer_exact_rfb_38(self):
         client, server = socket.socketpair()
