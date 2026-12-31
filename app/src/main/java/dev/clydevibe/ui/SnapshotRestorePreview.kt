@@ -8,7 +8,7 @@ internal object SnapshotRestorePreview {
     // Ubuntu 24.04 provides Python 3.12 and tarfile's data extraction filter.
     // The same opened regular file is hashed, scanned and (if approved) extracted.
     private val validator = """
-import hashlib, json, os, posixpath, stat, sys, tarfile
+import ctypes, hashlib, json, os, posixpath, shutil, stat, sys, tarfile
 
 MAX_ENTRIES = 100000
 MAX_BYTES = 4 * 1024**3
@@ -73,6 +73,14 @@ def inspect(archive):
                     (member.issym() and entries[link].isdir())), 'Archive link target is not a regular internal member')
     return members, total
 
+def rename_noreplace(source, destination):
+    libc = ctypes.CDLL(None, use_errno=True)
+    require(hasattr(libc, 'renameat2'), 'Atomic no-replace rename is unavailable')
+    result = libc.renameat2(-100, os.fsencode(source), -100, os.fsencode(destination), 1)
+    if result != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), destination)
+
 def show_metadata(path, expected):
     try:
         fd = os.open(path + '.json', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -114,12 +122,35 @@ def main():
                     print('Only first 100 entries shown')
                 print('Clydevibe-SHA256:', before)
             else:
-                # Extract validated regular entries before internal links; never write through a link.
-                os.mkdir(target, 0o700)
-                regular = [m for m in members if not (m.issym() or m.islnk())]
-                links = [m for m in members if m.issym() or m.islnk()]
-                archive.extractall(path=target, members=regular + links, filter='data')
-                require(digest(source) == before, 'Archive changed during extraction; do not open partial copy')
+                # Stage beside the destination, then promote with no-replace rename.
+                # A failed extraction must not leave a destination the user might open.
+                target_abs = os.path.abspath(target)
+                parent = os.path.dirname(target_abs)
+                name = os.path.basename(target_abs)
+                require(parent and name not in ('', '.', '..') and not os.path.lexists(target_abs),
+                        'Restore destination unavailable')
+                require(os.path.isdir(parent) and not os.path.islink(parent),
+                        'Restore parent must be a real directory')
+                staging = None
+                try:
+                    for attempt in range(8):
+                        candidate = os.path.join(parent, '.%s.clydevibe-restore-%d-%d' % (name, os.getpid(), attempt))
+                        try:
+                            os.mkdir(candidate, 0o700)
+                            staging = candidate
+                            break
+                        except FileExistsError:
+                            continue
+                    require(staging is not None, 'Unable to create restore staging directory')
+                    regular = [m for m in members if not (m.issym() or m.islnk())]
+                    links = [m for m in members if m.issym() or m.islnk()]
+                    archive.extractall(path=staging, members=regular + links, filter='data')
+                    require(digest(source) == before, 'Archive changed during extraction')
+                    rename_noreplace(staging, target_abs)
+                    staging = None
+                finally:
+                    if staging and os.path.lexists(staging):
+                        shutil.rmtree(staging)
 
 try:
     main()

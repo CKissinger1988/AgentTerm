@@ -3158,7 +3158,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                             if (error != null || exitCode != 0) {
                                 AlertDialog.Builder(this@ProjectIdeActivity)
                                     .setTitle("Snapshot restore failed")
-                                    .setMessage("The archive check or extraction failed. A partial copy may exist at $targetLinux; it has not been opened.")
+                                    .setMessage("The archive check or extraction failed. The destination at $targetLinux was not created.")
                                     .setPositiveButton("Close", null).show()
                                 return
                             }

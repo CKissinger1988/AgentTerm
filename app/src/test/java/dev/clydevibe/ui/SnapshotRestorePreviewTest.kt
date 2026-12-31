@@ -27,6 +27,9 @@ class SnapshotRestorePreviewTest {
         val restore = SnapshotRestorePreview.restoreCommand("/root/copy.tar.gz", "/root/restored", hash)
         assertTrue(restore.contains("timeout --kill-after=2s 300s"))
         assertTrue(restore.contains(" restore '/root/copy.tar.gz' '/root/restored' '$hash'"))
+        assertTrue(restore.contains("renameat2"))
+        assertTrue(restore.contains(".clydevibe-restore-"))
+        assertFalse(restore.contains("os.mkdir(target, 0o700)"))
         assertTrue(runCatching { SnapshotRestorePreview.restoreCommand("archive", "target", "invalid") }.isFailure)
     }
 
@@ -104,6 +107,38 @@ archive('chain', [('file', f, ''), ('alias', s, 'file'), ('chain', s, 'alias')])
             assertEquals("hello", File(target, "file.txt").readText())
             assertEquals("hello", File(target, "hard").readText())
             assertTrue(Files.isSymbolicLink(File(target, "alias").toPath()))
+            assertTrue(dir.listFiles()?.none { it.name.contains(".clydevibe-restore-") } == true)
+            val existing = File(dir, "existing-dest").apply { mkdir() }
+            File(existing, "keep.txt").writeText("keep")
+            assertNotEquals(0, run(SnapshotRestorePreview.restoreCommand(good, existing.absolutePath, digest), dir).first)
+            assertEquals("keep", File(existing, "keep.txt").readText())
+            assertFalse(File(existing, "file.txt").exists())
+            val blockedParent = File(dir, "blocked-parent").apply { mkdir() }
+            blockedParent.setWritable(false, false)
+            try {
+                val blockedTarget = File(blockedParent, "restored")
+                assertNotEquals(0, run(SnapshotRestorePreview.restoreCommand(good, blockedTarget.absolutePath, digest), dir).first)
+                assertFalse(blockedTarget.exists())
+            } finally {
+                blockedParent.setWritable(true, false)
+            }
+            val hook = File(dir, "extract-hook").apply { mkdir() }
+            File(hook, "sitecustomize.py").writeText(
+                "import tarfile\n" +
+                    "def _boom(self, *args, **kwargs):\n" +
+                    "    raise RuntimeError('forced extract failure')\n" +
+                    "tarfile.TarFile.extractall = _boom\n"
+            )
+            val interrupted = File(dir, "interrupted-restore")
+            val interruptedProcess = ProcessBuilder(
+                "bash", "-c", SnapshotRestorePreview.restoreCommand(good, interrupted.absolutePath, digest)
+            ).directory(dir).redirectErrorStream(true)
+            interruptedProcess.environment()["PYTHONPATH"] = hook.absolutePath
+            val interruptedRun = interruptedProcess.start()
+            val interruptedOutput = interruptedRun.inputStream.bufferedReader().readText()
+            assertNotEquals(interruptedOutput, 0, interruptedRun.waitFor())
+            assertFalse(interrupted.exists())
+            assertTrue(dir.listFiles()?.none { it.name.contains(".clydevibe-restore-") } == true)
             assertNotEquals(0, run(SnapshotRestorePreview.restoreCommand(good, target.absolutePath, digest), dir).first)
             for (name in listOf("traversal", "absolute", "link", "special", "duplicate", "ancestor", "chain")) {
                 val archive = File(dir, "$name.tar.gz")
