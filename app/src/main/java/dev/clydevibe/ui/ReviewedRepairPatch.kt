@@ -168,6 +168,8 @@ internal object ReviewedRepairPatch {
             }
         }
         val input = "printf '%s' ${quote(patch.text)}"
+        // git apply --index compares the cached stat and rejects a clean file whose ctime second changed.
+        appendLine("git update-index -q --refresh || { echo 'Working tree does not match the index.'; exit 1; }")
         appendLine("$input | git apply --check --index -")
         if (expectedHead == null) appendLine("printf 'CV_PATCH_HEAD:%s\\n' \"\$head\"")
         else appendLine("$input | git apply -")

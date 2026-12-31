@@ -274,4 +274,37 @@ class ReviewedRepairPatchTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun cleanFileWithLaterCtimeStillAppliesWithoutStaging() {
+        val patch = ReviewedRepairPatch.parse(diff("note.txt")).getOrThrow()
+        assumeTrue(runCatching { ProcessBuilder("git", "--version").start().waitFor() == 0 }.getOrDefault(false))
+        val root = Files.createTempDirectory("repair-ctime").toFile()
+        try {
+            fun run(command: String): Pair<Int, String> {
+                val process = ProcessBuilder("bash", "-c", command).directory(root).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().readText()
+                return process.waitFor() to output
+            }
+            fun ok(command: String): String {
+                val (status, output) = run(command)
+                assertEquals(output, 0, status)
+                return output
+            }
+            ok("git init -q && git config user.name Test && git config user.email test@example.invalid && git config commit.gpgsign false")
+            val note = File(root, "note.txt").apply { writeText("old\n") }
+            ok("chmod 644 note.txt && git add . && git commit -qm initial")
+            val head = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(patch)))!!
+            val second = System.currentTimeMillis() / 1000
+            while (System.currentTimeMillis() / 1000 == second) Thread.sleep(20)
+            ok("chmod 644 note.txt")
+            assertEquals("old\n", note.readText())
+            assertTrue(ok("git status --porcelain=v1 --untracked-files=all").isBlank())
+            ok(ReviewedRepairPatch.command(patch, head))
+            assertEquals("new\n", note.readText())
+            assertTrue(ok("git diff --cached --name-only").isBlank())
+            ok(ReviewedRepairPatch.verificationPrefix(patch, head))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }
