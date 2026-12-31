@@ -29,6 +29,10 @@ internal object GradleVersionCatalogMutation {
             mkdir -p "${'$'}tmp/a/gradle" "${'$'}tmp/b/gradle"
             python3 -I - "${'$'}tmp/a/gradle/libs.versions.toml" "${'$'}tmp/b/gradle/libs.versions.toml" '${request.alias}' '${request.action.name}' '${request.version.orEmpty()}' <<'CV_CATALOG_EDIT'
             import os, re, stat, sys
+            try:
+                import tomllib
+            except ImportError:
+                raise SystemExit('Reviewed Gradle catalog changes require Python 3.11 or newer.')
             LIMIT = 262144
             fd = os.open('gradle/libs.versions.toml', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(fd, 'rb') as src:
@@ -42,14 +46,35 @@ internal object GradleVersionCatalogMutation {
             try:
                 text = data.decode('utf-8')
                 if '\x00' in text: raise ValueError()
+                expected = tomllib.loads(text)
             except (UnicodeError, ValueError):
                 raise SystemExit('Malformed version catalog.')
             target, action, version = sys.argv[3:]
+            actual_versions = expected.get('versions', {})
+            if not isinstance(actual_versions, dict):
+                raise SystemExit('Unsupported versions table.')
+            def normalized_alias(value):
+                return re.sub(r'[._-]+', '.', value).lower()
+            def references_alias(value):
+                if isinstance(value, dict):
+                    version = value.get('version')
+                    if isinstance(version, dict):
+                        ref = version.get('ref')
+                        if isinstance(ref, str) and normalized_alias(ref) == normalized_alias(target):
+                            return True
+                    return any(references_alias(v) for v in value.values())
+                if isinstance(value, list):
+                    return any(references_alias(v) for v in value)
+                return False
+            if any(normalized_alias(key) == normalized_alias(target) and key != target for key in actual_versions):
+                raise SystemExit('An equivalent catalog alias already exists.')
+            if action == 'REMOVE' and references_alias(expected):
+                raise SystemExit('Version alias is still referenced in this catalog; update or remove those references first.')
             if (chr(34) * 3) in text or "'''" in text:
                 raise SystemExit('Multi-line strings are unsupported for reviewed catalog edits.')
             lines = text.splitlines(keepends=True)
             alias_re = re.compile(r'^[A-Za-z][A-Za-z0-9._-]{0,63}$')
-            version_re = re.compile(r'^[0-9][0-9A-Za-z._-]{0,63}$')
+            version_re = re.compile(r'^[0-9][0-9A-Za-z._+-]{0,127}$')
             header_re = re.compile(r'^\s*(\[\[?)\s*([^\[\]]*?)\s*(\]\]?)\s*(?:#.*)?$')
             entry_re = re.compile(r'^(\s*)("?)([A-Za-z][A-Za-z0-9._-]{0,63})\2(\s*=\s*)"([^"\\]*)"([ \t]*(?:#.*)?)$')
             def scan_brackets(value, depth):
@@ -111,9 +136,9 @@ internal object GradleVersionCatalogMutation {
                     raise SystemExit('Version subtables are unsupported.')
             seen, matches = set(), []
             for i, key, entry, eol in entries:
-                if key.lower() in seen:
+                if normalized_alias(key) in seen:
                     raise SystemExit('Duplicate version alias.')
-                seen.add(key.lower())
+                seen.add(normalized_alias(key))
                 if key != target:
                     continue
                 value = entry.group(5)
@@ -124,13 +149,6 @@ internal object GradleVersionCatalogMutation {
                 matches.append((i, entry, eol, value))
             if len(matches) > 1:
                 raise SystemExit('Duplicate matching version alias.')
-            if action == 'REMOVE':
-                reference = re.compile(r'(?:version\.ref|ref)\s*=\s*"' + re.escape(target) + r'"')
-                for i, line in enumerate(lines):
-                    if section_start is not None and section_start <= i < section_end:
-                        continue
-                    if reference.search(line):
-                        raise SystemExit('Version alias is still referenced in this catalog; update or remove those references first.')
             out = list(lines)
             if action == 'SET':
                 if matches:
@@ -140,7 +158,8 @@ internal object GradleVersionCatalogMutation {
                     key_text = entry.group(2) + entry.group(3) + entry.group(2)
                     out[i] = entry.group(1) + key_text + entry.group(4) + '"' + version + '"' + entry.group(6) + eol
                 else:
-                    rendered_line = target + ' = "' + version + '"\n'
+                    rendered_key = '"' + target + '"' if '.' in target else target
+                    rendered_line = rendered_key + ' = "' + version + '"\n'
                     if section_start is None:
                         if out and not out[-1].endswith(('\n', '\r')):
                             out[-1] += '\n'
@@ -162,6 +181,17 @@ internal object GradleVersionCatalogMutation {
             rendered = ''.join(out).encode('utf-8')
             if len(rendered) > LIMIT: raise SystemExit('Version catalog is oversized.')
             if rendered == data: raise SystemExit('No change.')
+            # Independently check TOML semantics, not just the line-based formatting edit.
+            if action == 'SET':
+                expected.setdefault('versions', {})[target] = version
+            else:
+                if target not in actual_versions: raise SystemExit('Missing version alias.')
+                del actual_versions[target]
+            try:
+                if tomllib.loads(rendered.decode('utf-8')) != expected:
+                    raise ValueError('Unexpected catalog change')
+            except (ValueError, RecursionError):
+                raise SystemExit('Catalog edit would change unrelated TOML data.')
             for path, content in ((sys.argv[1], data), (sys.argv[2], rendered)):
                 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(fd, 'wb') as dest: dest.write(content)
