@@ -174,4 +174,69 @@ class YarnBerryLockfileConsistencyTest {
         report = LockfileConsistencyCheck.inspectAll(temp.root)
         assertTrue(report.notes.any { it.startsWith("yarn: comparison unavailable") })
     }
+
+    @Test fun commaSeparatedNpmDescriptorsMatchDeclaredSpecifier() {
+        put("package.json", """{"dependencies":{"foo":"^1.0.0","bar":"^2.0.0"}}""")
+        put(
+            "yarn.lock",
+            berryLock(
+                """
+                "foo@npm:^1.0.0, foo@npm:^1.2.0":
+                  version: 1.2.0
+
+                "bar@npm:^2.0.0 || ^3.0.0":
+                  version: 2.1.0
+                """.trimIndent(),
+            ),
+        )
+        val report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertTrue(report.notes.none { it.startsWith("yarn: comparison unavailable") })
+        val s = statuses(report)
+        assertEquals(LockfileConsistencyCheck.Status.MATCH, s[Triple("yarn", "dependencies", "foo")])
+        assertEquals(LockfileConsistencyCheck.Status.DIFFERENT, s[Triple("yarn", "dependencies", "bar")])
+    }
+
+    @Test fun patchAndVirtualDescriptorsStayUnchecked() {
+        put("package.json", """{"dependencies":{"patched":"1.0.0","virtualized":"2.0.0","kept":"3.0.0"}}""")
+        put(
+            "yarn.lock",
+            berryLock(
+                """
+                "patched@patch:patched@npm%3A1.0.0#./fix.patch":
+                  version: 1.0.0
+
+                "virtualized@virtual:abc123#npm:2.0.0":
+                  version: 2.0.0
+
+                "kept@npm:3.0.0":
+                  version: 3.0.0
+
+                "kept@patch:kept@npm%3A3.0.0#optional!builtin<compat/kept>":
+                  version: 3.0.0
+                """.trimIndent(),
+            ),
+        )
+        val report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertTrue(report.notes.none { it.startsWith("yarn: comparison unavailable") })
+        val s = statuses(report)
+        assertEquals(LockfileConsistencyCheck.Status.UNCHECKED, s[Triple("yarn", "dependencies", "patched")])
+        assertEquals(LockfileConsistencyCheck.Status.UNCHECKED, s[Triple("yarn", "dependencies", "virtualized")])
+        assertEquals(LockfileConsistencyCheck.Status.MATCH, s[Triple("yarn", "dependencies", "kept")])
+    }
+
+    @Test fun classicStyleBerryDescriptorFailsClosed() {
+        put("package.json", """{"dependencies":{"foo":"1.0.0"}}""")
+        put(
+            "yarn.lock",
+            berryLock(
+                """
+                "foo@1.0.0":
+                  version: 1.0.0
+                """.trimIndent(),
+            ),
+        )
+        val report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertTrue(report.notes.any { it.startsWith("yarn: comparison unavailable") })
+        assertTrue(report.rows.none { it.ecosystem == "yarn" })
+    }
 }

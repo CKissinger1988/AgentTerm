@@ -1369,7 +1369,7 @@ internal object LockfileConsistencyCheck {
                 "yarn",
                 rows,
                 "Declared dependencies are compared with root Yarn Berry lock descriptors name@npm:specifier only; " +
-                    "workspace, file, link, portal, patch and URL descriptor forms remain unchecked. Resolved " +
+                    "workspace, file, link, portal, patch, virtual, git and URL descriptor forms remain unchecked. Resolved " +
                     "version fields, lock-only packages and transitive dependencies are not compared. No yarn " +
                     "command was executed.",
             )
@@ -1396,7 +1396,7 @@ internal object LockfileConsistencyCheck {
             if (trimmed.isEmpty() || trimmed.startsWith('#')) continue
             val indent = raw.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) 0 else it }
             if (indent != 0) continue
-            return trimmed == "__metadata:" || trimmed.startsWith("__metadata:")
+            return trimmed == "__metadata:"
         }
         return false
     }
@@ -1407,13 +1407,19 @@ internal object LockfileConsistencyCheck {
     )
 
     private fun yarnBerryCompare(name: String, declared: String, index: YarnBerryLockIndex): Status {
-        if (!yarnSafeSpecifier(declared)) return Status.UNCHECKED
+        if (!yarnSafeSpecifier(declared) || yarnBerryDeclaredUnchecked(declared)) return Status.UNCHECKED
         val specs = index.specsByName[name]
         return when {
             specs != null && declared in specs -> Status.MATCH
-            name in index.hasDescriptor -> Status.DIFFERENT
+            specs != null -> Status.DIFFERENT
+            name in index.hasDescriptor -> Status.UNCHECKED
             else -> Status.MISSING_FROM_LOCK
         }
+    }
+
+    private fun yarnBerryDeclaredUnchecked(spec: String): Boolean {
+        val trimmed = spec.trim()
+        return trimmed.startsWith("portal:") || trimmed.startsWith("patch:") || trimmed.startsWith("virtual:")
     }
 
     private fun parseYarnBerryLock(text: String): YarnBerryLockIndex {
@@ -1433,6 +1439,7 @@ internal object LockfileConsistencyCheck {
             if (indent > 0) {
                 if (inMetadata) {
                     require(indent == 2) { "Unsupported yarn Berry metadata indentation" }
+                    require(':' in trimmed) { "Unsupported yarn Berry metadata field" }
                     val field = trimmed.substringBefore(':').trim()
                     val value = yamlScalarValue(trimmed.substringAfter(':').trim())
                     when (field) {
@@ -1449,7 +1456,7 @@ internal object LockfileConsistencyCheck {
                 continue
             }
             inMetadata = false
-            if (trimmed == "__metadata:" || trimmed.startsWith("__metadata:")) {
+            if (trimmed == "__metadata:") {
                 require(!sawMetadata) { "Duplicate yarn Berry metadata" }
                 sawMetadata = true
                 inMetadata = true
@@ -1512,36 +1519,32 @@ internal object LockfileConsistencyCheck {
                 trimmed.substring(1, trimmed.length - 1).replace("''", "'")
             else -> trimmed
         }
-        val npmMarker = "@npm:"
-        val npmIndex = unquoted.indexOf(npmMarker)
-        if (npmIndex >= 0) {
-            val name = unquoted.substring(0, npmIndex)
-            val spec = unquoted.substring(npmIndex + npmMarker.length)
-            require(name.isNotEmpty() && spec.isNotEmpty())
-            return ParsedBerryDescriptor(BerryDescriptorKind.COMPARABLE, name, spec)
-        }
-        val quoted = yarnQuotedLockKey.matchEntire(unquoted)
-        val (name, spec) = if (quoted != null) {
-            quoted.groupValues[1] to quoted.groupValues[2]
+        val separator = berryDescriptorSeparator(unquoted)
+        require(separator > 0) { "Invalid yarn Berry descriptor" }
+        val name = unquoted.substring(0, separator)
+        val rest = unquoted.substring(separator + 1)
+        require(name.isNotEmpty() && rest.isNotEmpty()) { "Invalid yarn Berry descriptor" }
+        require(name.length <= 214 && npmPackageName.matches(name)) { "Invalid yarn Berry descriptor" }
+        val colon = rest.indexOf(':')
+        require(colon > 0 && colon < rest.lastIndex) { "Invalid yarn Berry descriptor" }
+        val protocol = rest.substring(0, colon)
+        val spec = rest.substring(colon + 1)
+        require(protocol.matches(Regex("""[a-z][a-z0-9+.-]*"""))) { "Invalid yarn Berry descriptor" }
+        require(spec.isNotEmpty() && spec.length <= 4096) { "Invalid yarn Berry descriptor" }
+        return if (protocol == "npm") {
+            ParsedBerryDescriptor(BerryDescriptorKind.COMPARABLE, name, spec)
         } else {
-            val unquotedMatch = yarnUnquotedLockKey.matchEntire(unquoted) ?: error("Invalid yarn Berry descriptor")
-            val pkg = unquotedMatch.groupValues[1] + unquotedMatch.groupValues[2]
-            pkg to unquotedMatch.groupValues[3]
+            ParsedBerryDescriptor(BerryDescriptorKind.UNCHECKED, name, spec)
         }
-        if (yarnBerryUncheckedSpecifier(spec)) {
-            return ParsedBerryDescriptor(BerryDescriptorKind.UNCHECKED, name, spec)
-        }
-        require(!spec.contains('@')) { "Ambiguous yarn Berry descriptor" }
-        return ParsedBerryDescriptor(BerryDescriptorKind.COMPARABLE, name, spec)
     }
 
-    private fun yarnBerryUncheckedSpecifier(spec: String): Boolean {
-        if (spec.startsWith("workspace:") || spec.startsWith("file:") || spec.startsWith("link:") ||
-            spec.startsWith("portal:") || spec.startsWith("patch:") || "://" in spec
-        ) {
-            return true
+    private fun berryDescriptorSeparator(descriptor: String): Int {
+        if (descriptor.startsWith("@")) {
+            val slash = descriptor.indexOf('/')
+            if (slash <= 1) return -1
+            return descriptor.indexOf('@', slash + 1)
         }
-        return false
+        return descriptor.indexOf('@')
     }
 
     private fun yarnSafeSpecifier(spec: String): Boolean {
