@@ -111,7 +111,8 @@ class VoiceCommandRouterTest {
             "open device testing" to "android_device", "show checkpoints" to "snapshots",
             "review repair patch" to "review_patch", "open patch review" to "review_patch",
             "find in file" to "find", "find in current file" to "find", "refresh git" to "refresh_git",
-            "next editor tab" to "next_tab", "previous editor tab" to "previous_tab")
+            "next editor tab" to "next_tab", "previous editor tab" to "previous_tab",
+            "show shortcuts" to "shortcuts", "keyboard shortcuts" to "shortcuts")
         accepted.forEach { (spoken, route) ->
             assertEquals(route, VoiceCommandRouter.secondaryWorkbenchRoute(VoiceCommandRouter.parse(spoken)))
         }

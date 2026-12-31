@@ -67,6 +67,7 @@ object VoiceCommandRouter {
         Action.REVIEW_REPAIR_PATCH, Action.FIND_IN_FILE, Action.REFRESH_GIT,
         Action.NEXT_EDITOR_TAB, Action.PREVIOUS_EDITOR_TAB,
         Action.OPEN_ANDROID_DEVICE, Action.BUILD_HELP, Action.TEST_HELP -> ideRoute(action)
+        Action.SHOW_SHORTCUTS -> "shortcuts"
         else -> null
     }
 

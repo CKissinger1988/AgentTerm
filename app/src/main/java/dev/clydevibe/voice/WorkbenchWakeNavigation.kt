@@ -1,11 +1,13 @@
 package dev.clydevibe.voice
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import dev.clydevibe.MainActivity
+import dev.clydevibe.ui.KeyboardShortcutBindings
 import dev.clydevibe.env.AgentProfileStore
 import dev.clydevibe.env.AppEnv
 import dev.clydevibe.env.SessionKind
@@ -37,6 +39,12 @@ internal class WorkbenchWakeNavigation(private val activity: Activity, private v
                 VoiceCommandRouter.secondaryWorkbenchProject(AppEnv(activity).rootfs, requested)
             }.getOrNull()
             val ideRoute = VoiceCommandRouter.secondaryWorkbenchRoute(action)
+            if (ideRoute == "shortcuts") {
+                showReadOnlyShortcuts()
+                if (HeyClydeWakeService.isEnabled(activity))
+                    runCatching { activity.startService(Intent(activity, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_RESUME)) }
+                return
+            }
             // IDE/API/DB treat '/' as their default /root, so never silently redirect an explicit rootfs project.
             val projectPath = path?.takeUnless { it == "/" }
             fun ide(): Intent? = projectPath?.let {
@@ -74,6 +82,23 @@ internal class WorkbenchWakeNavigation(private val activity: Activity, private v
                     runCatching { activity.startService(Intent(activity, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_RESUME)) }
             }
         }
+    }
+
+    private fun showReadOnlyShortcuts() {
+        val preferences = activity.getSharedPreferences("keyboard_shortcuts", Context.MODE_PRIVATE)
+        val bindings = KeyboardShortcutBindings.load { action -> preferences.getString(action.name, null) }
+        val message = buildString {
+            appendLine("Ctrl + 1–9     Switch to session")
+            KeyboardShortcutBindings.Action.values().forEach { action ->
+                appendLine(action.label.padEnd(28) + " " + bindings.getValue(action).display())
+            }
+            append("Shortcut changes stay in Settings.")
+        }
+        AlertDialog.Builder(activity)
+            .setTitle("Hardware keyboard shortcuts")
+            .setMessage(message)
+            .setPositiveButton("Got it", null)
+            .show()
     }
 
     private fun session(kind: SessionKind, path: String): Intent = SessionLaunchAuthority.authorize(
