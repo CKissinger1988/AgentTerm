@@ -11,9 +11,12 @@ class TerminalContextMenuTest {
             TerminalContextMenu.Action.FIND_OUTPUT,
             TerminalContextMenu.Action.BOOKMARK,
             TerminalContextMenu.Action.EXPORT_TRANSCRIPT,
-            TerminalContextMenu.Action.SPLIT_PANE,
             TerminalContextMenu.Action.CLOSE_SESSION,
         ), bare)
+        assertFalse(bare.contains(TerminalContextMenu.Action.SPLIT_PANE))
+        assertTrue(TerminalContextMenu.Action.SPLIT_PANE in TerminalContextMenu.actions(
+            TerminalContextMenu.State(false, false, canSplit = true)
+        ))
         assertFalse(bare.contains(TerminalContextMenu.Action.COPY))
         assertFalse(bare.contains(TerminalContextMenu.Action.PASTE))
         assertFalse(bare.contains(TerminalContextMenu.Action.OPEN_LINK))
@@ -49,7 +52,7 @@ class TerminalContextMenuTest {
             TerminalContextMenu.Action.CLOSE_SESSION,
         )
         val noSplit = TerminalContextMenu.actions(
-            TerminalContextMenu.State(false, false, supportedActions = supportedWithoutSplit)
+            TerminalContextMenu.State(false, false, supportedActions = supportedWithoutSplit, canSplit = true)
         )
         assertFalse(noSplit.contains(TerminalContextMenu.Action.SPLIT_PANE))
 
