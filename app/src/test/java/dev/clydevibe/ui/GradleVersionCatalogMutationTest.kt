@@ -36,7 +36,7 @@ class GradleVersionCatalogMutationTest {
 
     @Test fun realPreviewPreservesCatalogAndRejectsUnsupportedInput() {
         assumeTrue(runCatching {
-            ProcessBuilder("bash", "-c", "command -v python3 && command -v git").start().waitFor() == 0
+            ProcessBuilder("bash", "-c", "python3 -c 'import tomllib' && command -v git").start().waitFor() == 0
         }.getOrDefault(false))
         val root = Files.createTempDirectory("catalog-mutation").toFile()
         try {
@@ -105,6 +105,19 @@ class GradleVersionCatalogMutationTest {
             assertEquals(insertOutput, 0, insertCode)
             val addedLines = insertOutput.lineSequence().filter { it.startsWith("+") && !it.startsWith("+++") }.toList()
             assertEquals(listOf("+newAlias = \"1.2.3\""), addedLines)
+
+            // Single-quoted references and expanded TOML tables must prevent removal as well.
+            catalog.writeText("[versions]\nkotlin = \"2.0.0\"\n[libraries]\nfoo = { module = \"a:b\", version.ref = 'kotlin' }\n")
+            assertNotEquals(0, run(GradleVersionCatalogMutation.previewCommand(remove)).first)
+            catalog.writeText("[versions]\nkotlin = \"2.0.0\"\n[libraries.foo]\nmodule = \"a:b\"\n[libraries.foo.version]\nref = 'kotlin'\n")
+            assertNotEquals(0, run(GradleVersionCatalogMutation.previewCommand(remove)).first)
+            catalog.writeText("[versions]\nfoo-bar = \"1.0.0\"\n")
+            assertNotEquals(0, run(GradleVersionCatalogMutation.previewCommand(set("foo_bar", "2.0.0"))).first)
+            val (dotCode, dotOutput) = run(GradleVersionCatalogMutation.previewCommand(set("new.alias", "2.0.0")))
+            assertEquals(dotOutput, 0, dotCode)
+            assertTrue(dotOutput.contains("+\"new.alias\" = \"2.0.0\""))
+            catalog.writeText("[versions]\nagp = \"8.7.0\"\n[libraries]\ninvalid = { x = invalid }\n")
+            assertNotEquals(0, run(GradleVersionCatalogMutation.previewCommand(set())).first)
 
             listOf(
                 "[versions]\nagp = \"8.7.0\"\nagp = \"8.7.1\"\n",
