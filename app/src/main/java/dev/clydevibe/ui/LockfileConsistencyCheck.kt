@@ -450,6 +450,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "esy.lock.json"))) {
+            val outcome = runCatching { checkEsyLock(project) }.getOrElse {
+                Outcome(emptyList(), "esy: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -458,7 +465,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, or foundry.toml with soldeer.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, or esy.json with esy.lock.json)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -9163,4 +9170,82 @@ internal object LockfileConsistencyCheck {
     private val soldeerName = Regex("""[A-Za-z0-9@][A-Za-z0-9@._/-]{0,127}""")
     private val soldeerExact = Regex("""[0-9]+(?:\.[0-9A-Za-z]+)*""")
     private data class SoldeerDecl(val name: String, val exact: String?)
+
+    private fun checkEsyLock(project: File): Outcome {
+        val esyManifest = File(project, "esy.json")
+        val packageManifest = File(project, "package.json")
+        val manifestFile = when {
+            present(esyManifest) -> esyManifest
+            present(packageManifest) -> packageManifest
+            else -> return Outcome(emptyList(), "esy: no esy.json or package.json present.")
+        }
+        val declared = parseEsyManifest(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseEsyLock(readText(File(project, "esy.lock.json"), LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val version = locked[dep.name]
+            val status = when {
+                version == null -> Status.MISSING_FROM_LOCK
+                dep.exact == null -> Status.UNCHECKED
+                version == dep.exact -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("esy", dep.section, dep.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "esy",
+            rows,
+            "esy.json or package.json dependencies compare with esy.lock.json root versions. " +
+                "An exact version compares with the locked version after removing one leading opam: prefix. " +
+                "A range, wildcard, or other constraint stays unchecked when the lock contains that dependency. " +
+                "esy.json is read when it exists; otherwise package.json is read. " +
+                "Lock-only packages and full resolution are not compared. " +
+                "No esy command was executed.",
+        )
+    }
+
+    private fun parseEsyManifest(text: String): List<EsyDecl> {
+        assertJsonUniqueObjectKeys(text)
+        val manifest = JSONObject(text)
+        val result = mutableListOf<EsyDecl>()
+        val seen = mutableSetOf<Pair<String, String>>()
+        for (section in listOf("dependencies", "devDependencies")) {
+            if (!manifest.has(section)) continue
+            val declared = manifest.getJSONObject(section)
+            for (name in declared.keys()) {
+                val requirement = declared.getString(name).trim()
+                require(esyName.matches(name) && requirement.isNotEmpty() && seen.add(section to name)) {
+                    "Unsupported or duplicate esy dependency"
+                }
+                val exact = if (esyExact.matches(requirement)) requirement else null
+                result += EsyDecl(section, name, exact)
+                require(result.size <= MAX_DECLARATIONS) { "Too many esy dependencies" }
+            }
+        }
+        return result
+    }
+
+    private fun parseEsyLock(text: String): Map<String, String> {
+        assertJsonUniqueObjectKeys(text)
+        val lock = JSONObject(text)
+        val root = lock.getString("root")
+        val node = lock.getJSONObject("node").getJSONObject(root)
+        val dependencies = node.getJSONArray("dependencies")
+        require(dependencies.length() <= MAX_LOCK_ENTRIES) { "Too many esy.lock.json dependencies" }
+        val result = linkedMapOf<String, String>()
+        for (index in 0 until dependencies.length()) {
+            val entry = dependencies.getString(index)
+            val split = entry.lastIndexOf('@')
+            require(split > 0 && split < entry.length - 1) { "Unsupported esy.lock.json dependency" }
+            val name = entry.substring(0, split)
+            var version = entry.substring(split + 1)
+            if (version.startsWith("opam:")) version = version.removePrefix("opam:")
+            require(esyName.matches(name) && version.isNotEmpty()) { "Unsupported esy.lock.json dependency" }
+            require(result.put(name, version) == null) { "Duplicate esy.lock.json dependency" }
+        }
+        return result
+    }
+
+    private val esyName = Regex("""@?[A-Za-z0-9][A-Za-z0-9@._/-]{0,127}""")
+    private val esyExact = Regex("""[vV]?[0-9]+(?:\.[0-9A-Za-z]+)*""")
+    private data class EsyDecl(val section: String, val name: String, val exact: String?)
 }
