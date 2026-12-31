@@ -51,6 +51,14 @@ internal object LockfileConsistencyCheck {
         "Include", "Version", "Condition", "PrivateAssets", "IncludeAssets", "ExcludeAssets",
         "GeneratePathProperty", "Aliases",
     )
+    private val gradleGroovyDeclaration = Regex(
+        """^\s*(implementation|api|compileOnly|runtimeOnly|testImplementation|annotationProcessor|kapt)\s+(['"])([^'"]*)\2\s*$""",
+    )
+    private val gradleKotlinDeclaration = Regex(
+        """^\s*(implementation|api|compileOnly|runtimeOnly|testImplementation|annotationProcessor|kapt)\s*\(\s*"([^"]*)"\s*\)\s*$""",
+    )
+    private val gradleCoordinateToken = Regex("""\S+""")
+    private val gradleLockConfigurations = Regex("""[A-Za-z0-9_.:-]+(?:,[A-Za-z0-9_.:-]+)*""")
 
     fun inspectAll(root: File): Report {
         val project = runCatching { root.canonicalFile }.getOrElse {
@@ -111,10 +119,17 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "gradle.lockfile"))) {
+            val outcome = runCatching { checkGradle(project) }.getOrElse {
+                Outcome(emptyList(), "Gradle: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock or uv.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
-                "or a root *.csproj with packages.lock.json)."
+                "root build.gradle or build.gradle.kts with gradle.lockfile, or a root *.csproj with packages.lock.json)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -2187,5 +2202,184 @@ internal object LockfileConsistencyCheck {
         if (version.startsWith('[') || version.startsWith('~') || version.startsWith('^')) return false
         if ('>' in version || '<' in version) return false
         return nugetExactVersion.matches(version)
+    }
+
+    private data class GradleDecl(val key: String, val exactVersion: String?)
+
+    private fun checkGradle(project: File): Outcome {
+        val lockFile = File(project, "gradle.lockfile")
+        val groovyBuild = File(project, "build.gradle")
+        val kotlinBuild = File(project, "build.gradle.kts")
+        val hasGroovy = present(groovyBuild)
+        val hasKotlin = present(kotlinBuild)
+        if (hasGroovy == hasKotlin) {
+            return Outcome(
+                emptyList(),
+                "Gradle: comparison unavailable (expected exactly one root build.gradle or build.gradle.kts when gradle.lockfile is present).",
+            )
+        }
+        val settingsKotlin = File(project, "settings.gradle.kts")
+        val settingsGroovy = File(project, "settings.gradle")
+        if (present(settingsKotlin) && present(settingsGroovy)) {
+            return Outcome(emptyList(), "Gradle: comparison unavailable (both settings.gradle and settings.gradle.kts are present).")
+        }
+        val settingsFile = when {
+            present(settingsKotlin) -> settingsKotlin
+            present(settingsGroovy) -> settingsGroovy
+            else -> null
+        }
+        if (settingsFile != null && gradleSettingsHasUnboundedSubprojects(readText(settingsFile, MANIFEST_BYTES))) {
+            return Outcome(emptyList(), "Gradle: comparison unavailable (settings include subprojects that are not compared).")
+        }
+        val buildText = readText(if (hasGroovy) groovyBuild else kotlinBuild, MANIFEST_BYTES)
+        val locked = parseGradleLock(readText(lockFile, LOCK_BYTES))
+        val declared = parseGradleBuild(buildText, kotlin = hasKotlin)
+        val rows = declared.map { decl ->
+            val status = when (val exact = decl.exactVersion) {
+                null -> Status.UNCHECKED
+                else -> {
+                    val lockVersion = locked[decl.key]
+                    when {
+                        lockVersion == null -> Status.MISSING_FROM_LOCK
+                        lockVersion == exact -> Status.MATCH
+                        else -> Status.DIFFERENT
+                    }
+                }
+            }
+            Row("Gradle", "dependencies", decl.key, status)
+        }.sortedBy { it.name }
+        return summary(
+            "Gradle",
+            rows,
+            "Only supported root dependency declaration forms with exact versions compare with gradle.lockfile; version catalogs, project dependencies, file dependencies, ranges and variables remain unchecked. Submodule settings, lock-only coordinates, transitive dependencies, and full resolution are not compared. No Gradle command was executed.",
+        )
+    }
+
+    private fun gradleSettingsHasUnboundedSubprojects(text: String): Boolean {
+        val includeCall = Regex("""\binclude(?:Flat|Build)?\s*\(""")
+        val includeQuoted = Regex("""\binclude(?:Flat|Build)?\s+['"]""")
+        for (raw in text.lineSequence()) {
+            val line = raw.substringBefore("//").trim()
+            if (line.isEmpty()) continue
+            if (includeCall.containsMatchIn(line) || includeQuoted.containsMatchIn(line)) return true
+        }
+        return false
+    }
+
+    private fun parseGradleLock(text: String): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        var entryCount = 0
+        for (raw in text.lineSequence()) {
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#")) continue
+            val equals = line.indexOf('=')
+            require(equals > 0 && line.indexOf('=', equals + 1) < 0) { "Malformed gradle.lockfile line" }
+            val left = line.substring(0, equals)
+            val configurations = line.substring(equals + 1)
+            require(gradleLockConfigurations.matches(configurations)) { "Malformed gradle.lockfile configurations" }
+            if (left == "empty") continue
+            val parts = left.split(':')
+            require(parts.size == 3) { "Malformed gradle.lockfile coordinate" }
+            val group = parts[0]
+            val artifact = parts[1]
+            val version = parts[2]
+            require(group.isNotEmpty() && artifact.isNotEmpty() && version.isNotEmpty()) { "Empty lock coordinate segment" }
+            require(group.none { it.isWhitespace() } && artifact.none { it.isWhitespace() } && version.none { it.isWhitespace() }) {
+                "Whitespace in lock coordinate"
+            }
+            val key = "$group:$artifact"
+            require(result.put(key, version) == null) { "Duplicate lock key" }
+            if (++entryCount > MAX_LOCK_ENTRIES) error("Too many lock entries")
+        }
+        return result
+    }
+
+    private fun parseGradleBuild(text: String, kotlin: Boolean): List<GradleDecl> {
+        val merged = linkedMapOf<String, GradleDecl>()
+        val exactVersions = mutableMapOf<String, String>()
+        var declarationCount = 0
+        var blockComment = false
+        for (raw in text.lineSequence()) {
+            val line = gradleDeclarationLine(raw, blockComment).also { blockComment = it.second }.first ?: continue
+            if (line.isEmpty()) continue
+            val coordinate = when {
+                kotlin -> gradleKotlinDeclaration.matchEntire(line)?.groupValues?.get(2)
+                else -> gradleGroovyDeclaration.matchEntire(line)?.groupValues?.get(3)
+            } ?: continue
+            require(coordinate.length <= 512)
+            val parsed = parseGradleCoordinate(coordinate) ?: continue
+            val (key, exact) = parsed
+            if (exact != null) {
+                val previous = exactVersions[key]
+                require(previous == null || previous == exact) { "Conflicting exact versions" }
+                exactVersions[key] = exact
+            }
+            val existing = merged[key]
+            merged[key] = when {
+                existing == null -> GradleDecl(key, exact)
+                existing.exactVersion != null && exact != null && existing.exactVersion != exact -> error("Conflicting exact versions")
+                existing.exactVersion != null -> existing
+                exact != null -> GradleDecl(key, exact)
+                else -> existing
+            }
+            if (++declarationCount > MAX_DECLARATIONS) error("Too many declarations")
+        }
+        require(!blockComment) { "Unterminated block comment" }
+        return merged.values.sortedBy { it.key }
+    }
+
+    private fun gradleDeclarationLine(raw: String, inBlockComment: Boolean): Pair<String?, Boolean> {
+        var rest = raw
+        var block = inBlockComment
+        val visible = StringBuilder()
+        while (rest.isNotEmpty()) {
+            if (block) {
+                val end = rest.indexOf("*/")
+                if (end < 0) return visible.toString().trim().ifEmpty { null } to true
+                rest = rest.substring(end + 2)
+                block = false
+            } else {
+                val blockStart = rest.indexOf("/*")
+                val lineComment = rest.indexOf("//")
+                if (lineComment >= 0 && (blockStart < 0 || lineComment < blockStart)) {
+                    visible.append(rest.substring(0, lineComment))
+                    rest = ""
+                } else if (blockStart >= 0) {
+                    visible.append(rest.substring(0, blockStart))
+                    rest = rest.substring(blockStart + 2)
+                    block = true
+                } else {
+                    visible.append(rest)
+                    rest = ""
+                }
+            }
+        }
+        return visible.toString().trim() to block
+    }
+
+    private fun parseGradleCoordinate(coordinate: String): Pair<String, String?>? {
+        if (coordinate.startsWith("libs.") || coordinate.startsWith("file") || coordinate.startsWith("project(")) return null
+        if (coordinate.contains('$')) return null
+        val parts = coordinate.split(':')
+        if (parts.size != 3) return null
+        val group = parts[0]
+        val artifact = parts[1]
+        val version = parts[2]
+        if (!gradleCoordinatePartValid(group) || !gradleCoordinatePartValid(artifact) || version.isEmpty()) return null
+        if (version.any { it.isWhitespace() }) return null
+        val key = "$group:$artifact"
+        return key to version.takeIf { gradleVersionIsExact(it) }
+    }
+
+    private fun gradleCoordinatePartValid(part: String): Boolean =
+        part.isNotEmpty() && part.none { it.isWhitespace() } && gradleCoordinateToken.matches(part)
+
+    private fun gradleVersionIsExact(version: String): Boolean {
+        if (version.isEmpty() || version.any { it.isWhitespace() }) return false
+        if (version.startsWith("libs.")) return false
+        if ('[' in version || ']' in version || '(' in version || ')' in version) return false
+        if ('*' in version || '+' in version || ',' in version) return false
+        if ('>' in version || '<' in version) return false
+        return lockValue.matches(version)
     }
 }
