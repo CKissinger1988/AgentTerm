@@ -97,6 +97,33 @@ class PreviewSourceNavigationTest {
         assertTrue(PreviewSourceNavigation.linkedCssCandidates(temporary.root, "public/styles/site.css", "a{}".repeat(200000)).isEmpty())
     }
 
+    @Test fun cssSkipsStringsCommentsEscapesAndIdentifierLookalikes() {
+        write("styles/site.css")
+        write("styles/real.svg")
+        write("styles/theme.css")
+        write("styles/false.svg")
+        write("styles/escaped.svg")
+        val css = """
+            @import /* spacing */ "theme.css";
+            .a { content: "url(false.svg) @import 'false.svg' /*"; }
+            .b { value: noturl(false.svg); }
+            .c { value: -url(false.svg); }
+            .d { value: u/**/rl(false.svg); }
+            .e { value: url(false.svg extra); }
+            .f { value: url("escaped\.svg"); }
+            .g { value: url("false.svg" extra); }
+            .h { value: URL( 'real.svg' ); }
+            /* url(false.svg) */
+        """.trimIndent()
+        assertEquals(listOf("styles/theme.css", "styles/real.svg"),
+            PreviewSourceNavigation.linkedCssCandidates(temporary.root, "styles/site.css", css))
+        assertTrue(PreviewSourceNavigation.linkedCssCandidates(temporary.root, "styles/site.css",
+            "a{background:url(real.svg)} /* unterminated").isEmpty())
+        val continued = "a{content:\"first\\\r\nurl(false.svg)\";background:url(real.svg)}"
+        assertEquals(listOf("styles/real.svg"),
+            PreviewSourceNavigation.linkedCssCandidates(temporary.root, "styles/site.css", continued))
+    }
+
     @Test fun excludesRemoteTraversalHiddenAndLinkedFiles() {
         val normal = write("source.html")
         write(".hidden/test.html")

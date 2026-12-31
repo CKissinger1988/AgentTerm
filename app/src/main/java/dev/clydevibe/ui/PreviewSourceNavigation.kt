@@ -147,24 +147,7 @@ internal object PreviewSourceNavigation {
         if (sourceSegments.isEmpty() || sourceSegments.size > 24 || sourceSegments.any { !validSegment(it) } ||
             sourceSegments.last().substringAfterLast('.', "").lowercase() != "css") return emptyList()
         val baseSegments = sourceSegments.dropLast(1)
-        val uncommented = StringBuilder(css.length)
-        var i = 0
-        while (i < css.length) {
-            if (css[i] == '/' && i + 1 < css.length && css[i + 1] == '*') {
-                val end = css.indexOf("*/", i + 2)
-                if (end < 0) return emptyList()
-                i = end + 2
-            } else {
-                uncommented.append(css[i++])
-            }
-        }
-        val reference = Regex(
-            "(?:url\\(\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s)\"']*))\\s*\\)|@import\\s+(?:\"([^\"]*)\"|'([^']*)'))",
-            RegexOption.IGNORE_CASE,
-        )
-        val rawReferences = reference.findAll(uncommented.toString())
-            .map { m -> m.groupValues.drop(1).firstOrNull { it.isNotEmpty() }.orEmpty().trim() }
-            .filter { it.isNotEmpty() }
+        val rawReferences = cssReferences(css)
         val choices = linkedSetOf<String>()
         var references = 0
         for (raw in rawReferences) {
@@ -191,6 +174,132 @@ internal object PreviewSourceNavigation {
             }
         }
         return choices.toList()
+    }
+
+    /** Conservative CSS token scan. Escaped names/URLs are deliberately not resolved. */
+    private fun cssReferences(css: String): List<String> {
+        val refs = mutableListOf<String>()
+        var i = 0
+        fun isName(c: Char) = c.isLetterOrDigit() || c == '_' || c == '-' || c.code >= 128
+        fun isSpace(c: Char) = c in " \t\r\n\u000c"
+        fun skipEscape() {
+            i++ // backslash
+            if (i >= css.length) return
+            var digits = 0
+            while (i < css.length && digits < 6 && css[i].digitToIntOrNull(16) != null) {
+                i++
+                digits++
+            }
+            if (digits == 0) {
+                if (css[i++] == '\r' && css.getOrNull(i) == '\n') i++
+            } else if (i < css.length && isSpace(css[i])) {
+                if (css[i++] == '\r' && css.getOrNull(i) == '\n') i++
+            }
+        }
+        fun skipTrivia(): Boolean {
+            while (i < css.length) {
+                if (isSpace(css[i])) i++
+                else if (css.startsWith("/*", i)) {
+                    val end = css.indexOf("*/", i + 2)
+                    if (end < 0) return false
+                    i = end + 2
+                } else break
+            }
+            return true
+        }
+        fun readQuoted(): String? {
+            val quote = css[i++]
+            val start = i
+            var escaped = false
+            while (i < css.length) {
+                val c = css[i]
+                if (c == quote) {
+                    val value = if (!escaped && i - start <= 1024) css.substring(start, i) else null
+                    i++
+                    return value
+                }
+                if (c == '\\') {
+                    escaped = true
+                    skipEscape()
+                } else if (c == '\r' || c == '\n' || c == '\u000c') {
+                    i++
+                    return null
+                } else i++
+            }
+            return null
+        }
+        fun readName(): String {
+            val start = i
+            while (i < css.length) {
+                if (isName(css[i])) i++
+                else if (css[i] == '\\') skipEscape()
+                else break
+            }
+            return if (i - start <= 7) css.substring(start, i) else ""
+        }
+        fun remember(value: String?) {
+            if (!value.isNullOrEmpty()) refs += value
+        }
+
+        while (i < css.length && refs.size < 200) {
+            if (!skipTrivia()) return emptyList()
+            if (i == css.length) break
+            when (css[i]) {
+                '\'', '"' -> readQuoted()
+                '#' -> {
+                    i++
+                    readName()
+                }
+                '@' -> {
+                    i++
+                    val name = readName()
+                    if (name.equals("import", ignoreCase = true)) {
+                        if (!skipTrivia()) return emptyList()
+                        if (css.getOrNull(i) == '\'' || css.getOrNull(i) == '"') remember(readQuoted())
+                    }
+                }
+                else -> {
+                    if (!isName(css[i]) && css[i] != '\\') {
+                        i++
+                        continue
+                    }
+                    val name = readName()
+                    if (!name.equals("url", ignoreCase = true) || css.getOrNull(i) != '(') continue
+                    i++
+                    // CSS url tokens allow leading/trailing whitespace, but not internal comments.
+                    while (i < css.length && isSpace(css[i])) i++
+                    val quoted = css.getOrNull(i) == '\'' || css.getOrNull(i) == '"'
+                    val raw = if (quoted) readQuoted() else {
+                        val start = i
+                        var valid = true
+                        while (i < css.length && css[i] != ')' && !isSpace(css[i])) {
+                            if (css[i] == '\\') {
+                                valid = false
+                                skipEscape()
+                            } else {
+                                if (css[i] in "'\"(" || css[i].isISOControl() || css.startsWith("/*", i)) valid = false
+                                i++
+                            }
+                        }
+                        if (valid && i - start <= 1024) css.substring(start, i) else null
+                    }
+                    while (i < css.length && isSpace(css[i])) i++
+                    if (css.getOrNull(i) == ')') {
+                        i++
+                        remember(raw)
+                    } else {
+                        // Consume the malformed token without treating its contents as more references.
+                        while (i < css.length && css[i] != ')') {
+                            if (css[i] == '\\') skipEscape()
+                            else if (css[i] == '\'' || css[i] == '"') readQuoted()
+                            else i++
+                        }
+                        if (i < css.length) i++
+                    }
+                }
+            }
+        }
+        return refs
     }
 
     fun resolve(root: File, relative: String): File? {
