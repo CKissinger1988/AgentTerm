@@ -4228,15 +4228,33 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             setTextIsSelectable(true)
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
+        val history = taskHistory.toList()
+        val records = history.map { it.runLink() }
+        val origin = history.indexOf(entry)
+        val links = TaskReproductionPolicy.linkedRuns(records, origin)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            if (links.isNotEmpty()) addView(actionItem("Compare linked runs (${links.size})") {
+                val runs = links.map { history[it] }
+                val labels = runs.mapIndexed { position, run ->
+                    val depth = TaskReproductionPolicy.ancestors(records, links[position]).indexOf(origin) + 1
+                    val kind = run.repair?.let { "Verification · ${it.digest.take(12)}" } ?: "Rerun"
+                    "Step $depth · $kind · ${run.status} · ${android.text.format.DateFormat.format("MM-dd HH:mm:ss", run.startedAt)}"
+                }
+                AlertDialog.Builder(this@ProjectIdeActivity).setTitle("Linked runs · ${entry.task}")
+                    .setItems(labels.toTypedArray()) { _, index -> showReproductionComparison(runs[index]) }
+                    .setNegativeButton("Back", null).show()
+            })
+            addView(report)
+        }
         val builder = AlertDialog.Builder(this).setTitle("Task log triage · ${entry.task}")
-            .setView(ScrollView(this).apply { addView(report) })
+            .setView(ScrollView(this).apply { addView(content) })
             .setNegativeButton("Close", null)
             .setPositiveButton("Prepare diagnosis") { _, _ -> copyTaskDiagnosis(entry) }
         if (analysis.sourceLocations.isNotEmpty()) builder.setNeutralButton("Source locations") { _, _ ->
             val locations = analysis.sourceLocations
             val labels = locations.map { l -> l.path + ":" + l.line + (l.column?.let { c -> ":${c}" } ?: "") + " — " + l.clue }.toTypedArray()
             AlertDialog.Builder(this).setTitle("Task source locations")
-                .setMessage("Relative locations from retained redacted task output. The line is selected only after the guarded editor opens the file.")
                 .setItems(labels) { _, index ->
                     val location = locations[index]
                     val entry = ProjectIntelligence.MapEntry(location.path, "Task source location", location.path)
@@ -4434,11 +4452,24 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
     }
 
+    private fun TaskHistoryEntry.runLink() = TaskReproductionPolicy.RunLink(id, task, status, reproductionOf)
+
     /** Comparison is read-only and uses only retained, redacted task history. */
     private fun showReproductionComparison(rerun: TaskHistoryEntry) {
-        val original = taskHistory.firstOrNull { it.id == rerun.reproductionOf && it.task == rerun.task && it.status == "failed" }
+        val ancestors = TaskReproductionPolicy.ancestors(taskHistory.map { it.runLink() }, taskHistory.indexOf(rerun))
+        val original = ancestors.firstOrNull()?.let { taskHistory[it] }
         val comparison = buildString {
             appendLine(TaskReproductionPolicy.rerunOutcome(rerun.status, rerun.exitCode))
+            if (ancestors.size > 1) {
+                appendLine("Retained failure chain · oldest first")
+                ancestors.asReversed().forEach { index ->
+                    val run = taskHistory[index]
+                    val label = run.repair?.let { "Verification ${it.digest.take(12)}" }
+                        ?: if (run.reproductionOf == null) "Original" else "Rerun"
+                    appendLine("${android.text.format.DateFormat.format("MM-dd HH:mm:ss", run.startedAt)} · $label · exit ${run.exitCode ?: "unknown"}")
+                }
+                appendLine("Output below compares the selected run with its immediate parent.")
+            }
             rerun.repair?.let {
                 appendLine("Reviewed repair · HEAD ${it.head}")
                 appendLine("Patch SHA-256: ${it.digest}")
@@ -4447,9 +4478,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             appendLine("The configured task may have changed since the original run. A successful exit is not proof that a patch fixed the cause.")
             appendLine()
             if (original == null) {
-                appendLine("Original failure is no longer in the retained history.")
+                appendLine("Original failure is unavailable or its history link is ambiguous.")
             } else {
-                appendLine("Original failure · ${android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", original.startedAt)}")
+                appendLine("Parent failure · ${android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", original.startedAt)}")
                 appendLine("Exit: ${original.exitCode?.toString() ?: "unavailable"}")
                 appendLine(DebugAssist.safeHistoryOutput(original.output, null).takeLast(12_000).ifBlank { "(no output captured)" })
             }

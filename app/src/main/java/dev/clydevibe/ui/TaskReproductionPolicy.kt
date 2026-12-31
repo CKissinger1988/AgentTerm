@@ -23,4 +23,27 @@ internal object TaskReproductionPolicy {
         status == "stopped" || status == "cancelled" -> "Rerun did not finish."
         else -> "Rerun result is inconclusive."
     }
+
+    data class RunLink(val id: String, val task: String, val status: String, val parent: String?)
+
+    /** History is newest first. Only unambiguous, older failures can be parents. */
+    fun parentIndex(history: List<RunLink>, index: Int): Int? {
+        val child = history.getOrNull(index) ?: return null
+        val parent = child.parent?.takeIf { it.isNotBlank() && it != child.id } ?: return null
+        if (child.id.isBlank() || history.count { it.id == child.id } != 1) return null
+        val position = history.indices.singleOrNull { history[it].id == parent } ?: return null
+        val original = history[position]
+        return position.takeIf { it > index && original.task == child.task && canRerun(original.task, original.status) }
+    }
+
+    fun ancestors(history: List<RunLink>, index: Int): List<Int> = buildList {
+        var current = index
+        while (true) {
+            current = parentIndex(history, current) ?: break
+            add(current)
+        }
+    }
+
+    fun linkedRuns(history: List<RunLink>, index: Int): List<Int> =
+        history.indices.filter { index in ancestors(history, it) }
 }
