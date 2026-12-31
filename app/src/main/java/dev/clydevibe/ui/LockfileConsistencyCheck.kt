@@ -303,6 +303,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "packrat/packrat.lock"))) {
+            val outcome = runCatching { checkPackrat(project) }.getOrElse {
+                Outcome(emptyList(), "Packrat: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -311,7 +318,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, or DESCRIPTION with renv.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, or DESCRIPTION with packrat/packrat.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -5485,6 +5492,81 @@ internal object LockfileConsistencyCheck {
             val version = entry.getString("Version")
             require(renvVersion.matches(version)) { "Unsupported renv.lock package version" }
             require(result.put(key, version) == null) { "Duplicate renv.lock package key" }
+        }
+        return result
+    }
+
+    private val packratFormat = Regex("""1\.[0-9]+""")
+    private val packratField = Regex("""^([A-Za-z][A-Za-z0-9]*):(?: (.*))?$""")
+
+    /** Compares root DESCRIPTION dependency fields with packrat/packrat.lock package versions. */
+    private fun checkPackrat(project: File): Outcome {
+        val manifestFile = File(project, "DESCRIPTION")
+        val lockDir = File(project, "packrat")
+        val lockFile = File(lockDir, "packrat.lock")
+        require(Files.isDirectory(lockDir.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+            lockDir.canonicalFile == lockDir.absoluteFile) { "Packrat directory must be a real directory" }
+        if (!present(manifestFile)) return Outcome(emptyList(), "Packrat: no DESCRIPTION present.")
+        val declared = parseDescriptionManifest(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parsePackratLock(readText(lockFile, LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val lockVersion = locked[dep.name]
+            val status = when {
+                dep.exactVersion == null -> Status.UNCHECKED
+                lockVersion == null -> Status.MISSING_FROM_LOCK
+                lockVersion == dep.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("Packrat", dep.section, dep.name, status)
+        }.sortedWith(compareBy<Row> { it.section }.thenBy { it.name })
+        return summary(
+            "Packrat",
+            rows,
+            "Only DESCRIPTION dependencies written as pkg (== version) compare with packrat.lock Package versions; " +
+                "bare names, ranges, and other constraints stay unchecked. CRAN, GitHub, and other lock sources still " +
+                "compare by Version when the declaration is an exact pin. Lock-only packages and full resolution are " +
+                "not compared. No R, Packrat, or package manager command was executed.",
+        )
+    }
+
+    private fun parsePackratLock(text: String): Map<String, String> {
+        val records = mutableListOf<MutableMap<String, String>>()
+        var current = linkedMapOf<String, String>()
+        var lastKey: String? = null
+        fun finish() {
+            if (current.isNotEmpty()) records += current
+            current = linkedMapOf()
+            lastKey = null
+        }
+        for (raw in text.lineSequence()) {
+            if (raw.isEmpty()) {
+                finish()
+                continue
+            }
+            if (raw[0] == ' ' || raw[0] == '\t') {
+                val key = lastKey ?: error("Packrat continuation without a field")
+                current[key] = current.getValue(key) + " " + raw.trim()
+                continue
+            }
+            val match = packratField.matchEntire(raw) ?: error("Unsupported packrat.lock line")
+            val key = match.groupValues[1]
+            val value = match.groupValues[2]
+            require(current.put(key, value) == null) { "Duplicate packrat.lock field" }
+            lastKey = key
+        }
+        finish()
+        require(records.isNotEmpty()) { "Empty packrat.lock" }
+        val header = records.first()
+        require("Package" !in header) { "packrat.lock header must not be a package record" }
+        require(packratFormat.matches(header["PackratFormat"].orEmpty())) { "Unsupported PackratFormat" }
+        val result = linkedMapOf<String, String>()
+        for (record in records.drop(1)) {
+            val name = record["Package"] ?: error("packrat.lock record is missing Package")
+            val version = record["Version"] ?: error("packrat.lock record is missing Version")
+            require(renvPkgName.matches(name)) { "Unsupported packrat.lock package name" }
+            require(renvVersion.matches(version)) { "Unsupported packrat.lock package version" }
+            require(result.put(name, version) == null) { "Duplicate packrat.lock package" }
+            require(result.size <= MAX_LOCK_ENTRIES) { "Too many packrat.lock packages" }
         }
         return result
     }
