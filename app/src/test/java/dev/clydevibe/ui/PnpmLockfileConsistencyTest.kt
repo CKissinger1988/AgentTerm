@@ -68,6 +68,40 @@ class PnpmLockfileConsistencyTest {
         assertFalse(report.toString().contains("2.1.0"))
     }
 
+    @Test fun lockfileSixUsesRootImporterAndIgnoresPackages() {
+        put("package.json", """{"dependencies":{"react":"^18.2.0"},"devDependencies":{"typescript":"5.4.5"}}""")
+        put(
+            "pnpm-lock.yaml",
+            """
+            lockfileVersion: '6.0'
+
+            settings:
+              autoInstallPeers: true
+              excludeLinksFromLockfile: false
+
+            importers:
+              .:
+                dependencies:
+                  react:
+                    specifier: ^18.2.0
+                    version: 18.2.0
+                devDependencies:
+                  typescript:
+                    specifier: 5.4.5
+                    version: 5.4.5
+
+            packages:
+              /react@18.2.0:
+                resolution: {integrity: sha512-abc}
+                engines: {node: '>=0.10.0'}
+            """.trimIndent(),
+        )
+        val report = LockfileConsistencyCheck.inspectAll(temp.root)
+        val s = statuses(report)
+        assertEquals(LockfileConsistencyCheck.Status.MATCH, s[Triple("pnpm", "dependencies", "react")])
+        assertEquals(LockfileConsistencyCheck.Status.MATCH, s[Triple("pnpm", "devDependencies", "typescript")])
+    }
+
     @Test fun lockfileNineUsesRootImporterOnly() {
         put("package.json", """{"dependencies":{"react":"19.0.0"}}""")
         put(
@@ -250,5 +284,21 @@ class PnpmLockfileConsistencyTest {
         )
         report = LockfileConsistencyCheck.inspectAll(temp.root)
         assertTrue(report.notes.any { it.startsWith("pnpm: comparison unavailable") })
+
+        put(
+            "pnpm-lock.yaml",
+            """
+            lockfileVersion: '9.0'
+            importers:
+              packages/app:
+                dependencies:
+                  foo:
+                    specifier: 1.0.0
+                    version: 1.0.0
+            """.trimIndent(),
+        )
+        report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertTrue(report.notes.any { it.startsWith("pnpm: comparison unavailable") })
+        assertTrue(report.rows.isEmpty())
     }
 }

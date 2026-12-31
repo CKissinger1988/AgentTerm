@@ -836,6 +836,7 @@ internal object LockfileConsistencyCheck {
     ): Pair<Map<Pair<String, String>, String>, Set<String>> {
         val workspace = mutableSetOf<String>()
         val locked = linkedMapOf<Pair<String, String>, String>()
+        var rootSeen = false
         var count = 0
         var index = importersStart + 1
         while (index < lines.size) {
@@ -847,10 +848,12 @@ internal object LockfileConsistencyCheck {
             index++
             val isRoot = path == "."
             if (!isRoot) {
-                workspace += path
+                require(workspace.add(path)) { "Duplicate pnpm workspace importer" }
                 index = skipIndentedBlock(lines, index, 4)
                 continue
             }
+            require(!rootSeen) { "Duplicate pnpm root importer" }
+            rootSeen = true
             val importerSections = mutableSetOf<String>()
             while (index < lines.size) {
                 val line = lines[index]
@@ -876,7 +879,7 @@ internal object LockfileConsistencyCheck {
                 }
             }
         }
-        require(locked.isNotEmpty() || workspace.isNotEmpty()) { "No root importer in pnpm lock" }
+        require(rootSeen) { "No root importer in pnpm lock" }
         return locked to workspace
     }
 
