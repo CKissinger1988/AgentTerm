@@ -203,12 +203,19 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "conan.lock"))) {
+            val outcome = runCatching { checkConan(project) }.getOrElse {
+                Outcome(emptyList(), "Conan: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock or uv.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
                 "root build.gradle or build.gradle.kts with gradle.lockfile, a root *.csproj with packages.lock.json, " +
                 "pubspec.yaml with pubspec.lock, Podfile with Podfile.lock, mix.exs with mix.lock, " +
-                "Package.swift with Package.resolved, or deno.json with deno.lock)."
+                "Package.swift with Package.resolved, deno.json with deno.lock, or conanfile.txt with conan.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -3455,5 +3462,146 @@ internal object LockfileConsistencyCheck {
         if (declared.first != locked.first) return null
         val version = locked.second ?: return null
         return version.takeIf { denoExactVersion.matches(it) }
+    }
+
+    private data class ConanDecl(val section: String, val name: String, val exactVersion: String?, val userChannel: String?)
+
+    private val conanName = Regex("""[A-Za-z0-9_][A-Za-z0-9_+.-]{0,99}""")
+    private val conanExactVersion = Regex("""[A-Za-z0-9_][A-Za-z0-9_.+-]{0,63}""")
+    private val conanSections = setOf("requires", "tool_requires", "test_requires", "build_requires")
+    private val conanIgnoredSections = setOf("generators", "options", "layout", "imports")
+
+    private fun checkConan(project: File): Outcome {
+        val txt = File(project, "conanfile.txt")
+        val py = File(project, "conanfile.py")
+        require(!(present(txt) && present(py))) { "Both conanfile.txt and conanfile.py are present" }
+        if (!present(txt)) {
+            return Outcome(
+                emptyList(),
+                if (present(py)) "Conan: conanfile.py is not compared." else "Conan: no conanfile.txt present.",
+            )
+        }
+        val declared = parseConanfileTxt(readText(txt, MANIFEST_BYTES))
+        val locked = parseConanLock(readText(File(project, "conan.lock"), LOCK_BYTES).removePrefix("\uFEFF"))
+        val rows = declared.map { decl ->
+            val versions = locked[decl.name].orEmpty()
+            val status = when {
+                decl.exactVersion == null -> Status.UNCHECKED
+                versions.isEmpty() -> Status.MISSING_FROM_LOCK
+                versions.size != 1 -> Status.UNCHECKED
+                versions.single().first != decl.exactVersion -> Status.DIFFERENT
+                decl.userChannel != versions.single().second -> Status.DIFFERENT
+                else -> Status.MATCH
+            }
+            Row("Conan", decl.section, decl.name, status)
+        }.sortedWith(compareBy({ it.section }, { it.name }))
+        return summary(
+            "Conan",
+            rows,
+            "Only exact conanfile.txt references compare with conan.lock recipe versions; " +
+                "ranges and unversioned references stay unchecked. " +
+                "Recipe revisions, package ids, conanfile.py, lock-only packages, and full resolution are not compared. " +
+                "No conan command was executed.",
+        )
+    }
+
+    private fun parseConanfileTxt(text: String): List<ConanDecl> {
+        val result = mutableListOf<ConanDecl>()
+        val seen = mutableSetOf<String>()
+        var section = ""
+        for (raw in text.lineSequence()) {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+                section = trimmed.substring(1, trimmed.length - 1).trim()
+                require(section in conanSections || section in conanIgnoredSections) { "Unsupported conanfile.txt section" }
+                continue
+            }
+            if (section in conanIgnoredSections || section.isEmpty()) {
+                if (section.isEmpty()) error("conanfile.txt content before a section")
+                continue
+            }
+            require(section in conanSections)
+            val decl = parseConanReference(section, trimmed)
+            require(seen.add(decl.name)) { "Duplicate Conan requirement" }
+            result += decl
+            require(result.size <= MAX_DECLARATIONS) { "Too many declarations" }
+        }
+        return result
+    }
+
+    private fun parseConanReference(section: String, raw: String): ConanDecl {
+        val slash = raw.indexOf('/')
+        require(slash > 0) { "Unsupported Conan reference" }
+        val name = raw.substring(0, slash)
+        require(conanName.matches(name)) { "Unsupported Conan reference" }
+        var rest = raw.substring(slash + 1)
+        val revision = rest.indexOf('#')
+        if (revision >= 0) rest = rest.substring(0, revision)
+        val at = rest.indexOf('@')
+        val userChannel = if (at >= 0) rest.substring(at + 1).also { rest = rest.substring(0, at) } else null
+        if (userChannel != null) require(userChannel.isNotEmpty() && userChannel.length <= 100 && userChannel.none { it.isWhitespace() })
+        val version = rest.trim()
+        val exact = version.takeIf {
+            conanExactVersion.matches(it) && it.any { char -> char.isDigit() } && it.none { char -> char in "[]<>*, " }
+        }
+        return ConanDecl(section, name, exact, userChannel)
+    }
+
+    private fun parseConanLock(text: String): Map<String, List<Pair<String, String?>>> {
+        assertJsonUniqueObjectKeys(text)
+        val root = JSONObject(text)
+        val version = root.optString("version")
+        val refs = mutableListOf<String>()
+        when (version) {
+            "0.5" -> {
+                for (key in listOf("requires", "build_requires")) {
+                    if (!root.has(key) || root.isNull(key)) continue
+                    val array = root.getJSONArray(key)
+                    require(array.length() <= MAX_LOCK_ENTRIES)
+                    for (i in 0 until array.length()) {
+                        val item = array.get(i)
+                        refs += when (item) {
+                            is String -> item
+                            is JSONArray -> item.getString(0)
+                            else -> error("Unsupported conan.lock requirement")
+                        }
+                    }
+                }
+            }
+            "0.4" -> {
+                val nodes = root.getJSONObject("graph_lock").getJSONObject("nodes")
+                require(nodes.length() <= MAX_LOCK_ENTRIES)
+                for (id in nodes.keys()) {
+                    val node = nodes.getJSONObject(id)
+                    if (node.has("path") && !node.isNull("path")) continue
+                    if (!node.has("ref") || node.isNull("ref")) continue
+                    refs += node.getString("ref")
+                }
+            }
+            else -> error("Unsupported conan.lock version")
+        }
+        val result = linkedMapOf<String, MutableList<Pair<String, String?>>>()
+        for (ref in refs) {
+            val parsed = parseConanLockRef(ref)
+            val versions = result.getOrPut(parsed.first) { mutableListOf() }
+            if (versions.none { it.first == parsed.second && it.second == parsed.third }) {
+                versions += parsed.second to parsed.third
+            }
+        }
+        return result
+    }
+
+    private fun parseConanLockRef(ref: String): Triple<String, String, String?> {
+        val cleaned = ref.substringBefore('%').substringBefore(':')
+        val slash = cleaned.indexOf('/')
+        require(slash > 0) { "Unsupported conan.lock reference" }
+        val name = cleaned.substring(0, slash)
+        require(conanName.matches(name))
+        var rest = cleaned.substring(slash + 1).substringBefore('#')
+        val at = rest.indexOf('@')
+        val userChannel = if (at >= 0) rest.substring(at + 1).also { rest = rest.substring(0, at) } else null
+        require(conanExactVersion.matches(rest)) { "Unsupported conan.lock version" }
+        return Triple(name, rest, userChannel)
     }
 }
