@@ -124,6 +124,55 @@ class PreviewSourceNavigationTest {
             PreviewSourceNavigation.linkedCssCandidates(temporary.root, "styles/site.css", continued))
     }
 
+    @Test fun listsExistingLocalSourcesFromTrailingSourceMaps() {
+        write("public/src/app.js")
+        write("public/src/app.ts")
+        write("public/src/util.ts")
+        write("src/missing.ts")
+        File(temporary.root, "public/src/app.js").writeText("console.log(1)\n//# sourceMappingURL=app.js.map\n")
+        File(temporary.root, "public/src/app.js.map").writeText(
+            """{"version":3,"file":"app.js","sourceRoot":"","sources":["app.ts","util.ts","../missing.ts","https://cdn.example.test/x.ts","gone.ts"],"names":[],"mappings":"AAAA"}"""
+        )
+        assertEquals(
+            listOf("public/src/app.ts", "public/src/util.ts"),
+            PreviewSourceNavigation.sourceMapCandidates(
+                temporary.root,
+                "public/src/app.js",
+                File(temporary.root, "public/src/app.js").readText()
+            )
+        )
+        File(temporary.root, "public/styles").mkdirs()
+        File(temporary.root, "public/styles/site.css").writeText("body{}\n/*# sourceMappingURL=site.css.map */\n")
+        write("public/styles/site.orig.css")
+        File(temporary.root, "public/styles/site.css.map").writeText(
+            """{"version":3,"sources":["site.orig.css"],"mappings":"AAAA"}"""
+        )
+        assertEquals(
+            listOf("public/styles/site.orig.css"),
+            PreviewSourceNavigation.sourceMapCandidates(
+                temporary.root,
+                "public/styles/site.css",
+                File(temporary.root, "public/styles/site.css").readText()
+            )
+        )
+    }
+
+    @Test fun rejectsUnsafeOrUnsupportedSourceMaps() {
+        write("app.js")
+        write("app.ts")
+        File(temporary.root, "app.js.map").writeText("""{"version":3,"sources":["app.ts"],"mappings":"AAAA"}""")
+        assertTrue(PreviewSourceNavigation.sourceMapCandidates(temporary.root, "app.js", "console.log(1)\n//# sourceMappingURL=https://cdn.example.test/app.js.map\n").isEmpty())
+        assertTrue(PreviewSourceNavigation.sourceMapCandidates(temporary.root, "app.js", "console.log(1)\n//# sourceMappingURL=data:application/json,{} \n").isEmpty())
+        assertTrue(PreviewSourceNavigation.sourceMapCandidates(temporary.root, "app.js", "console.log(1)\n//# sourceMappingURL=../app.js.map\n").isEmpty())
+        assertTrue(PreviewSourceNavigation.sourceMapCandidates(temporary.root, "app.js", "const x = '//# sourceMappingURL=app.js.map';\nconsole.log(x)\n").isEmpty())
+        File(temporary.root, "app.js.map").writeText("""{"version":3,"sections":[],"sources":["app.ts"]}""")
+        assertTrue(PreviewSourceNavigation.sourceMapCandidates(temporary.root, "app.js", "//# sourceMappingURL=app.js.map\n").isEmpty())
+        File(temporary.root, "app.js.map").writeText("""{"version":2,"sources":["app.ts"],"mappings":""}""")
+        assertTrue(PreviewSourceNavigation.sourceMapCandidates(temporary.root, "app.js", "//# sourceMappingURL=app.js.map\n").isEmpty())
+        assertTrue(PreviewSourceNavigation.sourceMapCandidates(temporary.root, "index.html", "//# sourceMappingURL=app.js.map\n").isEmpty())
+        assertTrue(PreviewSourceNavigation.sourceMapCandidates(temporary.root, "app.js", "x".repeat(512 * 1024 + 1)).isEmpty())
+    }
+
     @Test fun excludesRemoteTraversalHiddenAndLinkedFiles() {
         val normal = write("source.html")
         write(".hidden/test.html")

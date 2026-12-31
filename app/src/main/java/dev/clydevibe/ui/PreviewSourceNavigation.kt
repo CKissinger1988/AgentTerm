@@ -1,5 +1,6 @@
 package dev.clydevibe.ui
 
+import org.json.JSONObject
 import java.io.File
 import java.net.URI
 import java.net.URLDecoder
@@ -7,7 +8,11 @@ import java.net.URLDecoder
 /** Only deterministic, existing local file candidates; never claim dynamic route source mapping. */
 internal object PreviewSourceNavigation {
     private val textExtensions = setOf("html", "htm", "css", "js", "jsx", "ts", "tsx", "vue", "svelte", "json", "md", "svg")
+    private val mappedExtensions = setOf("css", "js", "jsx", "ts", "tsx")
     private val scheme = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
+    private val mappingComment = Regex(
+        """(?:(?://|/\*)[#@]\s*sourceMappingURL=([^\s*]+)\s*(?:\*/)?)\s*$"""
+    )
 
     /** Read actual opening-tag attributes, skipping comments and raw script/style text. */
     private fun htmlAssetReferences(html: String): Sequence<String> = sequence {
@@ -300,6 +305,101 @@ internal object PreviewSourceNavigation {
             }
         }
         return refs
+    }
+
+    /**
+     * Existing local text files named by a local source map for a JS/CSS/TS source.
+     * Does not map a preview coordinate to a source line, and does not execute scripts.
+     * Index maps, remote maps, inline data maps, and unsafe paths are refused.
+     */
+    fun sourceMapCandidates(root: File, sourceRelative: String, content: String): List<String> {
+        if (content.length > 512 * 1024) return emptyList()
+        val sourceSegments = sourceRelative.split('/')
+        if (sourceSegments.isEmpty() || sourceSegments.size > 24 || sourceSegments.any { !validSegment(it) }) return emptyList()
+        if (sourceSegments.last().substringAfterLast('.', "").lowercase() !in mappedExtensions) return emptyList()
+        val tail = content.trimEnd().takeLast(1024)
+        val mapReference = mappingComment.find(tail)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        if (mapReference.isEmpty() || mapReference.length > 1024 || mapReference.startsWith("//") ||
+            mapReference.startsWith("data:", ignoreCase = true) || scheme.containsMatchIn(mapReference) ||
+            mapReference.contains('\\')) return emptyList()
+        val mapRelative = resolveLocalPath(sourceSegments.dropLast(1), mapReference, allowAbsolute = true) ?: return emptyList()
+        val mapFile = resolveMap(root, mapRelative) ?: return emptyList()
+        val mapText = runCatching { mapFile.readText() }.getOrNull() ?: return emptyList()
+        if (mapText.length > 512 * 1024) return emptyList()
+        val map = runCatching { JSONObject(mapText) }.getOrNull() ?: return emptyList()
+        if (map.optInt("version", -1) != 3 || map.has("sections")) return emptyList()
+        val sources = map.optJSONArray("sources") ?: return emptyList()
+        val sourceRoot = map.optString("sourceRoot", "")
+        val mapBase = mapRelative.split('/').dropLast(1)
+        val rootSegments = when {
+            sourceRoot.isEmpty() -> emptyList()
+            sourceRoot.length > 1024 || sourceRoot.startsWith("//") || scheme.containsMatchIn(sourceRoot) ||
+                sourceRoot.contains('\\') || sourceRoot.startsWith("/") -> return emptyList()
+            else -> resolveRelativeSegments(emptyList(), sourceRoot) ?: return emptyList()
+        }
+        val choices = linkedSetOf<String>()
+        val limit = minOf(sources.length(), 200)
+        for (index in 0 until limit) {
+            if (choices.size >= 40) break
+            val raw = sources.optString(index, "")
+            if (raw.isEmpty() || raw.length > 1024 || raw.startsWith("//") || scheme.containsMatchIn(raw) ||
+                raw.contains('\\') || raw.any { it.isISOControl() }) continue
+            val joinedRoot = if (raw.startsWith("/")) {
+                resolveLocalPath(emptyList(), raw, allowAbsolute = true)
+            } else {
+                val sourceParts = resolveRelativeSegments(emptyList(), raw) ?: continue
+                val combined = mapBase + rootSegments + sourceParts
+                if (combined.size > 24 || combined.any { !validSegment(it) }) null
+                else combined.joinToString("/")
+            } ?: continue
+            val file = resolve(root, joinedRoot) ?: resolve(root, "public/$joinedRoot") ?: continue
+            val relative = runCatching { file.relativeTo(root.canonicalFile).invariantSeparatorsPath }.getOrNull()
+            if (!relative.isNullOrEmpty()) choices += relative
+        }
+        return choices.toList()
+    }
+
+    fun mappedExtensions(): Set<String> = mappedExtensions
+
+    private fun resolveLocalPath(baseSegments: List<String>, raw: String, allowAbsolute: Boolean): String? {
+        val pathOnly = raw.substringBefore('#').substringBefore('?').trim()
+        if (pathOnly.isEmpty() || pathOnly.length > 1024 || pathOnly.startsWith("//") || pathOnly.contains('\\') ||
+            scheme.containsMatchIn(pathOnly) ||
+            Regex("%(?:2f|5c|25|00)", RegexOption.IGNORE_CASE).containsMatchIn(pathOnly)) return null
+        if (pathOnly.any { it.isISOControl() || it == '<' || it == '>' || Character.getType(it) == Character.FORMAT.toInt() }) return null
+        val decoded = runCatching { URLDecoder.decode(pathOnly.replace("+", "%2B"), "UTF-8") }.getOrNull() ?: return null
+        if (decoded.contains('\\') || decoded.any { it.isISOControl() || it == '\uFFFD' || Character.getType(it) == Character.FORMAT.toInt() }) return null
+        if (decoded.startsWith("/")) {
+            if (!allowAbsolute) return null
+            val parts = decoded.split('/').filter { it.isNotEmpty() }
+            if (parts.isEmpty() || parts.size > 24 || parts.any { !validSegment(it) }) return null
+            return parts.joinToString("/")
+        }
+        val parts = resolveRelativeSegments(baseSegments, decoded) ?: return null
+        return parts.joinToString("/")
+    }
+
+    private fun resolveRelativeSegments(baseSegments: List<String>, raw: String): List<String>? {
+        val parts = baseSegments.toMutableList()
+        for (segment in raw.split('/')) {
+            when {
+                segment.isEmpty() || segment == "." -> continue
+                segment == ".." -> {
+                    if (parts.isEmpty()) return null
+                    parts.removeAt(parts.lastIndex)
+                }
+                !validSegment(segment) -> return null
+                else -> parts += segment
+            }
+        }
+        return parts.takeIf { it.isNotEmpty() && it.size <= 24 }
+    }
+
+    private fun resolveMap(root: File, relative: String): File? {
+        val entry = ProjectIntelligence.MapEntry(relative, "Preview source map", relative)
+        return ProjectIntelligence.resolveMapFile(root, entry)?.takeIf {
+            it.extension.lowercase() in setOf("map", "json") && it.length() <= 512 * 1024
+        }
     }
 
     fun resolve(root: File, relative: String): File? {

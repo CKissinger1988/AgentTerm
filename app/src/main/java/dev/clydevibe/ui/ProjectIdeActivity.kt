@@ -3602,21 +3602,35 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 .setPositiveButton("Find project source") { _, _ -> showProjectIntelligence() }.show()
             return
         }
-        val primary = PreviewSourceNavigation.resolve(projectRoot, candidates.first())?.takeIf {
-            it.extension.lowercase() in setOf("html", "htm", "css")
+        val primaryRelative = candidates.first()
+        val primary = PreviewSourceNavigation.resolve(projectRoot, primaryRelative)
+        val primaryText = primary?.takeIf { it.length() <= 512 * 1024 }?.let { source ->
+            runCatching { String(source.readBytes(), Charsets.UTF_8) }.getOrNull()
         }
-        val linked = primary?.let { source ->
-            runCatching {
-                val bytes = source.readBytes()
-                if (bytes.size > 512 * 1024) emptyList()
-                else {
-                    val text = String(bytes, Charsets.UTF_8)
-                    if (source.extension.equals("css", ignoreCase = true))
-                        PreviewSourceNavigation.linkedCssCandidates(projectRoot, candidates.first(), text)
-                    else PreviewSourceNavigation.linkedCandidates(projectRoot, candidates.first(), text)
-                }
-            }.getOrDefault(emptyList())
-        }.orEmpty()
+        val linked = if (primary != null && primaryText != null) {
+            when (primary.extension.lowercase()) {
+                "css" -> PreviewSourceNavigation.linkedCssCandidates(projectRoot, primaryRelative, primaryText)
+                "html", "htm" -> PreviewSourceNavigation.linkedCandidates(projectRoot, primaryRelative, primaryText)
+                else -> emptyList()
+            }
+        } else emptyList()
+        val mapped = linkedSetOf<String>()
+        fun collectMap(relative: String, text: String) {
+            if (mapped.size >= 40) return
+            PreviewSourceNavigation.sourceMapCandidates(projectRoot, relative, text).forEach { candidate ->
+                if (mapped.size < 40) mapped += candidate
+            }
+        }
+        if (primary != null && primaryText != null && primary.extension.lowercase() in PreviewSourceNavigation.mappedExtensions()) {
+            collectMap(primaryRelative, primaryText)
+        }
+        for (relative in linked) {
+            if (mapped.size >= 40) break
+            val file = PreviewSourceNavigation.resolve(projectRoot, relative) ?: continue
+            if (file.extension.lowercase() !in PreviewSourceNavigation.mappedExtensions() || file.length() > 512 * 1024) continue
+            val text = runCatching { String(file.readBytes(), Charsets.UTF_8) }.getOrNull() ?: continue
+            collectMap(relative, text)
+        }
         val builder = AlertDialog.Builder(this).setTitle("Possible preview source")
             .setItems(candidates.toTypedArray()) { _, index ->
                 val file = PreviewSourceNavigation.resolve(projectRoot, candidates[index])
@@ -3625,10 +3639,19 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             }.setNegativeButton("Cancel", null)
         if (linked.isNotEmpty()) builder.setNeutralButton("Linked local assets") { _, _ ->
             AlertDialog.Builder(this).setTitle("Linked local assets")
-                .setMessage("Existing local text files referenced by ${candidates.first()}. No scripts were executed and no source-map mapping is claimed.")
+                .setMessage("Existing local text files referenced by $primaryRelative. No scripts were executed.")
                 .setItems(linked.toTypedArray()) { _, index ->
                     val file = PreviewSourceNavigation.resolve(projectRoot, linked[index])
                     if (file == null) Toast.makeText(this, "Asset candidate changed or is unavailable.", Toast.LENGTH_SHORT).show()
+                    else runEditorAction { openFile(file) }
+                }.setNegativeButton("Close", null).show()
+        }
+        if (mapped.isNotEmpty()) builder.setPositiveButton("Source map files") { _, _ ->
+            AlertDialog.Builder(this).setTitle("Source map files")
+                .setMessage("Existing local text files listed by a local source map. This does not map a preview position to a source line, and no scripts were executed.")
+                .setItems(mapped.toTypedArray()) { _, index ->
+                    val file = PreviewSourceNavigation.resolve(projectRoot, mapped.elementAt(index))
+                    if (file == null) Toast.makeText(this, "Source map candidate changed or is unavailable.", Toast.LENGTH_SHORT).show()
                     else runEditorAction { openFile(file) }
                 }.setNegativeButton("Close", null).show()
         }
