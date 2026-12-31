@@ -394,6 +394,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "helmfile.lock"))) {
+            val outcome = runCatching { checkHelmfileLock(project) }.getOrElse {
+                Outcome(emptyList(), "helmfile: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -402,7 +409,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, or mise.toml with mise.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, or helmfile.yaml with helmfile.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -7693,4 +7700,270 @@ internal object LockfileConsistencyCheck {
     private val miseLockArrayItem = Regex("""^(?:\"[^\"\\\\]*\"|'[^'\\\\]*'),?$""")
     private data class MiseDecl(val name: String, val exactVersion: String?)
     private data class MiseLock(val version: String?, val conflict: Boolean)
+
+    /** Compares root helmfile release chart pins with helmfile.lock versions. */
+    private fun checkHelmfileLock(project: File): Outcome {
+        val yaml = File(project, "helmfile.yaml")
+        val yml = File(project, "helmfile.yml")
+        val hasYaml = present(yaml)
+        val hasYml = present(yml)
+        require(!(hasYaml && hasYml)) { "Both helmfile.yaml and helmfile.yml are present" }
+        if (!hasYaml && !hasYml) return Outcome(emptyList(), "helmfile: no helmfile.yaml present.")
+        val declared = parseHelmfileManifest(readText(if (hasYaml) yaml else yml, MANIFEST_BYTES))
+        val locked = parseHelmfileLock(readText(File(project, "helmfile.lock"), LOCK_BYTES))
+        val rows = declared.map { release ->
+            val entry = release.lockKey?.let { locked[it] }
+            val status = when {
+                release.lockKey == null -> Status.UNCHECKED
+                entry == null -> Status.MISSING_FROM_LOCK
+                entry.conflict -> Status.UNCHECKED
+                release.exactVersion == null -> Status.UNCHECKED
+                entry.version == helmfileVersionKey(release.exactVersion) -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("helmfile", "releases", release.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "helmfile",
+            rows,
+            "helmfile release chart pins compare with helmfile.lock versions. " +
+                "An exact version compares after ignoring one leading v. " +
+                "A range, missing version, local chart, or OCI chart stays unchecked. " +
+                "The lock chart name and repository URL must match the release. " +
+                "Included helmfiles, templates in compared fields, digests, lock-only charts, and full resolution are not compared. " +
+                "No helmfile or helm command was executed.",
+        )
+    }
+
+    private fun parseHelmfileManifest(text: String): List<HelmfileRelease> {
+        val repositories = linkedMapOf<String, String>()
+        val releases = mutableListOf<HelmfileRelease>()
+        val releaseNames = mutableSetOf<String>()
+        var section = ""
+        var repoName: String? = null
+        var repoUrl: String? = null
+        var releaseName: String? = null
+        var releaseChart: String? = null
+        var releaseVersion: String? = null
+        var releaseIndent = -1
+        var skipIndent = -1
+        fun flushRepo() {
+            val name = repoName ?: return
+            require(repoUrl != null) { "helmfile repository is missing a URL" }
+            require(helmfileName.matches(name)) { "Unsupported helmfile repository name" }
+            require(repositories.put(name, helmfileRepoUrl(repoUrl!!)) == null) { "Duplicate helmfile repository" }
+            repoName = null
+            repoUrl = null
+        }
+        fun flushRelease() {
+            val name = releaseName ?: return
+            require(releaseChart != null) { "helmfile release is missing a chart" }
+            require(helmfileName.matches(name)) { "Unsupported helmfile release name" }
+            require(releaseNames.add(name)) { "Duplicate helmfile release" }
+            releases += helmfileRelease(name, releaseChart!!, releaseVersion, repositories)
+            require(releases.size <= MAX_DECLARATIONS) { "Too many helmfile releases" }
+            releaseName = null
+            releaseChart = null
+            releaseVersion = null
+            releaseIndent = -1
+            skipIndent = -1
+        }
+        for (raw in text.lineSequence()) {
+            require(raw.trim() != "---") { "Unsupported helmfile document separator" }
+            val line = stripHelmfileComment(raw)
+            if (line.isBlank()) continue
+            val indent = line.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) 0 else it }
+            val trimmed = line.trim()
+            if (skipIndent >= 0) {
+                if (indent > skipIndent) continue
+                skipIndent = -1
+            }
+            if (indent == 0 && !trimmed.startsWith("-")) {
+                flushRepo()
+                flushRelease()
+                val key = trimmed.substringBefore(':').trim()
+                require(key !in setOf("bases", "helmfiles", "lockFilePath")) { "Unsupported helmfile include or lock path" }
+                section = when (trimmed) {
+                    "repositories:" -> "repositories"
+                    "releases:" -> "releases"
+                    else -> ""
+                }
+                continue
+            }
+            if (section == "repositories") {
+                if (trimmed.startsWith("- ")) {
+                    flushRepo()
+                    val rest = trimmed.removePrefix("- ").trim()
+                    require(rest.startsWith("name:")) { "Unsupported helmfile repository item" }
+                    repoName = helmfileScalar(rest.removePrefix("name:").trim())
+                    continue
+                }
+                val field = helmfileField.matchEntire(trimmed) ?: error("Unsupported helmfile repository field")
+                when (field.groupValues[1]) {
+                    "name" -> {
+                        require(repoName == null) { "Duplicate helmfile repository name" }
+                        repoName = helmfileScalar(field.groupValues[2])
+                    }
+                    "url" -> {
+                        require(repoUrl == null) { "Duplicate helmfile repository URL" }
+                        repoUrl = helmfileScalar(field.groupValues[2])
+                    }
+                }
+                if (field.groupValues[2].isEmpty()) skipIndent = indent
+                continue
+            }
+            if (section != "releases") continue
+            if (trimmed.startsWith("- ")) {
+                flushRelease()
+                val rest = trimmed.removePrefix("- ").trim()
+                require(rest.startsWith("name:")) { "Unsupported helmfile release item" }
+                releaseName = helmfileScalar(rest.removePrefix("name:").trim())
+                releaseIndent = indent
+                continue
+            }
+            require(releaseName != null && indent > releaseIndent) { "Unsupported helmfile release field" }
+            val field = helmfileField.matchEntire(trimmed) ?: error("Unsupported helmfile release field")
+            when (field.groupValues[1]) {
+                "chart" -> {
+                    require(releaseChart == null) { "Duplicate helmfile release chart" }
+                    releaseChart = helmfileScalar(field.groupValues[2])
+                }
+                "version" -> {
+                    require(releaseVersion == null) { "Duplicate helmfile release version" }
+                    releaseVersion = helmfileScalar(field.groupValues[2])
+                }
+                "name" -> error("Duplicate helmfile release name")
+            }
+            if (field.groupValues[2].isEmpty()) skipIndent = indent
+        }
+        flushRepo()
+        flushRelease()
+        return releases
+    }
+
+    private fun helmfileRelease(
+        name: String,
+        chart: String,
+        version: String?,
+        repositories: Map<String, String>,
+    ): HelmfileRelease {
+        require(!chart.contains("{{") && (version == null || !version.contains("{{"))) { "Unsupported helmfile template" }
+        val exact = version?.let { helmfileExactVersion(it) }
+        if (chart.startsWith(".") || chart.startsWith("/") || chart.startsWith("oci://") || !chart.contains('/')) {
+            return HelmfileRelease(name, null, exact)
+        }
+        val repo = chart.substringBefore('/')
+        val chartName = chart.substringAfter('/')
+        require(helmfileName.matches(repo) && helmfileName.matches(chartName)) { "Unsupported helmfile chart" }
+        val url = repositories[repo] ?: error("helmfile chart repository is not declared")
+        return HelmfileRelease(name, "$chartName\n$url", exact)
+    }
+
+    private fun parseHelmfileLock(text: String): Map<String, HelmfileLock> {
+        val result = linkedMapOf<String, HelmfileLock>()
+        var name: String? = null
+        var repository: String? = null
+        var version: String? = null
+        var inDependencies = false
+        var entries = 0
+        fun flush() {
+            val chart = name ?: return
+            require(repository != null && version != null) { "helmfile.lock dependency is incomplete" }
+            require(helmfileName.matches(chart)) { "Unsupported helmfile.lock chart name" }
+            val key = "$chart\n${helmfileRepoUrl(repository!!)}"
+            val exact = helmfileExactVersion(version!!) ?: error("Unsupported helmfile.lock version")
+            val normalized = helmfileVersionKey(exact)!!
+            val previous = result[key]
+            result[key] = when {
+                previous == null -> HelmfileLock(normalized, false)
+                previous.conflict || previous.version != normalized -> HelmfileLock(previous.version, true)
+                else -> previous
+            }
+            name = null
+            repository = null
+            version = null
+        }
+        for (raw in text.lineSequence()) {
+            val line = stripHelmfileComment(raw)
+            if (line.isBlank()) continue
+            val trimmed = line.trim()
+            val indent = line.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) 0 else it }
+            if (indent == 0 && !trimmed.startsWith("-")) {
+                flush()
+                inDependencies = trimmed == "dependencies:"
+                continue
+            }
+            if (!inDependencies) continue
+            if (trimmed.startsWith("- ")) {
+                flush()
+                val rest = trimmed.removePrefix("- ").trim()
+                require(rest.startsWith("name:")) { "Unsupported helmfile.lock dependency" }
+                name = helmfileScalar(rest.removePrefix("name:").trim())
+                entries++
+                require(entries <= MAX_LOCK_ENTRIES) { "Too many helmfile.lock dependencies" }
+                continue
+            }
+            val field = helmfileField.matchEntire(trimmed) ?: error("Unsupported helmfile.lock field")
+            when (field.groupValues[1]) {
+                "name" -> {
+                    require(name == null) { "Duplicate helmfile.lock name" }
+                    name = helmfileScalar(field.groupValues[2])
+                }
+                "repository" -> {
+                    require(repository == null) { "Duplicate helmfile.lock repository" }
+                    repository = helmfileScalar(field.groupValues[2])
+                }
+                "version" -> {
+                    require(version == null) { "Duplicate helmfile.lock version" }
+                    version = helmfileScalar(field.groupValues[2])
+                }
+            }
+        }
+        flush()
+        return result
+    }
+
+    private fun helmfileExactVersion(value: String): String? {
+        val trimmed = value.trim()
+        return trimmed.takeIf { helmfileExact.matches(it) }
+    }
+
+    private fun helmfileVersionKey(value: String?): String? =
+        value?.removePrefix("v")
+
+    private fun helmfileRepoUrl(value: String): String {
+        require(!value.contains("{{")) { "Unsupported helmfile template" }
+        val trimmed = value.trim().trimEnd('/')
+        require(trimmed.isNotEmpty() && trimmed.length <= 512) { "Unsupported helmfile repository URL" }
+        return trimmed
+    }
+
+    private fun helmfileScalar(value: String): String {
+        val trimmed = value.trim()
+        require(trimmed.isNotEmpty() && trimmed.length <= 512) { "Unsupported helmfile value" }
+        if (trimmed.length >= 2 && ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith('\'') && trimmed.endsWith('\'')))) {
+            return trimmed.substring(1, trimmed.length - 1)
+        }
+        require(!trimmed.startsWith('"') && !trimmed.startsWith('\'')) { "Unterminated helmfile quote" }
+        return trimmed
+    }
+
+    private fun stripHelmfileComment(raw: String): String {
+        var quoted: Char? = null
+        for (index in raw.indices) {
+            val char = raw[index]
+            if (quoted != null) {
+                if (char == quoted) quoted = null
+            } else if (char == '"' || char == '\'') quoted = char
+            else if (char == '#') return raw.substring(0, index)
+        }
+        require(quoted == null) { "Unterminated helmfile quote" }
+        return raw
+    }
+
+    private val helmfileName = Regex("""[A-Za-z0-9][A-Za-z0-9._-]{0,127}""")
+    private val helmfileExact = Regex("""v?[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][0-9A-Za-z.-]+)?""")
+    private val helmfileField = Regex("""^([A-Za-z][A-Za-z0-9]*):\s*(.*)$""")
+    private data class HelmfileRelease(val name: String, val lockKey: String?, val exactVersion: String?)
+    private data class HelmfileLock(val version: String, val conflict: Boolean)
 }
