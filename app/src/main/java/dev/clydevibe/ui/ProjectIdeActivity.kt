@@ -3253,7 +3253,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         AlertDialog.Builder(this)
             .setTitle("Review agent repair")
-            .setMessage("Paste a standard Git unified diff for tracked text edits, new text files, text deletions, exact renames, exact copies, or renames with text edits. Creating an executable new file, or copying a file, requires an extra confirmation before apply. Use a clean repository and pause other agents that are editing it. No changes are made by checking the patch." +
+            .setMessage("Paste a standard Git unified diff for tracked text edits, new text files, text deletions, exact renames, exact copies, renames with text edits, or copies with text edits. Creating an executable new file, or copying a file, requires an extra confirmation before apply. Use a clean repository and pause other agents that are editing it. No changes are made by checking the patch." +
                 (failure?.let { "\n\nLinked failure: ${it.task} · ${android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", it.startedAt)}" } ?: ""))
             .setView(input)
             .setNegativeButton("Cancel", null)
@@ -3358,7 +3358,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val executableNote = if (patch.changes.any { it.operation == ReviewedRepairPatch.Operation.CREATE_EXECUTABLE }) {
             "\n\nThe new file will be executable in the working tree. ClydeVibe does not run it."
         } else ""
-        val copyNote = if (patch.changes.any { it.operation == ReviewedRepairPatch.Operation.COPY }) {
+        val copyNote = if (patch.changes.any { it.operation == ReviewedRepairPatch.Operation.COPY || it.operation == ReviewedRepairPatch.Operation.COPY_EDIT }) {
             "\n\nA copied file keeps the source file mode. The source file stays in place. ClydeVibe does not run copied files."
         } else ""
         AlertDialog.Builder(this).setTitle("Confirm deletions, renames, copies, or executable creation")

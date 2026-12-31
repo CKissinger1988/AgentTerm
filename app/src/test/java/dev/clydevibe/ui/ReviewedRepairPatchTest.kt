@@ -307,4 +307,51 @@ class ReviewedRepairPatchTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun copyAndEditKeepsSourceAndVerifiesReviewedDestination() {
+        val diff = "diff --git a/src.txt b/copy.txt\nsimilarity index 73%\ncopy from src.txt\ncopy to copy.txt\nindex dad2832..3c6ec42 100644\n--- a/src.txt\n+++ b/copy.txt\n@@ -1,3 +1,3 @@\n first\n-old\n+new\n last\n"
+        val patch = ReviewedRepairPatch.parse(diff).getOrThrow()
+        assertEquals(ReviewedRepairPatch.Operation.COPY_EDIT, patch.changes.single().operation)
+        assertEquals("Copy and edit src.txt → copy.txt", patch.changes.single().description)
+        assertTrue(patch.destructive)
+        assertTrue(ReviewedRepairPatch.parse(diff.replace("73%", "100%")).isFailure)
+        assertTrue(ReviewedRepairPatch.parse(diff.replace("copy to copy.txt", "copy to other.txt")).isFailure)
+        assertTrue(ReviewedRepairPatch.parse(diff.substringBefore("--- a/src.txt")).isFailure)
+        assertTrue(ReviewedRepairPatch.parse(diff.replace("--- a/src.txt", "new mode 100755\n--- a/src.txt")).isFailure)
+        assumeTrue(runCatching { ProcessBuilder("git", "--version").start().waitFor() == 0 }.getOrDefault(false))
+        assumeTrue(runCatching { ProcessBuilder("python3", "--version").start().waitFor() == 0 }.getOrDefault(false))
+        val root = Files.createTempDirectory("repair-copy-edit").toFile()
+        try {
+            fun run(command: String): Pair<Int, String> {
+                val process = ProcessBuilder("bash", "-c", command).directory(root).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().readText()
+                return process.waitFor() to output
+            }
+            fun ok(command: String): String {
+                val (status, output) = run(command)
+                assertEquals(output, 0, status)
+                return output
+            }
+            ok("git init -q && git config user.name Test && git config user.email test@example.invalid && git config commit.gpgsign false")
+            File(root, "src.txt").writeText("first\nold\nlast\n")
+            ok("git add . && git commit -qm initial")
+            val head = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(patch)))!!
+            File(root, "copy.txt").writeText("blocked\n")
+            assertNotEquals(0, run(ReviewedRepairPatch.command(patch, head)).first)
+            assertEquals("first\nold\nlast\n", File(root, "src.txt").readText())
+            File(root, "copy.txt").delete()
+            ok(ReviewedRepairPatch.command(patch, head))
+            assertEquals("first\nold\nlast\n", File(root, "src.txt").readText())
+            assertEquals("first\nnew\nlast\n", File(root, "copy.txt").readText())
+            assertTrue(ok("git diff --cached --name-only").isBlank())
+            ok(ReviewedRepairPatch.verificationPrefix(patch, head))
+            File(root, "copy.txt").writeText("changed\n")
+            assertNotEquals(0, run(ReviewedRepairPatch.verificationPrefix(patch, head)).first)
+            File(root, "copy.txt").writeText("first\nnew\nlast\n")
+            File(root, "src.txt").writeText("first\nold\nchanged\n")
+            assertNotEquals(0, run(ReviewedRepairPatch.verificationPrefix(patch, head)).first)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

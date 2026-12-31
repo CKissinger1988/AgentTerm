@@ -8,10 +8,10 @@ internal object ReviewedRepairPatch {
     private val hunk = Regex("@@ -([0-9]+)(?:,([0-9]+))? \\+([0-9]+)(?:,([0-9]+))? @@.*")
     private val headPattern = Regex("[0-9a-f]{40}|[0-9a-f]{64}")
 
-    enum class Operation { MODIFY, CREATE, CREATE_EXECUTABLE, DELETE, RENAME, RENAME_EDIT, COPY }
+    enum class Operation { MODIFY, CREATE, CREATE_EXECUTABLE, DELETE, RENAME, RENAME_EDIT, COPY, COPY_EDIT }
     data class Change(val operation: Operation, val source: String?, val destination: String?) {
         val destructive: Boolean get() = operation in setOf(
-            Operation.CREATE_EXECUTABLE, Operation.DELETE, Operation.RENAME, Operation.RENAME_EDIT, Operation.COPY)
+            Operation.CREATE_EXECUTABLE, Operation.DELETE, Operation.RENAME, Operation.RENAME_EDIT, Operation.COPY, Operation.COPY_EDIT)
         val description: String get() = when (operation) {
             Operation.MODIFY -> "Modify $source"
             Operation.CREATE -> "Create $destination"
@@ -20,6 +20,7 @@ internal object ReviewedRepairPatch {
             Operation.RENAME -> "Rename $source → $destination"
             Operation.RENAME_EDIT -> "Rename and edit $source → $destination"
             Operation.COPY -> "Copy $source → $destination"
+            Operation.COPY_EDIT -> "Copy and edit $source → $destination"
         }
     }
     data class Patch internal constructor(val text: String, val changes: List<Change>) {
@@ -53,9 +54,8 @@ internal object ReviewedRepairPatch {
                             Change(if (similarity == 100) Operation.RENAME else Operation.RENAME_EDIT, source, destination)
                         }
                         from == "copy from $source" && to == "copy to $destination" -> {
-                            require(similarity == 100) { "Only exact 100% copies are supported." }
                             i += 2
-                            Change(Operation.COPY, source, destination)
+                            Change(if (similarity == 100) Operation.COPY else Operation.COPY_EDIT, source, destination)
                         }
                         else -> error("Expected matching rename or copy source and destination.")
                     }
@@ -160,7 +160,7 @@ internal object ReviewedRepairPatch {
                 appendLine("case \"\$entry\" in 100644\\ *|100755\\ *) ;; *) echo 'Patch source is not a tracked regular file.'; exit 1;; esac")
                 appendLine("test -f ${quote(path)} && test ! -L ${quote(path)} || { echo 'Patch source is not a regular file.'; exit 1; }")
             }
-            if (change.operation in setOf(Operation.CREATE, Operation.CREATE_EXECUTABLE, Operation.RENAME, Operation.RENAME_EDIT, Operation.COPY)) {
+            if (change.operation in setOf(Operation.CREATE, Operation.CREATE_EXECUTABLE, Operation.RENAME, Operation.RENAME_EDIT, Operation.COPY, Operation.COPY_EDIT)) {
                 val target = quote(requireNotNull(change.destination))
                 appendLine("test ! -e $target && test ! -L $target || { echo 'Patch destination already exists.'; exit 1; }")
                 appendLine("test -z \"\$(git ls-files -- $target)\" || { echo 'Patch destination is already tracked.'; exit 1; }")
@@ -182,7 +182,7 @@ internal object ReviewedRepairPatch {
         appendLine("export LC_ALL=C GIT_OPTIONAL_LOCKS=0")
         appendLine("test \"\$(git rev-parse --show-prefix)\" = '' || { echo 'Verification requires the Git root.'; exit 2; }")
         appendLine("test \"\$(git rev-parse --verify HEAD)\" = ${quote(head)} || { echo 'Verification blocked: HEAD changed.'; exit 2; }")
-        val copies = patch.changes.filter { it.operation == Operation.COPY }
+        val copies = patch.changes.filter { it.operation == Operation.COPY || it.operation == Operation.COPY_EDIT }
         if (copies.isEmpty()) {
             appendLine("printf '%s' ${quote(patch.text)} | git apply --reverse --check - || { echo 'Verification blocked: reviewed patch not present.'; exit 2; }")
         } else {
@@ -194,12 +194,100 @@ internal object ReviewedRepairPatch {
                 val source = quote(requireNotNull(change.source))
                 val destination = quote(requireNotNull(change.destination))
                 appendLine("test -f $source && test ! -L $source && test -f $destination && test ! -L $destination || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
-                appendLine("cmp -s $source $destination || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
                 appendLine("test \"\$(stat -c %a -- $source)\" = \"\$(stat -c %a -- $destination)\" || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
+                if (change.operation == Operation.COPY) {
+                    appendLine("cmp -s $source $destination || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
+                } else {
+                    appendLine("printf '%s' ${quote(patch.text)} | python3 -I -c ${quote(COPY_EDIT_VERIFY)} $source $destination || { echo 'Verification blocked: reviewed copy edit not present.'; exit 2; }")
+                }
             }
         }
         appendLine("echo 'Reviewed repair preflight passed; starting configured task.'")
     }
+
+    /** Apply one reviewed copy-edit section to the current source and require the destination to match. */
+    private const val COPY_EDIT_VERIFY = """
+import pathlib, sys
+source, destination = sys.argv[1], sys.argv[2]
+text = sys.stdin.read().replace("\r\n", "\n")
+lines = text.split("\n")
+start = next((i for i, line in enumerate(lines) if line == "diff --git a/%s b/%s" % (source, destination)), None)
+if start is None:
+    raise SystemExit(2)
+end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("diff --git ")), len(lines))
+section = lines[start:end]
+try:
+    header = section.index("--- a/%s" % source)
+except ValueError:
+    raise SystemExit(2)
+if header + 1 >= len(section) or section[header + 1] != "+++ b/%s" % destination:
+    raise SystemExit(2)
+body = pathlib.Path(source).read_bytes()
+if b"\r" in body:
+    raise SystemExit(2)
+source_ended = body.endswith(b"\n")
+source_lines = body.split(b"\n")
+if source_ended:
+    source_lines = source_lines[:-1]
+source_lines = [line.decode("utf-8") for line in source_lines]
+result = []
+cursor = 0
+index = header + 2
+saw_hunk = False
+dest_ended = True
+while index < len(section) and section[index].startswith("@@ "):
+    saw_hunk = True
+    try:
+        old_start = int(section[index].split(" ")[1][1:].split(",")[0])
+    except Exception:
+        raise SystemExit(2)
+    index += 1
+    old_index = 0 if old_start == 0 else old_start - 1
+    if old_index < cursor or old_index > len(source_lines):
+        raise SystemExit(2)
+    result.extend(source_lines[cursor:old_index])
+    cursor = old_index
+    last_old = None
+    while index < len(section) and not section[index].startswith("@@ ") and not section[index].startswith("diff --git "):
+        line = section[index]
+        index += 1
+        if line == "":
+            break
+        if line == "\\ No newline at end of file":
+            if last_old is None:
+                raise SystemExit(2)
+            if last_old:
+                if cursor != len(source_lines) or source_ended:
+                    raise SystemExit(2)
+            else:
+                dest_ended = False
+            continue
+        if not line or line[0] not in " +-":
+            raise SystemExit(2)
+        payload = line[1:]
+        if line[0] in " -":
+            if cursor >= len(source_lines) or source_lines[cursor] != payload:
+                raise SystemExit(2)
+            cursor += 1
+            last_old = True
+            if line[0] == " ":
+                result.append(payload)
+                dest_ended = True
+        else:
+            result.append(payload)
+            last_old = False
+            dest_ended = True
+result.extend(source_lines[cursor:])
+if cursor < len(source_lines):
+    dest_ended = source_ended
+if not saw_hunk:
+    raise SystemExit(2)
+encoded = b"\n".join(item.encode("utf-8") for item in result)
+if result and dest_ended:
+    encoded += b"\n"
+if pathlib.Path(destination).read_bytes() != encoded:
+    raise SystemExit(2)
+"""
 
     fun checkedHead(output: String): String? = output.lineSequence()
         .mapNotNull { it.trim().takeIf { line -> line.startsWith("CV_PATCH_HEAD:") }?.substringAfter(':') }
