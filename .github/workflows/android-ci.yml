@@ -139,6 +139,9 @@ jobs:
       - name: Run shell helper tests
         run: sh ./tools/test-scripts.sh
 
+      - name: Test local RFB desktop-resize probe
+        run: python3 ./tools/test_vnc_resize_probe.py
+
       - name: Validate embedded Ubuntu provisioning scripts
         shell: bash
         run: |
@@ -272,9 +275,11 @@ jobs:
             sudo umount "$rootfs/dev" 2>/dev/null || true
           }
           trap cleanup EXIT
+          sudo install -m 755 tools/probe-vnc-resize.py "$rootfs/tmp/clydevibe-vnc-resize-probe.py"
           sudo install -m 755 app/src/main/assets/scripts/clydevibe-desktop.sh "$rootfs/usr/local/bin/clydevibe-desktop"
           sudo chroot "$rootfs" /usr/local/bin/clydevibe-desktop install
           sudo chroot "$rootfs" /usr/local/bin/clydevibe-desktop doctor
+          sudo chroot "$rootfs" /usr/bin/python3 -c 'import socket, struct, subprocess, sys; print("Python resize-probe runtime ready", sys.version.split()[0])'
           cat > "$RUNNER_TEMP/clydevibe-desktop-smoke.sh" <<'DESKTOP_TEST'
           #!/bin/sh
           set -eu
@@ -296,6 +301,7 @@ jobs:
           done
           if [ "$ready" -ne 1 ]; then cat "$log"; echo "LXQt did not become ready" >&2; exit 1; fi
           curl -fsS --max-time 5 http://127.0.0.1:6080/vnc.html >/dev/null
+          /usr/bin/python3 /tmp/clydevibe-vnc-resize-probe.py --width 1300 --height 760
           kill -TERM "$desktop_pid"
           wait "$desktop_pid" 2>/dev/null || true
           trap - EXIT INT TERM
