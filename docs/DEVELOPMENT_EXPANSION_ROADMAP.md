@@ -152,7 +152,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Reviewed Composer root `composer.json` dependency edits: add/change an exact plain version or remove one declaration in `require` or `require-dev` through a private bounded strict-JSON snapshot. Preserves unrelated sections/JSON values; rejects duplicate keys, non-string dependency sections, complex constraints, non-exact versions, malformed/oversized input, symlinks and unchanged manifests. Only the reviewed single-file Git patch can update `composer.json`; no Composer command, scripts, network access or `composer.lock` mutation occurs.
 
-**Remaining:** broader dependency management across package managers, reviewed dependency mutations (root npm, Go, Python, Rust/Cargo, Gradle version catalog, Maven pom.xml and Composer slices implemented above; lockfile/dependency resolution and other managers remain), and richer preview-to-editor workflow. SQLite editing is now explicit, validated, and transactional.
+- Reviewed Ruby root `Gemfile` gem edits: add/change an exact plain version or remove one simple `gem` declaration on a bounded private snapshot. Preserves comments, quoting, unrelated lines and groups; rejects complex matching declarations/options, version ranges or multiple constraints, duplicate target gems, malformed input, symlinks and unchanged files. Only the reviewed single-file Git patch can update `Gemfile`; no Bundler command, network or `Gemfile.lock` change occurs. New gems append at top level.
+
+**Remaining:** broader dependency management across package managers, reviewed dependency mutations (root npm, Go, Python, Rust/Cargo, Gradle version catalog, Maven pom.xml, Composer and Ruby Gemfile slices implemented above; lockfile/dependency resolution and other managers remain), and richer preview-to-editor workflow. SQLite editing is now explicit, validated, and transactional.
 
 ### Phase 7 — Checkpoints and isolated agent work
 **Partially implemented**
