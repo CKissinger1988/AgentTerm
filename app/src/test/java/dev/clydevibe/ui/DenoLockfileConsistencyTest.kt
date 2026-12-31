@@ -135,6 +135,13 @@ class DenoLockfileConsistencyTest {
         assertTrue(report.rows.none { it.ecosystem == "Deno" })
     }
 
+    @Test fun booleanLockSettingAndBuildMetadataCompare() {
+        put("deno.json", """{"lock":true,"imports":{"pkg":"npm:demo@1.2.3-beta.1+build.2"}}""")
+        put("deno.lock", """{"version":"5","specifiers":{"npm:demo@1.2.3-beta.1+build.2":"1.2.3-beta.1+build.2"}}""")
+        val report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertEquals(LockfileConsistencyCheck.Status.MATCH, statuses(report)["pkg"])
+    }
+
     @Test fun scopedNpmExactPinMatches() {
         put("deno.json", """{"imports":{"pkg":"npm:@scope/name@1.2.3"}}""")
         put("deno.lock", """{"version":"5","specifiers":{"npm:@scope/name@1.2.3":"1.2.3"}}""")

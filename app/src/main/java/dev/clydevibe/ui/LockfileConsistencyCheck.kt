@@ -3333,7 +3333,7 @@ internal object LockfileConsistencyCheck {
 
     private data class DenoDecl(val alias: String, val specifier: String, val exactVersion: String?)
 
-    private val denoExactVersion = Regex("""[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?""")
+    private val denoExactVersion = Regex("""[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?""")
     private val denoPackageName = Regex("""(?:@[A-Za-z0-9._-]+/)?[A-Za-z0-9._-]+""")
 
     private fun checkDeno(project: File): Outcome {
@@ -3379,7 +3379,7 @@ internal object LockfileConsistencyCheck {
             if (lock is JSONObject && lock.has("path") && !lock.isNull("path")) {
                 val path = lock.getString("path")
                 require(path == "deno.lock" || path == "./deno.lock") { "Custom Deno lock path" }
-            } else if (lock !is JSONObject && lock != false) {
+            } else if (lock !is JSONObject && lock != false && lock != true) {
                 error("Unsupported Deno lock setting")
             }
         }
