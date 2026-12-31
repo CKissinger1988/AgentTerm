@@ -4214,17 +4214,32 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun showTaskLogTriage(entry: TaskHistoryEntry) {
+        val analysis = TaskExecutionPath.analyze(entry.output)
         val report = TextView(this).apply {
-            text = TaskLogTriage.summarize(entry.output)
+            text = TaskExecutionPath.render(analysis) + "\n\n" + TaskLogTriage.summarize(entry.output)
             textSize = 12f
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
-        AlertDialog.Builder(this).setTitle("Task log triage · ${entry.task}")
+        val builder = AlertDialog.Builder(this).setTitle("Task log triage · ${entry.task}")
             .setView(ScrollView(this).apply { addView(report) })
             .setNegativeButton("Close", null)
-            .setPositiveButton("Prepare diagnosis") { _, _ -> copyTaskDiagnosis(entry) }.show()
+            .setPositiveButton("Prepare diagnosis") { _, _ -> copyTaskDiagnosis(entry) }
+        if (analysis.sourceLocations.isNotEmpty()) builder.setNeutralButton("Source locations") { _, _ ->
+            val locations = analysis.sourceLocations
+            val labels = locations.map { l -> l.path + ":" + l.line + (l.column?.let { c -> ":${c}" } ?: "") + " — " + l.clue }.toTypedArray()
+            AlertDialog.Builder(this).setTitle("Task source locations")
+                .setMessage("Relative locations from retained redacted task output. The line is selected only after the guarded editor opens the file.")
+                .setItems(labels) { _, index ->
+                    val location = locations[index]
+                    val entry = ProjectIntelligence.MapEntry(location.path, "Task source location", location.path)
+                    val file = ProjectIntelligence.resolveMapFile(projectRoot, entry)
+                    if (file == null) Toast.makeText(this, "Source location unavailable or outside the project.", Toast.LENGTH_SHORT).show()
+                    else runEditorAction { openFile(file, location.line) }
+                }.setNegativeButton("Close", null).show()
+        }
+        builder.show()
     }
 
     private fun copyTaskDiagnosis(failed: TaskHistoryEntry) {
@@ -5443,7 +5458,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             }.show()
     }
 
-    private fun openFile(file: File) {
+    private fun openFile(file: File, line: Int? = null) {
         val canonical = runCatching { file.canonicalFile }.getOrNull() ?: return
         if (!canonical.path.startsWith(projectRoot.path + File.separator) || !canonical.isFile) {
             Toast.makeText(this, "File is outside the project", Toast.LENGTH_SHORT).show()
@@ -5453,20 +5468,39 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             Toast.makeText(this, "This file is binary or too large to edit here", Toast.LENGTH_LONG).show()
             return
         }
-        if (canonical == activeFile) return
+        if (canonical == activeFile) {
+            selectEditorLine(line)
+            return
+        }
         if (activeFile != null && editor.text.toString() != savedText) {
             AlertDialog.Builder(this).setTitle("Unsaved changes")
                 .setMessage("Save your current file before opening ${canonical.name}?")
                 .setNegativeButton("Cancel", null)
-                .setNeutralButton("Open without saving") { _, _ -> openFileAfterGuard(canonical) }
-                .setPositiveButton("Save and open") { _, _ -> if (saveCurrent()) openFileAfterGuard(canonical) }
+                .setNeutralButton("Open without saving") { _, _ -> openFileAfterGuard(canonical, line) }
+                .setPositiveButton("Save and open") { _, _ -> if (saveCurrent()) openFileAfterGuard(canonical, line) }
                 .show()
             return
         }
-        openFileAfterGuard(canonical)
+        openFileAfterGuard(canonical, line)
     }
 
-    private fun openFileAfterGuard(canonical: File) {
+    private fun selectEditorLine(line: Int?) {
+        val number = line ?: return
+        val text = editor.text?.toString() ?: return
+        if (number !in 1..10_000_000) return
+        var offset = 0
+        var current = 1
+        while (current < number && offset < text.length) {
+            val next = text.indexOf('\n', offset)
+            if (next < 0) { offset = text.length; break }
+            offset = next + 1
+            current++
+        }
+        editor.setSelection(offset.coerceIn(0, text.length))
+        editor.bringPointIntoView(offset.coerceIn(0, text.length))
+    }
+
+    private fun openFileAfterGuard(canonical: File, line: Int? = null) {
         if (activePanel != WorkspacePanel.EDITOR) {
             activePanel = WorkspacePanel.EDITOR
             renderWorkspace()
@@ -5481,6 +5515,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         savedText = text
         editor.setText(text)
         editor.setSelection(editor.text.length.coerceAtMost(text.length))
+        selectEditorLine(line)
         refreshTabs()
         updateStatus()
     }
