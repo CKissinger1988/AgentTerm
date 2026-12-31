@@ -366,6 +366,16 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "requirements.lock"))) {
+            val outcome = runCatching {
+                require(!present(File(project, "requirements.in"))) { "requirements.in and requirements.lock are both present" }
+                checkRequirementsLock(project)
+            }.getOrElse {
+                Outcome(emptyList(), "requirements.lock: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (present(File(project, "spack.lock"))) {
             val outcome = runCatching { checkSpackLock(project) }.getOrElse {
                 Outcome(emptyList(), "spack: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
@@ -521,7 +531,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot or carton.lock, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, spago.yaml with spago.lock, buf.yaml with buf.lock, Gopkg.toml with Gopkg.lock, glide.yaml with glide.lock, gems.rb with gems.locked, Puppetfile with Puppetfile.lock, or Cheffile with Cheffile.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot or carton.lock, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, requirements.txt with requirements.lock, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, spago.yaml with spago.lock, buf.yaml with buf.lock, Gopkg.toml with Gopkg.lock, glide.yaml with glide.lock, gems.rb with gems.locked, Puppetfile with Puppetfile.lock, or Cheffile with Cheffile.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -6964,6 +6974,31 @@ internal object LockfileConsistencyCheck {
     private val pipToolsVersion = Regex("""[A-Za-z0-9][A-Za-z0-9._+!-]{0,127}""")
     private data class PipToolsDecl(val name: String, val exactVersion: String?)
     private data class PipToolsLockEntry(val version: String, val conflict: Boolean)
+
+    private fun checkRequirementsLock(project: File): Outcome {
+        val manifestFile = File(project, "requirements.txt")
+        require(present(manifestFile)) { "requirements.txt is required" }
+        val declared = parseRequirementsIn(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseRequirementsTxt(readText(File(project, "requirements.lock"), LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val entry = locked[dep.name]
+            if (dep.exactVersion != null && entry?.conflict == true) error("Conflicting requirements.lock versions")
+            val status = when {
+                entry == null -> Status.MISSING_FROM_LOCK
+                dep.exactVersion == null -> Status.UNCHECKED
+                entry.version == dep.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("requirements.lock", "requirements", dep.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "requirements.lock",
+            rows,
+            "requirements.txt names compare with requirements.lock pins after PEP 503 normalization when requirements.in is absent. " +
+                "An == pin compares with the locked version; a bare name, range, wildcard, or marker stays unchecked when the lock contains the package. " +
+                "Hashes, lock-only packages, and full resolution are not compared. No pip or uv command was executed.",
+        )
+    }
 
     /** Compares root spack.yaml specs with spack.lock root versions. */
     private fun checkSpackLock(project: File): Outcome {
