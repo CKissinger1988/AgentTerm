@@ -31,7 +31,7 @@ internal object ReviewedRepairPatch {
             Operation.COPY -> "Copy $source → $destination"
             Operation.COPY_EDIT -> "Copy and edit $source → $destination"
             Operation.MODE -> "Change mode $source $fromMode → $toMode"
-            Operation.MODE_EDIT -> "Change mode and edit $source $fromMode → $toMode"
+            Operation.MODE_EDIT -> if (binary) "Change mode and edit binary $source $fromMode → $toMode" else "Change mode and edit $source $fromMode → $toMode"
         }
     }
     data class Patch internal constructor(val text: String, val changes: List<Change>) {
@@ -116,8 +116,10 @@ internal object ReviewedRepairPatch {
             if (i < lines.size && index.matches(lines[i])) {
                 i++
                 if (lines.getOrNull(i) == "GIT binary patch") {
-                    require(change.operation in setOf(Operation.MODIFY, Operation.CREATE, Operation.CREATE_EXECUTABLE, Operation.DELETE)) {
-                        "Binary rename, copy, and mode changes are not supported."
+                    require(change.operation in setOf(
+                        Operation.MODIFY, Operation.CREATE, Operation.CREATE_EXECUTABLE, Operation.DELETE, Operation.MODE_EDIT,
+                    )) {
+                        "Binary rename and copy diffs are not supported."
                     }
                     i = consumeBinaryPatch(lines, i + 1)
                     changes[changes.lastIndex] = change.copy(binary = true)

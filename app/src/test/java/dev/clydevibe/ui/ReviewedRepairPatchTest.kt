@@ -548,4 +548,95 @@ class ReviewedRepairPatchTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun modeBinaryRenameAndCopyFormsApplyWithoutStaging() {
+        assumeTrue(runCatching { ProcessBuilder("git", "--version").start().waitFor() == 0 }.getOrDefault(false))
+        val root = Files.createTempDirectory("repair-mode-binary").toFile()
+        try {
+            fun run(command: String): Pair<Int, String> {
+                val process = ProcessBuilder("bash", "-c", command).directory(root).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().readText()
+                return process.waitFor() to output
+            }
+            fun ok(command: String): String {
+                val (status, output) = run(command)
+                assertEquals(output, 0, status)
+                return output
+            }
+            fun git(vararg args: String): String {
+                val process = ProcessBuilder(listOf("git") + args).directory(root).start()
+                val output = process.inputStream.bufferedReader().readText()
+                assertEquals(0, process.waitFor())
+                return output
+            }
+            ok("git init -q && git config user.name Test && git config user.email test@example.invalid && git config commit.gpgsign false")
+            val blob = File(root, "blob.bin").apply {
+                writeBytes(byteArrayOf(0, 1, 2, 3, 4))
+                setExecutable(true)
+            }
+            ok("git add . && git commit -qm initial")
+            blob.setExecutable(false)
+            blob.writeBytes(byteArrayOf(0, 1, 2, 3, 9))
+            val modeText = git("diff", "--binary", "--", "blob.bin")
+            ok("git checkout -- blob.bin && chmod 755 blob.bin")
+            val modePatch = ReviewedRepairPatch.parse(modeText).getOrThrow()
+            assertEquals(ReviewedRepairPatch.Operation.MODE_EDIT, modePatch.changes.single().operation)
+            assertTrue(modePatch.changes.single().binary)
+            assertEquals("Change mode and edit binary blob.bin 100755 → 100644", modePatch.changes.single().description)
+            val modeHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(modePatch)))!!
+            ok(ReviewedRepairPatch.command(modePatch, modeHead))
+            assertFalse(blob.canExecute())
+            assertArrayEquals(byteArrayOf(0, 1, 2, 3, 9), blob.readBytes())
+            assertTrue(ok("git diff --cached --name-only").isBlank())
+            ok(ReviewedRepairPatch.verificationPrefix(modePatch, modeHead))
+            blob.setExecutable(true)
+            assertNotEquals(0, run(ReviewedRepairPatch.verificationPrefix(modePatch, modeHead)).first)
+            blob.setExecutable(false)
+            ok(ReviewedRepairPatch.verificationPrefix(modePatch, modeHead))
+            ok("git checkout -- blob.bin && chmod 755 blob.bin")
+
+            ok("git mv blob.bin renamed.bin")
+            val renameText = git("diff", "--binary", "--cached", "-M")
+            ok("git reset --hard -q HEAD && git clean -fdq && chmod 755 blob.bin")
+            val rename = ReviewedRepairPatch.parse(renameText).getOrThrow()
+            assertEquals(ReviewedRepairPatch.Operation.RENAME, rename.changes.single().operation)
+            val renameHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(rename)))!!
+            ok(ReviewedRepairPatch.command(rename, renameHead))
+            assertFalse(blob.exists())
+            assertArrayEquals(byteArrayOf(0, 1, 2, 3, 4), File(root, "renamed.bin").readBytes())
+            ok(ReviewedRepairPatch.verificationPrefix(rename, renameHead))
+            ok("git reset --hard -q HEAD && git clean -fdq && chmod 755 blob.bin")
+
+            ok("git mv blob.bin edited.bin")
+            File(root, "edited.bin").writeBytes(byteArrayOf(0, 1, 2, 3, 8))
+            ok("git add -A")
+            val renameEditText = git("diff", "--binary", "--cached", "-M")
+            ok("git reset --hard -q HEAD && git clean -fdq && chmod 755 blob.bin")
+            val renameEdit = ReviewedRepairPatch.parse(renameEditText).getOrThrow()
+            assertEquals(listOf(ReviewedRepairPatch.Operation.DELETE, ReviewedRepairPatch.Operation.CREATE_EXECUTABLE),
+                renameEdit.changes.map { it.operation })
+            assertTrue(renameEdit.changes.all { it.binary })
+            val renameEditHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(renameEdit)))!!
+            ok(ReviewedRepairPatch.command(renameEdit, renameEditHead))
+            assertFalse(blob.exists())
+            assertArrayEquals(byteArrayOf(0, 1, 2, 3, 8), File(root, "edited.bin").readBytes())
+            ok(ReviewedRepairPatch.verificationPrefix(renameEdit, renameEditHead))
+            ok("git reset --hard -q HEAD && git clean -fdq && chmod 755 blob.bin")
+
+            File(root, "copy.bin").writeBytes(blob.readBytes())
+            ok("git add copy.bin")
+            val copyText = git("diff", "--binary", "--cached", "-C")
+            ok("git reset --hard -q HEAD && git clean -fdq && chmod 755 blob.bin")
+            val copy = ReviewedRepairPatch.parse(copyText).getOrThrow()
+            assertEquals(ReviewedRepairPatch.Operation.CREATE, copy.changes.single().operation)
+            assertTrue(copy.changes.single().binary)
+            val copyHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(copy)))!!
+            ok(ReviewedRepairPatch.command(copy, copyHead))
+            assertArrayEquals(blob.readBytes(), File(root, "copy.bin").readBytes())
+            assertArrayEquals(byteArrayOf(0, 1, 2, 3, 4), blob.readBytes())
+            ok(ReviewedRepairPatch.verificationPrefix(copy, copyHead))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }
