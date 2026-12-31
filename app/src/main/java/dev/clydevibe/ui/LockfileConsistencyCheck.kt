@@ -345,6 +345,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "pixi.lock"))) {
+            val outcome = runCatching { checkPixiLock(project) }.getOrElse {
+                Outcome(emptyList(), "pixi: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -353,7 +360,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, or flake.nix with flake.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, or pixi.toml with pixi.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -6374,4 +6381,234 @@ internal object LockfileConsistencyCheck {
     private val flakeBlockUrl = Regex("""^url\s*=\s*"([^"]+)"\s*;$""")
     private val flakeBlockFlag = Regex("""^flake\s*=\s*(?:true|false)\s*;$""")
     private data class FlakeInput(val name: String, val exactRev: String?)
+
+    /** Compares root pixi.toml conda and PyPI declarations with pixi.lock package versions. */
+    private fun checkPixiLock(project: File): Outcome {
+        val manifestFile = File(project, "pixi.toml")
+        val lockFile = File(project, "pixi.lock")
+        if (!present(manifestFile)) return Outcome(emptyList(), "pixi: no pixi.toml present.")
+        val declared = parsePixiManifest(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parsePixiLock(readText(lockFile, LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val section = locked[dep.section].orEmpty()
+            val entry = section[dep.name]
+            if (dep.exactVersion != null && entry?.conflict == true) error("Conflicting pixi.lock versions")
+            val status = when {
+                entry == null -> Status.MISSING_FROM_LOCK
+                dep.exactVersion == null -> Status.UNCHECKED
+                entry.version == dep.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("pixi", dep.section, dep.name, status)
+        }.sortedWith(compareBy({ it.section }, { it.name }))
+        return summary(
+            "pixi",
+            rows,
+            "pixi.toml conda and PyPI names compare with pixi.lock package versions. " +
+                "An == pin compares with the locked version; a bare version, range, or wildcard stays unchecked when the lock contains the package. " +
+                "PyPI names compare after PEP 503 normalization. " +
+                "Feature and target dependency tables are included. " +
+                "Channels, platforms, hashes, lock-only packages, and full resolution are not compared. " +
+                "No pixi or package manager command was executed.",
+        )
+    }
+
+    private fun parsePixiManifest(text: String): List<PixiDecl> {
+        val result = mutableListOf<PixiDecl>()
+        val seen = mutableSetOf<String>()
+        var section: String? = null
+        var multiline = false
+        for (raw in text.lineSequence()) {
+            if (multiline) {
+                if (raw.contains("\"\"\"")) multiline = false
+                continue
+            }
+            val stripped = raw.trim()
+            val triples = stripped.split("\"\"\"").size - 1
+            if (triples % 2 == 1) {
+                multiline = true
+                if (!stripped.startsWith("\"\"\"")) {
+                    // A dependency line cannot open a multiline string.
+                    if (section != null) error("Unsupported pixi.toml dependency")
+                }
+                continue
+            }
+            if (triples > 0) {
+                if (section != null) error("Unsupported pixi.toml dependency")
+                continue
+            }
+            val line = stripTomlComment(raw).trim()
+            if (line.isEmpty()) continue
+            if (line.startsWith("[") && line.endsWith("]") && !line.startsWith("[[")) {
+                val table = line.substring(1, line.length - 1).trim().replace(Regex("\"[^\"]*\""), "").trim('.')
+                val leaf = table.substringAfterLast('.')
+                section = when (leaf) {
+                    "dependencies", "build-dependencies", "host-dependencies", "run-dependencies" -> "conda"
+                    "pypi-dependencies" -> "pypi"
+                    else -> null
+                }
+                continue
+            }
+            if (section == null) continue
+            val assignment = pixiAssignment.matchEntire(line) ?: error("Unsupported pixi.toml dependency")
+            val rawName = assignment.groupValues[1].ifEmpty { assignment.groupValues[2] }
+            require(pixiName.matches(rawName)) { "Unsupported pixi.toml package name" }
+            val name = normalizePixiName(rawName, section)
+            val exact = pixiExactVersion(assignment.groupValues[3], section)
+            val key = "$section:$name"
+            if (!seen.add(key)) {
+                val previous = result.single { it.section == section && it.name == name }
+                require(previous.exactVersion == exact) { "Conflicting pixi.toml dependency" }
+                continue
+            }
+            result += PixiDecl(section, name, exact)
+            require(result.size <= MAX_DECLARATIONS) { "Too many pixi.toml dependencies" }
+        }
+        return result
+    }
+
+    private fun pixiExactVersion(raw: String, section: String): String? {
+        val value = raw.trim()
+        val spec = when {
+            value.startsWith('"') && value.endsWith('"') && value.length >= 2 -> value.substring(1, value.length - 1)
+            value.startsWith("{") && value.endsWith("}") -> {
+                val version = pixiInlineVersion.find(value) ?: return null
+                version.groupValues[1]
+            }
+            else -> error("Unsupported pixi.toml dependency value")
+        }
+        val trimmed = spec.trim()
+        if (!trimmed.startsWith("==")) return null
+        val version = trimmed.removePrefix("==").trim()
+        require(pixiVersion.matches(version)) { "Unsupported pixi.toml exact version" }
+        return version
+    }
+
+    private fun parsePixiLock(text: String): Map<String, Map<String, PixiLockEntry>> {
+        val versions = mutableMapOf("conda" to linkedMapOf<String, String>(), "pypi" to linkedMapOf<String, String>())
+        val conflicts = mutableMapOf("conda" to mutableSetOf<String>(), "pypi" to mutableSetOf<String>())
+        var sawVersion = false
+        var inPackages = false
+        var kind: String? = null
+        var name: String? = null
+        var version: String? = null
+        var url: String? = null
+        var entries = 0
+        fun finish() {
+            val currentKind = kind ?: return
+            val resolved = when {
+                name != null && version != null -> name!! to version!!
+                currentKind == "conda" && url != null -> pixiCondaFromUrl(url!!)
+                else -> error("pixi.lock package is missing a name or version")
+            }
+            require(pixiName.matches(resolved.first)) { "Unsupported pixi.lock package name" }
+            require(pixiVersion.matches(resolved.second)) { "Unsupported pixi.lock version" }
+            val normalized = normalizePixiName(resolved.first, currentKind)
+            val previous = versions.getValue(currentKind).put(normalized, resolved.second)
+            if (previous != null && previous != resolved.second) conflicts.getValue(currentKind) += normalized
+            entries++
+            require(entries <= MAX_LOCK_ENTRIES) { "Too many pixi.lock packages" }
+            kind = null
+            name = null
+            version = null
+            url = null
+        }
+        for (raw in text.lineSequence()) {
+            require(!raw.contains('\t')) { "Unsupported pixi.lock indentation" }
+            val line = raw.trimEnd()
+            if (line.isBlank() || line.trimStart().startsWith("#")) continue
+            if (!line.startsWith(" ") && !line.startsWith("-")) {
+                finish()
+                inPackages = false
+                val key = line.substringBefore(':').trim()
+                require(line.contains(':')) { "Unsupported pixi.lock line" }
+                when (key) {
+                    "version" -> {
+                        require(!sawVersion) { "Duplicate pixi.lock version" }
+                        val locked = yamlScalarValue(line.substringAfter(':').trim())
+                        require(locked == "5" || locked == "6" || locked == "7") { "Unsupported pixi.lock version" }
+                        sawVersion = true
+                    }
+                    "environments" -> require(line.trim() == "environments:") { "Unsupported pixi.lock environments" }
+                    "platforms" -> require(line.trim() == "platforms:") { "Unsupported pixi.lock platforms" }
+                    "packages" -> {
+                        require(line.trim() == "packages:" || line.trim() == "packages: []") { "Unsupported pixi.lock packages" }
+                        inPackages = line.trim() == "packages:"
+                    }
+                    else -> error("Unsupported pixi.lock key")
+                }
+                continue
+            }
+            if (!inPackages) continue
+            val trimmed = line.trim()
+            when {
+                trimmed.startsWith("- kind:") -> {
+                    finish()
+                    kind = yamlScalarValue(trimmed.substringAfter(':').trim())
+                    require(kind == "conda" || kind == "pypi") { "Unsupported pixi.lock package kind" }
+                }
+                trimmed.startsWith("- conda:") -> {
+                    finish()
+                    kind = "conda"
+                    url = trimmed.substringAfter(':').trim()
+                }
+                trimmed.startsWith("- pypi:") -> {
+                    finish()
+                    kind = "pypi"
+                    url = trimmed.substringAfter(':').trim()
+                }
+                trimmed.startsWith("name:") -> {
+                    require(kind != null && name == null) { "Duplicate pixi.lock package name" }
+                    name = yamlScalarValue(trimmed.substringAfter(':').trim())
+                }
+                trimmed.startsWith("version:") -> {
+                    require(kind != null && version == null) { "Duplicate pixi.lock package version" }
+                    version = yamlScalarValue(trimmed.substringAfter(':').trim())
+                }
+            }
+        }
+        finish()
+        require(sawVersion) { "pixi.lock is missing a version" }
+        return versions.mapValues { (section, values) ->
+            values.mapValues { (pkg, locked) -> PixiLockEntry(locked, pkg in conflicts.getValue(section)) }
+        }
+    }
+
+    private fun pixiCondaFromUrl(url: String): Pair<String, String> {
+        val file = url.substringAfterLast('/')
+        val base = when {
+            file.endsWith(".conda") -> file.removeSuffix(".conda")
+            file.endsWith(".tar.bz2") -> file.removeSuffix(".tar.bz2")
+            else -> error("Unsupported pixi.lock conda URL")
+        }
+        val parts = base.split('-')
+        require(parts.size >= 3) { "Unsupported pixi.lock conda URL" }
+        val version = parts[parts.size - 2]
+        val name = parts.dropLast(2).joinToString("-")
+        return name to version
+    }
+
+    private fun normalizePixiName(name: String, section: String): String {
+        val lowered = name.lowercase()
+        return if (section == "pypi") lowered.replace(pepNormalize, "-") else lowered
+    }
+
+    private fun stripTomlComment(line: String): String {
+        var quote: Char? = null
+        for (index in line.indices) {
+            val char = line[index]
+            if (quote == null && (char == '"' || char == '\'')) quote = char
+            else if (char == quote) quote = null
+            if (char == '#' && quote == null) return line.substring(0, index)
+        }
+        require(quote == null) { "Unterminated pixi.toml string" }
+        return line
+    }
+
+    private val pixiName = Regex("""[A-Za-z0-9_][A-Za-z0-9._-]{0,127}""")
+    private val pixiVersion = Regex("""[A-Za-z0-9][A-Za-z0-9._+!-]{0,127}""")
+    private val pixiAssignment = Regex("""^(?:([A-Za-z0-9_][A-Za-z0-9._-]*)|"([^"]+)")\s*=\s*(.+)$""")
+    private val pixiInlineVersion = Regex("""(?:^|[,{]\s*)version\s*=\s*"([^"]+)"""")
+    private data class PixiDecl(val section: String, val name: String, val exactVersion: String?)
+    private data class PixiLockEntry(val version: String, val conflict: Boolean)
 }
