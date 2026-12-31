@@ -324,6 +324,12 @@ internal object LockfileConsistencyCheck {
             }
             notes += outcome.note
             outcomes += outcome
+        } else if (present(File(project, "carton.lock"))) {
+            val outcome = runCatching { checkCartonLock(project) }.getOrElse {
+                Outcome(emptyList(), "carton: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
         }
         if (present(File(project, "Brewfile.lock.json"))) {
             val outcome = runCatching { checkBrewfile(project) }.getOrElse {
@@ -508,7 +514,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, spago.yaml with spago.lock, buf.yaml with buf.lock, Gopkg.toml with Gopkg.lock, glide.yaml with glide.lock, gems.rb with gems.locked, or Puppetfile with Puppetfile.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot or carton.lock, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, spago.yaml with spago.lock, buf.yaml with buf.lock, Gopkg.toml with Gopkg.lock, glide.yaml with glide.lock, gems.rb with gems.locked, or Puppetfile with Puppetfile.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -5893,10 +5899,78 @@ internal object LockfileConsistencyCheck {
 
     private data class CpanDecl(val section: String, val name: String, val exactVersion: String?)
 
+    private fun checkCartonLock(project: File): Outcome {
+        val manifestFile = File(project, "cpanfile")
+        require(present(manifestFile)) { "cpanfile is required" }
+        val declared = parseCpanfile(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseCartonLock(readText(File(project, "carton.lock"), LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val lockVersion = locked.versions[dep.name]
+            val status = when {
+                dep.exactVersion == null -> Status.UNCHECKED
+                dep.name in locked.conflicts -> error("Conflicting carton module versions")
+                dep.name in locked.unversioned -> Status.UNCHECKED
+                lockVersion == null -> Status.MISSING_FROM_LOCK
+                lockVersion == dep.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("carton", dep.section, dep.name, status)
+        }.sortedWith(compareBy({ it.section }, { it.name }))
+        return summary(
+            "carton",
+            rows,
+            "Only requires, test_requires, and author_requires entries pinned as '== version' compare with the carton.lock provides version. " +
+                "A provides entry with no version stays unchecked. Bare names, bare minimum versions, and range operators stay unchecked. " +
+                "The perl requirement is ignored. Lock-only modules and full resolution are not compared. No carton command was executed.",
+        )
+    }
+
+    private data class CartonLock(
+        val versions: Map<String, String>,
+        val conflicts: Set<String>,
+        val unversioned: Set<String>,
+    )
+
+    private fun parseCartonLock(text: String): CartonLock {
+        val root = JSONObject(text)
+        require(root.optString("version") == "0.9") { "Unsupported carton.lock version" }
+        val modules = root.getJSONObject("modules")
+        require(modules.length() > 0) { "Empty carton.lock" }
+        val versions = linkedMapOf<String, String>()
+        val conflicts = mutableSetOf<String>()
+        val unversioned = mutableSetOf<String>()
+        val names = modules.keys()
+        var count = 0
+        while (names.hasNext()) {
+            val dist = names.next()
+            val module = modules.getJSONObject(dist)
+            require(module.getString("name") == dist) { "carton.lock module name mismatch" }
+            val provides = module.getJSONObject("provides")
+            val packages = provides.keys()
+            while (packages.hasNext()) {
+                val name = packages.next()
+                require(cpanModule.matches(name)) { "Unsupported carton.lock module name" }
+                val info = provides.getJSONObject(name)
+                if (!info.has("version") || info.isNull("version")) {
+                    unversioned += name
+                } else {
+                    val version = info.get("version")
+                    require(version is String && cpanVersion.matches(version)) { "Unsupported carton.lock module version" }
+                    val previous = versions.putIfAbsent(name, version)
+                    if (previous != null && previous != version) conflicts += name
+                }
+                if (++count > MAX_LOCK_ENTRIES) error("Too many carton.lock modules")
+            }
+        }
+        unversioned.removeAll(versions.keys)
+        return CartonLock(versions, conflicts, unversioned)
+    }
+
     /** Compares exact cpanfile pins with module versions provided by cpanfile.snapshot. */
     private fun checkCpanfile(project: File): Outcome {
         val manifestFile = File(project, "cpanfile")
         val lockFile = File(project, "cpanfile.snapshot")
+        require(!present(File(project, "carton.lock"))) { "cpanfile.snapshot and carton.lock are both present" }
         if (!present(manifestFile)) return Outcome(emptyList(), "cpanfile: no cpanfile present.")
         val declared = parseCpanfile(readText(manifestFile, MANIFEST_BYTES))
         val locked = parseCpanSnapshot(readText(lockFile, LOCK_BYTES))
