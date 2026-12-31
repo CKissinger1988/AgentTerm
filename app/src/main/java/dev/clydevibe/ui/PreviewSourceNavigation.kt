@@ -454,4 +454,160 @@ internal object PreviewSourceNavigation {
             it.extension.lowercase() in textExtensions && it.length() <= 512 * 1024
         }
     }
+
+    data class MappedOriginalPosition(val sourceRelative: String, val line: Int)
+
+    /**
+     * Maps a 1-based generated line/column through a trailing local version-3 source map.
+     * Does not map rendered preview pixels or dynamic routes. Fails closed on malformed maps.
+     */
+    fun mapGeneratedPosition(
+        root: File,
+        sourceRelative: String,
+        content: String,
+        generatedLineOneBased: Int,
+        generatedColumnOneBased: Int,
+    ): MappedOriginalPosition? {
+        if (generatedLineOneBased !in 1..1_000_000 || generatedColumnOneBased !in 1..1_000_000) return null
+        val generatedLine = generatedLineOneBased - 1
+        val generatedColumn = generatedColumnOneBased - 1
+        val loaded = loadTrailingSourceMap(root, sourceRelative, content) ?: return null
+        return mapInLoadedContext(root, loaded, generatedLine, generatedColumn)
+    }
+
+    /** True when [sourceRelative] has a local trailing version-3 map that can be loaded for mapping. */
+    fun hasUsableLocalSourceMap(root: File, sourceRelative: String, content: String): Boolean =
+        loadTrailingSourceMap(root, sourceRelative, content) != null
+
+    private data class LoadedSourceMap(val map: JSONObject, val mapRelative: String)
+
+    private fun loadTrailingSourceMap(root: File, sourceRelative: String, content: String): LoadedSourceMap? {
+        if (content.length > 512 * 1024) return null
+        val sourceSegments = sourceRelative.split('/')
+        if (sourceSegments.isEmpty() || sourceSegments.size > 24 || sourceSegments.any { !validSegment(it) }) return null
+        if (sourceSegments.last().substringAfterLast('.', "").lowercase() !in mappedExtensions) return null
+        val tail = content.trimEnd().takeLast(1024)
+        val mapReference = mappingComment.find(tail)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        if (mapReference.isEmpty() || mapReference.length > 1024 || mapReference.startsWith("//") ||
+            mapReference.startsWith("data:", ignoreCase = true) || scheme.containsMatchIn(mapReference) ||
+            mapReference.contains('\\')) return null
+        val mapRelative = resolveLocalPath(sourceSegments.dropLast(1), mapReference, allowAbsolute = true) ?: return null
+        val mapFile = resolveMap(root, mapRelative) ?: return null
+        val mapText = runCatching { mapFile.readText() }.getOrNull() ?: return null
+        if (mapText.length > 512 * 1024) return null
+        val map = runCatching { JSONObject(mapText) }.getOrNull() ?: return null
+        if (map.optInt("version", -1) != 3) return null
+        return LoadedSourceMap(map, mapRelative)
+    }
+
+    private fun mapInLoadedContext(
+        root: File,
+        loaded: LoadedSourceMap,
+        generatedLine: Int,
+        generatedColumn: Int,
+    ): MappedOriginalPosition? {
+        val map = loaded.map
+        if (map.has("sections")) {
+            if (map.has("sources")) return null
+            val sections = map.optJSONArray("sections") ?: return null
+            if (sections.length() == 0 || sections.length() > 40) return null
+            val indexBase = loaded.mapRelative.split('/').dropLast(1)
+            val parsed = mutableListOf<SourceMapV3Mapping.IndexSection>()
+            for (sectionIndex in 0 until sections.length()) {
+                val section = sections.optJSONObject(sectionIndex) ?: return null
+                val hasMap = section.has("map")
+                val hasUrl = section.has("url")
+                if (hasMap == hasUrl) return null
+                if (!section.has("offset")) return null
+                val offsetJson = section.optJSONObject("offset") ?: return null
+                if (!offsetJson.has("line") || !offsetJson.has("column")) return null
+                if (offsetJson.opt("line") !is Number || offsetJson.opt("column") !is Number) return null
+                val offsetLine = offsetJson.getInt("line")
+                val offsetColumn = offsetJson.getInt("column")
+                if (offsetLine < 0 || offsetColumn < 0 || offsetLine > 1_000_000 || offsetColumn > 1_000_000) return null
+                val sectionMapRelative = if (hasMap) {
+                    loaded.mapRelative
+                } else {
+                    val urlRaw = section.optString("url", "")
+                    if (urlRaw.isEmpty()) return null
+                    resolveLocalPath(indexBase, urlRaw, allowAbsolute = false) ?: return null
+                }
+                val sectionMap = if (hasMap) {
+                    section.optJSONObject("map") ?: return null
+                } else {
+                    val sectionFile = resolveMap(root, sectionMapRelative) ?: return null
+                    val sectionText = runCatching { sectionFile.readText() }.getOrNull() ?: return null
+                    if (sectionText.length > 512 * 1024) return null
+                    runCatching { JSONObject(sectionText) }.getOrNull() ?: return null
+                }
+                if (sectionMap.optInt("version", -1) != 3 || sectionMap.has("sections")) return null
+                parsed += SourceMapV3Mapping.IndexSection(
+                    SourceMapV3Mapping.SectionOffset(offsetLine, offsetColumn),
+                    sectionMap,
+                    sectionMapRelative,
+                )
+            }
+            val chosen = SourceMapV3Mapping.selectIndexSection(parsed, generatedLine, generatedColumn) ?: return null
+            val sectionCoords = SourceMapV3Mapping.sectionLookupCoordinates(
+                chosen.offset,
+                generatedLine,
+                generatedColumn,
+            ) ?: return null
+            val mapped = SourceMapV3Mapping.lookupInRegularMap(
+                chosen.map,
+                chosen.mapRelative,
+                root,
+                sectionCoords.first,
+                sectionCoords.second,
+                ::resolveMappedSource,
+            ) ?: return null
+            return MappedOriginalPosition(mapped.sourceRelative, mapped.lineOneBased)
+        }
+        val mapped = SourceMapV3Mapping.lookupInRegularMap(
+            map,
+            loaded.mapRelative,
+            root,
+            generatedLine,
+            generatedColumn,
+            ::resolveMappedSource,
+        ) ?: return null
+        return MappedOriginalPosition(mapped.sourceRelative, mapped.lineOneBased)
+    }
+
+    private fun resolveMappedSource(map: JSONObject, mapRelative: String, sourceIndex: Int, root: File): String? {
+        if (sourceIndex < 0) return null
+        val sources = map.optJSONArray("sources") ?: return null
+        if (sourceIndex >= sources.length()) return null
+        val raw = sources.optString(sourceIndex, "")
+        if (raw.isEmpty() || raw.length > 1024 || raw.startsWith("//") || scheme.containsMatchIn(raw) ||
+            raw.contains('\\') || raw.any { it.isISOControl() }) return null
+        val sourcesContent = map.optJSONArray("sourcesContent")
+        val mapBase = mapRelative.split('/').dropLast(1)
+        val sourceRoot = map.optString("sourceRoot", "")
+        val rootSegments = when {
+            sourceRoot.isEmpty() -> emptyList()
+            sourceRoot.length > 1024 || sourceRoot.startsWith("//") || scheme.containsMatchIn(sourceRoot) ||
+                sourceRoot.contains('\\') || sourceRoot.startsWith("/") -> return null
+            else -> resolveRelativeSegments(emptyList(), sourceRoot) ?: return null
+        }
+        val joinedRoot = if (raw.startsWith("/")) {
+            resolveLocalPath(emptyList(), raw, allowAbsolute = true)
+        } else {
+            val sourceParts = resolveRelativeSegments(emptyList(), raw) ?: return null
+            val combined = mapBase + rootSegments + sourceParts
+            if (combined.size > 24 || combined.any { !validSegment(it) }) null
+            else combined.joinToString("/")
+        } ?: return null
+        val file = resolve(root, joinedRoot) ?: resolve(root, "public/$joinedRoot")
+        if (file != null) {
+            val relative = runCatching { file.relativeTo(root.canonicalFile).invariantSeparatorsPath }.getOrNull()
+            if (!relative.isNullOrEmpty()) return relative
+        }
+        if (sourcesContent != null && sourceIndex < sourcesContent.length() &&
+            sourcesContent.isNull(sourceIndex).not() && file == null
+        ) {
+            return null
+        }
+        return null
+    }
 }
