@@ -64,8 +64,8 @@ class GradleLockfileConsistencyTest {
         val s = statuses(report)
         assertEquals(LockfileConsistencyCheck.Status.MATCH, s["com.example:catalog"])
         assertEquals(LockfileConsistencyCheck.Status.UNCHECKED, s["com.example:range"])
-        assertNull(s["libs.gson"])
-        assertEquals(2, s.size)
+        assertEquals(LockfileConsistencyCheck.Status.UNCHECKED, s["libs.gson"])
+        assertEquals(3, s.size)
     }
 
     @Test fun duplicateLockKeysFailClosed() {
@@ -183,5 +183,34 @@ class GradleLockfileConsistencyTest {
         val report = LockfileConsistencyCheck.inspectAll(temp.root)
         assertTrue(report.notes.any { it.startsWith("Gradle: comparison unavailable") })
         assertTrue(report.rows.none { it.ecosystem == "Gradle" })
+    }
+
+    @Test fun unsupportedDeclarationSyntaxFailsClosed() {
+        put(
+            "build.gradle",
+            """
+            dependencies {
+                implementation group: 'com.example', name: 'foo', version: '1.0.0'
+            }
+            """.trimIndent(),
+        )
+        put("gradle.lockfile", lockfile("com.example:foo:1.0.0=compileClasspath"))
+        val report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertTrue(report.notes.any { it.startsWith("Gradle: comparison unavailable") })
+        assertTrue(report.rows.none { it.ecosystem == "Gradle" })
+    }
+
+    @Test fun lockConfigurationsMayContainSpaces() {
+        put(
+            "build.gradle",
+            """
+            dependencies {
+                implementation 'com.example:foo:1.0.0'
+            }
+            """.trimIndent(),
+        )
+        put("gradle.lockfile", "com.example:foo:1.0.0=compileClasspath, runtimeClasspath\n")
+        val report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertEquals(LockfileConsistencyCheck.Status.MATCH, statuses(report)["com.example:foo"])
     }
 }

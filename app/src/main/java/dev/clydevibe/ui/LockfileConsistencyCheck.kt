@@ -58,7 +58,22 @@ internal object LockfileConsistencyCheck {
         """^\s*(implementation|api|compileOnly|runtimeOnly|testImplementation|annotationProcessor|kapt)\s*\(\s*"([^"]*)"\s*\)\s*$""",
     )
     private val gradleCoordinateToken = Regex("""\S+""")
-    private val gradleLockConfigurations = Regex("""[A-Za-z0-9_.:-]+(?:,[A-Za-z0-9_.:-]+)*""")
+    private val gradleLockConfigurations = Regex("""[A-Za-z0-9_.:-]+(?:\s*,\s*[A-Za-z0-9_.:-]+)*""")
+    private val gradleDeclarationStart = Regex(
+        """^(implementation|api|compileOnly|runtimeOnly|testImplementation|annotationProcessor|kapt)\b""",
+    )
+    private val gradleKotlinCatalog = Regex(
+        """^\s*(implementation|api|compileOnly|runtimeOnly|testImplementation|annotationProcessor|kapt)\s*\(\s*(libs(?:\.[A-Za-z_][A-Za-z0-9_]*)+)\s*\)\s*$""",
+    )
+    private val gradleGroovyCatalog = Regex(
+        """^\s*(implementation|api|compileOnly|runtimeOnly|testImplementation|annotationProcessor|kapt)\s+(libs(?:\.[A-Za-z_][A-Za-z0-9_]*)+)\s*$""",
+    )
+    private val gradleKotlinProjectOrFile = Regex(
+        """^\s*(implementation|api|compileOnly|runtimeOnly|testImplementation|annotationProcessor|kapt)\s*\(\s*(?:project|files|fileTree)\s*\(.*\)\s*\)\s*$""",
+    )
+    private val gradleGroovyProjectOrFile = Regex(
+        """^\s*(implementation|api|compileOnly|runtimeOnly|testImplementation|annotationProcessor|kapt)\s+(?:project|files|fileTree)\s*\(.*\)\s*$""",
+    )
 
     fun inspectAll(root: File): Report {
         val project = runCatching { root.canonicalFile }.getOrElse {
@@ -2302,12 +2317,25 @@ internal object LockfileConsistencyCheck {
         for (raw in text.lineSequence()) {
             val line = gradleDeclarationLine(raw, blockComment).also { blockComment = it.second }.first ?: continue
             if (line.isEmpty()) continue
+            val catalog = if (kotlin) gradleKotlinCatalog.matchEntire(line) else gradleGroovyCatalog.matchEntire(line)
+            if (catalog != null) {
+                val key = catalog.groupValues[2]
+                merged.putIfAbsent(key, GradleDecl(key, null))
+                if (++declarationCount > MAX_DECLARATIONS) error("Too many declarations")
+                continue
+            }
+            if ((if (kotlin) gradleKotlinProjectOrFile else gradleGroovyProjectOrFile).matches(line)) continue
             val coordinate = when {
                 kotlin -> gradleKotlinDeclaration.matchEntire(line)?.groupValues?.get(2)
                 else -> gradleGroovyDeclaration.matchEntire(line)?.groupValues?.get(3)
-            } ?: continue
+            }
+            if (coordinate == null) {
+                require(!gradleDeclarationStart.containsMatchIn(line)) { "Unsupported Gradle dependency syntax" }
+                continue
+            }
             require(coordinate.length <= 512)
-            val parsed = parseGradleCoordinate(coordinate) ?: continue
+            val parsed = parseGradleCoordinate(coordinate)
+            require(parsed != null) { "Unsupported Gradle dependency coordinate" }
             val (key, exact) = parsed
             if (exact != null) {
                 val previous = exactVersions[key]
