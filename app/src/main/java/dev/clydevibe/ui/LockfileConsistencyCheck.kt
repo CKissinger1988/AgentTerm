@@ -352,6 +352,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "requirements.in"))) {
+            val outcome = runCatching { checkPipTools(project) }.getOrElse {
+                Outcome(emptyList(), "pip-tools: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -360,7 +367,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, or pixi.toml with pixi.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, or requirements.in with requirements.txt)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -6611,4 +6618,107 @@ internal object LockfileConsistencyCheck {
     private val pixiInlineVersion = Regex("""(?:^|[,{]\s*)version\s*=\s*"([^"]+)"""")
     private data class PixiDecl(val section: String, val name: String, val exactVersion: String?)
     private data class PixiLockEntry(val version: String, val conflict: Boolean)
+
+    /** Compares root requirements.in declarations with pip-compile requirements.txt pins. */
+    private fun checkPipTools(project: File): Outcome {
+        val manifestFile = File(project, "requirements.in")
+        val lockFile = File(project, "requirements.txt")
+        if (!present(lockFile)) return Outcome(emptyList(), "pip-tools: no requirements.txt present.")
+        val declared = parseRequirementsIn(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseRequirementsTxt(readText(lockFile, LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val entry = locked[dep.name]
+            if (dep.exactVersion != null && entry?.conflict == true) error("Conflicting requirements.txt versions")
+            val status = when {
+                entry == null -> Status.MISSING_FROM_LOCK
+                dep.exactVersion == null -> Status.UNCHECKED
+                entry.version == dep.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("pip-tools", "requirements", dep.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "pip-tools",
+            rows,
+            "requirements.in names compare with requirements.txt pins after PEP 503 normalization. " +
+                "An == pin compares with the locked version; a bare name, range, wildcard, or marker stays unchecked when the lock contains the package. " +
+                "Editable lines are ignored. Hashes, lock-only packages, and full resolution are not compared. " +
+                "No pip, pip-compile, or package manager command was executed.",
+        )
+    }
+
+    private fun parseRequirementsIn(text: String): List<PipToolsDecl> {
+        val result = mutableListOf<PipToolsDecl>()
+        val seen = mutableSetOf<String>()
+        for (raw in text.lineSequence()) {
+            val line = raw.substringBefore('#').trim()
+            if (line.isEmpty()) continue
+            if (line.startsWith("-e ") || line.startsWith("--editable ") || line == "-e" || line == "--editable") continue
+            require(!line.startsWith("-")) { "Unsupported requirements.in option" }
+            val match = pipToolsRequirement.matchEntire(line) ?: error("Unsupported requirements.in line")
+            val name = normalizePipToolsName(match.groupValues[1])
+            require(seen.add(name)) { "Duplicate requirements.in package" }
+            val rest = match.groupValues[2].trim()
+            val marker = rest.substringAfter(';', missingDelimiterValue = "")
+            val specifier = rest.substringBefore(';').trim()
+            val exact = if (marker.isNotEmpty() || specifier.isEmpty()) {
+                null
+            } else {
+                val pin = pipToolsExact.matchEntire(specifier)
+                if (pin == null) {
+                    require(pipToolsSpecifier.matches(specifier)) { "Unsupported requirements.in specifier" }
+                    null
+                } else {
+                    val version = pin.groupValues[1]
+                    require(pipToolsVersion.matches(version) && !version.contains('*')) { "Unsupported requirements.in exact version" }
+                    version
+                }
+            }
+            result += PipToolsDecl(name, exact)
+            require(result.size <= MAX_DECLARATIONS) { "Too many requirements.in packages" }
+        }
+        return result
+    }
+
+    private fun parseRequirementsTxt(text: String): Map<String, PipToolsLockEntry> {
+        val versions = linkedMapOf<String, String>()
+        val conflicts = mutableSetOf<String>()
+        var entries = 0
+        var continued = false
+        for (raw in text.lineSequence()) {
+            val trimmed = raw.substringBefore('#').trim()
+            if (trimmed.isEmpty()) continue
+            if (continued && !trimmed.startsWith("--hash=")) continued = false
+            if (continued) {
+                if (trimmed.startsWith("--hash=")) {
+                    continued = trimmed.endsWith("\\")
+                    continue
+                }
+                error("Unsupported requirements.txt continuation")
+            }
+            if (trimmed.startsWith("-e ") || trimmed.startsWith("--editable ")) continue
+            require(!trimmed.startsWith("-")) { "Unsupported requirements.txt option" }
+            val line = trimmed.removeSuffix("\\").trim()
+            continued = trimmed.endsWith("\\")
+            val match = pipToolsLocked.matchEntire(line) ?: error("Unsupported requirements.txt line")
+            val name = normalizePipToolsName(match.groupValues[1])
+            val version = match.groupValues[2]
+            require(pipToolsVersion.matches(version)) { "Unsupported requirements.txt version" }
+            val previous = versions.put(name, version)
+            if (previous != null && previous != version) conflicts += name
+            entries++
+            require(entries <= MAX_LOCK_ENTRIES) { "Too many requirements.txt packages" }
+        }
+        return versions.mapValues { (name, version) -> PipToolsLockEntry(version, name in conflicts) }
+    }
+
+    private fun normalizePipToolsName(name: String): String = name.lowercase().replace(pepNormalize, "-")
+
+    private val pipToolsRequirement = Regex("""^([A-Za-z0-9][A-Za-z0-9._-]{0,213})(?:\[[A-Za-z0-9_,.\- ]+\])?\s*(.*)$""")
+    private val pipToolsExact = Regex("""^==\s*([^\s;]+)$""")
+    private val pipToolsSpecifier = Regex("""^(?:===|==|!=|<=|>=|<|>|~=)\s*[^\s;]+(?:\s*,\s*(?:===|==|!=|<=|>=|<|>|~=)\s*[^\s;]+)*$""")
+    private val pipToolsLocked = Regex("""^([A-Za-z0-9][A-Za-z0-9._-]{0,213})(?:\[[A-Za-z0-9_,.\- ]+\])?==([^\s;\\]+)$""")
+    private val pipToolsVersion = Regex("""[A-Za-z0-9][A-Za-z0-9._+!-]{0,127}""")
+    private data class PipToolsDecl(val name: String, val exactVersion: String?)
+    private data class PipToolsLockEntry(val version: String, val conflict: Boolean)
 }
