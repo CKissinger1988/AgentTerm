@@ -70,6 +70,8 @@ object VoiceCommandRouter {
         Action.SHOW_SHORTCUTS -> "shortcuts"
         // Prefill the find dialog only. Selecting a match still requires the dialog confirmation.
         Action.FIND_TEXT_IN_FILE -> "find_prefill"
+        // Open the redacted diagnosis review only. Copying or sending the prompt still requires the dialog.
+        Action.PREPARE_FAILURE_DIAGNOSIS -> "diagnosis"
         else -> null
     }
 

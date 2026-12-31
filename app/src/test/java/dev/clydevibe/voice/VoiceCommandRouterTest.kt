@@ -113,7 +113,8 @@ class VoiceCommandRouterTest {
             "find in file" to "find", "find in current file" to "find", "refresh git" to "refresh_git",
             "next editor tab" to "next_tab", "previous editor tab" to "previous_tab",
             "show shortcuts" to "shortcuts", "keyboard shortcuts" to "shortcuts",
-            "find foo in current file" to "find_prefill")
+            "find foo in current file" to "find_prefill",
+            "diagnose last failure" to "diagnosis", "prepare agent diagnosis" to "diagnosis")
         accepted.forEach { (spoken, route) ->
             assertEquals(route, VoiceCommandRouter.secondaryWorkbenchRoute(VoiceCommandRouter.parse(spoken)))
         }
