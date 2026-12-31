@@ -273,6 +273,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "rebar.lock"))) {
+            val outcome = runCatching { checkRebar(project) }.getOrElse {
+                Outcome(emptyList(), "Rebar: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock or uv.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -281,7 +288,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, or a root .nimble file with nimble.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, or rebar.config with rebar.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -4799,5 +4806,182 @@ internal object LockfileConsistencyCheck {
             require(result.size <= MAX_LOCK_ENTRIES) { "Too many lock entries" }
         }
         return result
+    }
+
+    private data class RebarDecl(val name: String, val exactVersion: String?)
+
+    private val rebarName = Regex("""[a-z][a-z0-9_]{0,63}""")
+    private val rebarExact = Regex("""[0-9]+(?:\.[0-9]+){0,3}(?:-[0-9A-Za-z.-]+)?""")
+    private val rebarLockEntry = Regex("""\{<<"([a-z][a-z0-9_]{0,63})">>,\{""")
+    private val rebarLockPkg = Regex("""^\{pkg,<<"([a-z][a-z0-9_]{0,63})">>,<<"([^"]+)">>\},[0-9]+\}""")
+
+    private fun checkRebar(project: File): Outcome {
+        val manifestFile = File(project, "rebar.config")
+        val lockFile = File(project, "rebar.lock")
+        if (!present(manifestFile)) return Outcome(emptyList(), "Rebar: no rebar.config present.")
+        val declared = parseRebarConfig(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseRebarLock(readText(lockFile, LOCK_BYTES))
+        val rows = declared.map { decl ->
+            val lock = locked[decl.name]
+            val status = when {
+                decl.exactVersion == null -> Status.UNCHECKED
+                lock == null -> Status.MISSING_FROM_LOCK
+                lock.first == null -> Status.UNCHECKED
+                lock.first == decl.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("Rebar", "deps", decl.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "Rebar",
+            rows,
+            "Only rebar.config deps with an exact version string compare with rebar.lock Hex package versions; " +
+                "bare names, requirement operators, and source dependencies stay unchecked. " +
+                "No rebar3 command was executed; the check does not prove fetched dependencies.",
+        )
+    }
+
+    private fun parseRebarConfig(text: String): List<RebarDecl> {
+        val stripped = text.lineSequence().joinToString("\n") { stripErlangComment(it) }
+        val depsHeads = Regex("""\{deps\s*,""").findAll(stripped).toList()
+        require(depsHeads.size == 1) { "Rebar deps must appear once" }
+        val start = depsHeads.single().range.last + 1
+        var open = start
+        while (open < stripped.length && stripped[open].isWhitespace()) open++
+        require(open < stripped.length && stripped[open] == '[') { "Unsupported rebar.config deps" }
+        var depth = 0
+        var quoted = false
+        var escaped = false
+        var end = -1
+        for (index in open until stripped.length) {
+            val char = stripped[index]
+            when {
+                escaped -> escaped = false
+                quoted && char == '\\' -> escaped = true
+                char == '"' -> quoted = !quoted
+                quoted -> Unit
+                char == '[' -> depth++
+                char == ']' -> {
+                    depth--
+                    if (depth == 0) {
+                        end = index
+                        break
+                    }
+                }
+            }
+        }
+        require(!quoted && end > open) { "Unterminated rebar.config deps" }
+        val body = stripped.substring(open + 1, end)
+        val result = mutableListOf<RebarDecl>()
+        val seen = mutableSetOf<String>()
+        for (item in splitRebarItems(body)) {
+            val decl = parseRebarDep(item) ?: error("Unsupported rebar.config dependency")
+            require(seen.add(decl.name)) { "Duplicate rebar.config dependency" }
+            result += decl
+            require(result.size <= MAX_DECLARATIONS) { "Too many declarations" }
+        }
+        return result
+    }
+
+    private fun splitRebarItems(body: String): List<String> {
+        val items = mutableListOf<String>()
+        val current = StringBuilder()
+        var depth = 0
+        var quoted = false
+        var escaped = false
+        for (char in body) {
+            when {
+                escaped -> {
+                    escaped = false
+                    current.append(char)
+                }
+                quoted && char == '\\' -> {
+                    escaped = true
+                    current.append(char)
+                }
+                char == '"' -> {
+                    quoted = !quoted
+                    current.append(char)
+                }
+                quoted -> current.append(char)
+                char == '{' || char == '[' -> {
+                    depth++
+                    current.append(char)
+                }
+                char == '}' || char == ']' -> {
+                    depth--
+                    current.append(char)
+                }
+                char == ',' && depth == 0 -> {
+                    val item = current.toString().trim()
+                    if (item.isNotEmpty()) items += item
+                    current.clear()
+                }
+                else -> current.append(char)
+            }
+        }
+        require(!quoted && depth == 0) { "Unterminated rebar.config dependency" }
+        val tail = current.toString().trim()
+        if (tail.isNotEmpty()) items += tail
+        return items
+    }
+
+    private fun parseRebarDep(item: String): RebarDecl? {
+        val compact = item.replace(Regex("""\s+"""), "")
+        if (rebarName.matches(compact)) return RebarDecl(compact, null)
+        val tuple = Regex("""^\{([a-z][a-z0-9_]{0,63}),(.+)\}$""").matchEntire(compact) ?: return null
+        val name = tuple.groupValues[1]
+        val rest = tuple.groupValues[2]
+        val exact = Regex("""^"([^"]+)"(?:,\{pkg,[a-z][a-z0-9_]{0,63}\})?$""").matchEntire(rest)
+        if (exact != null) {
+            val version = exact.groupValues[1]
+            return RebarDecl(name, version.takeIf { rebarExact.matches(it) })
+        }
+        if (rest.startsWith("{pkg,") || rest.startsWith("{git,") || rest.startsWith("{hg,") || rest.startsWith("{git_subdir,")) {
+            return RebarDecl(name, null)
+        }
+        return null
+    }
+
+    private fun parseRebarLock(text: String): Map<String, Pair<String?, String>> {
+        val result = mutableMapOf<String, Pair<String?, String>>()
+        val compact = text.lineSequence().joinToString("") { stripErlangComment(it) }.replace(Regex("""\s+"""), "")
+        require(compact.startsWith("{\"") || compact.startsWith("[")) { "Unsupported rebar.lock" }
+        require(']' in compact) { "Unsupported rebar.lock" }
+        for (match in rebarLockEntry.findAll(compact)) {
+            val app = match.groupValues[1]
+            val sourceAt = match.range.last
+            val source = compact.substring(sourceAt)
+            val locked = when {
+                source.startsWith("{pkg,") -> {
+                    val pkg = rebarLockPkg.find(source) ?: error("Unsupported rebar.lock package entry")
+                    require(pkg.range.first == 0) { "Unsupported rebar.lock package entry" }
+                    val version = pkg.groupValues[2]
+                    require(rebarExact.matches(version)) { "Unsupported rebar.lock package version" }
+                    version to pkg.groupValues[1]
+                }
+                source.startsWith("{git,") || source.startsWith("{git_subdir,") || source.startsWith("{hg,") ->
+                    null to app
+                else -> error("Unsupported rebar.lock dependency entry")
+            }
+            require(result.put(app, locked) == null) { "Duplicate rebar.lock package" }
+            require(result.size <= MAX_LOCK_ENTRIES) { "Too many lock entries" }
+        }
+        return result
+    }
+
+    private fun stripErlangComment(raw: String): String {
+        var quoted = false
+        var escaped = false
+        for (index in raw.indices) {
+            val char = raw[index]
+            when {
+                escaped -> escaped = false
+                quoted && char == '\\' -> escaped = true
+                char == '"' -> quoted = !quoted
+                char == '%' && !quoted -> return raw.substring(0, index)
+            }
+        }
+        return raw
     }
 }
