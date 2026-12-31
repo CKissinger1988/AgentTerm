@@ -259,6 +259,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "manifest.toml"))) {
+            val outcome = runCatching { checkGleam(project) }.getOrElse {
+                Outcome(emptyList(), "Gleam: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock or uv.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -267,7 +274,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "or Project.toml with Manifest.toml)."
+                "Project.toml with Manifest.toml, or gleam.toml with manifest.toml)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -4586,6 +4593,123 @@ internal object LockfileConsistencyCheck {
         }
         require(!openArray) { "Unterminated Manifest.toml array" }
         flush()
+        return result
+    }
+
+    private data class GleamDecl(val section: String, val name: String, val exactVersion: String?)
+
+    private val gleamName = Regex("""[a-z][a-z0-9_]{0,63}""")
+    private val gleamVersion = Regex("""[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?""")
+    private val gleamExact = Regex("""^(?:==\s*)?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$""")
+    private val gleamDepString = Regex("""^([a-z][a-z0-9_]{0,63})\s*=\s*"([^"]*)"$""")
+    private val gleamDepTableStart = Regex("""^([a-z][a-z0-9_]{0,63})\s*=\s*\{""")
+    private val gleamSection = Regex("""^\[([A-Za-z0-9_.-]+)\]$""")
+    private val gleamPackageName = Regex("""name\s*=\s*"([a-z][a-z0-9_]{0,63})"""")
+    private val gleamPackageVersion = Regex("""version\s*=\s*"([^"]+)"""")
+
+    private fun checkGleam(project: File): Outcome {
+        val manifestFile = File(project, "gleam.toml")
+        val lockFile = File(project, "manifest.toml")
+        if (!present(manifestFile)) return Outcome(emptyList(), "Gleam: no gleam.toml present.")
+        val declared = parseGleamManifest(readText(manifestFile, MANIFEST_BYTES))
+        val locked = mutableMapOf<String, String>()
+        for ((name, version) in parseGleamLock(readText(lockFile, LOCK_BYTES))) {
+            require(locked.put(name, version) == null) { "Duplicate Gleam manifest package" }
+        }
+        val rows = declared.map { decl ->
+            val lockVersion = locked[decl.name]
+            val status = when {
+                decl.exactVersion == null -> Status.UNCHECKED
+                lockVersion == null -> Status.MISSING_FROM_LOCK
+                lockVersion == decl.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("Gleam", decl.section, decl.name, status)
+        }.sortedWith(compareBy({ it.section }, { it.name }))
+        return summary(
+            "Gleam",
+            rows,
+            "Only gleam.toml dependency strings that are a bare version or an == pin compare with manifest.toml package versions; " +
+                "Hex ranges, path dependencies, and git dependencies stay unchecked. " +
+                "No gleam command was executed; the check does not prove resolved or downloaded packages.",
+        )
+    }
+
+    private fun parseGleamManifest(text: String): List<GleamDecl> {
+        val result = mutableListOf<GleamDecl>()
+        val seen = mutableSetOf<String>()
+        var section = ""
+        var tableName: String? = null
+        var tableSection = ""
+        for (raw in text.lineSequence()) {
+            val line = stripStackComment(raw).trim()
+            if (line.isEmpty()) continue
+            if (tableName != null) {
+                if (line.contains('}')) {
+                    val name = tableName
+                    require(seen.add(name)) { "Duplicate gleam.toml dependency" }
+                    result += GleamDecl(tableSection, name, null)
+                    require(result.size <= MAX_DECLARATIONS) { "Too many declarations" }
+                    tableName = null
+                }
+                continue
+            }
+            val header = gleamSection.matchEntire(line)
+            if (header != null) {
+                section = header.groupValues[1]
+                continue
+            }
+            if (section != "dependencies" && section != "dev_dependencies") continue
+            val stringDep = gleamDepString.matchEntire(line)
+            if (stringDep != null) {
+                val name = stringDep.groupValues[1]
+                require(seen.add(name)) { "Duplicate gleam.toml dependency" }
+                result += GleamDecl(section, name, gleamExact.matchEntire(stringDep.groupValues[2].trim())?.groupValues?.get(1))
+                require(result.size <= MAX_DECLARATIONS) { "Too many declarations" }
+                continue
+            }
+            val table = gleamDepTableStart.find(line)?.takeIf { it.range.first == 0 } ?: error("Unsupported gleam.toml dependency")
+            if (line.contains('}')) {
+                require(seen.add(table.groupValues[1])) { "Duplicate gleam.toml dependency" }
+                result += GleamDecl(section, table.groupValues[1], null)
+                require(result.size <= MAX_DECLARATIONS) { "Too many declarations" }
+            } else {
+                tableName = table.groupValues[1]
+                tableSection = section
+            }
+        }
+        require(tableName == null) { "Unterminated gleam.toml dependency table" }
+        return result
+    }
+
+    private fun parseGleamLock(text: String): List<Pair<String, String>> {
+        val result = mutableListOf<Pair<String, String>>()
+        val seen = mutableSetOf<String>()
+        var inPackages = false
+        for (raw in text.lineSequence()) {
+            val line = stripStackComment(raw).trim()
+            if (line.isEmpty()) continue
+            if (line == "packages = [") {
+                inPackages = true
+                continue
+            }
+            if (inPackages) {
+                if (line == "]") {
+                    inPackages = false
+                    continue
+                }
+                require(line.startsWith("{") && line.contains("}")) { "Unsupported manifest.toml package entry" }
+                val name = gleamPackageName.find(line)?.groupValues?.get(1) ?: error("manifest.toml package is missing a name")
+                val version = gleamPackageVersion.find(line)?.groupValues?.get(1) ?: error("manifest.toml package is missing a version")
+                require(gleamVersion.matches(version)) { "Unsupported manifest.toml package version" }
+                require(seen.add(name)) { "Duplicate Gleam manifest package" }
+                result += name to version
+                require(result.size <= MAX_LOCK_ENTRIES) { "Too many lock entries" }
+                continue
+            }
+            if (line.startsWith("[") || line.contains('=')) continue
+        }
+        require(!inPackages) { "Unterminated manifest.toml packages array" }
         return result
     }
 }
