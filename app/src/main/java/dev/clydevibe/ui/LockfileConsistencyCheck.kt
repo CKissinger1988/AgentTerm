@@ -76,6 +76,13 @@ internal object LockfileConsistencyCheck {
     )
     private val pubspecPackageName = Regex("""[a-z][a-z0-9_]{0,63}""")
     private val pubspecExactVersion = Regex("""[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?""")
+    private val cocoapodNamePart = Regex("""[A-Za-z0-9][A-Za-z0-9+._-]*""")
+    private val cocoapodExactVersion = Regex("""[0-9]+(?:\.[0-9A-Za-z]+)+(?:[-+][0-9A-Za-z.-]+)?""")
+    private val podfileLineStart = Regex("""^pod\b""")
+    private val podfileIgnoredLine = Regex(
+        """^(?:target(?:\s|\()|platform(?:\s|\(|:)|source(?:\s|\(|:)|use_frameworks!|end|do)\b?.*$""",
+    )
+    private val podLockEntry = Regex("""^  - ([^(\s]+(?:/[^(\s]+)?)(?: \(([^)]+)\))?(?::)?\s*$""")
 
     fun inspectAll(root: File): Report {
         val project = runCatching { root.canonicalFile }.getOrElse {
@@ -150,11 +157,18 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "Podfile.lock"))) {
+            val outcome = runCatching { checkCocoaPods(project) }.getOrElse {
+                Outcome(emptyList(), "CocoaPods: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock or uv.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
                 "root build.gradle or build.gradle.kts with gradle.lockfile, a root *.csproj with packages.lock.json, " +
-                "or pubspec.yaml with pubspec.lock)."
+                "pubspec.yaml with pubspec.lock, or Podfile with Podfile.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -2702,5 +2716,130 @@ internal object LockfileConsistencyCheck {
         flushPackage(currentName, dependency, source, version)
         require(packagesSeen) { "Missing packages section" }
         return directHosted
+    }
+
+    private data class CocoaPodDecl(val name: String, val exactVersion: String?)
+
+    private fun checkCocoaPods(project: File): Outcome {
+        val manifestFile = File(project, "Podfile")
+        val lockFile = File(project, "Podfile.lock")
+        if (!present(manifestFile)) return Outcome(emptyList(), "CocoaPods: no Podfile present.")
+        val declared = parsePodfile(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parsePodfileLock(readText(lockFile, LOCK_BYTES))
+        val rows = declared.map { decl ->
+            val lockVersion = locked[decl.name]
+            val status = when {
+                lockVersion == null -> Status.MISSING_FROM_LOCK
+                decl.exactVersion == null -> Status.UNCHECKED
+                lockVersion == decl.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("CocoaPods", "pod", decl.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "CocoaPods",
+            rows,
+            "Only supported Podfile pod declarations with exact versions compare with Podfile.lock PODS entries; " +
+                "operators, ranges, path, git and podspec options are unchecked. " +
+                "Pods declared inside target blocks compare when they use supported forms. " +
+                "Nested lock dependencies, lock-only pods, subspec resolution, and full resolution are not compared. " +
+                "No pod, ruby or CocoaPods command was executed.",
+        )
+    }
+
+    private fun assertCocoapodName(name: String) {
+        require(name.length in 1..100)
+        val slash = name.indexOf('/')
+        if (slash < 0) {
+            require(cocoapodNamePart.matches(name))
+        } else {
+            require(name.count { it == '/' } == 1)
+            val left = name.substring(0, slash)
+            val right = name.substring(slash + 1)
+            require(left.isNotEmpty() && right.isNotEmpty())
+            require(cocoapodNamePart.matches(left) && cocoapodNamePart.matches(right))
+        }
+    }
+
+    private fun cocoaPodVersionArgUnchecked(rest: String): Boolean {
+        val trimmed = rest.trim()
+        if (trimmed.isEmpty()) return false
+        if (trimmed.contains("=>") || trimmed.contains(':')) return false
+        val quoted = Regex("""^(['"])(.*)\1\s*$""").matchEntire(trimmed)
+        val token = if (quoted != null) quoted.groupValues[2] else trimmed.split(Regex("""\s+""")).first()
+        return token.startsWith("~>") ||
+            token.startsWith(">=") ||
+            token.startsWith("<=") ||
+            (token.startsWith(">") && !token.startsWith(">=")) ||
+            (token.startsWith("<") && !token.startsWith("<="))
+    }
+
+    private fun parsePodfilePodVersionArg(rest: String): String? {
+        val trimmed = rest.trim()
+        require(trimmed.isNotEmpty())
+        if (trimmed.contains("=>") || trimmed.contains(':')) return null
+        if (cocoaPodVersionArgUnchecked(trimmed)) return null
+        val quoted = Regex("""^(['"])(.*)\1\s*$""").matchEntire(trimmed)
+        if (quoted != null) {
+            val inner = quoted.groupValues[2]
+            return if (cocoapodExactVersion.matches(inner)) inner else error("Unsupported pod version")
+        }
+        val token = trimmed.split(Regex("""\s+""")).first()
+        if (cocoapodExactVersion.matches(token)) return token
+        if (trimmed.contains(' ')) return null
+        error("Unsupported pod version")
+    }
+
+    private fun parsePodfile(text: String): List<CocoaPodDecl> {
+        val podLine = Regex("""^pod\s+(['"])([^'"]+)\1(?:\s*,\s*(.+))?\s*$""")
+        val result = mutableListOf<CocoaPodDecl>()
+        val seen = mutableSetOf<String>()
+        for (raw in text.lineSequence()) {
+            if (raw.contains('\t')) error("Tabs in Podfile")
+            val trimmed = raw.substringBefore('#').trim()
+            if (trimmed.isEmpty()) continue
+            if (podfileIgnoredLine.matches(trimmed)) continue
+            if (!podfileLineStart.containsMatchIn(trimmed)) continue
+            val hit = podLine.matchEntire(trimmed) ?: error("Unsupported pod declaration")
+            val name = hit.groupValues[2]
+            assertCocoapodName(name)
+            require(seen.add(name)) { "Duplicate pod declaration" }
+            val exact = hit.groupValues[3].takeIf { it.isNotEmpty() }?.let(::parsePodfilePodVersionArg)
+            result += CocoaPodDecl(name, exact)
+            require(result.size <= MAX_DECLARATIONS)
+        }
+        return result
+    }
+
+    private fun parsePodfileLock(text: String): Map<String, String> {
+        if (text.contains('\t')) error("Tabs in Podfile.lock")
+        val result = linkedMapOf<String, String>()
+        var inPods = false
+        var podsSeen = false
+        var count = 0
+        for (raw in text.lineSequence()) {
+            val content = raw.substringBefore('#')
+            if (content.trim().isEmpty()) continue
+            val indent = content.takeWhile { it == ' ' }.length
+            require(indent == content.length || content[indent] != ' ') { "Malformed lock indentation" }
+            val trimmed = content.trim()
+            if (indent == 0) {
+                inPods = trimmed == "PODS:"
+                if (inPods) podsSeen = true
+                continue
+            }
+            if (!inPods) continue
+            if (indent > 2) continue
+            if (indent != 2) error("Malformed PODS entry")
+            val hit = podLockEntry.matchEntire(content) ?: error("Malformed PODS entry")
+            val name = hit.groupValues[1].trim()
+            val version = hit.groupValues[2]
+            assertCocoapodName(name)
+            require(version.isNotEmpty() && cocoapodExactVersion.matches(version))
+            require(result.put(name, version) == null) { "Duplicate PODS entry" }
+            if (++count > MAX_LOCK_ENTRIES) error("Too many lock entries")
+        }
+        require(podsSeen) { "Missing PODS section" }
+        return result
     }
 }
