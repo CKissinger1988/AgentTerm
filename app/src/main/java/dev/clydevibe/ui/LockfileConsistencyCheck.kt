@@ -373,6 +373,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, ".terraform.lock.hcl"))) {
+            val outcome = runCatching { checkTerraformLock(project) }.getOrElse {
+                Outcome(emptyList(), "terraform: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -381,7 +388,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, or channels.scm with channels-lock.scm or channels.locked.scm)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, or root .tf files with .terraform.lock.hcl)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -7035,4 +7042,282 @@ internal object LockfileConsistencyCheck {
     private val guixName = Regex("""[A-Za-z0-9][A-Za-z0-9_-]{0,127}""")
     private val guixCommit = Regex("""[0-9a-f]{40}""")
     private data class GuixChannel(val name: String, val url: String, val commit: String?)
+
+    /** Compares root required_providers declarations with .terraform.lock.hcl. */
+    private fun checkTerraformLock(project: File): Outcome {
+        val children = project.listFiles() ?: error("Unreadable project directory")
+        require(children.none { it.name.endsWith(".tf.json") && present(it) }) { "Terraform JSON configuration is unsupported" }
+        val manifests = children.filter { it.name.endsWith(".tf") && present(it) }.sortedBy { it.name }
+        require(manifests.isNotEmpty()) { "No root Terraform configuration" }
+        require(manifests.size <= 64) { "Too many root Terraform files" }
+        val declared = mutableListOf<TerraformDecl>()
+        val seen = mutableSetOf<String>()
+        var manifestBytes = 0
+        for (file in manifests) {
+            val text = readText(file, MANIFEST_BYTES)
+            manifestBytes += text.length
+            require(manifestBytes <= MANIFEST_BYTES) { "Terraform manifests are oversized" }
+            for (decl in parseTerraformRequiredProviders(text)) {
+                require(seen.add(decl.name)) { "Duplicate Terraform provider" }
+                declared += decl
+                require(declared.size <= MAX_DECLARATIONS) { "Too many Terraform providers" }
+            }
+        }
+        val locked = parseTerraformLock(readText(File(project, ".terraform.lock.hcl"), LOCK_BYTES))
+        val rows = declared.map { decl ->
+            val found = locked.filter { address -> terraformAddressMatches(address.key, decl.source) }
+            val status = when {
+                found.isEmpty() -> Status.MISSING_FROM_LOCK
+                found.size > 1 -> Status.UNCHECKED
+                decl.exactVersion == null -> Status.UNCHECKED
+                decl.exactVersion == found.values.single() -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("terraform", "required_providers", decl.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "terraform",
+            rows,
+            "Root required_providers names compare with .terraform.lock.hcl. " +
+                "An exact version pin compares with the locked provider version. " +
+                "A range or other constraint stays unchecked when the lock contains the provider. " +
+                "Provider blocks, modules, hashes, and lock-only providers are not compared. " +
+                "No terraform or package manager command was executed.",
+        )
+    }
+
+    private fun parseTerraformRequiredProviders(text: String): List<TerraformDecl> {
+        val clean = stripHclComments(text)
+        val result = mutableListOf<TerraformDecl>()
+        var index = 0
+        while (true) {
+            val start = indexOfHclToken(clean, "required_providers", index) ?: break
+            index = start + "required_providers".length
+            index = skipHclSpace(clean, index)
+            require(index < clean.length && clean[index] == '{') { "Unsupported required_providers block" }
+            val body = readHclBlock(clean, index)
+            index = body.second
+            result += parseTerraformProviderMap(body.first)
+        }
+        return result
+    }
+
+    private fun parseTerraformProviderMap(body: String): List<TerraformDecl> {
+        val result = mutableListOf<TerraformDecl>()
+        var index = skipHclSpace(body, 0)
+        while (index < body.length) {
+            val nameStart = index
+            while (index < body.length && (body[index].isLetterOrDigit() || body[index] == '_' || body[index] == '-')) index++
+            require(index > nameStart) { "Unsupported Terraform provider name" }
+            val name = body.substring(nameStart, index)
+            require(terraformLocalName.matches(name)) { "Unsupported Terraform provider name" }
+            index = skipHclSpace(body, index)
+            require(index < body.length && body[index] == '=') { "Unsupported Terraform provider declaration" }
+            index = skipHclSpace(body, index + 1)
+            require(index < body.length && body[index] == '{') { "Unsupported Terraform provider declaration" }
+            val block = readHclBlock(body, index)
+            index = skipHclSpace(body, block.second)
+            var source: String? = null
+            var version: String? = null
+            var field = skipHclSpace(block.first, 0)
+            while (field < block.first.length) {
+                val keyStart = field
+                while (field < block.first.length && block.first[field].isLetter()) field++
+                require(field > keyStart) { "Unsupported Terraform provider field" }
+                val key = block.first.substring(keyStart, field)
+                field = skipHclSpace(block.first, field)
+                require(field < block.first.length && block.first[field] == '=') { "Unsupported Terraform provider field" }
+                field = skipHclSpace(block.first, field + 1)
+                val value = readHclString(block.first, field)
+                field = skipHclSpace(block.first, value.second)
+                when (key) {
+                    "source" -> {
+                        require(source == null) { "Duplicate Terraform provider source" }
+                        source = value.first
+                    }
+                    "version" -> {
+                        require(version == null) { "Duplicate Terraform provider version" }
+                        version = value.first
+                    }
+                    else -> error("Unsupported Terraform provider field")
+                }
+            }
+            val resolved = source ?: "hashicorp/$name"
+            require(terraformSource.matches(resolved)) { "Unsupported Terraform provider source" }
+            result += TerraformDecl(name, resolved, version?.let { terraformExactVersion(it) })
+        }
+        return result
+    }
+
+    private fun parseTerraformLock(text: String): Map<String, String> {
+        val clean = stripHclComments(text)
+        val result = linkedMapOf<String, String>()
+        var index = 0
+        while (true) {
+            val start = indexOfHclToken(clean, "provider", index) ?: break
+            index = skipHclSpace(clean, start + "provider".length)
+            val address = readHclString(clean, index)
+            require(terraformLockAddress.matches(address.first)) { "Unsupported Terraform lock address" }
+            index = skipHclSpace(clean, address.second)
+            require(index < clean.length && clean[index] == '{') { "Unsupported Terraform lock block" }
+            val body = readHclBlock(clean, index)
+            index = body.second
+            var version: String? = null
+            var field = skipHclSpace(body.first, 0)
+            while (field < body.first.length) {
+                field = skipHclSpace(body.first, field)
+                if (field >= body.first.length) break
+                val keyStart = field
+                while (field < body.first.length && body.first[field].isLetter()) field++
+                require(field > keyStart) { "Unsupported Terraform lock field" }
+                val key = body.first.substring(keyStart, field)
+                field = skipHclSpace(body.first, field)
+                require(field < body.first.length && body.first[field] == '=') { "Unsupported Terraform lock field" }
+                field = skipHclSpace(body.first, field + 1)
+                when (key) {
+                    "version", "constraints" -> {
+                        val value = readHclString(body.first, field)
+                        field = skipHclSpace(body.first, value.second)
+                        if (key == "version") {
+                            require(version == null) { "Duplicate Terraform lock version" }
+                            require(terraformVersion.matches(value.first)) { "Unsupported Terraform lock version" }
+                            version = value.first
+                        }
+                    }
+                    "hashes" -> field = skipHclSpace(body.first, skipHclList(body.first, field))
+                    else -> error("Unsupported Terraform lock field")
+                }
+            }
+            require(version != null) { "Terraform lock provider is missing a version" }
+            require(result.put(address.first, version) == null) { "Duplicate Terraform lock provider" }
+            require(result.size <= MAX_DECLARATIONS) { "Too many Terraform lock providers" }
+        }
+        require(result.isNotEmpty()) { "Terraform lock has no providers" }
+        return result
+    }
+
+    private fun terraformExactVersion(constraint: String): String? {
+        val trimmed = constraint.trim()
+        val version = if (trimmed.startsWith("=") && !trimmed.startsWith("==")) trimmed.substring(1).trim() else trimmed
+        return version.takeIf { terraformVersion.matches(it) }
+    }
+
+    private fun terraformAddressMatches(address: String, source: String): Boolean {
+        if (source.count { it == '/' } == 2) return address == source
+        return address.endsWith("/$source")
+    }
+
+    private fun stripHclComments(text: String): String {
+        val out = StringBuilder()
+        var i = 0
+        var quote = false
+        while (i < text.length) {
+            val char = text[i]
+            if (char == '"' && (i == 0 || text[i - 1] != '\\')) {
+                quote = !quote
+                out.append(char)
+                i++
+                continue
+            }
+            if (!quote && char == '#') {
+                while (i < text.length && text[i] != '\n') i++
+                continue
+            }
+            if (!quote && char == '/' && i + 1 < text.length && text[i + 1] == '/') {
+                while (i < text.length && text[i] != '\n') i++
+                continue
+            }
+            if (!quote && char == '/' && i + 1 < text.length && text[i + 1] == '*') {
+                i += 2
+                var closed = false
+                while (i + 1 < text.length) {
+                    if (text[i] == '*' && text[i + 1] == '/') {
+                        i += 2
+                        closed = true
+                        break
+                    }
+                    i++
+                }
+                require(closed) { "Unterminated Terraform comment" }
+                out.append(' ')
+                continue
+            }
+            out.append(char)
+            i++
+        }
+        require(!quote) { "Unterminated Terraform string" }
+        return out.toString()
+    }
+
+    private fun indexOfHclToken(text: String, token: String, from: Int): Int? {
+        var index = from
+        var quote = false
+        while (index < text.length) {
+            val char = text[index]
+            if (char == '"' && (index == 0 || text[index - 1] != '\\')) quote = !quote
+            if (!quote && text.startsWith(token, index)) {
+                val before = index == 0 || !text[index - 1].isLetterOrDigit() && text[index - 1] != '_'
+                val after = index + token.length == text.length || !text[index + token.length].isLetterOrDigit() && text[index + token.length] != '_'
+                if (before && after) return index
+            }
+            index++
+        }
+        return null
+    }
+
+    private fun readHclBlock(text: String, open: Int): Pair<String, Int> {
+        require(open < text.length && text[open] == '{') { "Unsupported Terraform block" }
+        var depth = 0
+        var quote = false
+        var index = open
+        while (index < text.length) {
+            val char = text[index]
+            if (char == '"' && (index == 0 || text[index - 1] != '\\')) quote = !quote
+            if (!quote && char == '{') depth++
+            if (!quote && char == '}') {
+                depth--
+                if (depth == 0) return text.substring(open + 1, index) to index + 1
+            }
+            index++
+        }
+        error("Unterminated Terraform block")
+    }
+
+    private fun readHclString(text: String, start: Int): Pair<String, Int> {
+        require(start < text.length && text[start] == '"') { "Unsupported Terraform string" }
+        var index = start + 1
+        val out = StringBuilder()
+        while (index < text.length && text[index] != '"') {
+            require(text[index] != '\\' && text[index] != '\n') { "Unsupported Terraform string" }
+            out.append(text[index])
+            index++
+        }
+        require(index < text.length) { "Unterminated Terraform string" }
+        return out.toString() to index + 1
+    }
+
+    private fun skipHclList(text: String, start: Int): Int {
+        var index = skipHclSpace(text, start)
+        require(index < text.length && text[index] == '[') { "Unsupported Terraform hash list" }
+        index++
+        while (true) {
+            index = skipHclSpace(text, index)
+            if (index < text.length && text[index] == ']') return index + 1
+            val value = readHclString(text, index)
+            index = skipHclSpace(text, value.second)
+            if (index < text.length && text[index] == ',') index++
+        }
+    }
+
+    private fun skipHclSpace(text: String, start: Int): Int {
+        var index = start
+        while (index < text.length && text[index].isWhitespace()) index++
+        return index
+    }
+
+    private val terraformLocalName = Regex("""[A-Za-z0-9][A-Za-z0-9_-]{0,127}""")
+    private val terraformSource = Regex("""[A-Za-z0-9.-]+(/[A-Za-z0-9._-]+){1,2}""")
+    private val terraformLockAddress = Regex("""[A-Za-z0-9.-]+(/[A-Za-z0-9._-]+){2}""")
+    private val terraformVersion = Regex("""[0-9]+(?:\.[0-9]+){1,3}(?:-[0-9A-Za-z.-]+)?""")
+    private data class TerraformDecl(val name: String, val source: String, val exactVersion: String?)
 }
