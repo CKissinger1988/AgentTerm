@@ -212,4 +212,151 @@ class LockfileConsistencyCheckTest {
         assertEquals(setOf("rake", "other"), rows.map { it.name }.toSet())
         assertTrue(rows.all { it.status == LockfileConsistencyCheck.Status.MATCH })
     }
+
+    @Test fun poetryComparesOnlyExactProjectPinsAndNormalizesPythonNames() {
+        put("pyproject.toml", """
+            [project]
+            dependencies = ["Requests==2.32.3", "different==1.0.0", "range>=1.0", "missing==1.0"]
+        """.trimIndent())
+        put("poetry.lock", """
+            [[package]]
+            name = "requests"
+            version = "2.32.3"
+
+            [[package]]
+            name = "different"
+            version = "1.1.0"
+
+            [[package]]
+            name = "range"
+            version = "2.0.0"
+
+            [[package]]
+            name = "transitive"
+            version = "9.0.0"
+        """.trimIndent())
+        val s = statuses(LockfileConsistencyCheck.inspectAll(temp.root))
+        assertEquals(LockfileConsistencyCheck.Status.MATCH, s["Poetry" to "Requests"])
+        assertEquals(LockfileConsistencyCheck.Status.DIFFERENT, s["Poetry" to "different"])
+        assertEquals(LockfileConsistencyCheck.Status.UNCHECKED, s["Poetry" to "range"])
+        assertEquals(LockfileConsistencyCheck.Status.MISSING_FROM_LOCK, s["Poetry" to "missing"])
+        assertFalse(s.keys.any { it.second == "transitive" })
+    }
+
+    @Test fun poetryMarksSourceAndDuplicateLockRecordsUncheckedAndRejectsUnsafeInputs() {
+        put("pyproject.toml", """
+            [tool.poetry.dependencies]
+            python = "^3.11"
+            linked = "==1.0.0"
+            ambiguous = "==2.0.0"
+        """.trimIndent())
+        put("poetry.lock", """
+            [[package]]
+            name = "linked"
+            version = "1.0.0"
+            source = { type = "git" }
+
+            [[package]]
+            name = "ambiguous"
+            version = "2.0.0"
+
+            [[package]]
+            name = "ambiguous"
+            version = "2.0.0"
+        """.trimIndent())
+        var report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertEquals(LockfileConsistencyCheck.Status.UNCHECKED, statuses(report)["Poetry" to "linked"])
+        assertEquals(LockfileConsistencyCheck.Status.UNCHECKED, statuses(report)["Poetry" to "ambiguous"])
+        assertFalse(statuses(report).keys.any { it.second == "python" })
+
+        File(temp.root, "poetry.lock").delete()
+        report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertTrue(report.notes.any { it == "Poetry: no poetry.lock present." })
+        put("poetry.lock", """[[package]]\nname = "broken"\n""")
+        report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertTrue(report.notes.any { it.startsWith("Poetry: comparison unavailable") })
+
+        put("poetry.lock", "[[package]]\nname = \"linked\"\nversion = \"1.0.0\"\n")
+        File(temp.root, "poetry.lock").writeText(" ".repeat(LockfileConsistencyCheck.LOCK_BYTES + 1))
+        report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertTrue(report.notes.any { it.startsWith("Poetry: comparison unavailable") })
+
+        val outside = put("outside.lock", "[[package]]\nname = \"linked\"\nversion = \"1.0.0\"\n")
+        File(temp.root, "poetry.lock").delete()
+        Files.createSymbolicLink(File(temp.root, "poetry.lock").toPath(), outside.toPath())
+        report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertTrue(report.notes.any { it.startsWith("Poetry: comparison unavailable") })
+    }
+
+    @Test fun poetryReadsMultilineArraysAndIgnoresNestedLockMetadata() {
+        put("pyproject.toml", """
+            [project]
+            dependencies = [
+                "Requests==2.32.3",
+                "conditional>=1.0; python_version < '3.12'",
+                "missing; extra == 'tests'",
+                "single-equals=1.0.0",
+            ]
+
+            [tool.poetry.dependencies]
+            python = "^3.11"
+            literal = "1.2.3"
+            equivalent = "=2.0.0"
+            leading-zero = "01.0"
+            marked = "==1.0.0"
+        """.trimIndent())
+        put("poetry.lock", """
+            [[package]]
+            name = "requests"
+            version = "2.32.3"
+            [package.dependencies]
+            name = "not-a-package"
+            version = "99.0.0"
+
+            [[package]]
+            name = "conditional"
+            version = "1.0.0"
+
+            [[package]]
+            name = "literal"
+            version = "1.2.3"
+
+            [[package]]
+            name = "equivalent"
+            version = "2.0"
+
+            [[package]]
+            name = "leading-zero"
+            version = "1.0"
+
+            [[package]]
+            name = "marked"
+            version = "1.0.0"
+            markers = "python_version < '3.12'"
+        """.trimIndent())
+        val s = statuses(LockfileConsistencyCheck.inspectAll(temp.root))
+        assertEquals(LockfileConsistencyCheck.Status.MATCH, s["Poetry" to "Requests"])
+        assertEquals(LockfileConsistencyCheck.Status.UNCHECKED, s["Poetry" to "conditional"])
+        assertEquals(LockfileConsistencyCheck.Status.UNCHECKED, s["Poetry" to "missing"])
+        assertEquals(LockfileConsistencyCheck.Status.UNCHECKED, s["Poetry" to "single-equals"])
+        assertEquals(LockfileConsistencyCheck.Status.MATCH, s["Poetry" to "literal"])
+        assertEquals(LockfileConsistencyCheck.Status.MATCH, s["Poetry" to "equivalent"])
+        assertEquals(LockfileConsistencyCheck.Status.UNCHECKED, s["Poetry" to "leading-zero"])
+        assertEquals(LockfileConsistencyCheck.Status.UNCHECKED, s["Poetry" to "marked"])
+        assertFalse(s.keys.any { it.second == "not-a-package" })
+    }
+
+    @Test fun poetryRejectsMalformedDependencyArraysAndLockHeaders() {
+        put("pyproject.toml", "[project]\ndependencies = [ , \"demo==1.0.0\"]\n")
+        put("poetry.lock", "[[package]]\nname = \"demo\"\nversion = \"1.0.0\"\n")
+        var report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertTrue(report.notes.any { it.startsWith("Poetry: comparison unavailable") })
+        assertTrue(report.rows.isEmpty())
+
+        put("pyproject.toml", "[project]\ndependencies = [\n  \"demo==1.0.0\",\n]\n")
+        put("poetry.lock", "[[package]\nname = \"demo\"\nversion = \"1.0.0\"\n")
+        report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertTrue(report.notes.any { it.startsWith("Poetry: comparison unavailable") })
+        assertTrue(report.rows.isEmpty())
+    }
 }

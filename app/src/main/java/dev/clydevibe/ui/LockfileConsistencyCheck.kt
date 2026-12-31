@@ -15,6 +15,8 @@ internal object LockfileConsistencyCheck {
     const val LOCK_BYTES = 2 * 1024 * 1024
     private const val MAX_DECLARATIONS = 2_000
     private const val MAX_LOCK_ENTRIES = 20_000
+    private const val MAX_PYPROJECT_ARRAY_CHARS = 8 * 1024
+    private const val MAX_PYPROJECT_ARRAY_LINES = 64
 
     enum class Status { MATCH, DIFFERENT, MISSING_FROM_LOCK, UNCHECKED }
     data class Row(val ecosystem: String, val section: String, val name: String, val status: Status)
@@ -30,6 +32,8 @@ internal object LockfileConsistencyCheck {
     private val pepNormalize = Regex("""[-_.]+""")
     private val gemName = Regex("""[A-Za-z0-9][A-Za-z0-9._-]{0,99}""")
     private val gemExact = Regex("""[0-9]+(?:\.[0-9A-Za-z]+)+""")
+    private val poetryVersion = Regex("""[0-9]+(?:\.[0-9]+){0,3}(?:(?:a|b|rc|\.post|\.dev)[0-9]+)?(?:\+[0-9A-Za-z.-]+)?""")
+    private val poetryLockVersion = Regex("""[A-Za-z0-9][A-Za-z0-9.+!_-]{0,127}""")
     private val lockValue = Regex("""[A-Za-z0-9][A-Za-z0-9._+~:-]{0,127}""")
 
     fun inspectAll(root: File): Report {
@@ -43,6 +47,7 @@ internal object LockfileConsistencyCheck {
             Triple("Cargo.toml", "Cargo", ::checkCargo),
             Triple("Pipfile", "Pipfile", ::checkPipfile),
             Triple("Gemfile", "Bundler", ::checkBundler),
+            Triple("pyproject.toml", "Poetry", ::checkPoetry),
         )
         for ((manifest, label, check) in checks) {
             val file = File(project, manifest)
@@ -54,7 +59,7 @@ internal object LockfileConsistencyCheck {
             outcomes += outcome
         }
         if (outcomes.isEmpty()) {
-            return Report(listOf("No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile)."), emptyList())
+            return Report(listOf("No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml)."), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
     }
@@ -398,4 +403,230 @@ internal object LockfileConsistencyCheck {
     }
 
     private fun readJsonObject(file: File, limit: Int): JSONObject = JSONObject(readText(file, limit))
+
+    private data class PythonDecl(val section: String, val name: String, val requirement: String?)
+    private data class PoetryLockVersion(val version: String, val source: Boolean)
+
+    /** Supports only literal project dependency strings and simple Poetry dependency assignments. */
+    private fun checkPoetry(project: File): Outcome {
+        val manifestFile = File(project, "pyproject.toml")
+        val lockFile = File(project, "poetry.lock")
+        if (!present(lockFile)) return Outcome(emptyList(), "Poetry: no poetry.lock present.")
+        val declared = parsePyprojectDependencies(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parsePoetryLock(readText(lockFile, LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val versions = locked[pepNormalize.replace(dep.name, "-").lowercase()]
+            val exact = dep.requirement?.let { requirement ->
+                when {
+                    requirement.startsWith("==") -> requirement.substring(2).takeIf { poetryVersion.matches(it) }
+                    dep.section == "tool.poetry.dependencies" && requirement.startsWith("=") -> requirement.substring(1).takeIf { poetryVersion.matches(it) }
+                    dep.section == "tool.poetry.dependencies" && requirement.startsWith("literal:") -> requirement.substringAfter("literal:").takeIf { poetryVersion.matches(it) }
+                    else -> null
+                }
+            }
+            val status = when {
+                exact == null -> Status.UNCHECKED
+                versions.isNullOrEmpty() -> Status.MISSING_FROM_LOCK
+                versions.size != 1 || versions.single().source -> Status.UNCHECKED
+                poetryVersionsEquivalent(versions.single().version, exact) == true -> Status.MATCH
+                poetryVersionsEquivalent(versions.single().version, exact) == false -> Status.DIFFERENT
+                else -> Status.UNCHECKED
+            }
+            Row("Poetry", dep.section, dep.name, status)
+        }.sortedWith(compareBy<Row> { it.section }.thenBy { it.name })
+        return summary("Poetry", rows,
+            "Only supported exact pins with one source-free Poetry lock record are compared. Ranges, markers, extras, path/git/source dependencies and ambiguous or unsupported version forms are unchecked. No Poetry, pip or resolver command was executed.")
+    }
+
+    private fun parsePyprojectDependencies(text: String): List<PythonDecl> {
+        require(!text.contains("\"\"\"") && !text.contains("'''"))
+        val tableHeader = Regex("""^\s*\[([^\[\]]+)\]\s*(?:#.*)?$""")
+        val assignment = Regex("""^\s*([A-Za-z0-9][A-Za-z0-9._-]{0,211})\s*=\s*(.*?)\s*(?:#.*)?$""")
+        val quoted = Regex("""^(?:\"([^\"\\\\]*)\"|'([^'\\\\]*)')$""")
+        val result = mutableListOf<PythonDecl>()
+        val seen = mutableSetOf<String>()
+        var table: String? = null
+        val lines = text.lineSequence().toList()
+        var index = 0
+        while (index < lines.size) {
+            val raw = lines[index++]
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith('#')) continue
+            val head = tableHeader.matchEntire(raw)
+            if (head != null) { table = head.groupValues[1].trim(); continue }
+            if (line.startsWith("[[")) { table = null; continue }
+            if (table == "project" && Regex("""^dependencies\s*=""").containsMatchIn(line)) {
+                val equal = raw.indexOf('=')
+                require(equal > 0 && raw.substring(0, equal).trim() == "dependencies")
+                val rhs = StringBuilder(raw.substring(equal + 1))
+                var quote: Char? = null
+                var escaped = false
+                var comment = false
+                var opened = false
+                var closed = false
+                var arrayLines = 0
+                fun scan(fragment: String) {
+                    for (char in fragment) {
+                        if (closed) break
+                        if (comment) {
+                            if (char == '\n') comment = false
+                        } else if (quote != null) {
+                            if (quote == '"' && char == '\\' && !escaped) escaped = true
+                            else if (char == quote && !escaped) quote = null
+                            else escaped = false
+                        } else when (char) {
+                            '#' -> comment = true
+                            '"', '\'' -> quote = char
+                            '[' -> { require(!opened); opened = true }
+                            ']' -> { require(opened); closed = true }
+                        }
+                    }
+                }
+                arrayLines++
+                require(rhs.length <= MAX_PYPROJECT_ARRAY_CHARS)
+                scan(rhs.toString())
+                while (!closed && index < lines.size) {
+                    require(arrayLines < MAX_PYPROJECT_ARRAY_LINES && rhs.length + 1 < MAX_PYPROJECT_ARRAY_CHARS)
+                    val next = lines[index++]
+                    require(rhs.length + 1 + next.length <= MAX_PYPROJECT_ARRAY_CHARS)
+                    rhs.append('\n').append(next)
+                    arrayLines++
+                    scan("\n$next")
+                }
+                require(closed && quote == null && rhs.length <= MAX_PYPROJECT_ARRAY_CHARS)
+                for (requirement in parseTomlStringArray(rhs.toString())) {
+                    val match = Regex("""^([A-Za-z0-9](?:[A-Za-z0-9._-]{0,211}[A-Za-z0-9])?)(.*)$""").matchEntire(requirement) ?: continue
+                    addPythonDecl(result, seen, PythonDecl("project.dependencies", match.groupValues[1], match.groupValues[2].trim()))
+                }
+                continue
+            }
+            if (table != "tool.poetry.dependencies") continue
+            val hit = assignment.matchEntire(raw) ?: error("Unsupported Poetry dependency entry")
+            val name = hit.groupValues[1]
+            if (name.equals("python", true)) continue
+            val value = hit.groupValues[2].trim()
+            val parsed = quoted.matchEntire(value)
+            val requirement = when {
+                parsed != null -> parsed.groupValues[1].ifEmpty { parsed.groupValues[2] }
+                value.startsWith("{") -> null
+                else -> error("Unsupported Poetry dependency value")
+            }
+            val exact = requirement?.let {
+                when {
+                    it.startsWith("==") || it.startsWith("=") -> it
+                    poetryVersion.matches(it) -> "literal:$it"
+                    else -> null
+                }
+            }
+            addPythonDecl(result, seen, PythonDecl("tool.poetry.dependencies", name, exact))
+        }
+        return result
+    }
+
+    private fun addPythonDecl(result: MutableList<PythonDecl>, seen: MutableSet<String>, dep: PythonDecl) {
+        require(pepName.matches(dep.name))
+        val key = dep.section + "\u0000" + pepNormalize.replace(dep.name, "-").lowercase()
+        require(seen.add(key))
+        result += dep
+        require(result.size <= MAX_DECLARATIONS)
+    }
+
+    private fun parseTomlStringArray(value: String): List<String> {
+        val opening = value.indexOfFirst { !it.isWhitespace() }
+        require(opening >= 0 && value[opening] == '[')
+        val result = mutableListOf<String>()
+        var index = opening + 1
+        var afterValue = false
+        while (index < value.length) {
+            while (index < value.length && value[index].isWhitespace()) index++
+            if (index < value.length && value[index] == '#') {
+                while (index < value.length && value[index] != '\n') index++
+                continue
+            }
+            if (index >= value.length || value[index] == ']') break
+            if (afterValue) {
+                require(value[index] == ',')
+                index++
+                afterValue = false
+                continue
+            }
+            val quote = value[index]
+            require(quote == '"' || quote == '\'')
+            index++
+            val start = index
+            while (index < value.length && value[index] != quote) {
+                require(value[index] != '\n' && value[index] != '\r')
+                require(!(quote == '"' && value[index] == '\\'))
+                index++
+            }
+            require(index < value.length)
+            result += value.substring(start, index)
+            index++
+            afterValue = true
+        }
+        require(index < value.length && value[index] == ']')
+        require(value.substring(index + 1).trim().let { it.isEmpty() || it.startsWith('#') })
+        return result
+    }
+
+    private fun poetryVersionsEquivalent(a: String, b: String): Boolean? {
+        if (a == b) return true
+        val numeric = Regex("""^([0-9]+(?:\.[0-9]+)*)(.*)$""")
+        val left = numeric.matchEntire(a) ?: return null
+        val right = numeric.matchEntire(b) ?: return null
+        if (left.groupValues[2] != right.groupValues[2]) return null
+        fun release(value: String): List<String>? {
+            val parts = value.split('.')
+            if (parts.any { it.length > 1 && it.startsWith('0') }) return null
+            return parts.dropLastWhile { it == "0" }
+        }
+        val leftRelease = release(left.groupValues[1]) ?: return null
+        val rightRelease = release(right.groupValues[1]) ?: return null
+        return leftRelease == rightRelease
+    }
+
+    private fun parsePoetryLock(text: String): Map<String, List<PoetryLockVersion>> {
+        val result = linkedMapOf<String, MutableList<PoetryLockVersion>>()
+        var inPackage = false
+        var name: String? = null
+        var version: String? = null
+        var source = false
+        var packageRoot = false
+        var count = 0
+        fun flush() {
+            if (!inPackage) return
+            val pkg = name ?: error("Poetry lock package has no name")
+            val ver = version ?: error("Poetry lock package has no version")
+            require(pepName.matches(pkg) && ver.length <= 128 && poetryLockVersion.matches(ver))
+            if (++count > MAX_LOCK_ENTRIES) error("Too many Poetry lock packages")
+            result.getOrPut(pepNormalize.replace(pkg, "-").lowercase()) { mutableListOf() }
+                .add(PoetryLockVersion(ver, source))
+        }
+        val stringField = Regex("""^\s*(name|version)\s*=\s*\"([^\"\\\\]*)\"\s*(?:#.*)?$""")
+        for (raw in text.lineSequence()) {
+            val line = raw.trim()
+            when {
+                line == "[[package]]" -> { flush(); inPackage = true; packageRoot = true; name = null; version = null; source = false }
+                line.startsWith("[[") -> error("Unsupported Poetry lock package table")
+                inPackage && Regex("""^\[\s*package\.source\s*]\s*(?:#.*)?$""").matches(line) -> { packageRoot = false; source = true }
+                inPackage && line.startsWith("[") -> {
+                    require(Regex("""^\[[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9_.-]+)*]\s*(?:#.*)?$""").matches(line))
+                    packageRoot = false
+                }
+                inPackage && packageRoot && Regex("""^source\s*=""").containsMatchIn(line) -> source = true
+                inPackage && packageRoot && Regex("""^markers?\s*=""").containsMatchIn(line) -> source = true
+                inPackage && packageRoot -> {
+                    val hit = stringField.matchEntire(raw)
+                    if (hit != null) {
+                        when (hit.groupValues[1]) {
+                            "name" -> { require(name == null); name = hit.groupValues[2] }
+                            "version" -> { require(version == null); version = hit.groupValues[2] }
+                        }
+                    }
+                }
+            }
+        }
+        flush()
+        return result
+    }
 }
