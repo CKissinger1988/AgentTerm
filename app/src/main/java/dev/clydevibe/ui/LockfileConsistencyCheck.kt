@@ -695,8 +695,7 @@ internal object LockfileConsistencyCheck {
     private fun parseBunLockWorkspace(text: String): Map<Pair<String, String>, String> {
         val stripped = stripBunJsonc(text)
         assertJsonUniqueObjectKeys(stripped)
-        require(!Regex("""\,\s*[}\]]""").containsMatchIn(stripped)) { "Trailing commas in bun.lock" }
-        val root = JSONObject(stripped)
+        val root = JSONObject(removeBunTrailingCommas(stripped))
         if (root.has("lockfileVersion")) {
             val raw = root.get("lockfileVersion")
             val version = when (raw) {
@@ -752,7 +751,7 @@ internal object LockfileConsistencyCheck {
                 continue
             }
             when (char) {
-                '"', '\'' -> {
+                '"' -> {
                     inString = true
                     quote = char
                     out.append(char)
@@ -787,6 +786,43 @@ internal object LockfileConsistencyCheck {
         return out.toString()
     }
 
+    /** Bun writes JSONC, including a trailing comma before a closing brace or bracket. */
+    private fun removeBunTrailingCommas(text: String): String {
+        val out = StringBuilder(text.length)
+        var index = 0
+        var inString = false
+        var escape = false
+        while (index < text.length) {
+            val char = text[index]
+            if (inString) {
+                out.append(char)
+                if (escape) escape = false
+                else if (char == '\\') escape = true
+                else if (char == '"') inString = false
+                index++
+                continue
+            }
+            if (char == '"') {
+                inString = true
+                out.append(char)
+                index++
+                continue
+            }
+            if (char == ',') {
+                var next = index + 1
+                while (next < text.length && text[next].isWhitespace()) next++
+                if (next < text.length && (text[next] == '}' || text[next] == ']')) {
+                    index++
+                    continue
+                }
+            }
+            out.append(char)
+            index++
+        }
+        require(!inString) { "Unterminated string in bun.lock" }
+        return out.toString()
+    }
+
     private fun assertJsonUniqueObjectKeys(json: String) {
         BunLockJsonUniqueKeyValidator(json).validate()
     }
@@ -808,8 +844,7 @@ internal object LockfileConsistencyCheck {
         private fun parseString(): String {
             skipWs()
             require(index < json.length)
-            val q = json[index]
-            require(q == '"' || q == '\'')
+            require(json[index] == '"')
             index++
             val start = index
             var escaped = false
@@ -820,12 +855,12 @@ internal object LockfileConsistencyCheck {
                     index++
                     continue
                 }
-                if (q == '"' && c == '\\') {
+                if (c == '\\') {
                     escaped = true
                     index++
                     continue
                 }
-                if (c == q) {
+                if (c == '"') {
                     val value = json.substring(start, index)
                     index++
                     return value
@@ -841,7 +876,7 @@ internal object LockfileConsistencyCheck {
             when (json[index]) {
                 '{' -> parseObject()
                 '[' -> parseArray()
-                '"', '\'' -> parseString()
+                '"' -> parseString()
                 else -> {
                     while (index < json.length && ",]}".indexOf(json[index]) < 0) index++
                 }

@@ -129,20 +129,23 @@ class BunLockfileConsistencyTest {
         assertTrue(report.rows.none { it.ecosystem == "bun" })
     }
 
-    @Test fun acceptsJsoncCommentsInBunLock() {
+    @Test fun acceptsJsoncCommentsAndTrailingCommasInBunLock() {
         put("package.json", """{"dependencies":{"foo":"1.0.0"}}""")
         put(
             "bun.lock",
             """
             {
               // workspace root declarations
-              "lockfileVersion": 1,
+              "lockfileVersion": 2,
               "workspaces": {
                 "": {
                   /* dependency section */
-                  "dependencies": { "foo": "1.0.0" }
-                }
-              }
+                  "dependencies": {
+                    "foo": "1.0.0",
+                  },
+                },
+              },
+              "packages": {},
             }
             """.trimIndent(),
         )
