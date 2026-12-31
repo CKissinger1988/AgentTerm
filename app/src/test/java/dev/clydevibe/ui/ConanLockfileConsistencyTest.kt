@@ -104,6 +104,34 @@ class ConanLockfileConsistencyTest {
         assertTrue(report.rows.none { it.ecosystem == "Conan" })
     }
 
+    @Test fun userChannelMismatchIsDifferentAndMultipleVersionsStayUnchecked() {
+        put(
+            "conanfile.txt",
+            """
+            [requires]
+            fmt/9.0.0@user/stable
+            zlib/1.2.13
+            """.trimIndent(),
+        )
+        put(
+            "conan.lock",
+            """
+            {
+              "version": "0.5",
+              "requires": [
+                "fmt/9.0.0@user/testing#abc%1",
+                "zlib/1.2.13#def%1",
+                "zlib/1.3.0#ghi%1"
+              ]
+            }
+            """.trimIndent(),
+        )
+        val report = LockfileConsistencyCheck.inspectAll(temp.root)
+        val s = statuses(report)
+        assertEquals(LockfileConsistencyCheck.Status.DIFFERENT, s["fmt"])
+        assertEquals(LockfileConsistencyCheck.Status.UNCHECKED, s["zlib"])
+    }
+
     @Test fun absentLockDoesNotRunCheck() {
         put("conanfile.txt", "[requires]\nfmt/9.0.0\n")
         val report = LockfileConsistencyCheck.inspectAll(temp.root)
