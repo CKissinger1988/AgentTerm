@@ -177,7 +177,22 @@ class YarnLockfileConsistencyTest {
               version "1.0.1"
             """.trimIndent(),
         )
-        val report = LockfileConsistencyCheck.inspectAll(temp.root)
+        var report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertTrue(report.notes.any { it.startsWith("yarn: comparison unavailable") })
+        assertTrue(report.rows.none { it.ecosystem == "yarn" })
+
+        put(
+            "yarn.lock",
+            """
+            # yarn lockfile v1
+
+              version "1.0.0"
+
+            foo@1.0.0:
+              version "1.0.0"
+            """.trimIndent(),
+        )
+        report = LockfileConsistencyCheck.inspectAll(temp.root)
         assertTrue(report.notes.any { it.startsWith("yarn: comparison unavailable") })
         assertTrue(report.rows.none { it.ecosystem == "yarn" })
     }

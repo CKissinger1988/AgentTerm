@@ -718,6 +718,7 @@ internal object LockfileConsistencyCheck {
         val keys = linkedSetOf<String>()
         var count = 0
         var sawClassicShape = false
+        var sawEntry = false
         val entryHeader = Regex("""^[^\s#].*:\s*$""")
         val v1Header = Regex("""^#\s*yarn\s+lockfile\s+v1\s*$""")
         for (raw in text.lineSequence()) {
@@ -728,9 +729,13 @@ internal object LockfileConsistencyCheck {
                 continue
             }
             val indent = raw.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) 0 else it }
-            if (indent > 0) continue
+            if (indent > 0) {
+                require(sawEntry) { "Yarn lock content before the first entry" }
+                continue
+            }
             if (!entryHeader.matches(raw)) error("Unsupported yarn.lock top-level line")
             sawClassicShape = true
+            sawEntry = true
             val body = raw.trim().removeSuffix(":").trim()
             for (segment in body.split(',')) {
                 val key = segment.trim()
