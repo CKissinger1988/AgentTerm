@@ -266,6 +266,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "nimble.lock"))) {
+            val outcome = runCatching { checkNimble(project) }.getOrElse {
+                Outcome(emptyList(), "Nimble: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock or uv.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -274,7 +281,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, or gleam.toml with manifest.toml)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, or a root .nimble file with nimble.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -4710,6 +4717,87 @@ internal object LockfileConsistencyCheck {
             if (line.startsWith("[") || line.contains('=')) continue
         }
         require(!inPackages) { "Unterminated manifest.toml packages array" }
+        return result
+    }
+
+    private data class NimbleDecl(val name: String, val exactVersion: String?)
+
+    private val nimbleName = Regex("""[A-Za-z][A-Za-z0-9_]{0,63}""")
+    private val nimbleVersion = Regex("""[0-9]+(?:\.[0-9]+){0,3}""")
+    private val nimbleExact = Regex("""^([A-Za-z][A-Za-z0-9_]{0,63})\s*==\s*([0-9]+(?:\.[0-9]+){0,3})$""")
+    private val nimbleNamed = Regex("""^([A-Za-z][A-Za-z0-9_]{0,63})(?:\s+\S.*)?$""")
+    private val nimbleRequires = Regex("""^requires\s+(.+)$""")
+    private val nimbleQuoted = Regex(""""([^"]+)"""")
+
+    private fun checkNimble(project: File): Outcome {
+        val manifests = project.listFiles()?.filter { it.name.endsWith(".nimble") }.orEmpty()
+        require(manifests.size <= 1) { "Multiple root .nimble files" }
+        val manifestFile = manifests.singleOrNull() ?: return Outcome(emptyList(), "Nimble: no root .nimble file present.")
+        require(present(manifestFile)) { "Nimble manifest is not a regular file" }
+        val declared = parseNimbleManifest(readText(manifestFile, MANIFEST_BYTES))
+        val locked = mutableMapOf<String, String>()
+        for ((name, version) in parseNimbleLock(readText(File(project, "nimble.lock"), LOCK_BYTES))) {
+            require(locked.put(name.lowercase(), version) == null) { "Duplicate nimble.lock package name" }
+        }
+        val rows = declared.map { decl ->
+            val lockVersion = locked[decl.name.lowercase()]
+            val status = when {
+                decl.exactVersion == null -> Status.UNCHECKED
+                lockVersion == null -> Status.MISSING_FROM_LOCK
+                lockVersion == decl.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("Nimble", "requires", decl.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "Nimble",
+            rows,
+            "Only .nimble requires entries with an exact == pin compare with nimble.lock package versions; " +
+                "ranges, bare names, URLs, and #head requirements stay unchecked. " +
+                "No nimble command was executed; the check does not prove installed packages.",
+        )
+    }
+
+    private fun parseNimbleManifest(text: String): List<NimbleDecl> {
+        val result = mutableListOf<NimbleDecl>()
+        val seen = mutableSetOf<String>()
+        for (raw in text.lineSequence()) {
+            val line = stripStackComment(raw).trim()
+            if (line.isEmpty()) continue
+            require(!line.startsWith("when ") && !line.startsWith("feature ")) { "Conditional Nimble requirements are not compared" }
+            val requires = nimbleRequires.matchEntire(line) ?: continue
+            val body = requires.groupValues[1]
+            val specs = nimbleQuoted.findAll(body).map { it.groupValues[1] }.toList()
+            require(specs.isNotEmpty()) { "Unsupported Nimble requires line" }
+            val leftover = nimbleQuoted.replace(body, "").replace(",", "").trim()
+            require(leftover.isEmpty()) { "Unsupported Nimble requires line" }
+            for (spec in specs) {
+                val exact = nimbleExact.matchEntire(spec.trim())
+                val name = exact?.groupValues?.get(1) ?: nimbleNamed.matchEntire(spec.trim())?.groupValues?.get(1)
+                if (name == null) continue
+                require(seen.add(name.lowercase())) { "Duplicate Nimble requirement" }
+                result += NimbleDecl(name, exact?.groupValues?.get(2))
+                require(result.size <= MAX_DECLARATIONS) { "Too many declarations" }
+            }
+        }
+        return result
+    }
+
+    private fun parseNimbleLock(text: String): Map<String, String> {
+        assertJsonUniqueObjectKeys(text)
+        val root = JSONObject(text)
+        require(root.optInt("version", -1) == 2) { "Unsupported nimble.lock version" }
+        val packages = root.getJSONObject("packages")
+        val result = mutableMapOf<String, String>()
+        val names = packages.keys()
+        while (names.hasNext()) {
+            val name = names.next()
+            require(nimbleName.matches(name)) { "Unsupported nimble.lock package name" }
+            val version = packages.getJSONObject(name).getString("version")
+            require(nimbleVersion.matches(version)) { "Unsupported nimble.lock package version" }
+            result[name] = version
+            require(result.size <= MAX_LOCK_ENTRIES) { "Too many lock entries" }
+        }
         return result
     }
 }
