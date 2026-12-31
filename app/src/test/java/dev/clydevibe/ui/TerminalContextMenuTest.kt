@@ -52,7 +52,7 @@ class TerminalContextMenuTest {
             TerminalContextMenu.Action.CLOSE_SESSION,
         )
         val noSplit = TerminalContextMenu.actions(
-            TerminalContextMenu.State(false, false, supportedActions = supportedWithoutSplit)
+            TerminalContextMenu.State(false, false, supportedActions = supportedWithoutSplit, canSplit = true)
         )
         assertFalse(noSplit.contains(TerminalContextMenu.Action.SPLIT_PANE))
 
