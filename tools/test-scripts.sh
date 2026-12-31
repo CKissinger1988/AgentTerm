@@ -69,6 +69,8 @@ check sh -n "$scripts/clydevibe-tools.sh"
 check sh -n "$scripts/clydevibe-desktop.sh"
 grep -F 'clydevibe-desktop doctor' "$root/app/src/main/java/dev/clydevibe/ui/LinuxDesktopActivity.kt" >/dev/null
 grep -F 'clydevibe-desktop start' "$root/app/src/main/java/dev/clydevibe/ui/LinuxDesktopActivity.kt" >/dev/null
+grep -F 'clydevibe-desktop resize' "$root/app/src/main/java/dev/clydevibe/ui/LinuxDesktopActivity.kt" >/dev/null
+grep -F 'clydevibe-vnc-resize' "$root/app/src/main/java/dev/clydevibe/env/RootfsConfigurator.kt" >/dev/null
 grep -F 'Process inventory' "$root/app/src/main/java/dev/clydevibe/ui/EnvironmentWorkbenchActivity.kt" >/dev/null
 grep -F 'ProcessInventoryRules.SNAPSHOT_COMMAND' "$root/app/src/main/java/dev/clydevibe/ui/EnvironmentWorkbenchActivity.kt" >/dev/null
 grep -F 'ps -ww -eo pid,ppid,stat,etime,pcpu,pmem,lstart,comm,args' "$root/app/src/main/java/dev/clydevibe/ui/ProcessInventoryRules.kt" >/dev/null
@@ -100,13 +102,15 @@ grep -F 'db.beginTransaction()' "$root/app/src/main/java/dev/clydevibe/ui/Databa
 desktop_root="$tmp/desktop-root"
 desktop_bin="$tmp/desktop-bin"
 mkdir -p "$desktop_root/usr/bin" "$desktop_root/usr/share/novnc" "$desktop_root/usr/local/bin" "$desktop_bin"
-for tool in Xtigervnc startlxqt xdpyinfo dbus-run-session setsid websockify curl ssh xfreerdp3; do
+for tool in Xtigervnc startlxqt xdpyinfo dbus-run-session setsid websockify curl python3 ssh xfreerdp3; do
   : > "$desktop_root/usr/bin/$tool"
   chmod +x "$desktop_root/usr/bin/$tool"
 done
 : > "$desktop_root/usr/share/novnc/vnc.html"
 : > "$desktop_root/usr/local/bin/clydevibe-ssh-connect"
 : > "$desktop_root/usr/local/bin/clydevibe-rdp-connect"
+: > "$desktop_root/usr/local/bin/clydevibe-vnc-resize"
+chmod +x "$desktop_root/usr/local/bin/clydevibe-vnc-resize"
 chmod +x "$desktop_root/usr/local/bin/clydevibe-ssh-connect" "$desktop_root/usr/local/bin/clydevibe-rdp-connect"
 export CLYDEVIBE_DESKTOP_ROOT="$desktop_root"
 sh "$scripts/clydevibe-desktop.sh" doctor | grep -F 'LXQt desktop dependencies are ready' >/dev/null
@@ -116,6 +120,18 @@ if sh "$scripts/clydevibe-desktop.sh" doctor >/dev/null 2>&1; then
 fi
 : > "$desktop_root/usr/bin/startlxqt"
 chmod +x "$desktop_root/usr/bin/startlxqt"
+if sh "$scripts/clydevibe-desktop.sh" resize 500x400 >/dev/null 2>&1; then
+  echo "LXQt resize accepted an unsafe display geometry" >&2; exit 1
+fi
+mkdir -p "$tmp/resize-fail-bin"
+cat > "$tmp/resize-fail-bin/xdpyinfo" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+chmod +x "$tmp/resize-fail-bin/xdpyinfo"
+if PATH="$tmp/resize-fail-bin:$desktop_bin:$PATH" sh "$scripts/clydevibe-desktop.sh" resize 1300x760 >/dev/null 2>&1; then
+  echo "LXQt resize succeeded without a running display" >&2; exit 1
+fi
 
 # Fake the desktop daemons so the supervisor can be exercised on a CI host.
 export CLYDEVIBE_DESKTOP_TEST_LOG="$tmp/desktop-processes.log"

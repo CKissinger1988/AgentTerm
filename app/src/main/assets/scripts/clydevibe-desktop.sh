@@ -13,6 +13,7 @@ ClydeVibe LXQt desktop
   clydevibe-desktop install   Install LXQt, loopback VNC/noVNC and SSH/RDP launchers
   clydevibe-desktop doctor    Check desktop packages, binaries and launchers
   clydevibe-desktop start     Run the supervised LXQt/VNC/noVNC desktop session
+  clydevibe-desktop resize WxH  Apply a bounded live framebuffer resize without restarting LXQt
 
 The viewer and VNC server bind to loopback only. No VNC password is stored.
 HELP
@@ -22,7 +23,7 @@ root_path() { printf '%s%s' "$ROOT" "$1"; }
 
 desktop_doctor() {
   missing=0
-  for path in /usr/bin/Xtigervnc /usr/bin/startlxqt /usr/bin/xdpyinfo /usr/bin/dbus-run-session /usr/bin/setsid /usr/bin/websockify /usr/bin/curl /usr/share/novnc/vnc.html /usr/bin/ssh; do
+  for path in /usr/bin/Xtigervnc /usr/bin/startlxqt /usr/bin/xdpyinfo /usr/bin/dbus-run-session /usr/bin/setsid /usr/bin/websockify /usr/bin/curl /usr/bin/python3 /usr/share/novnc/vnc.html /usr/bin/ssh /usr/local/bin/clydevibe-vnc-resize; do
     if [ -x "$(root_path "$path")" ] || [ -r "$(root_path "$path")" ]; then
       printf '[ok] %s\n' "$path"
     else
@@ -100,9 +101,7 @@ start_session() {
   trap 'exit 0' HUP INT TERM
 
   geometry="${CLYDEVIBE_DESKTOP_GEOMETRY:-1440x900}"
-  case "$geometry" in *[!0-9x]*|*x*x*|x*|*x) echo "Invalid desktop geometry: $geometry"; return 2 ;; esac
-  width=${geometry%x*}; height=${geometry#*x}
-  [ "$width" -ge 1024 ] && [ "$width" -le 2560 ] && [ "$height" -ge 720 ] && [ "$height" -le 1440 ] || { echo "Desktop geometry is outside supported bounds: $geometry"; return 2; }
+  parse_geometry "$geometry" || return 2
   Xtigervnc :1 -localhost -SecurityTypes None -ac -geometry "$geometry" -depth 24 -rfbport 5901 -desktop "ClydeVibe LXQt" &
   vnc_pid=$!
   ready=0
@@ -174,6 +173,33 @@ start_session() {
   wait "$proxy_pid"
 }
 
+parse_geometry() {
+  geometry="$1"
+  case "$geometry" in *[!0-9x]*|*x*x*|x*|*x) echo "Invalid desktop geometry: $geometry"; return 2 ;; esac
+  width=${geometry%x*}; height=${geometry#*x}
+  [ "$width" -ge 1024 ] && [ "$width" -le 2560 ] && [ "$height" -ge 720 ] && [ "$height" -le 1440 ] || {
+    echo "Desktop geometry is outside supported bounds: $geometry"
+    return 2
+  }
+}
+
+resize_session() {
+  geometry="$1"
+  parse_geometry "$geometry" || return 2
+  helper="$(root_path /usr/local/bin/clydevibe-vnc-resize)"
+  if [ ! -x "$helper" ] && [ -z "$ROOT" ] && [ -x /usr/local/bin/clydevibe-vnc-resize ]; then
+    helper=/usr/local/bin/clydevibe-vnc-resize
+  fi
+  [ -x "$helper" ] || { echo "Missing ClydeVibe VNC resize helper. Update the Linux environment."; return 127; }
+  command -v python3 >/dev/null 2>&1 || { echo "Missing desktop command: python3. Complete Ubuntu setup."; return 127; }
+  command -v xdpyinfo >/dev/null 2>&1 || { echo "Missing desktop command: xdpyinfo. Run clydevibe-desktop install."; return 127; }
+  if ! xdpyinfo -display :1 >/dev/null 2>&1; then
+    echo "LXQt display :1 is not running; start the desktop before resizing."
+    return 1
+  fi
+  python3 "$helper" --apply --width "$width" --height "$height"
+}
+
 retry() {
   n=0
   until "$@"; do
@@ -235,6 +261,7 @@ case "$cmd" in
   install) [ "$#" -eq 1 ] || { usage >&2; exit 2; }; install_desktop ;;
   doctor) [ "$#" -eq 1 ] || { usage >&2; exit 2; }; desktop_doctor ;;
   start) [ "$#" -eq 1 ] || { usage >&2; exit 2; }; start_session ;;
+  resize) [ "$#" -eq 2 ] || { usage >&2; exit 2; }; resize_session "$2" ;;
   help|-h|--help) usage ;;
   *) usage >&2; exit 2 ;;
 esac

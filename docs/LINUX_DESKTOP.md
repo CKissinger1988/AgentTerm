@@ -17,7 +17,8 @@ The first package installation requires a network connection and can take severa
 - On a phone, ClydeVibe uses a compact 1280×720 virtual desktop.
 - On wide displays such as Samsung DeX, the virtual desktop uses the available display dimensions, bounded to a supported range.
 - noVNC scales the remote desktop into the Android view. Keyboard and mouse input are forwarded by the VNC client.
-- The desktop can be resized by restarting it after changing the display layout.
+- On DeX and other wide layouts, ClydeVibe requests a bounded live framebuffer resize when the desktop window size changes. The LXQt session, TigerVNC server and terminal/agent sessions stay running. Phone layouts keep the compact 1280×720 framebuffer and continue using viewer scaling.
+- If the live resize cannot be confirmed, the viewer keeps scaling the current framebuffer. Restarting the desktop remains available as a fallback.
 
 ## Network and process safety
 
