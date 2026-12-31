@@ -2388,6 +2388,52 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun previewRubygemMutation(request: RubyGemfileMutation.Request) =
         previewDependencyManifestPatch("Gemfile", RubyGemfileMutation.previewCommand(request), "Python and Git")
 
+    private fun showPubspecDependencyMutation() {
+        if (!repairReady()) return
+        val sections = PubspecDependencyMutation.sections
+        AlertDialog.Builder(this).setTitle("Review pubspec.yaml dependency change")
+            .setItems(arrayOf("Add or change exact version", "Remove dependency declaration")) { _, index ->
+                val action = if (index == 0) PubspecDependencyMutation.Action.SET else PubspecDependencyMutation.Action.REMOVE
+                val section = android.widget.Spinner(this).apply {
+                    adapter = android.widget.ArrayAdapter(this@ProjectIdeActivity, android.R.layout.simple_spinner_dropdown_item, sections)
+                }
+                val name = EditText(this).apply {
+                    hint = "Package name (e.g. http)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact version (e.g. 1.2.2)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(section); addView(name)
+                    if (action == PubspecDependencyMutation.Action.SET) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare pubspec.yaml change")
+                    .setMessage("Prepare a diff on a private pubspec.yaml copy. Only exact hosted versions in dependencies or dev_dependencies can be changed. Caret ranges, SDK, path, and git declarations are refused. No pub, dart, or flutter command runs, and pubspec.lock is not changed.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = PubspecDependencyMutation.validate(sections[section.selectedItemPosition], name.text.toString().trim(), action,
+                            if (action == PubspecDependencyMutation.Action.SET) version.text.toString().trim() else null)
+                        if (request == null) name.error = "Enter a lowercase package name and, for changes, an exact version."
+                        else if (repairReady()) {
+                            dialog.dismiss()
+                            previewPubspecDependencyMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewPubspecDependencyMutation(request: PubspecDependencyMutation.Request) =
+        previewDependencyManifestPatch("pubspec.yaml", PubspecDependencyMutation.previewCommand(request), "Python and Git")
+
     private fun showPipfileDependencyMutation() {
         if (!repairReady()) return
         AlertDialog.Builder(this).setTitle("Review Pipfile declaration change")
@@ -2478,7 +2524,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     /** Dependency flows pass the same single-file, bounded Git patch and explicit review gate. */
     private fun previewDependencyManifestPatch(manifest: String, command: String, toolLabel: String) {
-        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Pipfile", "pyproject.toml", "Gemfile", "Cargo.toml", "composer.json", "pom.xml", GradleVersionCatalogMutation.PATH))
+        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Pipfile", "pyproject.toml", "Gemfile", "Cargo.toml", "composer.json", "pom.xml", "pubspec.yaml", GradleVersionCatalogMutation.PATH))
         val dialog = AlertDialog.Builder(this).setTitle("Preparing private manifest diff")
             .setMessage("Preparing a private $manifest snapshot. No packages are installed or downloaded.")
             .setCancelable(false).show()
@@ -5458,6 +5504,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Review Maven dependency change" to { showMavenDependencyMutation() },
             "Review Composer dependency change" to { showComposerDependencyMutation() },
             "Review Gemfile gem change" to { showRubygemMutation() },
+            "Review pubspec.yaml dependency change" to { showPubspecDependencyMutation() },
             "Review Pipfile dependency change" to { showPipfileDependencyMutation() },
             "Review pyproject.toml dependency change" to { showPyprojectDependencyMutation() },
             "Inspect Go dependency checksum records" to { showGoChecksumInventory() },
