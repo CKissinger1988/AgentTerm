@@ -224,13 +224,20 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "Chart.lock"))) {
+            val outcome = runCatching { checkHelm(project) }.getOrElse {
+                Outcome(emptyList(), "Helm: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock or uv.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
                 "root build.gradle or build.gradle.kts with gradle.lockfile, a root *.csproj with packages.lock.json, " +
                 "pubspec.yaml with pubspec.lock, Podfile with Podfile.lock, mix.exs with mix.lock, " +
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
-                "Cartfile with Cartfile.resolved, or paket.dependencies with paket.lock)."
+                "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, or Chart.yaml with Chart.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -3900,6 +3907,136 @@ internal object LockfileConsistencyCheck {
                 return raw.substring(0, index)
             }
             index++
+        }
+        return raw
+    }
+
+    private data class HelmDecl(val name: String, val chart: String, val exactVersion: String?)
+
+    private val helmName = Regex("""[A-Za-z0-9][A-Za-z0-9._-]{0,127}""")
+    private val helmExactVersion = Regex("""[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?""")
+    private val helmScalar = Regex("""^(?:name|version|repository|alias|condition|enabled):\s*(.+)$""")
+    private val helmListField = Regex("""^(?:tags|import-values):(?:\s+.*)?$""")
+    private val helmTopLevel = Regex("""^[A-Za-z][A-Za-z0-9_-]*:(?:\s+.*)?$""")
+
+    private fun checkHelm(project: File): Outcome {
+        val chartFile = File(project, "Chart.yaml")
+        val lockFile = File(project, "Chart.lock")
+        if (!present(chartFile)) return Outcome(emptyList(), "Helm: no Chart.yaml present.")
+        val declared = parseHelmDependencies(readText(chartFile, MANIFEST_BYTES), lock = false)
+        val lockedEntries = parseHelmDependencies(readText(lockFile, LOCK_BYTES), lock = true)
+        val locked = mutableMapOf<String, String?>()
+        for (entry in lockedEntries) {
+            require(locked.put(entry.chart.lowercase(), entry.exactVersion) == null) { "Duplicate Helm lock dependency" }
+        }
+        val rows = declared.map { decl ->
+            val lockVersion = locked[decl.chart.lowercase()]
+            val status = when {
+                decl.exactVersion == null -> Status.UNCHECKED
+                !locked.containsKey(decl.chart.lowercase()) -> Status.MISSING_FROM_LOCK
+                lockVersion == null -> Status.UNCHECKED
+                lockVersion == decl.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("Helm", "dependencies", decl.name, status)
+        }.sortedBy { it.name.lowercase() }
+        return summary(
+            "Helm",
+            rows,
+            "Only exact Chart.yaml dependency versions compare with Chart.lock versions; " +
+                "ranges and non-exact lock versions stay unchecked. Alias identity is used when present. " +
+                "No helm command was executed; the check does not prove downloaded charts.",
+        )
+    }
+
+    private fun parseHelmDependencies(text: String, lock: Boolean): List<HelmDecl> {
+        val result = mutableListOf<HelmDecl>()
+        val seen = mutableSetOf<String>()
+        var inDependencies = false
+        var currentName: String? = null
+        var currentAlias: String? = null
+        var currentVersion: String? = null
+        var skippingList = false
+        fun flush() {
+            val chart = currentName ?: return
+            require(helmName.matches(chart)) { "Unsupported Helm dependency name" }
+            val display = currentAlias ?: chart
+            require(helmName.matches(display)) { "Unsupported Helm dependency alias" }
+            val identity = display.lowercase()
+            require(seen.add(identity)) { "Duplicate Helm dependency" }
+            val version = currentVersion
+            val exact = version?.takeIf { helmExactVersion.matches(it) }
+            if (lock) require(version != null) { "Helm lock dependency is missing a version" }
+            result += HelmDecl(display, chart, exact)
+            require(result.size <= MAX_DECLARATIONS) { "Too many declarations" }
+            currentName = null
+            currentAlias = null
+            currentVersion = null
+        }
+        for (raw in text.lineSequence()) {
+            val line = stripHelmComment(raw)
+            if (line.isBlank()) continue
+            if (!line.first().isWhitespace() && !line.startsWith("-")) {
+                flush()
+                skippingList = false
+                inDependencies = line.trim() == "dependencies:"
+                if (!inDependencies) require(helmTopLevel.matches(line.trim())) { "Unsupported Helm manifest line" }
+                continue
+            }
+            if (!inDependencies) continue
+            val trimmed = line.trim()
+            if (skippingList && trimmed.startsWith("- ") && !trimmed.startsWith("- name:")) continue
+            skippingList = false
+            if (trimmed.startsWith("- ")) {
+                flush()
+                val rest = trimmed.removePrefix("- ").trim()
+                require(rest.startsWith("name:")) { "Unsupported Helm dependency item" }
+                currentName = unquoteHelm(rest.removePrefix("name:").trim())
+                continue
+            }
+            if (helmListField.matches(trimmed)) {
+                skippingList = true
+                continue
+            }
+            val field = helmScalar.matchEntire(trimmed) ?: error("Unsupported Helm dependency field")
+            val key = trimmed.substringBefore(':')
+            val value = unquoteHelm(field.groupValues[1].trim())
+            require(value.isNotEmpty() && value.length <= 512) { "Unsupported Helm dependency value" }
+            when (key) {
+                "name" -> {
+                    require(currentName == null) { "Duplicate Helm dependency name" }
+                    currentName = value
+                }
+                "alias" -> {
+                    require(currentAlias == null) { "Duplicate Helm dependency alias" }
+                    currentAlias = value
+                }
+                "version" -> {
+                    require(currentVersion == null) { "Duplicate Helm dependency version" }
+                    currentVersion = value
+                }
+            }
+        }
+        flush()
+        return result
+    }
+
+    private fun unquoteHelm(value: String): String {
+        if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith('\'') && value.endsWith('\'')))) {
+            return value.substring(1, value.length - 1)
+        }
+        require(!value.startsWith('"') && !value.startsWith('\'')) { "Unterminated Helm quote" }
+        return value
+    }
+
+    private fun stripHelmComment(raw: String): String {
+        var quoted: Char? = null
+        for (index in raw.indices) {
+            val char = raw[index]
+            if (quoted != null) {
+                if (char == quoted) quoted = null
+            } else if (char == '"' || char == '\'') quoted = char
+            else if (char == '#') return raw.substring(0, index)
         }
         return raw
     }
