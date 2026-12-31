@@ -6182,34 +6182,24 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (event.isCtrlPressed && event.isShiftPressed && keyCode == KeyEvent.KEYCODE_P) {
-            showCommandPalette()
-            return true
+        val decision = ProjectIdeShortcuts.resolve(keyCode, event.isCtrlPressed, event.isShiftPressed,
+            event.isAltPressed, event.isMetaPressed, event.action, event.repeatCount)
+            ?: return super.onKeyDown(keyCode, event)
+        if (!decision.execute) return true
+        when (decision.action) {
+            ProjectIdeShortcuts.Action.COMMAND_PALETTE -> showCommandPalette()
+            ProjectIdeShortcuts.Action.PREVIOUS_TAB -> runEditorAction { cycleOpenTab(-1) }
+            ProjectIdeShortcuts.Action.LEAVE_IDE -> leaveIde()
+            ProjectIdeShortcuts.Action.SAVE -> runEditorAction { saveCurrent() }
+            ProjectIdeShortcuts.Action.QUICK_OPEN -> runEditorAction { showQuickOpen() }
+            ProjectIdeShortcuts.Action.FIND -> runEditorAction { showFind() }
+            ProjectIdeShortcuts.Action.CLOSE_TAB -> runEditorAction { closeActiveTab() }
+            ProjectIdeShortcuts.Action.NEXT_TAB -> runEditorAction { cycleOpenTab(1) }
+            ProjectIdeShortcuts.Action.SHELL -> launchTask("shell")
+            ProjectIdeShortcuts.Action.BUILD -> launchTask("build")
+            ProjectIdeShortcuts.Action.PREVIEW -> { showPanel(WorkspacePanel.PREVIEW); loadPreview() }
         }
-        if (event.isCtrlPressed && event.isShiftPressed) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_P -> { showCommandPalette(); return true }
-                KeyEvent.KEYCODE_TAB -> { runEditorAction { cycleOpenTab(-1) }; return true }
-                KeyEvent.KEYCODE_W -> { leaveIde(); return true }
-            }
-        }
-        if (event.isCtrlPressed && !event.isShiftPressed) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_S -> { runEditorAction { saveCurrent() }; return true }
-                KeyEvent.KEYCODE_P -> { runEditorAction { showQuickOpen() }; return true }
-                KeyEvent.KEYCODE_F -> { runEditorAction { showFind() }; return true }
-                KeyEvent.KEYCODE_W -> { runEditorAction { closeActiveTab() }; return true }
-                KeyEvent.KEYCODE_TAB -> { runEditorAction { cycleOpenTab(1) }; return true }
-                KeyEvent.KEYCODE_GRAVE -> { launchTask("shell"); return true }
-                KeyEvent.KEYCODE_B -> { launchTask("build"); return true }
-            }
-        }
-        if (keyCode == KeyEvent.KEYCODE_F5) {
-            showPanel(WorkspacePanel.PREVIEW)
-            loadPreview()
-            return true
-        }
-        return super.onKeyDown(keyCode, event)
+        return true
     }
 
     private fun runEditorAction(action: () -> Unit) {

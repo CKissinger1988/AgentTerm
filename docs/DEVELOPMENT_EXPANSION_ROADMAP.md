@@ -76,6 +76,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Terminal secondary-click dispatch deduplicates Android touch and generic mouse events, preserves the press-time clipboard/terminal routing, and releases forwarded buttons exactly once on release, cancellation or session change.
 
 - Rich pointer context menus offer clipboard, URL opening, output search, bookmarks, transcript export, split and confirmed close. Capability-driven actions are wired in the terminal and project IDE, with a scrollable popup bounded to the visible window. Phone and desktop extra-key settings are independent; desktop keys default to hidden.
+- IDE keyboard chords now resolve to one-shot actions on initial key-down. Held Ctrl+B, Ctrl+Grave, Ctrl+W, tab cycling and F5 cannot repeatedly launch builds/shells or close/switch tabs; repeat downs of recognized chords are consumed without action. Unrelated text, AltGr and system chords retain normal dispatch. Regression tests cover all existing chords; Galaxy/DeX focus and key timing remain device acceptance checks.
 - Exported `OPEN_SESSION` requests now require an Android Keystore authenticated handoff to launch directly. Ordinary internal handoffs expire after five minutes; notification handoffs have a separate token scope restricted to Shell/OpenCode at `/root` so they remain usable for the lifetime of the notification. Unauthenticated requests (including static launcher shortcuts) queue the exact requested kind and working directory for foreground confirmation after service, install and first-run readiness; malformed extras fail closed.
 
 **Remaining:** systematic Galaxy DeX acceptance testing of panel resizing, pointer input, context actions and persistence.
@@ -361,7 +362,7 @@ A phase is not complete merely because its documentation or UI entry point exist
 - Supervised TigerVNC, LXQt process group, and loopback-only noVNC viewer with readiness checks and clean shutdown.
 - SSH and RDP launchers are installed in the Linux desktop.
 - CI installs the actual desktop packages in an Ubuntu chroot, verifies the real viewer endpoint, and checks process cleanup.
-- Framebuffer resolution follows the measured Android desktop window, preserves aspect ratio, and is bounded for phone, DeX, and resized external-display windows.
+- Framebuffer startup resolution uses the measured Android desktop window, preserves aspect ratio, and is bounded for phone, DeX and external displays. Live window resizing currently scales the noVNC viewer; applying a new framebuffer geometry requires restarting the desktop. A validated live-resize protocol remains a roadmap requirement.
 - Per-session private runtime directory, removed after supervised shutdown, without changing the permissions of an inherited runtime directory. OpenCode provisioning uses bounded download and execution retries with ELF64 architecture, version execution and PATH-shadow checks.
 
 **Remaining acceptance:** user-run physical Galaxy DeX checks for keyboard/mouse input, resizing, multi-window behavior, and sustained desktop stability. CI does not replace hardware acceptance.
