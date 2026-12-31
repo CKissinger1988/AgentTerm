@@ -354,4 +354,65 @@ class ReviewedRepairPatchTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun existingFileModeChangeRequiresConfirmationAndAppliesWithoutStaging() {
+        val modeOnly = "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n"
+        val patch = ReviewedRepairPatch.parse(modeOnly).getOrThrow()
+        val change = patch.changes.single()
+        assertEquals(ReviewedRepairPatch.Operation.MODE, change.operation)
+        assertEquals("Change mode run.sh 100644 → 100755", change.description)
+        assertTrue(change.destructive)
+        assertTrue(ReviewedRepairPatch.parse(modeOnly.replace("100755", "100600")).isFailure)
+        assertTrue(ReviewedRepairPatch.parse(modeOnly.replace("new mode 100755", "new mode 100644")).isFailure)
+        assertTrue(ReviewedRepairPatch.parse("diff --git a/run.sh b/run.sh\nold mode 100644\n").isFailure)
+        val modeEdit = "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\nindex 8b2fe54..4935e13\n--- a/run.sh\n+++ b/run.sh\n@@ -1 +1,2 @@\n echo hi\n+echo more\n"
+        assertEquals(ReviewedRepairPatch.Operation.MODE_EDIT, ReviewedRepairPatch.parse(modeEdit).getOrThrow().changes.single().operation)
+        assertTrue(ReviewedRepairPatch.parse(modeEdit.substringBefore("--- a/run.sh")).isFailure)
+        assumeTrue(runCatching { ProcessBuilder("git", "--version").start().waitFor() == 0 }.getOrDefault(false))
+        val root = Files.createTempDirectory("repair-mode").toFile()
+        try {
+            fun run(command: String): Pair<Int, String> {
+                val process = ProcessBuilder("bash", "-c", command).directory(root).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().readText()
+                return process.waitFor() to output
+            }
+            fun ok(command: String): String {
+                val (status, output) = run(command)
+                assertEquals(output, 0, status)
+                return output
+            }
+            ok("git init -q && git config user.name Test && git config user.email test@example.invalid && git config commit.gpgsign false")
+            val script = File(root, "run.sh").apply { writeText("echo hi\n") }
+            ok("git add . && git commit -qm initial")
+            val head = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(patch)))!!
+            script.setExecutable(true)
+            assertNotEquals(0, run(ReviewedRepairPatch.command(patch, head)).first)
+            script.setExecutable(false)
+            ok(ReviewedRepairPatch.command(patch, head))
+            assertTrue(script.canExecute())
+            assertEquals("echo hi\n", script.readText())
+            assertTrue(ok("git diff --cached --name-only").isBlank())
+            ok(ReviewedRepairPatch.verificationPrefix(patch, head))
+            script.setExecutable(false)
+            assertNotEquals(0, run(ReviewedRepairPatch.verificationPrefix(patch, head)).first)
+            script.setExecutable(true)
+            script.writeText("changed\n")
+            assertNotEquals(0, run(ReviewedRepairPatch.verificationPrefix(patch, head)).first)
+            script.writeText("echo hi\n")
+            script.setExecutable(true)
+            ok(ReviewedRepairPatch.verificationPrefix(patch, head))
+            ok("git checkout -- run.sh && chmod 644 run.sh")
+            val editPatch = ReviewedRepairPatch.parse(modeEdit).getOrThrow()
+            val editHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(editPatch)))!!
+            ok(ReviewedRepairPatch.command(editPatch, editHead))
+            assertTrue(script.canExecute())
+            assertEquals("echo hi\necho more\n", script.readText())
+            assertTrue(ok("git diff --cached --name-only").isBlank())
+            ok(ReviewedRepairPatch.verificationPrefix(editPatch, editHead))
+            script.setExecutable(false)
+            assertNotEquals(0, run(ReviewedRepairPatch.verificationPrefix(editPatch, editHead)).first)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

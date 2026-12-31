@@ -3253,7 +3253,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         AlertDialog.Builder(this)
             .setTitle("Review agent repair")
-            .setMessage("Paste a standard Git unified diff for tracked text edits, new text files, text deletions, exact renames, exact copies, renames with text edits, or copies with text edits. Creating an executable new file, or copying a file, requires an extra confirmation before apply. Use a clean repository and pause other agents that are editing it. No changes are made by checking the patch." +
+            .setMessage("Paste a standard Git unified diff for tracked text edits, new text files, text deletions, exact renames, exact copies, renames with text edits, copies with text edits, or existing-file mode changes between 100644 and 100755. Creating an executable new file, copying a file, or changing a file mode requires an extra confirmation before apply. Use a clean repository and pause other agents that are editing it. No changes are made by checking the patch." +
                 (failure?.let { "\n\nLinked failure: ${it.task} · ${android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", it.startedAt)}" } ?: ""))
             .setView(input)
             .setNegativeButton("Cancel", null)
@@ -3361,8 +3361,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val copyNote = if (patch.changes.any { it.operation == ReviewedRepairPatch.Operation.COPY || it.operation == ReviewedRepairPatch.Operation.COPY_EDIT }) {
             "\n\nA copied file keeps the source file mode. The source file stays in place. ClydeVibe does not run copied files."
         } else ""
-        AlertDialog.Builder(this).setTitle("Confirm deletions, renames, copies, or executable creation")
-            .setMessage(ops.joinToString("\n") { it.description } + executableNote + copyNote +
+        val modeNote = if (patch.changes.any { it.operation == ReviewedRepairPatch.Operation.MODE || it.operation == ReviewedRepairPatch.Operation.MODE_EDIT }) {
+            "\n\nA mode change updates the working-tree executable bit. ClydeVibe does not run the file."
+        } else ""
+        AlertDialog.Builder(this).setTitle("Confirm deletions, renames, copies, mode changes, or executable creation")
+            .setMessage(ops.joinToString("\n") { it.description } + executableNote + copyNote + modeNote +
                 "\n\nThe working tree will change. Git HEAD remains unchanged; nothing is committed or staged.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Confirm operations") { _, _ -> if (repairReady()) runRepairPatch(patch, head, failure) }.show()

@@ -8,10 +8,17 @@ internal object ReviewedRepairPatch {
     private val hunk = Regex("@@ -([0-9]+)(?:,([0-9]+))? \\+([0-9]+)(?:,([0-9]+))? @@.*")
     private val headPattern = Regex("[0-9a-f]{40}|[0-9a-f]{64}")
 
-    enum class Operation { MODIFY, CREATE, CREATE_EXECUTABLE, DELETE, RENAME, RENAME_EDIT, COPY, COPY_EDIT }
-    data class Change(val operation: Operation, val source: String?, val destination: String?) {
+    enum class Operation { MODIFY, CREATE, CREATE_EXECUTABLE, DELETE, RENAME, RENAME_EDIT, COPY, COPY_EDIT, MODE, MODE_EDIT }
+    data class Change(
+        val operation: Operation,
+        val source: String?,
+        val destination: String?,
+        val fromMode: String? = null,
+        val toMode: String? = null,
+    ) {
         val destructive: Boolean get() = operation in setOf(
-            Operation.CREATE_EXECUTABLE, Operation.DELETE, Operation.RENAME, Operation.RENAME_EDIT, Operation.COPY, Operation.COPY_EDIT)
+            Operation.CREATE_EXECUTABLE, Operation.DELETE, Operation.RENAME, Operation.RENAME_EDIT,
+            Operation.COPY, Operation.COPY_EDIT, Operation.MODE, Operation.MODE_EDIT)
         val description: String get() = when (operation) {
             Operation.MODIFY -> "Modify $source"
             Operation.CREATE -> "Create $destination"
@@ -21,6 +28,8 @@ internal object ReviewedRepairPatch {
             Operation.RENAME_EDIT -> "Rename and edit $source → $destination"
             Operation.COPY -> "Copy $source → $destination"
             Operation.COPY_EDIT -> "Copy and edit $source → $destination"
+            Operation.MODE -> "Change mode $source $fromMode → $toMode"
+            Operation.MODE_EDIT -> "Change mode and edit $source $fromMode → $toMode"
         }
     }
     data class Patch internal constructor(val text: String, val changes: List<Change>) {
@@ -74,6 +83,18 @@ internal object ReviewedRepairPatch {
                     i++
                     Change(Operation.DELETE, source, null)
                 }
+                lines.getOrNull(i)?.startsWith("old mode ") == true -> {
+                    val fromMode = lines[i].removePrefix("old mode ")
+                    val toMode = lines.getOrNull(i + 1)?.removePrefix("new mode ").orEmpty()
+                    require(lines.getOrNull(i + 1) == "new mode $toMode") { "Expected matching old and new file modes." }
+                    require(fromMode in supportedModes && toMode in supportedModes && fromMode != toMode) {
+                        "Only 100644 and 100755 mode changes are supported."
+                    }
+                    i += 2
+                    val next = lines.getOrNull(i)
+                    val edited = next != null && !next.startsWith("diff --git ")
+                    Change(if (edited) Operation.MODE_EDIT else Operation.MODE, source, destination, fromMode, toMode)
+                }
                 else -> Change(Operation.MODIFY, source, destination)
             }
             changes += change
@@ -84,8 +105,8 @@ internal object ReviewedRepairPatch {
                 }
                 paths += path
             }
-            // Pure renames and copies have no text hunks.
-            if (change.operation == Operation.RENAME || change.operation == Operation.COPY) continue
+            // Pure renames, copies, and mode-only changes have no text hunks.
+            if (change.operation == Operation.RENAME || change.operation == Operation.COPY || change.operation == Operation.MODE) continue
             if (i < lines.size && index.matches(lines[i])) i++
             val oldHeader = change.source?.let { "--- a/$it" } ?: "--- /dev/null"
             val newHeader = change.destination?.let { "+++ b/$it" } ?: "+++ /dev/null"
@@ -117,10 +138,15 @@ internal object ReviewedRepairPatch {
                 }
             }
             require(hunks > 0 && hasTextChange) { "Edited file operations must contain a text change." }
+            if (change.operation == Operation.MODE_EDIT) {
+                require(change.fromMode in supportedModes && change.toMode in supportedModes)
+            }
         }
         require(paths.isNotEmpty()) { "Paste a unified Git diff first." }
         Patch(text, changes.toList())
     }
+
+    private val supportedModes = setOf("100644", "100755")
 
     private fun count(value: String): Int =
         if (value.isEmpty()) 1 else value.toIntOrNull()?.takeIf { it in 0..MAX_CHARS }
@@ -157,7 +183,17 @@ internal object ReviewedRepairPatch {
         for (change in patch.changes) {
             change.source?.let { path ->
                 appendLine("entry=\$(git ls-files --stage -- ${quote(path)})")
-                appendLine("case \"\$entry\" in 100644\\ *|100755\\ *) ;; *) echo 'Patch source is not a tracked regular file.'; exit 1;; esac")
+                val expectedMode = change.fromMode
+                if (expectedMode != null) {
+                    appendLine("case \"\$entry\" in $expectedMode\\ *) ;; *) echo 'Patch source mode does not match the reviewed old mode.'; exit 1;; esac")
+                    if (expectedMode == "100755") {
+                        appendLine("test -x ${quote(path)} || { echo 'Patch source mode does not match the reviewed old mode.'; exit 1; }")
+                    } else {
+                        appendLine("test ! -x ${quote(path)} || { echo 'Patch source mode does not match the reviewed old mode.'; exit 1; }")
+                    }
+                } else {
+                    appendLine("case \"\$entry\" in 100644\\ *|100755\\ *) ;; *) echo 'Patch source is not a tracked regular file.'; exit 1;; esac")
+                }
                 appendLine("test -f ${quote(path)} && test ! -L ${quote(path)} || { echo 'Patch source is not a regular file.'; exit 1; }")
             }
             if (change.operation in setOf(Operation.CREATE, Operation.CREATE_EXECUTABLE, Operation.RENAME, Operation.RENAME_EDIT, Operation.COPY, Operation.COPY_EDIT)) {
@@ -200,6 +236,20 @@ internal object ReviewedRepairPatch {
                 } else {
                     appendLine("printf '%s' ${quote(patch.text)} | python3 -I -c ${quote(COPY_EDIT_VERIFY)} $source $destination || { echo 'Verification blocked: reviewed copy edit not present.'; exit 2; }")
                 }
+            }
+        }
+        for (change in patch.changes) {
+            if (change.operation != Operation.MODE && change.operation != Operation.MODE_EDIT) continue
+            val path = quote(requireNotNull(change.source))
+            val toMode = requireNotNull(change.toMode)
+            appendLine("test -f $path && test ! -L $path || { echo 'Verification blocked: reviewed mode change not present.'; exit 2; }")
+            if (toMode == "100755") {
+                appendLine("test -x $path || { echo 'Verification blocked: reviewed mode change not present.'; exit 2; }")
+            } else {
+                appendLine("test ! -x $path || { echo 'Verification blocked: reviewed mode change not present.'; exit 2; }")
+            }
+            if (change.operation == Operation.MODE) {
+                appendLine("git cat-file blob HEAD:$path | cmp -s - $path || { echo 'Verification blocked: reviewed mode change not present.'; exit 2; }")
             }
         }
         appendLine("echo 'Reviewed repair preflight passed; starting configured task.'")
