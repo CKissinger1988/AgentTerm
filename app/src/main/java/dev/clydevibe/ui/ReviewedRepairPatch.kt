@@ -3,7 +3,7 @@ package dev.clydevibe.ui
 /** Bounded, review-gated Git text, binary, and file operations. No agent-supplied shell is executed. */
 internal object ReviewedRepairPatch {
     const val MAX_CHARS = 24_000
-    private val header = Regex("diff --git a/([A-Za-z0-9._/-]+) b/([A-Za-z0-9._/-]+)")
+    private val header = Regex("diff --git .*")
     private val index = Regex("index [0-9a-f]+\\.\\.[0-9a-f]+(?: 100(?:644|755))?")
     private val hunk = Regex("@@ -([0-9]+)(?:,([0-9]+))? \\+([0-9]+)(?:,([0-9]+))? @@.*")
     private val binaryBlock = Regex("(literal|delta) (0|[1-9][0-9]{0,6})")
@@ -62,9 +62,9 @@ internal object ReviewedRepairPatch {
         while (i < lines.size) {
             while (i < lines.size && lines[i].isEmpty()) i++
             if (i == lines.size) break
-            val match = header.matchEntire(lines[i++]) ?: error("Expected a standard diff --git header.")
-            val source = match.groupValues[1]
-            val destination = match.groupValues[2]
+            val headerLine = lines[i++]
+            require(header.matches(headerLine)) { "Expected a standard diff --git header." }
+            val (source, destination) = parseDiffGitHeader(headerLine, lines, i)
             require(safePath(source) && safePath(destination)) { "Only safe repository-relative paths are supported." }
             val change = when {
                 source != destination -> {
@@ -85,11 +85,11 @@ internal object ReviewedRepairPatch {
                     val from = lines.getOrNull(i)
                     val to = lines.getOrNull(i + 1)
                     when {
-                        from == "rename from $source" && to == "rename to $destination" -> {
+                        pathAfter(from, "rename from ") == source && pathAfter(to, "rename to ") == destination -> {
                             i += 2
                             Change(if (similarity == 100) Operation.RENAME else Operation.RENAME_EDIT, source, destination, fromMode, toMode)
                         }
-                        from == "copy from $source" && to == "copy to $destination" -> {
+                        pathAfter(from, "copy from ") == source && pathAfter(to, "copy to ") == destination -> {
                             i += 2
                             Change(if (similarity == 100) Operation.COPY else Operation.COPY_EDIT, source, destination, fromMode, toMode)
                         }
@@ -151,9 +151,8 @@ internal object ReviewedRepairPatch {
             require(lines.getOrNull(i) != "GIT binary patch" && !lines.getOrNull(i).orEmpty().startsWith("Binary files ")) {
                 "Binary patches require a Git index line and a GIT binary patch section."
             }
-            val oldHeader = change.source?.let { "--- a/$it" } ?: "--- /dev/null"
-            val newHeader = change.destination?.let { "+++ b/$it" } ?: "+++ /dev/null"
-            require(lines.getOrNull(i++) == oldHeader && lines.getOrNull(i++) == newHeader) {
+            require(matchesFileHeader(lines.getOrNull(i++), "---", change.source) &&
+                matchesFileHeader(lines.getOrNull(i++), "+++", change.destination)) {
                 "Expected matching text headers; binary and mode changes are not supported."
             }
             var hunks = 0
@@ -222,9 +221,162 @@ internal object ReviewedRepairPatch {
             ?: error("Unsupported hunk length.")
 
     private fun safePath(path: String): Boolean =
-        path.length <= 240 && path.split('/').all {
+        path.length <= 240 && path.none { it.isISOControl() } && path.split('/').all {
             it.isNotEmpty() && it != "." && it != ".." && !it.equals(".git", ignoreCase = true)
         }
+
+    private fun parseDiffGitHeader(line: String, lines: List<String>, start: Int): Pair<String, String> {
+        require(line.startsWith("diff --git ")) { "Expected a standard diff --git header." }
+        val rest = line.removePrefix("diff --git ")
+        val paths = when {
+            rest.startsWith("\"") -> {
+                val first = readQuotedPath(rest, 0)
+                require(first.second < rest.length && rest[first.second] == ' ') { "Expected a standard diff --git header." }
+                first.first to readHeaderPath(rest, first.second + 1)
+            }
+            rest.contains(" \"") -> {
+                val quoted = rest.indexOf(" \"")
+                require(quoted > 0) { "Expected a standard diff --git header." }
+                rest.substring(0, quoted) to readQuotedPath(rest, quoted + 1).also {
+                    require(it.second == rest.length) { "Expected a standard diff --git header." }
+                }.first
+            }
+            else -> return resolveUnquotedHeader(rest, lines, start)
+        }
+        return stripSide(paths.first, "a/") to stripSide(paths.second, "b/")
+    }
+
+    private fun resolveUnquotedHeader(rest: String, lines: List<String>, start: Int): Pair<String, String> {
+        require(rest.startsWith("a/")) { "Expected a standard diff --git header." }
+        val candidates = mutableListOf<Pair<String, String>>()
+        var split = rest.indexOf(" b/")
+        while (split >= 0) {
+            val source = rest.substring(2, split)
+            val destination = rest.substring(split + 3)
+            if (safePath(source) && safePath(destination)) candidates += source to destination
+            split = rest.indexOf(" b/", split + 1)
+        }
+        require(candidates.isNotEmpty()) { "Expected a standard diff --git header." }
+        if (candidates.size == 1) return candidates.single()
+        val hinted = headerHints(lines, start)
+        val matched = candidates.filter { candidate ->
+            (hinted.first == null || hinted.first == candidate.first) &&
+                (hinted.second == null || hinted.second == candidate.second)
+        }
+        if (matched.size == 1 && (hinted.first != null || hinted.second != null)) return matched.single()
+        val samePath = candidates.filter { it.first == it.second }
+        require(samePath.size == 1 && hinted.first == null && hinted.second == null) {
+            "Expected a standard diff --git header."
+        }
+        return samePath.single()
+    }
+
+    private fun headerHints(lines: List<String>, start: Int): Pair<String?, String?> {
+        var source: String? = null
+        var destination: String? = null
+        var index = start
+        while (index < lines.size && !lines[index].startsWith("diff --git ")) {
+            val line = lines[index]
+            pathAfter(line, "rename from ")?.let { source = it }
+            pathAfter(line, "copy from ")?.let { source = it }
+            pathAfter(line, "rename to ")?.let { destination = it }
+            pathAfter(line, "copy to ")?.let { destination = it }
+            fileHeaderPath(line, "---")?.let { source = it }
+            fileHeaderPath(line, "+++")?.let { destination = it }
+            index++
+        }
+        return source to destination
+    }
+
+    private fun readQuotedPath(text: String, start: Int): Pair<String, Int> {
+        require(start < text.length && text[start] == '"') { "Expected a standard diff --git header." }
+        var index = start + 1
+        while (index < text.length) {
+            when (text[index]) {
+                '"' -> return unquoteGitPath(text.substring(start, index + 1)) to index + 1
+                '\\' -> {
+                    require(index + 1 < text.length) { "Unterminated quoted Git path." }
+                    index += 2
+                }
+                else -> index++
+            }
+        }
+        error("Unterminated quoted Git path.")
+    }
+
+    private fun readHeaderPath(text: String, start: Int): String {
+        require(start < text.length) { "Expected a standard diff --git header." }
+        return if (text[start] == '"') {
+            val quoted = readQuotedPath(text, start)
+            require(quoted.second == text.length) { "Expected a standard diff --git header." }
+            quoted.first
+        } else text.substring(start)
+    }
+
+    private fun stripSide(token: String, prefix: String): String {
+        require(token.startsWith(prefix)) { "Expected a standard diff --git header." }
+        return token.removePrefix(prefix)
+    }
+
+    private fun pathAfter(line: String?, prefix: String): String? {
+        if (line == null || !line.startsWith(prefix)) return null
+        val token = line.removePrefix(prefix)
+        return if (token.startsWith("\"")) unquoteGitPath(token) else token
+    }
+
+    private fun matchesFileHeader(line: String?, marker: String, path: String?): Boolean {
+        if (line == null) return false
+        val trimmed = if (line.endsWith('\t')) line.dropLast(1) else line
+        if (path == null) return trimmed == "$marker /dev/null"
+        return fileHeaderPath(trimmed, marker) == path
+    }
+
+    private fun fileHeaderPath(line: String, marker: String): String? {
+        val trimmed = if (line.endsWith('\t')) line.dropLast(1) else line
+        if (!trimmed.startsWith("$marker ")) return null
+        val token = trimmed.removePrefix("$marker ")
+        if (token == "/dev/null") return null
+        val prefix = if (marker == "---") "a/" else "b/"
+        val decoded = if (token.startsWith("\"")) unquoteGitPath(token) else token
+        return decoded.removePrefix(prefix).takeIf { decoded.startsWith(prefix) }
+    }
+
+    private fun unquoteGitPath(token: String): String {
+        require(token.length >= 2 && token.first() == '"' && token.last() == '"') { "Invalid quoted Git path." }
+        val bytes = ArrayList<Byte>()
+        var index = 1
+        val end = token.length - 1
+        while (index < end) {
+            val char = token[index++]
+            if (char != '\\') {
+                require(char.code <= 0x7f) { "Invalid quoted Git path." }
+                bytes += char.code.toByte()
+                continue
+            }
+            require(index < end) { "Invalid quoted Git path." }
+            when (val escaped = token[index++]) {
+                '"' -> bytes += '"'.code.toByte()
+                '\\' -> bytes += '\\'.code.toByte()
+                't' -> bytes += '\t'.code.toByte()
+                'n' -> bytes += '\n'.code.toByte()
+                'r' -> bytes += '\r'.code.toByte()
+                in '0'..'7' -> {
+                    var value = escaped - '0'
+                    var digits = 1
+                    while (digits < 3 && index < end && token[index] in '0'..'7') {
+                        value = value * 8 + (token[index++] - '0')
+                        digits++
+                    }
+                    require(value <= 0xff) { "Invalid quoted Git path." }
+                    bytes += value.toByte()
+                }
+                else -> error("Invalid quoted Git path.")
+            }
+        }
+        val decoded = bytes.toByteArray().toString(Charsets.UTF_8)
+        require(decoded.toByteArray(Charsets.UTF_8).contentEquals(bytes.toByteArray())) { "Invalid quoted Git path." }
+        return decoded
+    }
 
     private fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
@@ -342,16 +494,117 @@ import pathlib, sys
 source, destination = sys.argv[1], sys.argv[2]
 text = sys.stdin.read().replace("\r\n", "\n")
 lines = text.split("\n")
-start = next((i for i, line in enumerate(lines) if line == "diff --git a/%s b/%s" % (source, destination)), None)
+def unquote(token):
+    if not token.startswith('"'):
+        return token
+    if len(token) < 2 or not token.endswith('"'):
+        raise SystemExit(2)
+    out = bytearray()
+    index = 1
+    end = len(token) - 1
+    while index < end:
+        char = token[index]
+        index += 1
+        if char != '\\':
+            code = ord(char)
+            if code > 127:
+                raise SystemExit(2)
+            out.append(code)
+            continue
+        if index >= end:
+            raise SystemExit(2)
+        escaped = token[index]
+        index += 1
+        if escaped in '"\\':
+            out.append(ord(escaped))
+        elif escaped == 't':
+            out.append(9)
+        elif escaped == 'n':
+            out.append(10)
+        elif escaped == 'r':
+            out.append(13)
+        elif escaped in '01234567':
+            value = ord(escaped) - 48
+            digits = 1
+            while digits < 3 and index < end and token[index] in '01234567':
+                value = value * 8 + ord(token[index]) - 48
+                index += 1
+                digits += 1
+            if value > 255:
+                raise SystemExit(2)
+            out.append(value)
+        else:
+            raise SystemExit(2)
+    return out.decode('utf-8')
+
+def read_quoted(text, start):
+    if start >= len(text) or text[start] != '"':
+        raise SystemExit(2)
+    index = start + 1
+    while index < len(text):
+        if text[index] == '"':
+            return unquote(text[start:index + 1]), index + 1
+        if text[index] == '\\':
+            index += 2
+        else:
+            index += 1
+    raise SystemExit(2)
+
+def header_paths(line):
+    if not line.startswith("diff --git "):
+        return None
+    rest = line[len("diff --git "):]
+    try:
+        if rest.startswith('"'):
+            first, index = read_quoted(rest, 0)
+            if index >= len(rest) or rest[index] != ' ':
+                return None
+            second = unquote(rest[index + 1:]) if rest[index + 1:].startswith('"') else rest[index + 1:]
+        elif ' "' in rest:
+            split = rest.index(' "')
+            first = rest[:split]
+            second, index = read_quoted(rest, split + 1)
+            if index != len(rest):
+                return None
+        else:
+            marker = " b/"
+            found = []
+            split = rest.find(marker)
+            while split >= 0:
+                left = rest[2:split] if rest.startswith("a/") else ""
+                right = rest[split + 3:]
+                if left and right:
+                    found.append((left, right))
+                split = rest.find(marker, split + 1)
+            exact = [pair for pair in found if pair == (source, destination)]
+            if len(exact) == 1:
+                return exact[0]
+            if len(found) == 1:
+                return found[0]
+            return None
+        if first.startswith("a/") and second.startswith("b/"):
+            return first[2:], second[2:]
+    except Exception:
+        return None
+    return None
+
+def file_header(line, marker, side, path):
+    trimmed = line[:-1] if line.endswith('\t') else line
+    if not trimmed.startswith(marker + " "):
+        return False
+    token = trimmed[len(marker) + 1:]
+    decoded = unquote(token) if token.startswith('"') else token
+    return decoded == side + "/" + path
+
+start = next((i for i, line in enumerate(lines) if header_paths(line) == (source, destination)), None)
 if start is None:
     raise SystemExit(2)
 end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("diff --git ")), len(lines))
 section = lines[start:end]
-try:
-    header = section.index("--- a/%s" % source)
-except ValueError:
+header = next((i for i, line in enumerate(section) if file_header(line, "---", "a", source)), None)
+if header is None:
     raise SystemExit(2)
-if header + 1 >= len(section) or section[header + 1] != "+++ b/%s" % destination:
+if header + 1 >= len(section) or not file_header(section[header + 1], "+++", "b", destination):
     raise SystemExit(2)
 body = pathlib.Path(source).read_bytes()
 if b"\r" in body:
@@ -426,7 +679,101 @@ import pathlib, sys, zlib
 source, destination = sys.argv[1], sys.argv[2]
 text = sys.stdin.read().replace("\r\n", "\n")
 lines = text.split("\n")
-start = next((i for i, line in enumerate(lines) if line == "diff --git a/%s b/%s" % (source, destination)), None)
+def unquote(token):
+    if not token.startswith('"'):
+        return token
+    if len(token) < 2 or not token.endswith('"'):
+        raise SystemExit(2)
+    out = bytearray()
+    index = 1
+    end = len(token) - 1
+    while index < end:
+        char = token[index]
+        index += 1
+        if char != '\\':
+            code = ord(char)
+            if code > 127:
+                raise SystemExit(2)
+            out.append(code)
+            continue
+        if index >= end:
+            raise SystemExit(2)
+        escaped = token[index]
+        index += 1
+        if escaped in '"\\':
+            out.append(ord(escaped))
+        elif escaped == 't':
+            out.append(9)
+        elif escaped == 'n':
+            out.append(10)
+        elif escaped == 'r':
+            out.append(13)
+        elif escaped in '01234567':
+            value = ord(escaped) - 48
+            digits = 1
+            while digits < 3 and index < end and token[index] in '01234567':
+                value = value * 8 + ord(token[index]) - 48
+                index += 1
+                digits += 1
+            if value > 255:
+                raise SystemExit(2)
+            out.append(value)
+        else:
+            raise SystemExit(2)
+    return out.decode('utf-8')
+
+def read_quoted(text, start):
+    if start >= len(text) or text[start] != '"':
+        raise SystemExit(2)
+    index = start + 1
+    while index < len(text):
+        if text[index] == '"':
+            return unquote(text[start:index + 1]), index + 1
+        if text[index] == '\\':
+            index += 2
+        else:
+            index += 1
+    raise SystemExit(2)
+
+def header_paths(line):
+    if not line.startswith("diff --git "):
+        return None
+    rest = line[len("diff --git "):]
+    try:
+        if rest.startswith('"'):
+            first, index = read_quoted(rest, 0)
+            if index >= len(rest) or rest[index] != ' ':
+                return None
+            second = unquote(rest[index + 1:]) if rest[index + 1:].startswith('"') else rest[index + 1:]
+        elif ' "' in rest:
+            split = rest.index(' "')
+            first = rest[:split]
+            second, index = read_quoted(rest, split + 1)
+            if index != len(rest):
+                return None
+        else:
+            marker = " b/"
+            found = []
+            split = rest.find(marker)
+            while split >= 0:
+                left = rest[2:split] if rest.startswith("a/") else ""
+                right = rest[split + 3:]
+                if left and right:
+                    found.append((left, right))
+                split = rest.find(marker, split + 1)
+            exact = [pair for pair in found if pair == (source, destination)]
+            if len(exact) == 1:
+                return exact[0]
+            if len(found) == 1:
+                return found[0]
+            return None
+        if first.startswith("a/") and second.startswith("b/"):
+            return first[2:], second[2:]
+    except Exception:
+        return None
+    return None
+
+start = next((i for i, line in enumerate(lines) if header_paths(line) == (source, destination)), None)
 if start is None:
     raise SystemExit(2)
 end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("diff --git ")), len(lines))

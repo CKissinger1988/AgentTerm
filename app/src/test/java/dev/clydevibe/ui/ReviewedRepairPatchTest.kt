@@ -790,4 +790,116 @@ class ReviewedRepairPatchTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun spacedQuotedAndUtf8PathsParseApplyAndVerify() {
+        val spaced = "diff --git a/foo bar.txt b/foo bar.txt\n--- a/foo bar.txt\t\n+++ b/foo bar.txt\t\n@@ -1 +1 @@\n-old\n+new\n"
+        assertEquals(listOf("foo bar.txt"), ReviewedRepairPatch.parse(spaced).getOrThrow().paths)
+        val quoted = "diff --git \"a/say \\\"hi\\\".txt\" \"b/say \\\"hi\\\".txt\"\n--- \"a/say \\\"hi\\\".txt\"\t\n+++ \"b/say \\\"hi\\\".txt\"\t\n@@ -1 +1 @@\n-old\n+new\n"
+        assertEquals(listOf("say \"hi\".txt"), ReviewedRepairPatch.parse(quoted).getOrThrow().paths)
+        val ambiguous = "diff --git a/foo b/bar.txt b/foo b/bar.txt\n--- a/foo b/bar.txt\t\n+++ b/foo b/bar.txt\t\n@@ -1 +1 @@\n-old\n+new\n"
+        assertEquals(listOf("foo b/bar.txt"), ReviewedRepairPatch.parse(ambiguous).getOrThrow().paths)
+        assertTrue(ReviewedRepairPatch.parse("diff --git a/foo b/bar.txt b/foo b/bar.txt\nold mode 100644\nnew mode 100755\n").isSuccess)
+        assertTrue(ReviewedRepairPatch.parse(spaced.replace("foo bar.txt", "../foo bar.txt")).isFailure)
+        assumeTrue(runCatching { ProcessBuilder("git", "--version").start().waitFor() == 0 }.getOrDefault(false))
+        assumeTrue(runCatching { ProcessBuilder("python3", "--version").start().waitFor() == 0 }.getOrDefault(false))
+        val root = Files.createTempDirectory("repair-spaced-paths").toFile()
+        try {
+            fun run(command: String): Pair<Int, String> {
+                val process = ProcessBuilder("bash", "-c", command).directory(root).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().readText()
+                return process.waitFor() to output
+            }
+            fun ok(command: String): String {
+                val (status, output) = run(command)
+                assertEquals(output, 0, status)
+                return output
+            }
+            fun gitDiff(vararg args: String): String {
+                val process = ProcessBuilder(listOf("git") + args).directory(root).start()
+                val output = process.inputStream.bufferedReader().readText()
+                assertEquals(output, 0, process.waitFor())
+                return output
+            }
+            ok("git init -q && git config user.name Test && git config user.email test@example.invalid && git config commit.gpgsign false && git config diff.renames copies")
+            File(root, "foo bar.txt").writeText("old\n")
+            File(root, "say \"hi\".txt").writeText("old\n")
+            File(root, "café.txt").writeText("old\n")
+            File(root, "foo b").mkdir()
+            File(root, "foo b/bar.txt").writeText("old\n")
+            File(root, "src name.txt").writeText("first\nold\nlast\n")
+            ok("git add . && git commit -qm initial")
+
+            File(root, "foo bar.txt").writeText("new\n")
+            val spacedPatch = ReviewedRepairPatch.parse(gitDiff("diff", "--", "foo bar.txt")).getOrThrow()
+            ok("git checkout -q -- .")
+            val spacedHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(spacedPatch)))!!
+            ok(ReviewedRepairPatch.command(spacedPatch, spacedHead))
+            assertEquals("new\n", File(root, "foo bar.txt").readText())
+            ok(ReviewedRepairPatch.verificationPrefix(spacedPatch, spacedHead))
+            ok("git reset --hard -q HEAD")
+
+            File(root, "say \"hi\".txt").writeText("new\n")
+            val quotedPatch = ReviewedRepairPatch.parse(gitDiff("diff", "--", "say \"hi\".txt")).getOrThrow()
+            ok("git checkout -q -- .")
+            val quotedHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(quotedPatch)))!!
+            ok(ReviewedRepairPatch.command(quotedPatch, quotedHead))
+            assertEquals("new\n", File(root, "say \"hi\".txt").readText())
+            ok("git reset --hard -q HEAD")
+
+            File(root, "café.txt").writeText("new\n")
+            val utfPatch = ReviewedRepairPatch.parse(gitDiff("-c", "core.quotepath=true", "diff", "--", "café.txt")).getOrThrow()
+            assertEquals(listOf("café.txt"), utfPatch.paths)
+            ok("git checkout -q -- .")
+            val utfHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(utfPatch)))!!
+            ok(ReviewedRepairPatch.command(utfPatch, utfHead))
+            assertEquals("new\n", File(root, "café.txt").readText())
+            ok("git reset --hard -q HEAD")
+
+            File(root, "foo b/bar.txt").writeText("new\n")
+            val dirPatch = ReviewedRepairPatch.parse(gitDiff("diff", "--", "foo b/bar.txt")).getOrThrow()
+            assertEquals(listOf("foo b/bar.txt"), dirPatch.paths)
+            ok("git checkout -q -- .")
+            val dirHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(dirPatch)))!!
+            ok(ReviewedRepairPatch.command(dirPatch, dirHead))
+            assertEquals("new\n", File(root, "foo b/bar.txt").readText())
+            ok("git reset --hard -q HEAD")
+
+            ok("git mv \"say \\\"hi\\\".txt\" \"other name.txt\"")
+            val renamePatch = ReviewedRepairPatch.parse(gitDiff("diff", "--cached", "-M")).getOrThrow()
+            assertEquals(ReviewedRepairPatch.Operation.RENAME, renamePatch.changes.single().operation)
+            ok("git reset --hard -q HEAD && git clean -fdq")
+            val renameHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(renamePatch)))!!
+            ok(ReviewedRepairPatch.command(renamePatch, renameHead))
+            assertFalse(File(root, "say \"hi\".txt").exists())
+            assertEquals("old\n", File(root, "other name.txt").readText())
+            ok(ReviewedRepairPatch.verificationPrefix(renamePatch, renameHead))
+            ok("git reset --hard -q HEAD && git clean -fdq")
+
+            File(root, "copy name.txt").writeText("first\nnew\nlast\n")
+            ok("git add \"copy name.txt\"")
+            val copyPatch = ReviewedRepairPatch.parse(gitDiff("diff", "--cached", "-C", "--find-copies-harder")).getOrThrow()
+            assertEquals(ReviewedRepairPatch.Operation.COPY_EDIT, copyPatch.changes.single().operation)
+            ok("git reset --hard -q HEAD && git clean -fdq")
+            val copyHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(copyPatch)))!!
+            ok(ReviewedRepairPatch.command(copyPatch, copyHead))
+            assertEquals("first\nold\nlast\n", File(root, "src name.txt").readText())
+            assertEquals("first\nnew\nlast\n", File(root, "copy name.txt").readText())
+            ok(ReviewedRepairPatch.verificationPrefix(copyPatch, copyHead))
+            ok("git reset --hard -q HEAD && git clean -fdq")
+
+            File(root, "blob name.bin").writeBytes(byteArrayOf(0, 1, 2, 3))
+            ok("git add \"blob name.bin\" && git commit -qm binary")
+            File(root, "blob name.bin").writeBytes(byteArrayOf(0, 9, 2, 3))
+            val binaryPatch = ReviewedRepairPatch.parse(gitDiff("diff", "--binary", "--", "blob name.bin")).getOrThrow()
+            assertTrue(binaryPatch.changes.single().binary)
+            assertEquals(listOf("blob name.bin"), binaryPatch.paths)
+            ok("git checkout -q -- .")
+            val binaryHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(binaryPatch)))!!
+            ok(ReviewedRepairPatch.command(binaryPatch, binaryHead))
+            assertTrue(File(root, "blob name.bin").readBytes().contentEquals(byteArrayOf(0, 9, 2, 3)))
+            ok(ReviewedRepairPatch.verificationPrefix(binaryPatch, binaryHead))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }
