@@ -338,6 +338,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "flake.lock"))) {
+            val outcome = runCatching { checkFlakeLock(project) }.getOrElse {
+                Outcome(emptyList(), "flake.lock: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -346,7 +353,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, or environment.yml with conda-lock.yml)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, or flake.nix with flake.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -6178,4 +6185,193 @@ internal object LockfileConsistencyCheck {
     private val condaPlatform = Regex("""[A-Za-z0-9][A-Za-z0-9._-]{0,63}""")
     private data class CondaDecl(val section: String, val name: String, val exactVersion: String?)
     private data class CondaLockEntry(val version: String, val conflict: Boolean)
+
+    /** Compares root flake.nix input declarations with flake.lock root inputs. */
+    private fun checkFlakeLock(project: File): Outcome {
+        val manifestFile = File(project, "flake.nix")
+        val lockFile = File(project, "flake.lock")
+        if (!present(manifestFile)) return Outcome(emptyList(), "flake.lock: no flake.nix present.")
+        val declared = parseFlakeInputs(readText(manifestFile, MANIFEST_BYTES))
+        val lockText = readText(lockFile, LOCK_BYTES)
+        assertJsonUniqueObjectKeys(lockText)
+        val locked = parseFlakeLock(JSONObject(lockText))
+        val rows = declared.map { input ->
+            val node = locked[input.name]
+            val status = when {
+                node == null -> Status.MISSING_FROM_LOCK
+                input.exactRev == null -> Status.UNCHECKED
+                node == input.exactRev -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("flake.lock", "inputs", input.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "flake.lock",
+            rows,
+            "flake.nix input names compare with flake.lock root inputs. " +
+                "A URL that pins a 40-character revision compares with the locked revision; an input without that pin stays unchecked when the lock contains it. " +
+                "Follows overrides, transitive nodes, nar hashes, and full resolution are not compared. " +
+                "No nix or package manager command was executed.",
+        )
+    }
+
+    private fun parseFlakeInputs(text: String): List<FlakeInput> {
+        val result = mutableListOf<FlakeInput>()
+        val seen = mutableSetOf<String>()
+        var inAttrset = false
+        var blockName: String? = null
+        var blockUrl: String? = null
+        var sawOutputs = false
+        fun finishBlock() {
+            val name = blockName ?: return
+            val url = blockUrl ?: error("flake.nix input is missing a url")
+            addFlakeInput(result, seen, name, url)
+            blockName = null
+            blockUrl = null
+        }
+        for (raw in text.lineSequence()) {
+            val line = stripNixComment(raw).trim()
+            if (line.isEmpty()) continue
+            if (line.startsWith("outputs")) {
+                finishBlock()
+                require(!inAttrset) { "flake.nix inputs block is incomplete" }
+                sawOutputs = true
+                break
+            }
+            if (blockName != null) {
+                if (line == "};" || line == "}") {
+                    finishBlock()
+                    continue
+                }
+                val url = flakeBlockUrl.matchEntire(line)
+                if (url != null) {
+                    require(blockUrl == null) { "Duplicate flake.nix input url" }
+                    blockUrl = url.groupValues[1]
+                    continue
+                }
+                require(flakeBlockFlag.matches(line)) { "Unsupported flake.nix input block" }
+                continue
+            }
+            if (line == "inputs = {" || line == "inputs={") {
+                require(!inAttrset) { "Duplicate flake.nix inputs block" }
+                inAttrset = true
+                continue
+            }
+            if (inAttrset && (line == "};" || line == "}")) {
+                inAttrset = false
+                continue
+            }
+            val dottedUrl = flakeDottedUrl.matchEntire(line)
+            if (dottedUrl != null) {
+                require(!inAttrset) { "Unsupported flake.nix input declaration" }
+                addFlakeInput(result, seen, dottedUrl.groupValues[1], dottedUrl.groupValues[2])
+                continue
+            }
+            val dottedBlock = flakeDottedBlock.matchEntire(line)
+            if (dottedBlock != null) {
+                require(!inAttrset) { "Unsupported flake.nix input declaration" }
+                blockName = dottedBlock.groupValues[1]
+                continue
+            }
+            val follows = flakeFollows.matchEntire(line)
+            if (follows != null) {
+                require(!inAttrset) { "Unsupported flake.nix follows declaration" }
+                continue
+            }
+            if (inAttrset) {
+                val attrUrl = flakeAttrUrl.matchEntire(line)
+                if (attrUrl != null) {
+                    addFlakeInput(result, seen, attrUrl.groupValues[1], attrUrl.groupValues[2])
+                    continue
+                }
+                val attrBlock = flakeAttrBlock.matchEntire(line)
+                if (attrBlock != null) {
+                    blockName = attrBlock.groupValues[1]
+                    continue
+                }
+                require(flakeAttrFollows.matches(line)) { "Unsupported flake.nix input declaration" }
+                continue
+            }
+            require(!line.startsWith("inputs")) { "Unsupported flake.nix input declaration" }
+        }
+        finishBlock()
+        require(!inAttrset) { "flake.nix inputs block is incomplete" }
+        require(result.isNotEmpty() || !Regex("""inputs\s*(\.|=\s*\{)""").containsMatchIn(text)) {
+            "flake.nix has no supported input declarations"
+        }
+        return result
+    }
+
+    private fun addFlakeInput(result: MutableList<FlakeInput>, seen: MutableSet<String>, name: String, url: String) {
+        require(flakeName.matches(name)) { "Unsupported flake.nix input name" }
+        require(url.isNotEmpty() && url.length <= 512 && url.none { it.isISOControl() }) { "Unsupported flake.nix input url" }
+        require(seen.add(name)) { "Duplicate flake.nix input" }
+        result += FlakeInput(name, flakePinnedRev(url))
+        require(result.size <= MAX_DECLARATIONS) { "Too many flake.nix inputs" }
+    }
+
+    private fun flakePinnedRev(url: String): String? {
+        val query = Regex("""(?:[?&]rev=)([0-9a-f]{40})(?:&|$)""").find(url)
+        if (query != null) return query.groupValues[1]
+        val github = Regex("""^github:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/([0-9a-f]{40})$""").matchEntire(url)
+        return github?.groupValues?.get(1)
+    }
+
+    private fun parseFlakeLock(root: JSONObject): Map<String, String?> {
+        val version = root.getInt("version")
+        require(version in 5..7) { "Unsupported flake.lock version" }
+        val rootName = root.optString("root", "root")
+        require(flakeName.matches(rootName)) { "Unsupported flake.lock root" }
+        val nodes = root.getJSONObject("nodes")
+        require(nodes.length() <= MAX_LOCK_ENTRIES) { "Too many flake.lock nodes" }
+        val rootNode = nodes.getJSONObject(rootName)
+        val inputs = rootNode.optJSONObject("inputs") ?: JSONObject()
+        val result = linkedMapOf<String, String?>()
+        val names = inputs.keys()
+        while (names.hasNext()) {
+            val name = names.next()
+            require(flakeName.matches(name)) { "Unsupported flake.lock input name" }
+            val target = inputs.get(name)
+            val nodeName = when (target) {
+                is String -> target
+                is JSONArray -> {
+                    require(target.length() > 0) { "Unsupported flake.lock follows" }
+                    target.getString(target.length() - 1)
+                }
+                else -> error("Unsupported flake.lock input")
+            }
+            require(flakeName.matches(nodeName) || nodeName.isEmpty()) { "Unsupported flake.lock node" }
+            val rev = if (nodeName.isEmpty() || !nodes.has(nodeName)) null else {
+                val locked = nodes.getJSONObject(nodeName).optJSONObject("locked")
+                locked?.optString("rev")?.takeIf { it.isNotEmpty() }
+            }
+            require(result.put(name, rev) == null) { "Duplicate flake.lock input" }
+        }
+        return result
+    }
+
+    private fun stripNixComment(line: String): String {
+        var quote = false
+        for (index in line.indices) {
+            val char = line[index]
+            if (char == '"' && (index == 0 || line[index - 1] != '\\')) quote = !quote
+            if (!quote && char == '#') return line.substring(0, index)
+            if (!quote && index + 1 < line.length && char == '/' && line[index + 1] == '*') {
+                error("Unsupported flake.nix block comment")
+            }
+        }
+        require(!quote) { "Unterminated flake.nix string" }
+        return line
+    }
+
+    private val flakeName = Regex("""[A-Za-z_][A-Za-z0-9_-]{0,127}""")
+    private val flakeDottedUrl = Regex("""^inputs\.([A-Za-z_][A-Za-z0-9_-]*)\.url\s*=\s*"([^"]+)"\s*;$""")
+    private val flakeDottedBlock = Regex("""^inputs\.([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*\{$""")
+    private val flakeFollows = Regex("""^inputs\.[A-Za-z_][A-Za-z0-9_-]*\.inputs\.[A-Za-z_][A-Za-z0-9_-]*\.follows\s*=\s*"[^"]*"\s*;$""")
+    private val flakeAttrUrl = Regex("""^([A-Za-z_][A-Za-z0-9_-]*)\.url\s*=\s*"([^"]+)"\s*;$""")
+    private val flakeAttrBlock = Regex("""^([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*\{$""")
+    private val flakeAttrFollows = Regex("""^[A-Za-z_][A-Za-z0-9_-]*\.inputs\.[A-Za-z_][A-Za-z0-9_-]*\.follows\s*=\s*"[^"]*"\s*;$""")
+    private val flakeBlockUrl = Regex("""^url\s*=\s*"([^"]+)"\s*;$""")
+    private val flakeBlockFlag = Regex("""^flake\s*=\s*(?:true|false)\s*;$""")
+    private data class FlakeInput(val name: String, val exactRev: String?)
 }
