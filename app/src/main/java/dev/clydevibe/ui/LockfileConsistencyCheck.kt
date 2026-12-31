@@ -310,6 +310,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (rootOpamLocks(project).isNotEmpty()) {
+            val outcome = runCatching { checkOpam(project) }.getOrElse {
+                Outcome(emptyList(), "opam: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -318,7 +325,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, or DESCRIPTION with packrat/packrat.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, or a root *.opam with a matching *.opam.locked)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -5569,5 +5576,106 @@ internal object LockfileConsistencyCheck {
             require(result.size <= MAX_LOCK_ENTRIES) { "Too many packrat.lock packages" }
         }
         return result
+    }
+
+    private val opamName = Regex("""[A-Za-z][A-Za-z0-9+_-]{0,127}""")
+    private val opamVersion = Regex("""[A-Za-z0-9][A-Za-z0-9.+~_-]{0,127}""")
+    private val opamExactConstraint = Regex("""^\{\s*=\s*"([^"]+)"(?:\s*&\s*[A-Za-z][A-Za-z0-9_-]*)*\s*\}$""")
+
+    private fun rootOpamLocks(project: File): List<File> =
+        project.listFiles()?.filter { it.name.endsWith(".opam.locked") && present(it) }.orEmpty()
+
+    /** Compares exact root opam dependency pins with the matching *.opam.locked versions. */
+    private fun checkOpam(project: File): Outcome {
+        val locks = rootOpamLocks(project)
+        require(locks.size == 1) { "Expected exactly one root *.opam.locked" }
+        val lockFile = locks.single()
+        val manifests = project.listFiles()?.filter { it.name.endsWith(".opam") && !it.name.endsWith(".opam.locked") && present(it) }.orEmpty()
+        require(manifests.size == 1) { "Expected exactly one root *.opam" }
+        val manifestFile = manifests.single()
+        require(lockFile.name == manifestFile.name + ".locked") { "opam lockfile must match the root opam file" }
+        val declared = parseOpamDepends(readText(manifestFile, MANIFEST_BYTES), locked = false)
+        val locked = parseOpamDepends(readText(lockFile, LOCK_BYTES), locked = true).associate { it.name to requireNotNull(it.exactVersion) }
+        val rows = declared.map { dep ->
+            val lockVersion = locked[dep.name]
+            val status = when {
+                dep.exactVersion == null -> Status.UNCHECKED
+                lockVersion == null -> Status.MISSING_FROM_LOCK
+                lockVersion == dep.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("opam", "depends", dep.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "opam",
+            rows,
+            "Only depends entries written as \"name\" {= \"version\"} compare with the matching *.opam.locked version; " +
+                "bare names, ranges, and filtered constraints without an exact version stay unchecked. " +
+                "depopts, lock-only packages, and full resolution are not compared. " +
+                "No opam or package manager command was executed.",
+        )
+    }
+
+    private data class OpamDecl(val name: String, val exactVersion: String?)
+
+    private fun parseOpamDepends(text: String, locked: Boolean): List<OpamDecl> {
+        val lines = text.lineSequence().map { stripOpamComment(it) }.toList()
+        val starts = lines.withIndex().filter { it.value.trim().startsWith("depends:") }
+        require(starts.size == 1) { "Expected one depends field" }
+        var index = starts.single().index
+        var rest = lines[index].trim().removePrefix("depends:").trim()
+        require(rest.startsWith("[")) { "Unsupported depends field" }
+        val body = StringBuilder(rest.removePrefix("["))
+        while (!body.contains(']')) {
+            index++
+            require(index < lines.size) { "Unterminated depends list" }
+            body.append('\n').append(lines[index])
+        }
+        val close = body.indexOf("]")
+        require(body.substring(close + 1).isBlank()) { "Unsupported depends list" }
+        val entries = body.substring(0, close)
+        val result = mutableListOf<OpamDecl>()
+        val seen = mutableSetOf<String>()
+        var cursor = 0
+        fun skipSpace() {
+            while (cursor < entries.length && entries[cursor].isWhitespace()) cursor++
+        }
+        skipSpace()
+        while (cursor < entries.length) {
+            require(entries[cursor] == '"') { "Unsupported depends entry" }
+            val nameEnd = entries.indexOf('"', cursor + 1)
+            require(nameEnd > cursor) { "Unterminated opam package name" }
+            val name = entries.substring(cursor + 1, nameEnd)
+            require(opamName.matches(name)) { "Unsupported opam package name" }
+            require(seen.add(name)) { "Duplicate opam dependency" }
+            cursor = nameEnd + 1
+            skipSpace()
+            var exact: String? = null
+            if (cursor < entries.length && entries[cursor] == '{') {
+                val constraintEnd = entries.indexOf('}', cursor + 1)
+                require(constraintEnd > cursor) { "Unterminated opam constraint" }
+                val constraint = entries.substring(cursor, constraintEnd + 1)
+                require('{' !in constraint.substring(1)) { "Unsupported opam constraint" }
+                exact = opamExactConstraint.matchEntire(constraint)?.groupValues?.get(1)
+                if (exact != null) require(opamVersion.matches(exact)) { "Unsupported opam version" }
+                cursor = constraintEnd + 1
+            }
+            if (locked) require(exact != null) { "Locked opam dependency must use an exact version" }
+            result += OpamDecl(name, exact)
+            require(result.size <= if (locked) MAX_LOCK_ENTRIES else MAX_DECLARATIONS) { "Too many opam dependencies" }
+            skipSpace()
+        }
+        return result
+    }
+
+    private fun stripOpamComment(line: String): String {
+        var quoted = false
+        for (index in line.indices) {
+            val char = line[index]
+            if (char == '"') quoted = !quoted
+            if (char == '#' && !quoted) return line.substring(0, index)
+        }
+        require(!quoted) { "Unterminated opam string" }
+        return line
     }
 }
