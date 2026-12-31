@@ -2,10 +2,21 @@ package dev.clydevibe.ui
 
 import java.io.File
 import java.net.URI
+import java.net.URLDecoder
 
 /** Only deterministic, existing local file candidates; never claim dynamic route source mapping. */
 internal object PreviewSourceNavigation {
     private val textExtensions = setOf("html", "htm", "css", "js", "jsx", "ts", "tsx", "vue", "svelte", "json", "md", "svg")
+    private val assetTag = Regex(
+        "<(script|link|img|source)\\b[^>]*?\\b(?:src|href)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))",
+        RegexOption.IGNORE_CASE,
+    )
+    private val scheme = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
+
+    private fun validSegment(segment: String): Boolean = segment.isNotEmpty() && segment.length <= 200 &&
+        segment != "." && segment != ".." && !segment.startsWith(".") &&
+        segment.none { it == '/' || it == '\\' || it.isISOControl() || it == '\uFFFD' ||
+            Character.getType(it) == Character.FORMAT.toInt() }
 
     fun candidates(root: File, currentUrl: String): List<String> = runCatching {
         val uri = URI(currentUrl)
@@ -31,6 +42,42 @@ internal object PreviewSourceNavigation {
         }
         choices.filter { resolve(root, it) != null }
     }.getOrDefault(emptyList())
+
+    /** Existing local text files referenced by an HTML source; ignores remote and unsafe URLs. */
+    fun linkedCandidates(root: File, sourceRelative: String, html: String): List<String> {
+        if (html.length > 512 * 1024) return emptyList()
+        val sourceSegments = sourceRelative.split('/')
+        if (sourceSegments.isEmpty() || sourceSegments.size > 24 || sourceSegments.any { !validSegment(it) }) return emptyList()
+        if (sourceSegments.last().substringAfterLast('.', "").lowercase() !in setOf("html", "htm")) return emptyList()
+        val baseSegments = sourceSegments.dropLast(1)
+        val choices = linkedSetOf<String>()
+        var references = 0
+        for (match in assetTag.findAll(html)) {
+            if (references++ >= 200 || choices.size >= 40) break
+            val raw = match.groupValues[2].ifEmpty { match.groupValues[3] }.ifEmpty { match.groupValues[4] }.trim()
+            if (raw.isEmpty() || raw.length > 1024 || raw.startsWith("//") || raw.contains('\\')) continue
+            val pathOnly = raw.substringBefore('#').substringBefore('?')
+            if (pathOnly.isEmpty() || scheme.containsMatchIn(pathOnly) ||
+                Regex("%(?:2f|5c|25|00)", RegexOption.IGNORE_CASE).containsMatchIn(pathOnly)) continue
+            if (pathOnly.any { it.isISOControl() || it == '<' || it == '>' || Character.getType(it) == Character.FORMAT.toInt() }) continue
+            val decoded = runCatching { URLDecoder.decode(pathOnly.replace("+", "%2B"), "UTF-8") }.getOrNull() ?: continue
+            if (decoded.contains('\\') || decoded.any { it.isISOControl() || it == '\uFFFD' || Character.getType(it) == Character.FORMAT.toInt() }) continue
+            val parts = decoded.split('/').filter { it.isNotEmpty() }
+            if (parts.isEmpty() || parts.size > 24 || parts.any { !validSegment(it) }) continue
+            val joined = parts.joinToString("/")
+            val paths = if (decoded.startsWith("/")) listOf("public/$joined", joined)
+            else listOf((baseSegments + parts).joinToString("/"), joined, "public/$joined")
+            for (candidate in paths.distinct()) {
+                if (choices.size >= 40) break
+                val file = resolve(root, candidate) ?: continue
+                if (file.extension.lowercase() in textExtensions) {
+                    choices += candidate
+                    break
+                }
+            }
+        }
+        return choices.toList()
+    }
 
     fun resolve(root: File, relative: String): File? {
         val entry = ProjectIntelligence.MapEntry(relative, "Preview source candidate", relative)

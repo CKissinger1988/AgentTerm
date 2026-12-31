@@ -3521,12 +3521,32 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 .setPositiveButton("Find project source") { _, _ -> showProjectIntelligence() }.show()
             return
         }
-        AlertDialog.Builder(this).setTitle("Possible preview source")
+        val primary = PreviewSourceNavigation.resolve(projectRoot, candidates.first())?.takeIf {
+            it.extension.lowercase() in setOf("html", "htm")
+        }
+        val linked = primary?.let { source ->
+            runCatching {
+                val bytes = source.readBytes()
+                if (bytes.size > 512 * 1024) emptyList()
+                else PreviewSourceNavigation.linkedCandidates(projectRoot, candidates.first(), String(bytes, Charsets.UTF_8))
+            }.getOrDefault(emptyList())
+        }.orEmpty()
+        val builder = AlertDialog.Builder(this).setTitle("Possible preview source")
             .setItems(candidates.toTypedArray()) { _, index ->
                 val file = PreviewSourceNavigation.resolve(projectRoot, candidates[index])
                 if (file == null) Toast.makeText(this, "Source candidate changed or is unavailable.", Toast.LENGTH_SHORT).show()
                 else runEditorAction { openFile(file) }
-            }.setNegativeButton("Cancel", null).show()
+            }.setNegativeButton("Cancel", null)
+        if (linked.isNotEmpty()) builder.setNeutralButton("Linked local assets") { _, _ ->
+            AlertDialog.Builder(this).setTitle("Linked local assets")
+                .setMessage("Existing local text files referenced by ${candidates.first()}. No scripts were executed and no source-map mapping is claimed.")
+                .setItems(linked.toTypedArray()) { _, index ->
+                    val file = PreviewSourceNavigation.resolve(projectRoot, linked[index])
+                    if (file == null) Toast.makeText(this, "Asset candidate changed or is unavailable.", Toast.LENGTH_SHORT).show()
+                    else runEditorAction { openFile(file) }
+                }.setNegativeButton("Close", null).show()
+        }
+        builder.show()
     }
 
     private fun loadPreview() {
