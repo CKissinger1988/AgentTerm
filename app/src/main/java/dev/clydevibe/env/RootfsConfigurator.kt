@@ -51,6 +51,7 @@ object RootfsConfigurator {
         writeAsset(env, "usr/local/bin/clydevibe-plugin", "scripts/clydevibe-plugin.sh")
         writeAsset(env, "usr/local/bin/clydevibe-profile", "scripts/clydevibe-profile.sh")
         writeAsset(env, "usr/local/bin/clydevibe-desktop", "scripts/clydevibe-desktop.sh")
+        writeAsset(env, "usr/local/bin/clydevibe-vnc-resize", "scripts/clydevibe-vnc-resize.py")
         writeAsset(env, "usr/local/bin/clydevibe-migrate", "scripts/clydevibe-migrate.sh")
         writeAsset(env, "usr/local/bin/clydevibe-opencode", "scripts/clydevibe-opencode.sh")
 

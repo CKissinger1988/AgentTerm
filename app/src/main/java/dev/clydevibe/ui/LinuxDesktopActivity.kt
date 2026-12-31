@@ -1,4 +1,7 @@
+package dev.clydevibe.ui
+
 import android.app.Activity
+import android.content.res.Configuration
 import dev.clydevibe.voice.WorkbenchWakeNavigation
 import android.graphics.Color
 import android.os.Bundle
@@ -29,6 +32,7 @@ class LinuxDesktopActivity : Activity() {
     private lateinit var env: AppEnv
     private lateinit var runtime: DesktopRuntime
     private lateinit var remoteRuntime: DesktopRuntime
+    private lateinit var resizeRuntime: DesktopRuntime
     private lateinit var status: TextView
     private lateinit var log: TextView
     private lateinit var web: WebView
@@ -39,8 +43,11 @@ class LinuxDesktopActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private var retryCount = 0
     private var pendingRdpCommand: String? = null
-    private var lastGeometry: String? = null
-    private val resizeDebounce = Runnable { requestLiveResize() }
+    private var activeGeometry: String? = null
+    private var desktopSessionReady = false
+    private var resizeInFlight = false
+    private var pendingLiveResize = false
+    private val liveResize = Runnable { applyLiveResize() }
     private val retryLoad = object : Runnable {
         override fun run() {
             if (isFinishing || !runtime.isRunning || retryCount++ > 60) return
@@ -58,6 +65,7 @@ class LinuxDesktopActivity : Activity() {
         env = AppEnv(this)
         runtime = DesktopRuntime(env)
         remoteRuntime = DesktopRuntime(env)
+        resizeRuntime = DesktopRuntime(env)
         pendingRdpCommand = intent.getStringExtra(EXTRA_RDP_COMMAND)
         buildUi()
         updateInstalledState()
@@ -65,6 +73,11 @@ class LinuxDesktopActivity : Activity() {
             pendingRdpCommand = null
             openRdp(command)
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        scheduleLiveResize()
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
@@ -147,13 +160,8 @@ class LinuxDesktopActivity : Activity() {
                     if (url.startsWith("http://127.0.0.1:6080/")) main.removeCallbacks(retryLoad)
                 }
             }
-            addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
-                if (runtime.isRunning && right - left > 0 && bottom - top > 0) {
-                    main.removeCallbacks(resizeDebounce)
-                    main.postDelayed(resizeDebounce, 750)
-                }
-            }
         }
+        web.addOnLayoutChangeListener { _: View, _, _, _, _, _, _, _, _ -> scheduleLiveResize() }
         root.addView(web, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         val logScroll = ScrollView(this).apply {
             isFillViewport = false
@@ -167,23 +175,6 @@ class LinuxDesktopActivity : Activity() {
         }
         root.addView(logScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, px(116)))
         setContentView(root)
-    }
-
-    private fun requestLiveResize() {
-        if (!runtime.isRunning || isFinishing) return
-        val config = resources.configuration
-        val desktopLayout = LayoutPolicy.isDesktopLayout(config.screenWidthDp, config.orientation)
-        val width = web.width
-        val height = web.height
-        if (width <= 0 || height <= 0) return
-        val geometry = DesktopGeometry.forWindow(width, height, desktopLayout)
-        if (geometry == lastGeometry) return
-        lastGeometry = geometry
-        status.text = "Resizing LXQt desktop to $geometry…"
-        appendLog("Requesting live framebuffer resize to $geometry\n")
-        // Reload noVNC with remote resize so the proven TigerVNC ExtendedDesktopSize support takes effect
-        // without restarting the X/LXQt session.
-        web.loadUrl(DESKTOP_URL)
     }
 
     private fun updateInstalledState() {
@@ -257,18 +248,59 @@ class LinuxDesktopActivity : Activity() {
         else -> " (exit $code)"
     }
 
-    private fun startDesktop(remoteCommand: String? = null) {
-        if (runtime.isRunning) return
-        retryCount = 0
-        lastGeometry = null
-        web.loadUrl("about:blank")
+    private fun currentGeometry(): String {
         val config = resources.configuration
         val desktopLayout = LayoutPolicy.isDesktopLayout(config.screenWidthDp, config.orientation)
         val fallback = resources.displayMetrics
         val windowWidth = web.width.takeIf { it > 0 } ?: fallback.widthPixels
         val windowHeight = web.height.takeIf { it > 0 } ?: fallback.heightPixels
-        val geometry = DesktopGeometry.forWindow(windowWidth, windowHeight, desktopLayout)
-        lastGeometry = geometry
+        return DesktopGeometry.forWindow(windowWidth, windowHeight, desktopLayout)
+    }
+
+    private fun scheduleLiveResize() {
+        if (!desktopSessionReady || !runtime.isRunning) return
+        main.removeCallbacks(liveResize)
+        main.postDelayed(liveResize, 450)
+    }
+
+    private fun applyLiveResize() {
+        if (!runtime.isRunning || !desktopSessionReady) return
+        val geometry = currentGeometry()
+        if (!DesktopLiveResize.shouldResize(desktopSessionReady, activeGeometry, geometry)) return
+        if (DesktopLiveResize.parse(geometry) == null) return
+        if (resizeInFlight) {
+            pendingLiveResize = true
+            return
+        }
+        resizeInFlight = true
+        pendingLiveResize = false
+        appendLog("Resizing the live LXQt display to $geometry…\n")
+        resizeRuntime.run("clydevibe-desktop resize $geometry", object : DesktopRuntime.Listener {
+            override fun onOutput(text: String) = appendLog(text)
+            override fun onFinished(code: Int?, error: String?) {
+                resizeInFlight = false
+                if (error == null && code == 0) {
+                    activeGeometry = geometry
+                    status.text = "LXQt desktop ready ($geometry)."
+                } else {
+                    appendLog("Live resize was unavailable; the viewer continues scaling the current desktop.\n")
+                    status.text = "LXQt is running. Window resize is using viewer scaling until the display can change."
+                }
+                if (pendingLiveResize) scheduleLiveResize()
+            }
+        })
+    }
+
+    private fun startDesktop(remoteCommand: String? = null) {
+        if (runtime.isRunning) return
+        retryCount = 0
+        desktopSessionReady = false
+        resizeInFlight = false
+        pendingLiveResize = false
+        main.removeCallbacks(liveResize)
+        web.loadUrl("about:blank")
+        val geometry = currentGeometry()
+        activeGeometry = geometry
         var desktopReady = false
         var remoteStarted = false
         val startupOutput = StringBuilder()
@@ -284,8 +316,10 @@ class LinuxDesktopActivity : Activity() {
                         if (startupOutput.length > 8192) startupOutput.delete(0, startupOutput.length - 8192)
                         if (startupOutput.contains("LXQt desktop ready")) {
                             desktopReady = true
+                            desktopSessionReady = true
                             main.removeCallbacks(retryLoad)
                             web.loadUrl(DESKTOP_URL)
+                            scheduleLiveResize()
                         }
                     }
                     if (desktopReady && !remoteStarted && remoteCommand != null) {
@@ -295,7 +329,9 @@ class LinuxDesktopActivity : Activity() {
                 }
                 override fun onFinished(code: Int?, error: String?) {
                     main.removeCallbacks(retryLoad)
-                    main.removeCallbacks(resizeDebounce)
+                    main.removeCallbacks(liveResize)
+                    desktopSessionReady = false
+                    resizeRuntime.stop()
                     remoteRuntime.stop()
                     web.loadUrl("about:blank")
                     updateInstalledState()
@@ -309,7 +345,9 @@ class LinuxDesktopActivity : Activity() {
     }
     private fun stopDesktop() {
         main.removeCallbacks(retryLoad)
-        main.removeCallbacks(resizeDebounce)
+        main.removeCallbacks(liveResize)
+        desktopSessionReady = false
+        resizeRuntime.stop()
         runtime.stop()
         remoteRuntime.stop()
         web.loadUrl("about:blank")
@@ -340,9 +378,10 @@ class LinuxDesktopActivity : Activity() {
 
     override fun onDestroy() {
         main.removeCallbacks(retryLoad)
-        main.removeCallbacks(resizeDebounce)
+        main.removeCallbacks(liveResize)
         runtime.close()
         remoteRuntime.close()
+        resizeRuntime.close()
         web.destroy()
         super.onDestroy()
     }
@@ -354,15 +393,15 @@ class LinuxDesktopActivity : Activity() {
         fileExists(env.rootfs, "/usr/share/novnc/vnc.html") && fileExists(env.rootfs, "/usr/bin/xdpyinfo") &&
         fileExists(env.rootfs, "/usr/bin/dbus-run-session") && fileExists(env.rootfs, "/usr/bin/curl") &&
         fileExists(env.rootfs, "/usr/bin/ssh") &&
+        fileExists(env.rootfs, "/usr/bin/python3") &&
+        fileExists(env.rootfs, "/usr/local/bin/clydevibe-vnc-resize") &&
         (fileExists(env.rootfs, "/usr/bin/xfreerdp") || fileExists(env.rootfs, "/usr/bin/xfreerdp3")) &&
         fileExists(env.rootfs, "/usr/local/bin/clydevibe-ssh-connect") &&
         fileExists(env.rootfs, "/usr/local/bin/clydevibe-rdp-connect")
 
     companion object {
         const val EXTRA_RDP_COMMAND = "dev.clydevibe.extra.RDP_COMMAND"
-        // resize=remote asks the proven TigerVNC server to match the client viewport size
-        // via ExtendedDesktopSize without restarting the LXQt/X session.
-        private const val DESKTOP_URL = "http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=remote&host=127.0.0.1&port=6080&path=websockify"
+        private const val DESKTOP_URL = "http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=scale&host=127.0.0.1&port=6080&path=websockify"
     }
 }
 
@@ -480,6 +519,6 @@ private class DesktopRuntime(private val env: AppEnv) : AutoCloseable {
     }
 
     private companion object {
-        private val ANSI_CONTROL = Regex("\\u001B\\[[0-?]*[ -/]*[@-~]")
+        val ANSI_CONTROL = Regex("\\u001B(?:\\[[0-?]*[ -/]*[@-~]|\\][^\\u0007]*(?:\\u0007|\\u001B\\\\))")
     }
 }
