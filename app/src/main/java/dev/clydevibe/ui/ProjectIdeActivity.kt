@@ -1313,28 +1313,15 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     ) {
         Thread {
             val lines = commandOutput.lineSequence().map { it.removeSuffix("\r") }.toList()
-            val reportedPath = lines.filter { it.startsWith("Screenshot saved: ") }
-                .singleOrNull()?.removePrefix("Screenshot saved: ")?.takeIf { it.startsWith("/") }
-            val capture = reportedPath?.let { raw ->
-                val projectPrefix = runCatching {
-                    "/${projectRoot.relativeTo(env.rootfs).invariantSeparatorsPath}/.clydevibe/device-tests/"
-                }.getOrNull() ?: return@let null
-                val relative = raw.removePrefix("/")
-                if (!raw.startsWith(projectPrefix) || raw.length > 4096 || raw.any { it.isISOControl() } ||
-                    '\\' in raw || relative.split('/').any { it.isEmpty() || it == "." || it == ".." }
-                ) return@let null
-                val candidate = File(env.rootfs, relative).absoluteFile
-                if (!DeviceTestHistory.isSafeCaptureFile(env.rootfs, projectRoot, candidate,
-                        DeviceTestHistory.MAX_CAPTURE_SCREENSHOT_BYTES)) return@let null
-                runCatching { candidate.canonicalFile }.getOrNull()?.takeIf { it == candidate }
-            }
-            if (reportedPath != null && capture != null) {
-                val verified = ScreenshotContentVerifier.verify(capture)
-                val relative = runCatching { capture.relativeTo(projectRoot.canonicalFile).invariantSeparatorsPath }.getOrNull()
-                val result = relative?.let {
+            val capture = resolveDeviceTestsCapture(lines, "Screenshot saved: ", DeviceTestHistory.MAX_CAPTURE_SCREENSHOT_BYTES)
+            val reportCapture = resolveDeviceTestsCapture(lines, "Smoke report: ", SmokeReportEvidence.MAX_REPORT_BYTES)
+            if (capture != null) {
+                val verified = ScreenshotContentVerifier.verify(capture.file)
+                val result = capture.relativeProjectPath?.let {
                     runCatching {
                         ReleaseLabHistory.automatedSmokeScreenshotResult(
-                            reviewed, exitCode, commandOutput, reportedPath, it, verified, System.currentTimeMillis(),
+                            reviewed, exitCode, commandOutput, capture.reportedLinuxPath, it, verified,
+                            System.currentTimeMillis(),
                         )
                     }.getOrNull()
                 }
@@ -1344,7 +1331,37 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     }
                 }
             }
+            val evaluation = SmokeReportEvidence.evaluate(
+                reviewed.digest, commandOutput, reportCapture?.file, capture?.file, reportCapture?.relativeProjectPath,
+            )
+            val reportResult = runCatching {
+                ReleaseLabHistory.automatedSmokeReportResult(reviewed, exitCode, evaluation, System.currentTimeMillis())
+            }.getOrNull()
+            if (reportResult != null) runOnUiThread {
+                if (saveReleaseHistory(reportResult) && actionEpoch == deviceActionEpoch && !isFinishing && !isDestroyed) {
+                    deviceOutput?.append("\n[Release Lab: recorded smoke report file: ${reportResult.outcome?.label}]")
+                }
+            }
         }.start()
+    }
+
+    private data class ResolvedDeviceTestCapture(val reportedLinuxPath: String, val file: File, val relativeProjectPath: String?)
+
+    private fun resolveDeviceTestsCapture(lines: List<String>, prefix: String, maxBytes: Long): ResolvedDeviceTestCapture? {
+        val reportedPath = lines.filter { it.startsWith(prefix) }.singleOrNull()
+            ?.removePrefix(prefix)?.takeIf { it.startsWith("/") } ?: return null
+        val projectPrefix = runCatching {
+            "/${projectRoot.relativeTo(env.rootfs).invariantSeparatorsPath}/.clydevibe/device-tests/"
+        }.getOrNull() ?: return null
+        val relative = reportedPath.removePrefix("/")
+        if (!reportedPath.startsWith(projectPrefix) || reportedPath.length > 4096 || reportedPath.any { it.isISOControl() } ||
+            '\\' in reportedPath || relative.split('/').any { it.isEmpty() || it == "." || it == ".." }
+        ) return null
+        val candidate = File(env.rootfs, relative).absoluteFile
+        if (!DeviceTestHistory.isSafeCaptureFile(env.rootfs, projectRoot, candidate, maxBytes)) return null
+        val confined = runCatching { candidate.canonicalFile }.getOrNull()?.takeIf { it == candidate } ?: return null
+        val relativeProject = runCatching { confined.relativeTo(projectRoot.canonicalFile).invariantSeparatorsPath }.getOrNull()
+        return ResolvedDeviceTestCapture(reportedPath, confined, relativeProject)
     }
 
     private fun showDeviceTestHistory() {
@@ -4776,6 +4793,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 val origin = when (item.source) {
                     ReleaseLabHistory.Source.USER -> "reported"
                     ReleaseLabHistory.Source.AUTOMATED_SMOKE_SCREENSHOT -> "verified capture"
+                    ReleaseLabHistory.Source.AUTOMATED_SMOKE_REPORT -> "report file"
                     else -> "command exit"
                 }
                 val kind = item.check?.let { "${it.label} · ${item.outcome?.label} ($origin)" } ?: "Inspected"
@@ -4799,6 +4817,12 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                             appendLine("Screenshot path: ${item.screenshotPath}")
                             appendLine("Screenshot SHA-256: ${item.screenshotDigest}")
                             appendLine("This checks PNG integrity and sampled pixel variation only. It does not verify expected-screen contents, UI behavior, hardware acceptance or release approval.")
+                        } else if (item.source == ReleaseLabHistory.Source.AUTOMATED_SMOKE_REPORT) {
+                            appendLine("Automated smoke report file: ${item.outcome?.label}")
+                            item.smokeReportPath?.let { appendLine("Report path: $it") }
+                            appendLine("Captured from the bounded smoke report emitted after a successful reviewed smoke command. " +
+                                "This records install, launch and screenshot transport lines bound to the reviewed APK and " +
+                                "screenshot digests. It does not verify UI behavior, hardware acceptance or release approval.")
                         } else if (item.source == ReleaseLabHistory.Source.AUTOMATED_INSTALL_COMMAND) {
                             appendLine("Automated reviewed install command: ${item.outcome?.label}")
                             appendLine("Captured from the clydevibe-android install-reviewed process exit status for the exact reviewed APK. " +
@@ -4829,7 +4853,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun recordReleaseResult(item: ApkReleaseLab.Metadata) {
         val checks = ReleaseLabHistory.Check.values().filterNot {
             it == ReleaseLabHistory.Check.SMOKE_COMMAND || it == ReleaseLabHistory.Check.SMOKE_SCREENSHOT_CONTENT ||
-                it == ReleaseLabHistory.Check.INSTALL_COMMAND
+                it == ReleaseLabHistory.Check.SMOKE_REPORT || it == ReleaseLabHistory.Check.INSTALL_COMMAND
         }
         AlertDialog.Builder(this).setTitle("Record user-reported result")
             .setItems(checks.map { it.label }.toTypedArray()) { _, index ->
