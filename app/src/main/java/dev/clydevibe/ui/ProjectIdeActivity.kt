@@ -3215,7 +3215,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         AlertDialog.Builder(this)
             .setTitle("Review agent repair")
-            .setMessage("Paste a standard Git unified diff for tracked text edits, nonexecutable new files, text deletions, exact renames, or renames with text edits. Use a clean repository and pause other agents that are editing it. No changes are made by checking the patch." +
+            .setMessage("Paste a standard Git unified diff for tracked text edits, new text files, text deletions, exact renames, or renames with text edits. Creating an executable new file requires an extra confirmation before apply. Use a clean repository and pause other agents that are editing it. No changes are made by checking the patch." +
                 (failure?.let { "\n\nLinked failure: ${it.task} · ${android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", it.startedAt)}" } ?: ""))
             .setView(input)
             .setNegativeButton("Cancel", null)
@@ -3316,9 +3316,13 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             runRepairPatch(patch, head, failure)
             return
         }
-        AlertDialog.Builder(this).setTitle("Confirm file deletions or renames")
-            .setMessage(patch.changes.filter { it.destructive }
-                .joinToString("\n") { it.description } + "\n\nThe working tree will change. Git HEAD remains unchanged; nothing is committed or staged.")
+        val ops = patch.changes.filter { it.destructive }
+        val executableNote = if (patch.changes.any { it.operation == ReviewedRepairPatch.Operation.CREATE_EXECUTABLE }) {
+            "\n\nThe new file will be executable in the working tree. ClydeVibe does not run it."
+        } else ""
+        AlertDialog.Builder(this).setTitle("Confirm deletions, renames, or executable creation")
+            .setMessage(ops.joinToString("\n") { it.description } + executableNote +
+                "\n\nThe working tree will change. Git HEAD remains unchanged; nothing is committed or staged.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Confirm operations") { _, _ -> if (repairReady()) runRepairPatch(patch, head, failure) }.show()
     }

@@ -98,9 +98,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Bounded first/tail task output capture and deterministic, redacted compiler/test/dependency/environment/exception triage with explicit agent diagnosis handoff. Pattern matches are clues, not verified root causes.
 
-- Reviewed text repair additionally supports nonexecutable file creation, text deletion and pure 100%-similarity renames, with explicit operation listing, destination collision and symlink checks, and additional approval for deletion/rename.
+- Reviewed text repair additionally supports bounded new text file creation (nonexecutable and executable), text deletion and pure 100%-similarity renames, with explicit operation listing, destination collision and symlink checks, and additional approval for executable creation, deletion and rename.
 
-- Reviewed repair now also accepts bounded rename-and-text-edit diffs with explicit destructive-operation confirmation, matching rename headers, validated text hunks, unchanged mode, collision checks and real Git check/apply/reverse-check regression coverage. Binary and mode changes remain rejected.
+- Reviewed repair now also accepts bounded rename-and-text-edit diffs with explicit destructive-operation confirmation, matching rename headers, validated text hunks, unchanged mode, collision checks and real Git check/apply/reverse-check regression coverage. Binary patches and mode changes on existing files remain rejected.
 
 - Bounded execution-path analysis for retained redacted task logs: extracts failing Gradle tasks, the last 12 task steps, up to 40 relative source locations (Kotlin/Java, Maven compiler, TypeScript, C/C++/Go-style colon diagnostics, Rust arrows, Python tracebacks), up to 20 failed test identities (Gradle and pytest short summaries) and a small exception chain. Unsafe, absolute, hidden or traversal paths are refused; pytest parameter values are masked. Task triage and diagnosis prompts include the clues; source locations open only through the guarded project file check and select the reported line only after the file opens. Clues are not a verified root cause.
 
