@@ -43,13 +43,23 @@ internal object RubyGemfileMutation {
                 raise SystemExit('Malformed Gemfile.')
             target, action, version = sys.argv[3:]
             lines = text.splitlines(keepends=True)
-            gem_start = re.compile(r'^\s*gem[ \t]+([\'"])([^\'"]+)\1')
+            gem_start = re.compile(r'^\s*gem(?:[ \t]+|[ \t]*\([ \t]*)([\'"])([^\'"]+)\1')
             simple = re.compile(r'^(\s*)gem([ \t]+)([\'"])([^\'"]+)\3(?:([ \t]*,[ \t]*)([\'"])([^\'"]*)\6)?([ \t]*(?:#.*)?)$')
             plain_version = re.compile(r'[0-9][0-9A-Za-z._-]{0,63}')
             matches = []
+            block_comment = False
             for i, line in enumerate(lines):
                 body = line.rstrip('\r\n')
                 eol = line[len(body):]
+                if re.match(r'^=begin(?:\s|$)', body):
+                    block_comment = True
+                    continue
+                if block_comment:
+                    if re.match(r'^=end(?:\s|$)', body): block_comment = False
+                    continue
+                if body.lstrip().startswith('#'): continue
+                if re.match(r'^__END__(?:\s|$)', body) or re.search(r'<<[-~]?[ \t]*[\'"]?[A-Za-z_]', body):
+                    raise SystemExit('Gemfiles containing heredocs or data sections require manual review.')
                 start = gem_start.match(body)
                 if not start:
                     if body.lstrip().startswith('gem '):
@@ -63,6 +73,7 @@ internal object RubyGemfileMutation {
                 if hit.group(7) is not None and not plain_version.fullmatch(hit.group(7)):
                     raise SystemExit('Unsupported matching gem version requirement.')
                 matches.append((i, hit, eol))
+            if block_comment: raise SystemExit('Unclosed Ruby block comment.')
             if len(matches) > 1:
                 raise SystemExit('Duplicate matching gem declaration.')
             out = list(lines)

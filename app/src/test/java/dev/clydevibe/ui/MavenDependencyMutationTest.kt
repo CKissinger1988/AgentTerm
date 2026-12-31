@@ -112,6 +112,13 @@ class MavenDependencyMutationTest {
             assertTrue(renderedLines.any { it.contains("<version>3.1.4</version>") })
             assertEquals(original, pom.readText())
 
+            pom.writeText("<project><dependencies><dependency><groupId>com.example</groupId><artifactId>core</artifactId><!-- <version>9.9.9</version> --><version>1.0.0</version></dependency></dependencies></project>")
+            val (commentCode, commentOutput) = run(MavenDependencyMutation.previewCommand(set()))
+            assertEquals(commentOutput, 0, commentCode)
+            assertTrue(commentOutput.contains("<!-- <version>9.9.9</version> --><version>"))
+            pom.writeText("<project><dependencies><dependency xmlns=\"urn:other\"><groupId>com.example</groupId><artifactId>core</artifactId><version>1.0.0</version></dependency></dependencies></project>")
+            assertNotEquals(0, run(MavenDependencyMutation.previewCommand(set())).first)
+
             val invalid = listOf(
                 "<!DOCTYPE project [<!ENTITY x \"y\">]><project><dependencies><dependency><groupId>com.example</groupId><artifactId>core</artifactId><version>1.0</version></dependency></dependencies></project>",
                 "<project><dependencies><dependency><groupId>com.example</groupId><artifactId>core</artifactId><version>\${project.version}</version></dependency></dependencies></project>",

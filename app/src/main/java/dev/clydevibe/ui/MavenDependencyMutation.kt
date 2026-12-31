@@ -109,6 +109,7 @@ internal object MavenDependencyMutation {
                         if '<' in value or '&' in value or '>' in value:
                             fail('Dependency coordinate text is unsupported.')
                         current[name] = value.strip()
+                        if name == 'version': current['version_span'] = (capture[1], start)
                         capture = None
                     stack.pop()
                     if name == 'dependencies' and len(stack) == 1 and stack[0][0] == 'project':
@@ -148,13 +149,12 @@ internal object MavenDependencyMutation {
                     record = matches[0]
                     if record['version'] is None: fail('Matching dependency has no explicit version.')
                     if record['version'] == version: fail('No change.')
-                    block = text[record['start']:record['end']]
-                    version_tags = list(re.finditer(r'<version>([^<>]*)</version>', block))
-                    if len(version_tags) != 1:
-                        fail('Matching dependency version element is unsupported.')
-                    old_tag = version_tags[0]
-                    absolute = record['start'] + old_tag.start()
-                    rendered = text[:absolute] + '<version>' + version + '</version>' + text[record['start'] + old_tag.end():]
+                    if 'version_span' not in record: fail('Matching dependency version element is unsupported.')
+                    start, end = record['version_span']
+                    existing = text[start:end]
+                    leading = existing[:len(existing) - len(existing.lstrip())]
+                    trailing = existing[len(existing.rstrip()):]
+                    rendered = text[:start] + leading + version + trailing + text[end:]
                 else:
                     if root_dependencies is None: fail('Root dependencies section is required to add a dependency.')
                     if root_dependencies.get('empty'): fail('Self-closing root dependencies sections are unsupported for reviewed additions.')
@@ -191,9 +191,39 @@ internal object MavenDependencyMutation {
                 rendered = text[:line_start] + text[line_end:]
             if rendered is None or rendered == text: fail('No change.')
             try:
-                ET.fromstring(rendered)
-            except ET.ParseError:
-                fail('Rendered pom.xml is not well-formed.')
+                expected = ET.fromstring(text)
+                actual = ET.fromstring(rendered)
+                namespace = expected.tag.removesuffix('project') if expected.tag.endswith('}project') else ''
+                if namespace not in ('', '{http://maven.apache.org/POM/4.0.0}') or expected.tag != namespace + 'project':
+                    fail('Unsupported Maven project namespace.')
+                dep_sections = expected.findall(namespace + 'dependencies')
+                if len(dep_sections) != 1:
+                    fail('Expected exactly one root Maven dependencies section.')
+                deps = dep_sections[0]
+                candidates = [dep for dep in deps.findall(namespace + 'dependency')
+                    if (dep.findtext(namespace + 'groupId') or '').strip() == target_group
+                    and (dep.findtext(namespace + 'artifactId') or '').strip() == target_artifact]
+                if len(candidates) > 1: fail('Duplicate matching Maven dependency.')
+                if action == 'SET':
+                    if candidates:
+                        versions = candidates[0].findall(namespace + 'version')
+                        if len(versions) != 1: fail('Matching dependency must have one explicit Maven version.')
+                        versions[0].text = version
+                    else:
+                        dep = ET.SubElement(deps, namespace + 'dependency')
+                        ET.SubElement(dep, namespace + 'groupId').text = target_group
+                        ET.SubElement(dep, namespace + 'artifactId').text = target_artifact
+                        ET.SubElement(dep, namespace + 'version').text = version
+                else:
+                    if len(candidates) != 1: fail('Missing Maven dependency declaration.')
+                    deps.remove(candidates[0])
+                def structure(node):
+                    return (node.tag, sorted(node.attrib.items()), (node.text or '').strip(),
+                        tuple(structure(child) for child in node), (node.tail or '').strip())
+                if structure(expected) != structure(actual):
+                    fail('Dependency edit would change unrelated XML elements.')
+            except (ET.ParseError, RecursionError):
+                fail('Rendered or original pom.xml is not well-formed.')
             out = rendered.encode('utf-8')
             if len(out) > LIMIT: fail('pom.xml is oversized.')
             for path, content in ((sys.argv[1], data), (sys.argv[2], out)):
