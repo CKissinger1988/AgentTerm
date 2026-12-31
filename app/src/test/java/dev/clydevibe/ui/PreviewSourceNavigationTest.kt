@@ -157,6 +157,39 @@ class PreviewSourceNavigationTest {
         )
     }
 
+    @Test fun listsExistingLocalSourcesFromIndexSourceMaps() {
+        write("public/src/app.ts")
+        write("public/src/util.ts")
+        File(temporary.root, "public/src/app.js").writeText("console.log(1)\n//# sourceMappingURL=app.index.js.map\n")
+        File(temporary.root, "public/src/app.index.js.map").writeText(
+            """{"version":3,"sections":[{"map":{"version":3,"sources":["app.ts"],"mappings":"AAAA"}},{"map":{"version":3,"sources":["util.ts"],"mappings":"AAAA"}}]}"""
+        )
+        assertEquals(
+            listOf("public/src/app.ts", "public/src/util.ts"),
+            PreviewSourceNavigation.sourceMapCandidates(
+                temporary.root,
+                "public/src/app.js",
+                File(temporary.root, "public/src/app.js").readText()
+            )
+        )
+        write("public/chunk/chunk.ts")
+        File(temporary.root, "public/chunk/chunk.js.map").writeText(
+            """{"version":3,"sources":["chunk.ts"],"mappings":"AAAA"}"""
+        )
+        File(temporary.root, "public/chunk/index.js.map").writeText(
+            """{"version":3,"sections":[{"url":"chunk.js.map"}]}"""
+        )
+        File(temporary.root, "public/chunk/bundle.js").writeText("//# sourceMappingURL=index.js.map\n")
+        assertEquals(
+            listOf("public/chunk/chunk.ts"),
+            PreviewSourceNavigation.sourceMapCandidates(
+                temporary.root,
+                "public/chunk/bundle.js",
+                File(temporary.root, "public/chunk/bundle.js").readText()
+            )
+        )
+    }
+
     @Test fun rejectsUnsafeOrUnsupportedSourceMaps() {
         write("app.js")
         write("app.ts")
@@ -166,6 +199,19 @@ class PreviewSourceNavigationTest {
         assertTrue(PreviewSourceNavigation.sourceMapCandidates(temporary.root, "app.js", "console.log(1)\n//# sourceMappingURL=../app.js.map\n").isEmpty())
         assertTrue(PreviewSourceNavigation.sourceMapCandidates(temporary.root, "app.js", "const x = '//# sourceMappingURL=app.js.map';\nconsole.log(x)\n").isEmpty())
         File(temporary.root, "app.js.map").writeText("""{"version":3,"sections":[],"sources":["app.ts"]}""")
+        assertTrue(PreviewSourceNavigation.sourceMapCandidates(temporary.root, "app.js", "//# sourceMappingURL=app.js.map\n").isEmpty())
+        File(temporary.root, "app.js.map").writeText("""{"version":3,"sections":[{"url":"app.ts"}],"sources":["app.ts"]}""")
+        assertTrue(PreviewSourceNavigation.sourceMapCandidates(temporary.root, "app.js", "//# sourceMappingURL=app.js.map\n").isEmpty())
+        File(temporary.root, "app.js.map").writeText("""{"version":3,"sections":[{"url":"https://cdn.example.test/section.js.map"}]}""")
+        assertTrue(PreviewSourceNavigation.sourceMapCandidates(temporary.root, "app.js", "//# sourceMappingURL=app.js.map\n").isEmpty())
+        File(temporary.root, "app.js.map").writeText("""{"version":3,"sections":[{"url":"data:application/json,{}"}]}""")
+        assertTrue(PreviewSourceNavigation.sourceMapCandidates(temporary.root, "app.js", "//# sourceMappingURL=app.js.map\n").isEmpty())
+        File(temporary.root, "app.js.map").writeText("""{"version":3,"sections":[{"url":"../nested.js.map"}]}""")
+        assertTrue(PreviewSourceNavigation.sourceMapCandidates(temporary.root, "app.js", "//# sourceMappingURL=app.js.map\n").isEmpty())
+        File(temporary.root, "nested.js.map").writeText(
+            """{"version":3,"sections":[{"map":{"version":3,"sources":["app.ts"],"mappings":""}}]}"""
+        )
+        File(temporary.root, "app.js.map").writeText("""{"version":3,"sections":[{"url":"nested.js.map"}]}""")
         assertTrue(PreviewSourceNavigation.sourceMapCandidates(temporary.root, "app.js", "//# sourceMappingURL=app.js.map\n").isEmpty())
         File(temporary.root, "app.js.map").writeText("""{"version":2,"sources":["app.ts"],"mappings":""}""")
         assertTrue(PreviewSourceNavigation.sourceMapCandidates(temporary.root, "app.js", "//# sourceMappingURL=app.js.map\n").isEmpty())
