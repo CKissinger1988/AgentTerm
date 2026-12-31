@@ -238,6 +238,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "cabal.project.freeze"))) {
+            val outcome = runCatching { checkCabal(project) }.getOrElse {
+                Outcome(emptyList(), "Cabal: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or freeze file).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock or uv.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -245,7 +252,7 @@ internal object LockfileConsistencyCheck {
                 "pubspec.yaml with pubspec.lock, Podfile with Podfile.lock, mix.exs with mix.lock, " +
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
-                "or shard.yml with shard.lock)."
+                "shard.yml with shard.lock, or cabal.project with cabal.project.freeze)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -4173,5 +4180,103 @@ internal object LockfileConsistencyCheck {
         }
         flush()
         return result
+    }
+
+    private data class CabalDecl(val name: String, val exactVersion: String?)
+
+    private val cabalName = Regex("""[A-Za-z][A-Za-z0-9-]{0,127}""")
+    private val cabalVersion = Regex("""[0-9]+(?:\.[0-9]+)*""")
+    private val cabalExact = Regex("""^(?:any\.)?([A-Za-z][A-Za-z0-9-]{0,127})\s*==\s*([0-9]+(?:\.[0-9]+)*)$""")
+    private val cabalFlag = Regex("""^(?:any\.)?[A-Za-z][A-Za-z0-9-]{0,127}(?:\s+[+-][A-Za-z][A-Za-z0-9-]*)+$""")
+    private val cabalField = Regex("""^[A-Za-z][A-Za-z0-9-]*:(?:\s*.*)?$""")
+
+    private fun checkCabal(project: File): Outcome {
+        val manifestFile = File(project, "cabal.project")
+        val freezeFile = File(project, "cabal.project.freeze")
+        if (!present(manifestFile)) return Outcome(emptyList(), "Cabal: no cabal.project present.")
+        val declared = parseCabalConstraints(readText(manifestFile, MANIFEST_BYTES), freeze = false)
+        val frozen = mutableMapOf<String, String>()
+        for (entry in parseCabalConstraints(readText(freezeFile, LOCK_BYTES), freeze = true)) {
+            val version = entry.exactVersion ?: continue
+            require(frozen.put(entry.name.lowercase(), version) == null) { "Duplicate Cabal freeze pin" }
+        }
+        val rows = declared.map { decl ->
+            val lockVersion = frozen[decl.name.lowercase()]
+            val status = when {
+                decl.exactVersion == null -> Status.UNCHECKED
+                lockVersion == null -> Status.MISSING_FROM_LOCK
+                lockVersion == decl.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("Cabal", "constraints", decl.name, status)
+        }.sortedBy { it.name.lowercase() }
+        return summary(
+            "Cabal",
+            rows,
+            "Only exact cabal.project == constraints compare with cabal.project.freeze pins; " +
+                "ranges, flag constraints, and .cabal build-depends stay unchecked. " +
+                "No cabal command was executed; the check does not prove a resolved build plan.",
+        )
+    }
+
+    private fun parseCabalConstraints(text: String, freeze: Boolean): List<CabalDecl> {
+        val result = mutableListOf<CabalDecl>()
+        val seen = mutableSetOf<String>()
+        val constraints = StringBuilder()
+        var inConstraints = false
+        var sawConstraints = false
+        for (raw in text.lineSequence()) {
+            val line = stripCabalComment(raw).trimEnd()
+            if (line.isBlank()) continue
+            if (!line.first().isWhitespace() && cabalField.matches(line.trim())) {
+                val field = line.trim().substringBefore(':')
+                inConstraints = field.equals("constraints", ignoreCase = true)
+                if (inConstraints) {
+                    require(!sawConstraints) { "Duplicate Cabal constraints field" }
+                    sawConstraints = true
+                    if (constraints.isNotEmpty()) constraints.append(',')
+                    constraints.append(line.trim().substringAfter(':'))
+                }
+                continue
+            }
+            if (inConstraints) {
+                require(line.first().isWhitespace() || line.trim().startsWith("any.") || cabalName.containsMatchIn(line.trim())) {
+                    "Unsupported Cabal constraints continuation"
+                }
+                if (constraints.isNotEmpty()) constraints.append(' ')
+                constraints.append(line.trim())
+                continue
+            }
+            if (!line.first().isWhitespace()) require(cabalField.matches(line.trim())) { "Unsupported Cabal project line" }
+        }
+        for (raw in constraints.toString().split(',')) {
+            val constraint = raw.trim()
+            if (constraint.isEmpty()) continue
+            if (cabalFlag.matches(constraint)) continue
+            val exact = cabalExact.matchEntire(constraint)
+            if (exact == null) {
+                require(!freeze) { "Unsupported Cabal freeze constraint" }
+                val name = constraint.removePrefix("any.").substringBefore(' ').substringBefore('>')
+                    .substringBefore('<').substringBefore('=').trim()
+                require(cabalName.matches(name)) { "Unsupported Cabal constraint" }
+                val identity = name.lowercase()
+                require(seen.add(identity)) { "Duplicate Cabal constraint" }
+                result += CabalDecl(name, null)
+            } else {
+                val name = exact.groupValues[1]
+                val version = exact.groupValues[2]
+                require(cabalName.matches(name) && cabalVersion.matches(version)) { "Unsupported Cabal pin" }
+                val identity = name.lowercase()
+                require(seen.add(identity)) { "Duplicate Cabal constraint" }
+                result += CabalDecl(name, version)
+            }
+            require(result.size <= if (freeze) MAX_LOCK_ENTRIES else MAX_DECLARATIONS) { "Too many Cabal constraints" }
+        }
+        return result
+    }
+
+    private fun stripCabalComment(raw: String): String {
+        val index = raw.indexOf("--")
+        return if (index < 0) raw else raw.substring(0, index)
     }
 }
