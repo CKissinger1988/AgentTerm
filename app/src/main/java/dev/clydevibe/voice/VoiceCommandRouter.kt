@@ -57,6 +57,26 @@ object VoiceCommandRouter {
         else -> null
     }
 
+    /** Secondary panels may navigate to IDE views without implicitly running tasks or mutating data. */
+    internal fun secondaryWorkbenchRoute(action: Action?): String? = when (action) {
+        Action.OPEN_COMMAND_PALETTE, Action.OPEN_PROJECT_FILES, Action.QUICK_OPEN_FILE,
+        Action.SEARCH_PROJECT, Action.SEARCH_PROJECT_FOR, Action.OPEN_FILE_BY_NAME,
+        Action.SHOW_GIT_CHANGES, Action.SHOW_TASKS, Action.SHOW_PROJECT_INTELLIGENCE,
+        Action.SHOW_DEVICE_HISTORY, Action.SHOW_AGENT_WORKTREES, Action.SHOW_CHECKPOINTS,
+        Action.SHOW_GIT_BRANCHES, Action.SHOW_PULL_REQUESTS, Action.SHOW_GIT_CONFLICTS,
+        Action.OPEN_ANDROID_DEVICE, Action.BUILD_HELP, Action.TEST_HELP -> ideRoute(action)
+        else -> null
+    }
+
+    /** Canonicalize only bounded absolute paths to an existing Ubuntu project. */
+    internal fun secondaryWorkbenchProject(rootfs: java.io.File, requested: String): String? = runCatching {
+        // Workbench relativeTo(rootfs) reports "." for the root directory itself.
+        val path = if (requested == "/.") "/" else requested
+        if (!dev.clydevibe.env.SessionLaunchPolicy.validDirectory(path)) return null
+        dev.clydevibe.env.LinuxWorkingDirectory.resolve(rootfs, path)
+            .takeIf(dev.clydevibe.env.SessionLaunchPolicy::validDirectory)
+    }.getOrNull()
+
     /** A wake phrase must start the utterance; a bare wake returns an empty command. */
     fun wakeTail(utterance: String): String? {
         val match = Regex("""^\s*hey\s+clyde\b[\s,:.!?]*""", RegexOption.IGNORE_CASE).find(utterance) ?: return null

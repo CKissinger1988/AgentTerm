@@ -104,6 +104,36 @@ class VoiceCommandRouterTest {
         assertEquals(VoiceCommandRouter.Action.OPEN_ENVIRONMENT_WORKBENCH, VoiceCommandRouter.parse("browse remote project"))
     }
 
+    @Test fun secondaryWorkbenchRoutesAreNavigationOnly() {
+        val accepted = mapOf("show project files" to "files", "open file src/Main.kt" to "open_file",
+            "search project for MainActivity" to "search_query", "show git changes" to "changes",
+            "show tasks" to "tasks", "show device test history" to "device_history", "build help" to "tasks",
+            "open device testing" to "android_device", "show checkpoints" to "snapshots")
+        accepted.forEach { (spoken, route) ->
+            assertEquals(route, VoiceCommandRouter.secondaryWorkbenchRoute(VoiceCommandRouter.parse(spoken)))
+        }
+        listOf("save file", "build project", "run tests", "create checkpoint", "prepare git commit",
+            "create pull request", "start live logcat", "clear codes", "create new file", "find foo in current file",
+            "dictate show tasks", "show preview").forEach { spoken ->
+            assertNull(spoken, VoiceCommandRouter.secondaryWorkbenchRoute(VoiceCommandRouter.parse(spoken)))
+        }
+    }
+
+    @Test fun secondaryWorkbenchProjectMustBeAnAvailableConfinedAbsolutePath() {
+        val root = java.nio.file.Files.createTempDirectory("voice-project-root").toFile()
+        val outside = java.nio.file.Files.createTempDirectory("voice-project-outside").toFile()
+        try {
+            java.io.File(root, "root/project").mkdirs()
+            assertEquals("/root/project", VoiceCommandRouter.secondaryWorkbenchProject(root, "/root/project"))
+            assertEquals("/", VoiceCommandRouter.secondaryWorkbenchProject(root, "/."))
+            assertNull(VoiceCommandRouter.secondaryWorkbenchProject(root, "/root/missing"))
+            assertNull(VoiceCommandRouter.secondaryWorkbenchProject(root, "root/project"))
+            assertNull(VoiceCommandRouter.secondaryWorkbenchProject(root, "/root/../root/project"))
+            java.nio.file.Files.createSymbolicLink(java.io.File(root, "escape").toPath(), outside.toPath())
+            assertNull(VoiceCommandRouter.secondaryWorkbenchProject(root, "/escape"))
+        } finally { root.deleteRecursively(); outside.deleteRecursively() }
+    }
+
     @Test fun preservesArgumentsAndAllowsLiteralDictation() {
         assertEquals("src/My File.kt", VoiceCommandRouter.argument("Hey Clyde, open file src/My File.kt", VoiceCommandRouter.Action.OPEN_FILE_BY_NAME))
         assertEquals("onCreate()", VoiceCommandRouter.argument("Find onCreate() IN CURRENT FILE", VoiceCommandRouter.Action.FIND_TEXT_IN_FILE))

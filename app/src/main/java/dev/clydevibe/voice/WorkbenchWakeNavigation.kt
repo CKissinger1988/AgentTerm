@@ -7,6 +7,7 @@ import android.content.Intent
 import android.widget.Toast
 import dev.clydevibe.MainActivity
 import dev.clydevibe.env.AgentProfileStore
+import dev.clydevibe.env.AppEnv
 import dev.clydevibe.env.SessionKind
 import dev.clydevibe.env.SessionLaunchAuthority
 import dev.clydevibe.obd.CalibrationWorkbenchActivity
@@ -29,29 +30,40 @@ internal class WorkbenchWakeNavigation(private val activity: Activity, private v
                 activity.startService(Intent(activity, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_STOP))
                 return
             }
-            val path = runCatching { project?.invoke() ?: AgentProfileStore(activity).active()?.projectPath }.getOrNull() ?: "/root"
+            // Resolve the actual project, not an arbitrary fallback when an explicit project disappeared.
+            val path = runCatching {
+                val requested = if (project != null) project.invoke()
+                    else AgentProfileStore(activity).active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"
+                VoiceCommandRouter.secondaryWorkbenchProject(AppEnv(activity).rootfs, requested)
+            }.getOrNull()
+            val ideRoute = VoiceCommandRouter.secondaryWorkbenchRoute(action)
+            // IDE/API/DB treat '/' as their default /root, so never silently redirect an explicit rootfs project.
+            val projectPath = path?.takeUnless { it == "/" }
+            fun ide(): Intent? = projectPath?.let {
+                Intent(activity, ProjectIdeActivity::class.java).putExtra(ProjectIdeActivity.EXTRA_PROJECT, it).apply {
+                    if (ideRoute != null) putExtra(ProjectIdeActivity.EXTRA_VOICE_ACTION, ideRoute)
+                        .putExtra(ProjectIdeActivity.EXTRA_VOICE_TEXT, tail)
+                }
+            }
             val target = when (action) {
-                VoiceCommandRouter.Action.OPEN_IDE -> Intent(activity, ProjectIdeActivity::class.java).putExtra(ProjectIdeActivity.EXTRA_PROJECT, path)
-                VoiceCommandRouter.Action.OPEN_ANDROID_DEVICE -> Intent(activity, ProjectIdeActivity::class.java)
-                    .putExtra(ProjectIdeActivity.EXTRA_PROJECT, path).putExtra(ProjectIdeActivity.EXTRA_VOICE_ACTION, "android_device")
-                VoiceCommandRouter.Action.OPEN_ENVIRONMENT_WORKBENCH -> Intent(activity, EnvironmentWorkbenchActivity::class.java)
-                    .putExtra(EnvironmentWorkbenchActivity.EXTRA_PROJECT, path)
-                VoiceCommandRouter.Action.OPEN_API_WORKBENCH -> Intent(activity, ApiWorkbenchActivity::class.java).putExtra(ApiWorkbenchActivity.EXTRA_PROJECT, path)
-                VoiceCommandRouter.Action.OPEN_DATABASE_WORKBENCH -> Intent(activity, DatabaseWorkbenchActivity::class.java)
-                    .putExtra(DatabaseWorkbenchActivity.EXTRA_PROJECT, path)
+                VoiceCommandRouter.Action.OPEN_IDE -> ide()
+                VoiceCommandRouter.Action.OPEN_ENVIRONMENT_WORKBENCH -> path?.let { Intent(activity, EnvironmentWorkbenchActivity::class.java).putExtra(EnvironmentWorkbenchActivity.EXTRA_PROJECT, it) }
+                VoiceCommandRouter.Action.OPEN_API_WORKBENCH -> projectPath?.let { Intent(activity, ApiWorkbenchActivity::class.java).putExtra(ApiWorkbenchActivity.EXTRA_PROJECT, it) }
+                VoiceCommandRouter.Action.OPEN_DATABASE_WORKBENCH -> projectPath?.let { Intent(activity, DatabaseWorkbenchActivity::class.java).putExtra(DatabaseWorkbenchActivity.EXTRA_PROJECT, it) }
                 VoiceCommandRouter.Action.OPEN_LINUX_DESKTOP -> Intent(activity, LinuxDesktopActivity::class.java)
                 VoiceCommandRouter.Action.OPEN_OBD -> Intent(activity, ObdWorkbenchActivity::class.java)
                 VoiceCommandRouter.Action.OPEN_CALIBRATION -> Intent(activity, CalibrationWorkbenchActivity::class.java)
                 VoiceCommandRouter.Action.OPEN_AGENT_CENTER -> Intent(activity, MainActivity::class.java)
                     .putExtra(ProjectIdeActivity.EXTRA_OPEN_COMMAND_CENTER, true)
-                VoiceCommandRouter.Action.NEW_SHELL -> session(SessionKind.SHELL)
-                VoiceCommandRouter.Action.NEW_CODEX -> session(SessionKind.CODEX)
-                VoiceCommandRouter.Action.NEW_CLAUDE -> session(SessionKind.CLAUDE)
-                VoiceCommandRouter.Action.NEW_OPENCODE -> session(SessionKind.OPENCODE)
-                else -> null
+                VoiceCommandRouter.Action.NEW_SHELL -> path?.let { session(SessionKind.SHELL, it) }
+                VoiceCommandRouter.Action.NEW_CODEX -> path?.let { session(SessionKind.CODEX, it) }
+                VoiceCommandRouter.Action.NEW_CLAUDE -> path?.let { session(SessionKind.CLAUDE, it) }
+                VoiceCommandRouter.Action.NEW_OPENCODE -> path?.let { session(SessionKind.OPENCODE, it) }
+                else -> if (ideRoute != null) ide() else null
             }
             try {
-                if (target == null) Toast.makeText(activity, "Say Hey Clyde followed by a navigation command, or open the IDE for coding actions.", Toast.LENGTH_LONG).show()
+                if (target == null) Toast.makeText(activity, if (path == null || path == "/") "Choose an available project directory for this action."
+                    else "Say Hey Clyde followed by a navigation command, or open the IDE for coding actions.", Toast.LENGTH_LONG).show()
                 else if (target.component?.className == activity.javaClass.name) {
                     Toast.makeText(activity, "This workbench is already open.", Toast.LENGTH_SHORT).show()
                 } else activity.startActivity(target)
@@ -64,8 +76,8 @@ internal class WorkbenchWakeNavigation(private val activity: Activity, private v
         }
     }
 
-    private fun session(kind: SessionKind): Intent = SessionLaunchAuthority.authorize(
-        Intent(activity, MainActivity::class.java), kind,
+    private fun session(kind: SessionKind, path: String): Intent = SessionLaunchAuthority.authorize(
+        Intent(activity, MainActivity::class.java), kind, path,
     )
 
     fun resume() {
