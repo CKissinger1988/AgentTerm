@@ -102,6 +102,16 @@ class RubyGemfileMutationTest {
             assertFalse(gemfile.readText().contains("minitest"))
             assertNotEquals(0, run(RubyGemfileMutation.previewCommand(remove)).first)
 
+            gemfile.writeText("=begin\ngem \"rake\", \"10.0\"\n=end\ngem \"rake\", \"13.0\"\n")
+            val (commentCode, commentOutput) = run(RubyGemfileMutation.previewCommand(set()))
+            assertEquals(commentOutput, 0, commentCode)
+            assertTrue(commentOutput.contains("+gem \"rake\", \"13.2.1\""))
+            assertFalse(commentOutput.contains("-gem \"rake\", \"10.0\""))
+            gemfile.writeText("gem(\"rake\", \"13.0\")\n")
+            assertNotEquals(0, run(RubyGemfileMutation.previewCommand(set())).first)
+            gemfile.writeText("data = <<~TEXT\ngem \"rake\", \"13.0\"\nTEXT\n")
+            assertNotEquals(0, run(RubyGemfileMutation.previewCommand(set())).first)
+
             listOf(
                 "gem 'rake', '~> 13.0'\n",
                 "gem 'rake', '>= 13.0'\n",
