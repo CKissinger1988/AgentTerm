@@ -408,6 +408,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "vendir.lock.yml")) || present(File(project, "vendir.lock.yaml"))) {
+            val outcome = runCatching { checkVendirLock(project) }.getOrElse {
+                Outcome(emptyList(), "vendir: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -416,7 +423,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, or jsonnetfile.json with jsonnetfile.lock.json)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, or vendir.yml with vendir.lock.yml)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -8101,4 +8108,298 @@ internal object LockfileConsistencyCheck {
 
     private val jsonnetCommit = Regex("""[0-9a-fA-F]{40}""")
     private data class JsonnetDep(val name: String, val identity: String, val commit: String?)
+
+    private fun checkVendirLock(project: File): Outcome {
+        val yml = File(project, "vendir.yml")
+        val yaml = File(project, "vendir.yaml")
+        val lockYml = File(project, "vendir.lock.yml")
+        val lockYaml = File(project, "vendir.lock.yaml")
+        require(!(present(yml) && present(yaml))) { "Both vendir.yml and vendir.yaml are present" }
+        require(!(present(lockYml) && present(lockYaml))) { "Both vendir lock names are present" }
+        if (!present(yml) && !present(yaml)) return Outcome(emptyList(), "vendir: no vendir.yml present.")
+        val declared = parseVendirManifest(readText(if (present(yml)) yml else yaml, MANIFEST_BYTES))
+        val locked = parseVendirLock(readText(if (present(lockYml)) lockYml else lockYaml, LOCK_BYTES))
+        val rows = declared.map { item ->
+            val entry = locked[item.key]
+            val status = when {
+                entry == null -> Status.MISSING_FROM_LOCK
+                item.gitCommit != null && entry.gitSha == null -> Status.UNCHECKED
+                item.gitCommit != null -> if (entry.gitSha == item.gitCommit) Status.MATCH else Status.DIFFERENT
+                item.helmVersion != null && entry.helmVersion == null -> Status.UNCHECKED
+                item.helmVersion != null -> if (entry.helmVersion == item.helmVersion) Status.MATCH else Status.DIFFERENT
+                else -> Status.UNCHECKED
+            }
+            Row("vendir", "contents", item.key, status)
+        }.sortedBy { it.name }
+        return summary(
+            "vendir",
+            rows,
+            "vendir.yml content paths compare with vendir.lock.yml. " +
+                "A 40-character git ref compares with the locked sha. " +
+                "An exact helm chart version compares with the locked chart version. " +
+                "A branch, tag, image, or other source stays unchecked when the lock contains that path. " +
+                "Include paths, lock-only contents, and full resolution are not compared. " +
+                "No vendir command was executed.",
+        )
+    }
+
+    private fun parseVendirManifest(text: String): List<VendirDecl> {
+        val result = mutableListOf<VendirDecl>()
+        val keys = mutableSetOf<String>()
+        var inDirectories = false
+        var directory: String? = null
+        var content: String? = null
+        var kind: String? = null
+        var gitRef: String? = null
+        var helmVersion: String? = null
+        var block = ""
+        var skipIndent = -1
+        fun flushContent() {
+            val dir = directory ?: return
+            val path = content ?: return
+            require(kind != null) { "vendir content is missing a source" }
+            val key = "$dir/$path"
+            require(keys.add(key)) { "Duplicate vendir content path" }
+            val commit = if (kind == "git") gitRef?.takeIf { vendirSha.matches(it) }?.lowercase() else null
+            val chart = if (kind == "helmChart") helmVersion?.let { vendirExactVersion(it) } else null
+            result += VendirDecl(key, commit, chart)
+            require(result.size <= MAX_DECLARATIONS) { "Too many vendir contents" }
+            content = null
+            kind = null
+            gitRef = null
+            helmVersion = null
+            block = ""
+        }
+        fun flushDirectory() {
+            flushContent()
+            directory = null
+        }
+        for (raw in text.lineSequence()) {
+            require(raw.trim() != "---") { "Unsupported vendir document separator" }
+            val line = stripVendirComment(raw)
+            if (line.isBlank()) continue
+            val indent = line.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) 0 else it }
+            val trimmed = line.trim()
+            if (skipIndent >= 0) {
+                if (indent > skipIndent || (indent == skipIndent && trimmed.startsWith("-"))) continue
+                skipIndent = -1
+            }
+            if (indent == 0 && !trimmed.startsWith("-")) {
+                flushDirectory()
+                inDirectories = trimmed == "directories:"
+                block = ""
+                continue
+            }
+            if (!inDirectories) continue
+            if (trimmed.startsWith("- ")) {
+                val rest = trimmed.removePrefix("- ").trim()
+                require(rest.startsWith("path:")) { "Unsupported vendir list item" }
+                val path = vendirPath(vendirScalar(rest.removePrefix("path:").trim()))
+                if (indent == 0) {
+                    flushDirectory()
+                    directory = path
+                } else {
+                    require(directory != null) { "vendir content is outside a directory" }
+                    flushContent()
+                    content = path
+                }
+                block = ""
+                continue
+            }
+            val field = vendirField.matchEntire(trimmed) ?: error("Unsupported vendir field")
+            val key = field.groupValues[1]
+            val value = field.groupValues[2]
+            if (content != null && key in vendirSources) {
+                require(kind == null) { "Duplicate vendir content source" }
+                require(value.isEmpty()) { "Unsupported vendir source" }
+                kind = key
+                block = key
+                continue
+            }
+            if (block == "git" && content != null && key == "ref") {
+                require(gitRef == null) { "Duplicate vendir git ref" }
+                gitRef = vendirScalar(value)
+                continue
+            }
+            if (block == "helmChart" && content != null && key == "version") {
+                require(helmVersion == null) { "Duplicate vendir helm version" }
+                helmVersion = vendirScalar(value)
+                continue
+            }
+            if (key == "contents" && value.isEmpty()) continue
+            if (value.isEmpty()) skipIndent = indent
+        }
+        flushDirectory()
+        return result
+    }
+
+    private fun parseVendirLock(text: String): Map<String, VendirLock> {
+        val result = linkedMapOf<String, VendirLock>()
+        var inDirectories = false
+        var directory: String? = null
+        var content: String? = null
+        var kind: String? = null
+        var gitSha: String? = null
+        var helmVersion: String? = null
+        var block = ""
+        var skipIndent = -1
+        var entries = 0
+        var contentIndent = -1
+        val pending = mutableListOf<Pair<String, VendirLock>>()
+        fun flushContent() {
+            val path = content ?: return
+            require(path.isNotEmpty()) { "vendir.lock content path is missing" }
+            require(kind != null) { "vendir.lock content is missing a source" }
+            require(pending.none { it.first == path }) { "Duplicate vendir.lock content path" }
+            val sha = if (kind == "git") {
+                require(gitSha != null && vendirSha.matches(gitSha!!)) { "Unsupported vendir.lock git sha" }
+                gitSha!!.lowercase()
+            } else null
+            val chart = if (kind == "helmChart") {
+                require(helmVersion != null) { "vendir.lock helm chart is missing a version" }
+                vendirExactVersion(helmVersion!!) ?: error("Unsupported vendir.lock helm version")
+            } else null
+            pending += path to VendirLock(sha, chart)
+            entries++
+            require(entries <= MAX_LOCK_ENTRIES) { "Too many vendir.lock contents" }
+            content = null
+            kind = null
+            gitSha = null
+            helmVersion = null
+            block = ""
+        }
+        fun flushDirectory() {
+            flushContent()
+            if (pending.isEmpty() && directory.isNullOrEmpty()) {
+                directory = null
+                return
+            }
+            val dir = directory
+            require(!dir.isNullOrEmpty()) { "vendir.lock directory path is missing" }
+            for ((path, entry) in pending) {
+                val key = "$dir/$path"
+                require(key !in result) { "Duplicate vendir.lock content path" }
+                result[key] = entry
+            }
+            pending.clear()
+            directory = null
+        }
+        for (raw in text.lineSequence()) {
+            require(raw.trim() != "---") { "Unsupported vendir document separator" }
+            val line = stripVendirComment(raw)
+            if (line.isBlank()) continue
+            val indent = line.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) 0 else it }
+            val trimmed = line.trim()
+            if (skipIndent >= 0) {
+                if (indent > skipIndent || (indent == skipIndent && trimmed.startsWith("-"))) continue
+                skipIndent = -1
+            }
+            if (indent == 0 && !trimmed.startsWith("-")) {
+                flushDirectory()
+                inDirectories = trimmed == "directories:"
+                block = ""
+                continue
+            }
+            if (!inDirectories) continue
+            if (trimmed.startsWith("- ")) {
+                flushContent()
+                val rest = trimmed.removePrefix("- ").trim()
+                if (rest == "contents:") {
+                    flushDirectory()
+                    directory = ""
+                    content = null
+                } else if (rest.startsWith("path:")) {
+                    flushDirectory()
+                    directory = vendirPath(vendirScalar(rest.removePrefix("path:").trim()))
+                    content = null
+                } else if (rest.startsWith("git:") || rest.startsWith("helmChart:") || rest.startsWith("image:") ||
+                    rest.startsWith("http:") || rest.startsWith("hg:") || rest.startsWith("imgpkgBundle:") ||
+                    rest.startsWith("directory:") || rest.startsWith("manual:") || rest.startsWith("githubRelease:")
+                ) {
+                    require(directory != null) { "vendir.lock content is outside a directory" }
+                    val source = rest.substringBefore(':')
+                    require(rest.substringAfter(':').trim().isEmpty()) { "Unsupported vendir.lock source" }
+                    content = ""
+                    contentIndent = indent
+                    kind = source
+                    block = source
+                } else {
+                    error("Unsupported vendir.lock list item")
+                }
+                continue
+            }
+            val field = vendirField.matchEntire(trimmed) ?: error("Unsupported vendir.lock field")
+            val key = field.groupValues[1]
+            val value = field.groupValues[2]
+            if (key == "path" && content != null && indent > contentIndent) {
+                require(content!!.isEmpty()) { "Duplicate vendir.lock content path" }
+                content = vendirPath(vendirScalar(value))
+                continue
+            }
+            if (key == "path") {
+                flushContent()
+                require(directory == null || directory!!.isEmpty()) { "Duplicate vendir.lock directory path" }
+                directory = vendirPath(vendirScalar(value))
+                continue
+            }
+            if (block == "git" && key == "sha") {
+                require(gitSha == null) { "Duplicate vendir.lock git sha" }
+                gitSha = vendirScalar(value)
+                continue
+            }
+            if (block == "helmChart" && key == "version") {
+                require(helmVersion == null) { "Duplicate vendir.lock helm version" }
+                helmVersion = vendirScalar(value)
+                continue
+            }
+            if (key == "contents" && value.isEmpty()) continue
+            if (value.isEmpty()) skipIndent = indent
+        }
+        flushDirectory()
+        return result
+    }
+
+    private fun vendirExactVersion(value: String): String? {
+        val trimmed = value.trim().removePrefix("v")
+        return trimmed.takeIf { vendirVersion.matches(it) }
+    }
+
+    private fun vendirPath(value: String): String {
+        val trimmed = value.trim().trimEnd('/')
+        require(vendirPathPattern.matches(trimmed)) { "Unsupported vendir path" }
+        require(trimmed.split('/').none { it.isEmpty() || it == "." || it == ".." }) { "Unsupported vendir path" }
+        return trimmed
+    }
+
+    private fun vendirScalar(value: String): String {
+        val trimmed = value.trim()
+        require(trimmed.isNotEmpty() && trimmed.length <= 512) { "Unsupported vendir value" }
+        require(!trimmed.contains("{{")) { "Unsupported vendir template" }
+        if (trimmed.length >= 2 && ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith('\'') && trimmed.endsWith('\'')))) {
+            return trimmed.substring(1, trimmed.length - 1)
+        }
+        require(!trimmed.startsWith('"') && !trimmed.startsWith('\'')) { "Unterminated vendir quote" }
+        return trimmed
+    }
+
+    private fun stripVendirComment(raw: String): String {
+        var quoted: Char? = null
+        for (index in raw.indices) {
+            val char = raw[index]
+            if (quoted != null) {
+                if (char == quoted) quoted = null
+            } else if (char == '"' || char == '\'') quoted = char
+            else if (char == '#') return raw.substring(0, index)
+        }
+        require(quoted == null) { "Unterminated vendir quote" }
+        return raw
+    }
+
+    private val vendirSources = setOf("git", "helmChart", "image", "http", "hg", "imgpkgBundle", "directory", "manual", "githubRelease")
+    private val vendirSha = Regex("""[0-9a-fA-F]{40}""")
+    private val vendirVersion = Regex("""[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][0-9A-Za-z.-]+)?""")
+    private val vendirField = Regex("""^([A-Za-z][A-Za-z0-9]*):\s*(.*)$""")
+    private val vendirPathPattern = Regex("""[A-Za-z0-9._@+-][A-Za-z0-9._@+/-]{0,255}""")
+    private data class VendirDecl(val key: String, val gitCommit: String?, val helmVersion: String?)
+    private data class VendirLock(val gitSha: String?, val helmVersion: String?)
 }
