@@ -58,8 +58,8 @@ internal object RemoteReadBrowser {
                 val legacy = Regex("""(?m)^\s*task\s+([A-Za-z][A-Za-z0-9_.-]{0,63})\b""")
                 (registered.findAll(preview.text) + legacy.findAll(preview.text)).forEach { add("./gradlew", it.groupValues[1]) }
             }
-            "Cargo.toml" -> if (hasCargoStaticMarkers(preview.text)) addAll(listOf("cargo build", "cargo test"))
-            "go.mod" -> if (hasGoModuleStaticMarkers(preview.text)) addAll(listOf("go build ./...", "go test ./..."))
+            "Cargo.toml" -> if (hasCargoStaticMarkers(preview.text)) tasks.addAll(listOf("cargo build", "cargo test"))
+            "go.mod" -> if (hasGoModuleStaticMarkers(preview.text)) tasks.addAll(listOf("go build ./...", "go test ./..."))
         }
         return tasks.toList().sorted()
     }
