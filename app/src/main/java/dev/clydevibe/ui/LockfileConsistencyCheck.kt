@@ -422,6 +422,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "Berksfile.lock"))) {
+            val outcome = runCatching { checkBerkshelfLock(project) }.getOrElse {
+                Outcome(emptyList(), "berkshelf: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -430,7 +437,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, or Scarb.toml with Scarb.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, or Berksfile with Berksfile.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -8564,4 +8571,141 @@ internal object LockfileConsistencyCheck {
     private val scarbCorePackages = setOf("starknet", "assert_macros", "cairo_test")
     private enum class ScarbKind { EXACT, CARET, UNCHECKED }
     private data class ScarbDecl(val section: String, val name: String, val kind: ScarbKind, val version: String?)
+
+    private fun checkBerkshelfLock(project: File): Outcome {
+        val manifestFile = File(project, "Berksfile")
+        if (!present(manifestFile)) return Outcome(emptyList(), "berkshelf: no Berksfile present.")
+        val declared = parseBerksfile(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseBerksfileLock(readText(File(project, "Berksfile.lock"), LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val version = locked[dep.name]
+            val status = when {
+                version == null -> Status.MISSING_FROM_LOCK
+                dep.exact == null -> Status.UNCHECKED
+                version == dep.exact -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("berkshelf", "cookbooks", dep.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "berkshelf",
+            rows,
+            "Berksfile cookbook declarations compare with Berksfile.lock GRAPH versions. " +
+                "An exact version, with or without a leading =, compares with the locked version. " +
+                "A range, unversioned cookbook, git ref, or path stays unchecked when the lock contains that cookbook. " +
+                "Groups, lock-only cookbooks, and full resolution are not compared. " +
+                "No berks command was executed.",
+        )
+    }
+
+    private fun parseBerksfile(text: String): List<BerksDecl> {
+        val result = mutableListOf<BerksDecl>()
+        val seen = mutableSetOf<String>()
+        val pending = StringBuilder()
+        fun flush() {
+            val line = pending.toString().trim()
+            pending.clear()
+            if (line.isEmpty()) return
+            if (line.startsWith("source ") || line.startsWith("source(")) {
+                require(berksSource.matches(line)) { "Unsupported Berksfile source" }
+                return
+            }
+            require(line.startsWith("cookbook")) { "Unsupported Berksfile line" }
+            val decl = parseBerksCookbook(line)
+            require(seen.add(decl.name)) { "Duplicate Berksfile cookbook" }
+            result += decl
+            require(result.size <= MAX_DECLARATIONS) { "Too many Berksfile cookbooks" }
+        }
+        for (raw in text.lineSequence()) {
+            val line = stripBerksComment(raw).trim()
+            if (line.isEmpty() && pending.isEmpty()) continue
+            if (pending.isNotEmpty()) pending.append(' ')
+            pending.append(line)
+            if (!pending.endsWith(",")) flush()
+        }
+        require(pending.isEmpty()) { "Unterminated Berksfile cookbook" }
+        return result
+    }
+
+    private fun parseBerksCookbook(line: String): BerksDecl {
+        val match = berksCookbook.matchEntire(line) ?: error("Unsupported Berksfile cookbook")
+        val name = match.groupValues[2]
+        require(berksName.matches(name)) { "Unsupported Berksfile cookbook name" }
+        val rest = match.groupValues[3].trim().removePrefix(",").trim()
+        if (rest.isEmpty()) return BerksDecl(name, null)
+        val constraint = berksQuoted.find(rest)
+        var exact: String? = null
+        var remainder = rest
+        if (constraint != null && constraint.range.first == 0) {
+            exact = berksExact(constraint.groupValues[2])
+            remainder = rest.substring(constraint.range.last + 1).trim().removePrefix(",").trim()
+        }
+        if (remainder.isNotEmpty()) {
+            val options = remainder.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            require(options.isNotEmpty()) { "Unsupported Berksfile cookbook options" }
+            for (option in options) {
+                val parts = option.split(':', limit = 2)
+                require(parts.size == 2) { "Unsupported Berksfile cookbook option" }
+                val key = parts[0].trim()
+                val value = parts[1].trim()
+                require(key in berksOptionKeys) { "Unsupported Berksfile cookbook option" }
+                require(berksQuoted.matches(value) || berksBare.matches(value)) { "Unsupported Berksfile cookbook option value" }
+            }
+            return BerksDecl(name, null)
+        }
+        return BerksDecl(name, exact)
+    }
+
+    private fun berksExact(raw: String): String? {
+        val value = raw.trim().removePrefix("=").trim()
+        return if (berksVersion.matches(value) && !raw.trim().startsWith("~") && !raw.contains('>') && !raw.contains('<')) value else null
+    }
+
+    private fun parseBerksfileLock(text: String): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        var section = ""
+        var sawGraph = false
+        for (raw in text.lineSequence()) {
+            if (raw.isBlank()) continue
+            if (!raw.startsWith(" ") && !raw.startsWith("\t")) {
+                section = raw.trim()
+                require(section in setOf("DEPENDENCIES", "GRAPH")) { "Unsupported Berksfile.lock section" }
+                if (section == "GRAPH") sawGraph = true
+                continue
+            }
+            if (section != "GRAPH") continue
+            if (raw.startsWith("    ") || raw.startsWith("\t\t")) continue
+            val match = berksGraph.matchEntire(raw.trim()) ?: error("Unsupported Berksfile.lock graph entry")
+            val name = match.groupValues[1]
+            val version = match.groupValues[2]
+            require(berksName.matches(name) && berksVersion.matches(version)) { "Unsupported Berksfile.lock cookbook" }
+            require(result.put(name, version) == null) { "Duplicate Berksfile.lock cookbook" }
+            require(result.size <= MAX_LOCK_ENTRIES) { "Too many Berksfile.lock cookbooks" }
+        }
+        require(sawGraph && result.isNotEmpty()) { "Berksfile.lock has no GRAPH cookbooks" }
+        return result
+    }
+
+    private fun stripBerksComment(raw: String): String {
+        var quoted: Char? = null
+        for (index in raw.indices) {
+            val char = raw[index]
+            if (quoted != null) {
+                if (char == quoted) quoted = null
+            } else if (char == '\'' || char == '"') quoted = char
+            else if (char == '#') return raw.substring(0, index)
+        }
+        require(quoted == null) { "Unterminated Berksfile quote" }
+        return raw
+    }
+
+    private val berksName = Regex("""[A-Za-z0-9][A-Za-z0-9._-]{0,63}""")
+    private val berksVersion = Regex("""[0-9]+(?:\.[0-9A-Za-z]+)*""")
+    private val berksCookbook = Regex("""^cookbook\s*(?:\(\s*)?(['"])([^'"]+)\1\s*(.*?)(?:\s*\))?$""")
+    private val berksQuoted = Regex("""(['"])(.*?)\1""")
+    private val berksBare = Regex("""[A-Za-z0-9._/-]{1,256}""")
+    private val berksSource = Regex("""^source\s*(?:\(\s*)?(['"])[^'"]+\1\s*\)?$""")
+    private val berksGraph = Regex("""^([A-Za-z0-9][A-Za-z0-9._-]{0,63}) \(([0-9]+(?:\.[0-9A-Za-z]+)*)\)$""")
+    private val berksOptionKeys = setOf("git", "ref", "path", "branch", "tag", "github")
+    private data class BerksDecl(val name: String, val exact: String?)
 }
