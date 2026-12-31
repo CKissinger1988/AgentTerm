@@ -42,6 +42,24 @@ class TerminalContextMenuTest {
         ))
     }
 
+    @Test fun splitRequiresBothCapabilityAndHandler() {
+        val supportedWithoutSplit = setOf(
+            TerminalContextMenu.Action.SELECT_ALL,
+            TerminalContextMenu.Action.FIND_OUTPUT,
+            TerminalContextMenu.Action.CLOSE_SESSION,
+        )
+        val noSplit = TerminalContextMenu.actions(
+            TerminalContextMenu.State(false, false, supportedActions = supportedWithoutSplit)
+        )
+        assertFalse(noSplit.contains(TerminalContextMenu.Action.SPLIT_PANE))
+
+        val supportedWithSplit = supportedWithoutSplit + TerminalContextMenu.Action.SPLIT_PANE
+        val withSplit = TerminalContextMenu.actions(
+            TerminalContextMenu.State(false, false, supportedActions = supportedWithSplit, canSplit = true)
+        )
+        assertTrue(withSplit.contains(TerminalContextMenu.Action.SPLIT_PANE))
+    }
+
     @Test fun rejectsUnsafeLinkSchemes() {
         assertFalse(runCatching {
             TerminalContextMenu.State(false, false, "file:///etc/passwd")
