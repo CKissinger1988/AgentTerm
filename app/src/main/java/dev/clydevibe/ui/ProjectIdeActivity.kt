@@ -3564,13 +3564,18 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             return
         }
         val primary = PreviewSourceNavigation.resolve(projectRoot, candidates.first())?.takeIf {
-            it.extension.lowercase() in setOf("html", "htm")
+            it.extension.lowercase() in setOf("html", "htm", "css")
         }
         val linked = primary?.let { source ->
             runCatching {
                 val bytes = source.readBytes()
                 if (bytes.size > 512 * 1024) emptyList()
-                else PreviewSourceNavigation.linkedCandidates(projectRoot, candidates.first(), String(bytes, Charsets.UTF_8))
+                else {
+                    val text = String(bytes, Charsets.UTF_8)
+                    if (source.extension.equals("css", ignoreCase = true))
+                        PreviewSourceNavigation.linkedCssCandidates(projectRoot, candidates.first(), text)
+                    else PreviewSourceNavigation.linkedCandidates(projectRoot, candidates.first(), text)
+                }
             }.getOrDefault(emptyList())
         }.orEmpty()
         val builder = AlertDialog.Builder(this).setTitle("Possible preview source")

@@ -79,6 +79,59 @@ internal object PreviewSourceNavigation {
         return choices.toList()
     }
 
+    /** Existing local text assets referenced by a CSS source; ignores remote, data and unsafe URLs. */
+    fun linkedCssCandidates(root: File, sourceRelative: String, css: String): List<String> {
+        if (css.length > 512 * 1024) return emptyList()
+        val sourceSegments = sourceRelative.split('/')
+        if (sourceSegments.isEmpty() || sourceSegments.size > 24 || sourceSegments.any { !validSegment(it) } ||
+            sourceSegments.last().substringAfterLast('.', "").lowercase() != "css") return emptyList()
+        val baseSegments = sourceSegments.dropLast(1)
+        val uncommented = StringBuilder(css.length)
+        var i = 0
+        while (i < css.length) {
+            if (css[i] == '/' && i + 1 < css.length && css[i + 1] == '*') {
+                val end = css.indexOf("*/", i + 2)
+                if (end < 0) return emptyList()
+                i = end + 2
+            } else {
+                uncommented.append(css[i++])
+            }
+        }
+        val reference = Regex(
+            "(?:url\\(\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s)\"']*))\\s*\\)|@import\\s+(?:\"([^\"]*)\"|'([^']*)'))",
+            RegexOption.IGNORE_CASE,
+        )
+        val rawReferences = reference.findAll(uncommented.toString())
+            .map { m -> m.groupValues.drop(1).firstOrNull { it.isNotEmpty() }.orEmpty().trim() }
+            .filter { it.isNotEmpty() }
+        val choices = linkedSetOf<String>()
+        var references = 0
+        for (raw in rawReferences) {
+            if (references++ >= 200 || choices.size >= 40) break
+            if (raw.length > 1024 || raw.startsWith("//") || raw.contains('\\')) continue
+            val pathOnly = raw.substringBefore('#').substringBefore('?')
+            if (pathOnly.isEmpty() || scheme.containsMatchIn(pathOnly) || pathOnly.startsWith("data:", ignoreCase = true) ||
+                Regex("%(?:2f|5c|25|00)", RegexOption.IGNORE_CASE).containsMatchIn(pathOnly)) continue
+            if (pathOnly.any { it.isISOControl() || it == '<' || it == '>' || Character.getType(it) == Character.FORMAT.toInt() }) continue
+            val decoded = runCatching { URLDecoder.decode(pathOnly.replace("+", "%2B"), "UTF-8") }.getOrNull() ?: continue
+            if (decoded.contains('\\') || decoded.any { it.isISOControl() || it == '\uFFFD' || Character.getType(it) == Character.FORMAT.toInt() }) continue
+            val parts = decoded.split('/').filter { it.isNotEmpty() }
+            if (parts.isEmpty() || parts.size > 24 || parts.any { !validSegment(it) }) continue
+            val joined = parts.joinToString("/")
+            val paths = if (decoded.startsWith("/")) listOf("public/$joined", joined)
+            else listOf((baseSegments + parts).joinToString("/"), joined, "public/$joined")
+            for (candidate in paths.distinct()) {
+                if (choices.size >= 40) break
+                val file = resolve(root, candidate) ?: continue
+                if (file.extension.lowercase() in textExtensions) {
+                    choices += candidate
+                    break
+                }
+            }
+        }
+        return choices.toList()
+    }
+
     fun resolve(root: File, relative: String): File? {
         val entry = ProjectIntelligence.MapEntry(relative, "Preview source candidate", relative)
         return ProjectIntelligence.resolveMapFile(root, entry)?.takeIf {
