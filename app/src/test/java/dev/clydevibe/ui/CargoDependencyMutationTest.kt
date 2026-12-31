@@ -37,7 +37,7 @@ class CargoDependencyMutationTest {
 
     @Test fun realPreviewPreservesManifestAndRejectsUnsupportedInput() {
         assumeTrue(runCatching {
-            ProcessBuilder("bash", "-c", "command -v python3 && command -v git").start().waitFor() == 0
+            ProcessBuilder("bash", "-c", "python3 -c 'import tomllib' && command -v git").start().waitFor() == 0
         }.getOrDefault(false))
         val root = Files.createTempDirectory("cargo-mutation").toFile()
         try {
@@ -128,7 +128,9 @@ class CargoDependencyMutationTest {
                 "[package]\nname = \"demo\"\n[dependencies]\nserde = {\n version = \"1.0\"\n}\n",
                 "[package]\nname = \"demo\"\n[dependencies]\nnot a dependency line\n",
                 "[package]\nname = \"demo\"\n[dependencies]\nserde = \"1.0\"\n[dependencies]\nanyhow = \"1.0\"\n",
-                "[dependencies]\nserde = \"1.0\"\n"
+                "[dependencies]\nserde = \"1.0\"\n",
+                "[[dependencies]]\nserde = \"1.0\"\n",
+                "[package]\nname = invalid\n[dependencies]\nserde = \"1.0\"\n"
             ).forEach { contents ->
                 manifest.writeText(contents)
                 assertNotEquals("accepted:\n$contents", 0, run(CargoDependencyMutation.previewCommand(set())).first)

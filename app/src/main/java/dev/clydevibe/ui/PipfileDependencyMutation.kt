@@ -30,6 +30,10 @@ internal object PipfileDependencyMutation {
             mkdir "${'$'}tmp/a" "${'$'}tmp/b"
             python3 -I - "${'$'}tmp/a/Pipfile" "${'$'}tmp/b/Pipfile" '${request.section}' '${request.name}' '${request.action.name}' '${request.version.orEmpty()}' <<'CV_PIPFILE_EDIT'
             import os, re, stat, sys
+            try:
+                import tomllib
+            except ImportError:
+                raise SystemExit('Reviewed TOML edits require Python 3.11 or newer.')
             LIMIT = 262144
             fd = os.open('Pipfile', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(fd, 'rb') as src:
@@ -43,6 +47,7 @@ internal object PipfileDependencyMutation {
             try:
                 text = data.decode('utf-8')
                 if '\x00' in text: raise ValueError()
+                expected = tomllib.loads(text)
             except (UnicodeError, ValueError):
                 raise SystemExit('Malformed Pipfile.')
             section, target, action, version = sys.argv[3:]
@@ -51,7 +56,7 @@ internal object PipfileDependencyMutation {
             lines = text.splitlines(keepends=True)
             name_re = r'[A-Za-z0-9](?:[A-Za-z0-9._-]{0,211}[A-Za-z0-9])?'
             header_re = re.compile(r'^\s*(\[\[?)\s*([^\[\]]*?)\s*(\]\]?)\s*(?:#.*)?$')
-            entry_re = re.compile(r'^(\s*)(' + name_re + r')(\s*=\s*)"([^"\\]*)"([ \t]*(?:#.*)?)$')
+            entry_re = re.compile(r'^(\s*)(' + r'"' + name_re + r'"|' + name_re + r')(\s*=\s*)"([^"\\]*)"([ \t]*(?:#.*)?)$')
             version_re = re.compile(r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))*(?:(?:a|b|rc)(?:0|[1-9][0-9]*))?(?:\.post(?:0|[1-9][0-9]*))?(?:\.dev(?:0|[1-9][0-9]*))?')
             def norm(value): return re.sub(r'[-_.]+', '-', value).lower()
             def scan_brackets(value, depth):
@@ -86,6 +91,8 @@ internal object PipfileDependencyMutation {
                         if name.startswith('"') or name.startswith("'"):
                             raise SystemExit('Quoted table names are unsupported for reviewed Pipfile edits.')
                         if name == section:
+                            if len(hit.group(1)) != 1:
+                                raise SystemExit('Array tables are unsupported for reviewed Pipfile edits.')
                             if section_start is not None: raise SystemExit('Duplicate target table.')
                             section_start, section_end = i, len(lines)
                         elif table == section:
@@ -112,7 +119,7 @@ internal object PipfileDependencyMutation {
                     raise SystemExit('Dependency subtables are unsupported.')
             seen, matches = set(), []
             for i, hit, eol in entries:
-                key = hit.group(2)
+                key = hit.group(2).strip('"')
                 if norm(key) in seen:
                     raise SystemExit('Duplicate dependency name.')
                 seen.add(norm(key))
@@ -132,7 +139,8 @@ internal object PipfileDependencyMutation {
                         raise SystemExit('No change.')
                     out[i] = hit.group(1) + hit.group(2) + hit.group(3) + '"==' + version + '"' + hit.group(5) + eol
                 else:
-                    rendered_line = target + ' = "==' + version + '"\n'
+                    rendered_key = '"' + target + '"' if '.' in target else target
+                    rendered_line = rendered_key + ' = "==' + version + '"\n'
                     if section_start is None:
                         if out and not out[-1].endswith(('\n', '\r')):
                             out[-1] += '\n'
@@ -154,6 +162,21 @@ internal object PipfileDependencyMutation {
             rendered = ''.join(out).encode('utf-8')
             if len(rendered) > LIMIT: raise SystemExit('Pipfile is oversized.')
             if rendered == data: raise SystemExit('No change.')
+            declared = expected.setdefault(section, {})
+            if not isinstance(declared, dict): raise SystemExit('Unsupported dependency table.')
+            matching_keys = [key for key in declared if norm(key) == norm(target)]
+            if len(matching_keys) > 1: raise SystemExit('Duplicate dependency name.')
+            key = matching_keys[0] if matching_keys else target
+            if action == 'SET':
+                declared[key] = '==' + version
+            else:
+                if key not in declared: raise SystemExit('Missing dependency declaration.')
+                del declared[key]
+            try:
+                if tomllib.loads(rendered.decode('utf-8')) != expected:
+                    raise ValueError()
+            except (ValueError, RecursionError):
+                raise SystemExit('Dependency edit would change unrelated TOML data.')
             for path, content in ((sys.argv[1], data), (sys.argv[2], rendered)):
                 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(fd, 'wb') as dest: dest.write(content)

@@ -29,6 +29,10 @@ internal object CargoDependencyMutation {
             mkdir "${'$'}tmp/a" "${'$'}tmp/b"
             python3 -I - "${'$'}tmp/a/Cargo.toml" "${'$'}tmp/b/Cargo.toml" '${request.name}' '${request.action.name}' '${request.version.orEmpty()}' <<'CV_CARGO_EDIT'
             import os, re, stat, sys
+            try:
+                import tomllib
+            except ImportError:
+                raise SystemExit('Reviewed TOML edits require Python 3.11 or newer.')
             LIMIT = 262144
             fd = os.open('Cargo.toml', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(fd, 'rb') as src:
@@ -42,6 +46,7 @@ internal object CargoDependencyMutation {
             try:
                 text = data.decode('utf-8')
                 if '\x00' in text: raise ValueError()
+                expected = tomllib.loads(text)
             except (UnicodeError, ValueError):
                 raise SystemExit('Malformed Cargo.toml.')
             target, action, version = sys.argv[3:]
@@ -85,6 +90,8 @@ internal object CargoDependencyMutation {
                         if name.startswith('"') and name.endswith('"'):
                             raise SystemExit('Quoted table names are unsupported for reviewed Cargo edits.')
                         if name == 'dependencies':
+                            if len(hit.group(1)) != 1:
+                                raise SystemExit('Array tables are unsupported for reviewed Cargo edits.')
                             if section_start is not None:
                                 raise SystemExit('Duplicate [dependencies] table.')
                             section_start, section_end = i, len(lines)
@@ -170,6 +177,20 @@ internal object CargoDependencyMutation {
             rendered = ''.join(out).encode('utf-8')
             if len(rendered) > LIMIT: raise SystemExit('Cargo.toml is oversized.')
             if rendered == data: raise SystemExit('No change.')
+            declared = expected.setdefault('dependencies', {})
+            if not isinstance(declared, dict): raise SystemExit('Unsupported dependencies table.')
+            if action == 'SET':
+                declared[target] = '=' + version
+            else:
+                if target not in declared: raise SystemExit('Missing dependency declaration.')
+                del declared[target]
+            if 'workspace' in expected or 'patch' in expected or 'replace' in expected:
+                raise SystemExit('Workspace, patch and replace manifests are unsupported for reviewed Cargo edits.')
+            try:
+                if tomllib.loads(rendered.decode('utf-8')) != expected:
+                    raise ValueError()
+            except (ValueError, RecursionError):
+                raise SystemExit('Dependency edit would change unrelated TOML data.')
             for path, content in ((sys.argv[1], data), (sys.argv[2], rendered)):
                 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(fd, 'wb') as dest: dest.write(content)

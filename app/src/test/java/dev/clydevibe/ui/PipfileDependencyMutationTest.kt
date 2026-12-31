@@ -36,7 +36,7 @@ class PipfileDependencyMutationTest {
 
     @Test fun realPreviewAppliesOnlyReviewedPipfileChangeAndRejectsUnsupportedInput() {
         assumeTrue(runCatching {
-            ProcessBuilder("bash", "-c", "command -v python3 && command -v git").start().waitFor() == 0
+            ProcessBuilder("bash", "-c", "python3 -c 'import tomllib' && command -v git").start().waitFor() == 0
         }.getOrDefault(false))
         val root = Files.createTempDirectory("pipfile-mutation").toFile()
         try {
@@ -111,6 +111,15 @@ class PipfileDependencyMutationTest {
             assertTrue(newOutput.contains("+[packages]"))
             assertTrue(newOutput.contains("+requests = \"==2.32.3\""))
 
+            file.writeText("[packages]\nrequests = \"==2.31.0\"\n")
+            val (dotCode, dotOutput) = run(PipfileDependencyMutation.previewCommand(set("packages", "my.pkg", "1.2.3")))
+            assertEquals(dotOutput, 0, dotCode)
+            assertTrue(dotOutput.contains("+\"my.pkg\" = \"==1.2.3\""))
+            file.writeText("[packages]\n\"my.pkg\" = \"==1.2.3\"\n")
+            val (changeCode, changeOutput) = run(PipfileDependencyMutation.previewCommand(set("packages", "my-pkg", "1.2.4")))
+            assertEquals(changeOutput, 0, changeCode)
+            assertTrue(changeOutput.contains("+\"my.pkg\" = \"==1.2.4\""))
+
             listOf(
                 "[packages]\nrequests = \">=2.0\"\n",
                 "[packages]\nrequests = \"==02.31.0\"\n",
@@ -118,6 +127,8 @@ class PipfileDependencyMutationTest {
                 "[packages]\nrequests = \"==2.31.0\"\nRequests = \"==2.32.0\"\n",
                 "[packages]\nrequests = \"==2.31.0\"\n[packages]\nflask = \"==3.0.0\"\n",
                 "[packages.requests]\nversion = \"1.0\"\n",
+                "[[packages]]\nrequests = \"==2.31.0\"\n",
+                "[requires]\npython_version = invalid\n[packages]\nrequests = \"==2.31.0\"\n",
                 "[packages]\nnot an entry\n",
                 "[packages]\nrequests = \"\"\"2.31.0\"\"\"\n"
             ).forEach { contents ->
