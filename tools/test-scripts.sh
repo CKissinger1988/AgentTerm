@@ -519,49 +519,58 @@ chmod +x "$opencode_fake/curl"
 export CLYDEVIBE_TEST_ATTEMPTS="$opencode_tmp/attempts"
 export CLYDEVIBE_TEST_INSTALLER_LOG="$opencode_tmp/installer.log"
 export CLYDEVIBE_OPENCODE_RETRY_DELAY=0
+# Isolate from any system-installed opencode so PATH-shadow checks are deterministic.
+# Build a sanitized bin dir without opencode, then prepend test dirs.
+opencode_sysbin="$opencode_tmp/sysbin"
+mkdir -p "$opencode_sysbin"
+for cmd in sh bash curl timeout od awk grep sed cat chmod mkdir cp rm mktemp readlink uname printf dd cc sleep tr; do
+  p="$(command -v "$cmd" 2>/dev/null || true)"
+  [ -n "$p" ] && [ ! -e "$opencode_sysbin/$cmd" ] && ln -s "$p" "$opencode_sysbin/$cmd"
+done
+opencode_path="$opencode_fake:$opencode_bin:$opencode_sysbin"
 : > "$CLYDEVIBE_TEST_INSTALLER_LOG"
 CLYDEVIBE_TEST_DOWNLOAD_FAILURES=1 \
   CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" \
-  PATH="$opencode_fake:$PATH" \
+  PATH="$opencode_path" \
   sh "$scripts/clydevibe-opencode.sh" install | grep -F 'OpenCode opencode v2.9.9 verified' >/dev/null
 check grep -Fx -- '--no-modify-path' "$CLYDEVIBE_TEST_INSTALLER_LOG" >/dev/null
 CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" \
-  PATH="$opencode_fake:$PATH" \
+  PATH="$opencode_path" \
   sh "$scripts/clydevibe-opencode.sh" verify | grep -F 'OpenCode opencode v2.9.9 verified' >/dev/null
 # Support both actual vendor output and bare v2 output while rejecting v1.
 for version in 'v2.9.9' '2.9.9' 'opencode v2.9.9'; do
   printf '#include <stdio.h>\nint main(void) { puts("%s"); return 0; }\n' "$version" > "$opencode_tmp/version.c"
   check cc "$opencode_tmp/version.c" -o "$opencode_bin/opencode"
-  CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" PATH="$opencode_fake:$PATH" sh "$scripts/clydevibe-opencode.sh" verify >/dev/null
+  CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" PATH="$opencode_path" sh "$scripts/clydevibe-opencode.sh" verify >/dev/null
 done
 printf '#include <stdio.h>\nint main(void) { puts("opencode v1.9.9"); return 0; }\n' > "$opencode_tmp/version.c"
 check cc "$opencode_tmp/version.c" -o "$opencode_bin/opencode"
-if CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" PATH="$opencode_fake:$PATH" sh "$scripts/clydevibe-opencode.sh" verify >/dev/null 2>&1; then
+if CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" PATH="$opencode_path" sh "$scripts/clydevibe-opencode.sh" verify >/dev/null 2>&1; then
   echo "accepted vendor-prefixed OpenCode v1" >&2; exit 1
 fi
 cp "$CLYDEVIBE_TEST_BINARY" "$opencode_bin/opencode"
 # A shadowing CLI must not be reported as the verified default.
 printf '#!/bin/sh\necho v1.0.0\n' > "$opencode_fake/opencode"
 chmod +x "$opencode_fake/opencode"
-if CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" PATH="$opencode_fake:$PATH" sh "$scripts/clydevibe-opencode.sh" verify >/dev/null 2>&1; then
+if CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" PATH="$opencode_path" sh "$scripts/clydevibe-opencode.sh" verify >/dev/null 2>&1; then
   echo "accepted a shadowing OpenCode CLI" >&2; exit 1
 fi
 rm "$opencode_fake/opencode"
 # Wrong ELF architecture must be rejected rather than packaged or executed.
 printf '\000\000' | dd of="$opencode_bin/opencode" bs=1 seek=18 conv=notrunc 2>/dev/null
 if CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" \
-    PATH="$opencode_fake:$PATH" \
+    PATH="$opencode_path" \
     sh "$scripts/clydevibe-opencode.sh" verify >/dev/null 2>&1; then
   echo "accepted an OpenCode binary for the wrong architecture" >&2; exit 1
 fi
 # Non-ELF executable and malformed retry settings must also fail.
 printf '#!/bin/sh\necho v2.9.9\n' > "$opencode_bin/opencode"
-if CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" PATH="$opencode_fake:$PATH" sh "$scripts/clydevibe-opencode.sh" verify >/dev/null 2>&1; then
+if CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" PATH="$opencode_path" sh "$scripts/clydevibe-opencode.sh" verify >/dev/null 2>&1; then
   echo "accepted non-ELF OpenCode" >&2; exit 1
 fi
 : > "$CLYDEVIBE_TEST_ATTEMPTS"
 if CLYDEVIBE_OPENCODE_ATTEMPTS=999 CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" \
-    PATH="$opencode_fake:$PATH" sh "$scripts/clydevibe-opencode.sh" install > "$opencode_tmp/limit.log" 2>&1; then
+    PATH="$opencode_path" sh "$scripts/clydevibe-opencode.sh" install > "$opencode_tmp/limit.log" 2>&1; then
   echo "accepted unbounded retry count" >&2; exit 1
 fi
 check grep -F 'Retry settings are outside supported bounds' "$opencode_tmp/limit.log"
@@ -570,7 +579,7 @@ check grep -F 'Retry settings are outside supported bounds' "$opencode_tmp/limit
 : > "$CLYDEVIBE_TEST_ATTEMPTS"
 if CLYDEVIBE_TEST_DOWNLOAD_FAILURES=99 CLYDEVIBE_OPENCODE_ATTEMPTS=2 \
     CLYDEVIBE_OPENCODE_BIN_DIR="$opencode_bin" \
-    PATH="$opencode_fake:$PATH" \
+    PATH="$opencode_path" \
     sh "$scripts/clydevibe-opencode.sh" install >/dev/null 2>&1; then
   echo "accepted a failed OpenCode installer download" >&2; exit 1
 fi
