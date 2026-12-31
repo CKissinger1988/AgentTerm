@@ -35,6 +35,9 @@ internal object LockfileConsistencyCheck {
     private val poetryVersion = Regex("""[0-9]+(?:\.[0-9]+){0,3}(?:(?:a|b|rc|\.post|\.dev)[0-9]+)?(?:\+[0-9A-Za-z.-]+)?""")
     private val poetryLockVersion = Regex("""[A-Za-z0-9][A-Za-z0-9.+!_-]{0,127}""")
     private val lockValue = Regex("""[A-Za-z0-9][A-Za-z0-9._+~:-]{0,127}""")
+    private val npmPackageName = Regex("(@[a-zA-Z0-9._-]+/)?[a-zA-Z0-9._-]{1,214}")
+    private val npmSections = listOf("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
+    private val pnpmLockVersions = setOf("5.4", "6.0", "9.0")
 
     fun inspectAll(root: File): Report {
         val project = runCatching { root.canonicalFile }.getOrElse {
@@ -58,8 +61,15 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "package.json")) && present(File(project, "pnpm-lock.yaml"))) {
+            val outcome = runCatching { checkPnpm(project) }.getOrElse {
+                Outcome(emptyList(), "pnpm: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
-            return Report(listOf("No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml)."), emptyList())
+            return Report(listOf("No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, or package.json with pnpm-lock.yaml)."), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
     }
@@ -628,5 +638,327 @@ internal object LockfileConsistencyCheck {
         }
         flush()
         return result
+    }
+
+    private fun checkPnpm(project: File): Outcome {
+        val manifestFile = File(project, "package.json")
+        val lockFile = File(project, "pnpm-lock.yaml")
+        val manifest = readJsonObject(manifestFile, MANIFEST_BYTES)
+        val lockText = readText(lockFile, LOCK_BYTES)
+        val document = pnpmLockDocument(lockText)
+        val lockVersion = readPnpmLockVersion(document)
+        if (lockVersion !in pnpmLockVersions) {
+            return Outcome(
+                emptyList(),
+                "pnpm: lockfileVersion is missing, duplicated, or unsupported; comparison was not performed.",
+            )
+        }
+        val parsed = parsePnpmLock(document, lockVersion)
+        val declared = pnpmDeclarations(manifest)
+        val noteSuffix = buildString {
+            append("Lock-only root packages are not listed. ")
+            if (lockVersion == "5.4") {
+                append("Lockfile 5.4 records resolved versions only; caret specifiers are not compared. ")
+            }
+            if (parsed.workspaceImporters.isNotEmpty()) {
+                append("Other workspace importers (${parsed.workspaceImporters.size}) are not compared. ")
+            }
+            append("Matching declarations do not prove installed state, integrity, or security; workspace and transitive packages are not resolved. No pnpm command was executed.")
+        }
+        val rows = declared.map { (section, name, spec) ->
+            val lockSpec = parsed.locked[section to name]
+            val status = pnpmCompare(spec, lockSpec, lockVersion == "5.4")
+            Row("pnpm", section, name, status)
+        }.sortedWith(compareBy<Row> { it.section }.thenBy { it.name })
+        return summary("pnpm", rows, noteSuffix.trim())
+    }
+
+    private fun pnpmDeclarations(json: JSONObject): List<Triple<String, String, String>> {
+        val result = mutableListOf<Triple<String, String, String>>()
+        val seen = mutableSetOf<Pair<String, String>>()
+        for (section in npmSections) {
+            if (!json.has(section)) continue
+            val values = json.getJSONObject(section)
+            require(values.length() + result.size <= MAX_DECLARATIONS)
+            for (name in values.keys()) {
+                require(name.length <= 214 && npmPackageName.matches(name))
+                val value = values.get(name)
+                require(value is String && value.length <= 4096)
+                val key = section to name
+                require(seen.add(key))
+                result += Triple(section, name, value)
+            }
+        }
+        return result
+    }
+
+    private enum class PnpmSpecKind { EXACT, CARET, UNCHECKED }
+
+    private fun pnpmSpecKind(spec: String): PnpmSpecKind {
+        val trimmed = spec.trim()
+        if (trimmed.startsWith("^")) {
+            val plain = trimmed.substring(1)
+            return if (stableSemver.matches(plain)) PnpmSpecKind.CARET else PnpmSpecKind.UNCHECKED
+        }
+        if (stableSemver.matches(trimmed)) return PnpmSpecKind.EXACT
+        if (
+            trimmed.startsWith("~") || trimmed.startsWith(">") || trimmed.startsWith("<") ||
+            trimmed.startsWith("=") || trimmed == "*" || trimmed.contains("||") ||
+            trimmed.contains("://") || trimmed.startsWith("workspace:") || trimmed.startsWith("file:") ||
+            trimmed.startsWith("link:") || trimmed.startsWith("npm:")
+        ) {
+            return PnpmSpecKind.UNCHECKED
+        }
+        return PnpmSpecKind.UNCHECKED
+    }
+
+    private fun pnpmCompare(declared: String, lockSpecifier: String?, lockV5: Boolean): Status {
+        if (lockSpecifier == null) return Status.MISSING_FROM_LOCK
+        return when (pnpmSpecKind(declared)) {
+            PnpmSpecKind.UNCHECKED -> Status.UNCHECKED
+            PnpmSpecKind.EXACT -> if (declared == lockSpecifier) Status.MATCH else Status.DIFFERENT
+            PnpmSpecKind.CARET -> when {
+                lockV5 -> Status.UNCHECKED
+                declared == lockSpecifier -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+        }
+    }
+
+    private fun pnpmLockDocument(text: String): String {
+        require(!text.contains(Regex("""^\s*\*&""", RegexOption.MULTILINE)))
+        require(!text.contains(Regex("""^\s*\*[^\s#]""", RegexOption.MULTILINE)))
+        require(!text.contains(Regex("""^\s*&[^\s#]""", RegexOption.MULTILINE)))
+        require(!text.contains("<<:"))
+        require(!text.trimStart().startsWith("---")) { "Multi-document pnpm lockfile" }
+        require(!Regex("""\n---(?:\s|$)""").containsMatchIn(text)) { "Multi-document pnpm lockfile" }
+        return text.trim()
+    }
+
+    private data class PnpmLockParse(
+        val locked: Map<Pair<String, String>, String>,
+        val workspaceImporters: Set<String>,
+    )
+
+    private fun readPnpmLockVersion(document: String): String {
+        var versionSeen = false
+        var version: String? = null
+        for (raw in document.lineSequence()) {
+            require(!raw.any { it == '\t' })
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith('#')) continue
+            if (raw.indexOfFirst { !it.isWhitespace() } != 0) continue
+            if (!trimmed.startsWith("lockfileVersion:")) continue
+            require(!versionSeen) { "Duplicate lockfileVersion" }
+            versionSeen = true
+            version = normalizePnpmLockVersion(yamlScalarValue(trimmed.substringAfter(':').trim()))
+        }
+        return version ?: "__missing__"
+    }
+
+    private fun parsePnpmLock(document: String, version: String): PnpmLockParse {
+        val lines = document.lineSequence().map { raw ->
+            require(!raw.any { it == '\t' })
+            raw
+        }.toList()
+        var importersLine: Int? = null
+        val topSections = mutableMapOf<String, Int>()
+        for ((index, raw) in lines.withIndex()) {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith('#')) continue
+            val indent = raw.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) 0 else it }
+            if (indent != 0) continue
+            val key = trimmed.substringBefore(':').trim()
+            when (key) {
+                "lockfileVersion" -> Unit
+                "importers" -> {
+                    require(importersLine == null) { "Duplicate importers section" }
+                    importersLine = index
+                }
+                in npmSections -> {
+                    require(!topSections.containsKey(key)) { "Duplicate pnpm lock section: $key" }
+                    topSections[key] = index
+                }
+            }
+        }
+        val useImporters = importersLine != null || version == "9.0"
+        if (version == "9.0" && importersLine == null) error("Missing importers for lockfile 9.0")
+        val parsed = if (useImporters) {
+            parsePnpmImporters(lines, importersLine ?: error("Missing importers section"), version)
+        } else {
+            parsePnpmTopLevelSections(lines, topSections, version)
+        }
+        return PnpmLockParse(parsed.first, parsed.second)
+    }
+
+    private fun normalizePnpmLockVersion(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.startsWith('\'') && trimmed.endsWith('\'')) return trimmed.substring(1, trimmed.length - 1)
+        if (trimmed.startsWith('"') && trimmed.endsWith('"')) return trimmed.substring(1, trimmed.length - 1)
+        return trimmed
+    }
+
+    private fun parsePnpmTopLevelSections(
+        lines: List<String>,
+        sectionStarts: Map<String, Int>,
+        version: String,
+    ): Pair<Map<Pair<String, String>, String>, Set<String>> {
+        require(sectionStarts.isNotEmpty()) { "No root importer sections" }
+        val locked = linkedMapOf<Pair<String, String>, String>()
+        var count = 0
+        for ((section, start) in sectionStarts) {
+            var index = start + 1
+            while (index < lines.size) {
+                val raw = lines[index]
+                val indent = raw.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) continue; it }
+                if (indent == 0) break
+                if (raw.trim().isEmpty() || raw.trim().startsWith('#')) {
+                    index++
+                    continue
+                }
+                if (indent != 2) error("Unsupported pnpm lock indentation")
+                val entry = parsePnpmLockEntry(lines, index, 2, version)
+                index = entry.nextIndex
+                val name = entry.name
+                require(name.length <= 214 && npmPackageName.matches(name))
+                val key = section to name
+                require(locked.put(key, entry.specifier) == null)
+                if (++count > MAX_LOCK_ENTRIES) error("Too many pnpm lock entries")
+            }
+        }
+        return locked to emptySet()
+    }
+
+    private fun parsePnpmImporters(
+        lines: List<String>,
+        importersStart: Int,
+        version: String,
+    ): Pair<Map<Pair<String, String>, String>, Set<String>> {
+        val workspace = mutableSetOf<String>()
+        val locked = linkedMapOf<Pair<String, String>, String>()
+        var rootSeen = false
+        var count = 0
+        var index = importersStart + 1
+        while (index < lines.size) {
+            val raw = lines[index]
+            val indent = raw.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) { index++; continue }; it }
+            if (indent < 2) break
+            if (indent != 2) error("Unsupported pnpm importer path")
+            val path = yamlKeyName(raw.trim())
+            index++
+            val isRoot = path == "."
+            if (!isRoot) {
+                require(workspace.add(path)) { "Duplicate pnpm workspace importer" }
+                index = skipIndentedBlock(lines, index, 4)
+                continue
+            }
+            require(!rootSeen) { "Duplicate pnpm root importer" }
+            rootSeen = true
+            val importerSections = mutableSetOf<String>()
+            while (index < lines.size) {
+                val line = lines[index]
+                val lineIndent = line.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) { index++; continue }; it }
+                if (lineIndent <= 2) break
+                if (lineIndent != 4) error("Unsupported pnpm importer section indentation")
+                val section = yamlKeyName(line.trim())
+                require(section in npmSections)
+                require(importerSections.add(section)) { "Duplicate pnpm lock section: $section" }
+                index++
+                while (index < lines.size) {
+                    val entryRaw = lines[index]
+                    val entryIndent = entryRaw.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) { index++; continue }; it }
+                    if (entryIndent <= 4) break
+                    if (entryIndent != 6) error("Unsupported pnpm lock entry indentation")
+                    val entry = parsePnpmLockEntry(lines, index, 6, version)
+                    index = entry.nextIndex
+                    val name = entry.name
+                    require(name.length <= 214 && npmPackageName.matches(name))
+                    val key = section to name
+                    require(locked.put(key, entry.specifier) == null)
+                    if (++count > MAX_LOCK_ENTRIES) error("Too many pnpm lock entries")
+                }
+            }
+        }
+        require(rootSeen) { "No root importer in pnpm lock" }
+        return locked to workspace
+    }
+
+    private data class PnpmLockEntry(val name: String, val specifier: String, val nextIndex: Int)
+
+    private fun parsePnpmLockEntry(lines: List<String>, start: Int, keyIndent: Int, version: String): PnpmLockEntry {
+        val raw = lines[start]
+        val keyLine = raw.trim()
+        val name = yamlKeyName(keyLine)
+        val rhs = keyLine.substringAfter(':', "").trim()
+        if (rhs.isNotEmpty()) {
+            if (version != "5.4") error("Unsupported scalar pnpm lock dependency entry")
+            val spec = yamlScalarValue(rhs)
+            require(spec.length <= 4096)
+            return PnpmLockEntry(name, spec, start + 1)
+        }
+        var index = start + 1
+        var specifier: String? = null
+        var resolvedVersion: String? = null
+        val childIndent = keyIndent + 2
+        while (index < lines.size) {
+            val line = lines[index]
+            val indent = line.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) { index++; continue }; it }
+            if (indent < childIndent) break
+            if (indent != childIndent) error("Unsupported pnpm dependency field indentation")
+            val field = line.trim().substringBefore(':').trim()
+            val value = yamlScalarValue(line.trim().substringAfter(':').trim())
+            when (field) {
+                "specifier" -> {
+                    require(specifier == null)
+                    specifier = value
+                }
+                "version" -> {
+                    require(resolvedVersion == null)
+                    resolvedVersion = value
+                }
+                else -> error("Unsupported pnpm dependency field")
+            }
+            require(value.length <= 4096)
+            index++
+        }
+        val spec = if (version == "5.4") {
+            resolvedVersion ?: error("Missing pnpm lock version")
+        } else {
+            specifier ?: error("Missing pnpm lock specifier")
+        }
+        return PnpmLockEntry(name, spec, index)
+    }
+
+    private fun skipIndentedBlock(lines: List<String>, start: Int, minIndent: Int): Int {
+        var index = start
+        while (index < lines.size) {
+            val indent = lines[index].indexOfFirst { !it.isWhitespace() }
+            if (indent < 0 || indent < minIndent) break
+            index++
+        }
+        return index
+    }
+
+    private fun yamlKeyName(line: String): String {
+        val body = line.substringBefore(':').trim()
+        if (body.startsWith('"') && body.endsWith('"')) {
+            return body.substring(1, body.length - 1).replace("\\\"", "\"").replace("\\\\", "\\")
+        }
+        require(!body.contains('{') && !body.contains('}'))
+        return body
+    }
+
+    private fun yamlScalarValue(raw: String): String {
+        if (raw.isEmpty()) error("Empty YAML scalar")
+        if (raw.startsWith('\'') && raw.endsWith('\'')) {
+            require(raw.length >= 2)
+            return raw.substring(1, raw.length - 1).replace("''", "'")
+        }
+        if (raw.startsWith('"') && raw.endsWith('"')) {
+            require(raw.length >= 2)
+            return raw.substring(1, raw.length - 1).replace("\\\"", "\"").replace("\\\\", "\\")
+        }
+        require(!raw.contains('#'))
+        return raw
     }
 }
