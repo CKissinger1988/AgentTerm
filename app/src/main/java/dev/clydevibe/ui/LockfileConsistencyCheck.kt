@@ -196,12 +196,19 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "deno.lock"))) {
+            val outcome = runCatching { checkDeno(project) }.getOrElse {
+                Outcome(emptyList(), "Deno: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock or uv.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
                 "root build.gradle or build.gradle.kts with gradle.lockfile, a root *.csproj with packages.lock.json, " +
                 "pubspec.yaml with pubspec.lock, Podfile with Podfile.lock, mix.exs with mix.lock, " +
-                "or Package.swift with Package.resolved)."
+                "Package.swift with Package.resolved, or deno.json with deno.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -3322,5 +3329,131 @@ internal object LockfileConsistencyCheck {
         }
         if (!raw.contains("://") && !raw.startsWith("git@")) return null
         return swiftLocationKey(raw)
+    }
+
+    private data class DenoDecl(val alias: String, val specifier: String, val exactVersion: String?)
+
+    private val denoExactVersion = Regex("""[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?""")
+    private val denoPackageName = Regex("""(?:@[A-Za-z0-9._-]+/)?[A-Za-z0-9._-]+""")
+
+    private fun checkDeno(project: File): Outcome {
+        val json = File(project, "deno.json")
+        val jsonc = File(project, "deno.jsonc")
+        require(!(present(json) && present(jsonc))) { "Both deno.json and deno.jsonc are present" }
+        val manifestFile = when {
+            present(json) -> json
+            present(jsonc) -> jsonc
+            else -> return Outcome(emptyList(), "Deno: no deno.json or deno.jsonc present.")
+        }
+        val declared = parseDenoManifest(readText(manifestFile, MANIFEST_BYTES).removePrefix("\uFEFF"), jsonc = manifestFile.name.endsWith("jsonc"))
+        val locked = parseDenoLock(readText(File(project, "deno.lock"), LOCK_BYTES).removePrefix("\uFEFF"))
+        val rows = declared.map { decl ->
+            val resolved = locked[decl.specifier]
+            val status = when {
+                decl.exactVersion == null -> Status.UNCHECKED
+                resolved == null -> Status.MISSING_FROM_LOCK
+                resolved.isEmpty() -> Status.UNCHECKED
+                resolved == decl.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("Deno", "import", decl.alias, status)
+        }.sortedBy { it.name }
+        return summary(
+            "Deno",
+            rows,
+            "Only exact jsr: and npm: imports compare with deno.lock specifier resolutions; " +
+                "ranges, tags, and non-registry imports stay unchecked. " +
+                "scopes, package.json dependencies, integrity hashes, lock-only specifiers, and full resolution are not compared. " +
+                "No deno command was executed.",
+        )
+    }
+
+    private fun parseDenoManifest(text: String, jsonc: Boolean): List<DenoDecl> {
+        val prepared = if (jsonc) removeBunTrailingCommas(stripBunJsonc(text)) else text
+        assertJsonUniqueObjectKeys(prepared)
+        val root = JSONObject(prepared)
+        if (root.has("workspace")) error("Deno workspace manifests are not compared")
+        if (root.has("importMap")) error("External Deno import maps are not compared")
+        if (root.has("lock") && !root.isNull("lock")) {
+            val lock = root.get("lock")
+            if (lock is JSONObject && lock.has("path") && !lock.isNull("path")) {
+                val path = lock.getString("path")
+                require(path == "deno.lock" || path == "./deno.lock") { "Custom Deno lock path" }
+            } else if (lock !is JSONObject && lock != false) {
+                error("Unsupported Deno lock setting")
+            }
+        }
+        if (!root.has("imports") || root.isNull("imports")) return emptyList()
+        val imports = root.getJSONObject("imports")
+        require(imports.length() <= MAX_DECLARATIONS)
+        val result = mutableListOf<DenoDecl>()
+        for (alias in imports.keys()) {
+            require(alias.isNotEmpty() && alias.length <= 214)
+            val value = imports.get(alias)
+            require(value is String && value.length <= 4096) { "Unsupported Deno import" }
+            result += parseDenoImport(alias, value)
+        }
+        return result
+    }
+
+    private fun parseDenoImport(alias: String, specifier: String): DenoDecl {
+        val parsed = parseDenoSpecifier(specifier) ?: return DenoDecl(alias, specifier, null)
+        val exact = parsed.second?.takeIf { denoExactVersion.matches(it) }
+        return DenoDecl(alias, specifier, exact)
+    }
+
+    private fun parseDenoSpecifier(specifier: String): Pair<String, String?>? {
+        val body = when {
+            specifier.startsWith("jsr:") -> specifier.removePrefix("jsr:")
+            specifier.startsWith("npm:") -> specifier.removePrefix("npm:")
+            else -> return null
+        }
+        if (body.isEmpty() || body.contains('/') && body.startsWith("/")) return null
+        val scoped = body.startsWith("@")
+        val slash = if (scoped) body.indexOf('/') else -1
+        if (scoped && slash < 0) return null
+        val versionAt = body.indexOf('@', startIndex = if (scoped) slash + 1 else 0)
+        val name = if (versionAt < 0) body else body.substring(0, versionAt)
+        if (!denoPackageName.matches(name)) return null
+        if (versionAt < 0) return name to null
+        val version = body.substring(versionAt + 1)
+        if (version.isEmpty() || version.contains('/')) return null
+        return name to version
+    }
+
+    private fun parseDenoLock(text: String): Map<String, String> {
+        assertJsonUniqueObjectKeys(text)
+        val root = JSONObject(text)
+        val version = when (val raw = root.get("version")) {
+            is String -> raw
+            is Int -> raw.toString()
+            is Long -> raw.toString()
+            else -> error("Unsupported deno.lock version")
+        }
+        require(version == "3" || version == "4" || version == "5") { "Unsupported deno.lock version" }
+        val specifiers = if (version == "3") {
+            root.getJSONObject("packages").getJSONObject("specifiers")
+        } else {
+            root.getJSONObject("specifiers")
+        }
+        require(specifiers.length() <= MAX_LOCK_ENTRIES)
+        val result = linkedMapOf<String, String>()
+        for (key in specifiers.keys()) {
+            require(key.length <= 4096)
+            val resolved = specifiers.get(key)
+            require(resolved is String && resolved.length <= 4096)
+            val versionText = denoResolvedVersion(key, resolved).orEmpty()
+            require(result.put(key, versionText) == null)
+        }
+        return result
+    }
+
+    private fun denoResolvedVersion(specifier: String, resolved: String): String? {
+        if (denoExactVersion.matches(resolved)) return resolved
+        val declared = parseDenoSpecifier(specifier) ?: return null
+        val locked = parseDenoSpecifier(resolved) ?: return null
+        if (declared.first != locked.first) return null
+        val version = locked.second ?: return null
+        return version.takeIf { denoExactVersion.matches(it) }
     }
 }
