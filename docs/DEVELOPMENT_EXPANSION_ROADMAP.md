@@ -107,7 +107,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Triage and diagnosis prompts show up to 20 explicit task dependency edges from Gradle circular dependency reports. The parser stops at malformed branches and keeps execution order separate from dependency evidence.
 
-**Remaining:** deeper execution-path analysis (structured task/source clues implemented above; cross-task causal graphs remain), broader repair formats, and independently verified review evidence beyond the user-reported patch review.
+- Retained workflow execution evidence now stores full workflow run and recipe UUIDs, one-based step and total alongside each task result. The read-only workflow view and failure diagnosis link only adjacent retained steps from the same unambiguous run after a verified successful preceding exit. Legacy display-only records, duplicates, malformed numeric metadata, out-of-order steps and missing history never create inferred edges. Missing steps remain explicitly unknown; sequence progression is not proof of causality or repair success.
+
+**Remaining:** deeper execution-path analysis (structured task/source clues and exact observed workflow progression implemented above; broader cross-task causal graphs remain), broader repair formats, and independently verified review evidence beyond the user-reported patch review.
 
 
 ### Phase 5 — Android device bridge and visual debugging
