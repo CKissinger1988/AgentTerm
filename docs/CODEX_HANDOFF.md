@@ -1,10 +1,12 @@
 # Codex handoff — ClydeVibe continuation
 
-Date: 2026-12-30
+Date: 2026-12-31
 Application ID: `dev.clydevibe`
 Primary repository: https://github.com/CKissinger1988/ClydeVibe
 
-**Latest lead continuation, 2026-12-30** — All listed PRs through #226 merged after their individual CI runs passed. See [the recovery handoff](../AGENT_RECOVERY_HANDOFF.md) for run IDs and merge commits. This snapshot supersedes older pending statuses below.
+**Workspace recovery, 2026-12-31** — Baseline `59cbc6c` passed main CI 52903278122 with temporary debug signing. Recovery now ranks saved profiles by exact SSH identity and offers review, load only, or a fresh shell. Optional v2 exports preserve bounded local terminal geometry. Verify profile removal, fallback, manual launch, rotation, phone and DeX layouts on device. Live SSH and persistent update signing remain unverified.
+
+**Lead continuation, 2026-12-30** — All listed PRs through #226 merged after their individual CI runs passed. See [the recovery handoff](../AGENT_RECOVERY_HANDOFF.md) for run IDs and merge commits. This snapshot supersedes older pending statuses below.
 
 - The combined local tree matched merged main `3371b53` byte for byte and passed shell helpers. The #220 retry passed after an LXQt package download timeout. Check the latest main build separately.
 - Task triage now opens retained verification chains, shows immediate parent comparisons, and displays explicit Gradle cycle edges. Verify the source picker, history navigation and compact dialogs on Galaxy and DeX.

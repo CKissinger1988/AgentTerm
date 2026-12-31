@@ -3318,20 +3318,27 @@ jobs:
     }
 
     private fun exportPortableWorkspace(workspace: String) {
-        val payload = service?.portableWorkspace(workspace)
+        val payload = service?.portableWorkspace(workspace, includeSize = true)
         val entries = payload?.let(PortableWorkspaceProfiles::decode)
         if (payload == null || entries == null) {
             Toast.makeText(this, "Export requires 1–64 unambiguous saved profiles.", Toast.LENGTH_LONG).show()
             return
         }
         if (pendingWorkspaceExport != null) return
+        val sizes = android.widget.CheckBox(this).apply {
+            text = "Include saved local terminal sizes (requires v2 reader)"
+            isChecked = false
+            isEnabled = entries.any { it.size != null }
+        }
         AlertDialog.Builder(this).setTitle("Export launch profiles")
+            .setView(sizes)
             .setMessage("Export ${entries.size} launch types from $workspace, including remote reconnect markers? " +
                 "This portable file contains no names, project paths, commands, credentials, task notes, bookmarks or transcript. " +
                 "On another device you choose a local project and workspace.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Choose file") { _, _ ->
-                pendingWorkspaceExport = payload
+                pendingWorkspaceExport = if (sizes.isChecked) payload
+                    else PortableWorkspaceProfiles.encode(entries.map { it.copy(size = null) })
                 runCatching { startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "text/plain"
@@ -3359,7 +3366,10 @@ jobs:
             return
         }
         val groups = svc.workspaceSummaries().map { it.name }
-        val summary = entries.groupingBy { "${it.kind.label} · ${if (it.remote) "remote reconnect" else "local"}" }
+        val summary = entries.groupingBy {
+            "${it.kind.label} · ${if (it.remote) "remote reconnect" else "local"}" +
+                (it.size?.let { size -> " · ${size.cols}×${size.rows}" } ?: "")
+        }
             .eachCount().entries.joinToString("\n") { "${it.key}: ${it.value}" }
         AlertDialog.Builder(this).setTitle("Import ${entries.size} launch profiles")
             .setMessage("$summary\n\nNo terminal will start. Choose a destination workspace and local project; each profile must be launched explicitly.")
@@ -3560,7 +3570,9 @@ jobs:
                             fun openRemote(project: String) {
                                 startActivity(Intent(this, EnvironmentWorkbenchActivity::class.java)
                                     .putExtra(EnvironmentWorkbenchActivity.EXTRA_PROJECT, project)
-                                    .putExtra(EnvironmentWorkbenchActivity.EXTRA_OPEN_REMOTE, true))
+                                    .putExtra(EnvironmentWorkbenchActivity.EXTRA_OPEN_REMOTE, true)
+                                    .putExtra(EnvironmentWorkbenchActivity.EXTRA_RECOVERY, true)
+                                    .putExtra(EnvironmentWorkbenchActivity.EXTRA_PROFILE_BINDING, fresh.remoteProfileBinding))
                             }
                             if (known != null) openRemote(known)
                             else {

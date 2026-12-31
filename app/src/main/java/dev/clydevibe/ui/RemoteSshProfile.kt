@@ -135,3 +135,13 @@ internal data class RemoteSshProfile(
     internal fun shellQuote(value: String): String =
         "'" + value.replace("'", "'\\''") + "'"
 }
+
+internal object RemoteReconnectPicker {
+    data class Choice(val profile: RemoteSshProfile, val original: Boolean)
+
+    fun choices(saved: List<RemoteSshProfile>, binding: String?): List<Choice> =
+        saved.distinct().filter { it.validationError() == null }.map {
+            Choice(it, binding != null && RemoteTaskRecipePolicy.profileBinding(it) == binding)
+        }.sortedWith(compareByDescending<Choice> { it.original }
+            .thenBy { it.profile.displayName }.thenBy { it.profile.remotePath })
+}

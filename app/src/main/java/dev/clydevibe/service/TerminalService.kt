@@ -153,6 +153,7 @@ class TerminalService : Service(), TerminalSession.Listener {
                 .put("workspaceName", session.workspaceName)
                 .put("remoteLaunchRequiresReview", session.remoteLaunchRequiresReview)
                 .put("remoteProjectPath", session.remoteProjectPath ?: "")
+                .put("remoteProfileBinding", session.remoteProfileBinding ?: "")
                 .put("taskTitle", session.taskTitle ?: "")
                 .put("taskState", session.taskState.name)
                 .put("taskNotes", session.taskNotes ?: "")
@@ -266,7 +267,8 @@ class TerminalService : Service(), TerminalSession.Listener {
         editor.apply()
     }
 
-    data class RecoveryProfile(val id: String, val kind: SessionKind, val name: String, val workspace: String, val needsRemoteReconnect: Boolean, val remoteProjectPath: String? = null, val manualLaunchRequired: Boolean = false, val workingDirectory: String = "/root")
+    data class RecoveryProfile(val id: String, val kind: SessionKind, val name: String, val workspace: String, val needsRemoteReconnect: Boolean, val remoteProjectPath: String? = null, val manualLaunchRequired: Boolean = false, val workingDirectory: String = "/root",
+        val remoteProfileBinding: String? = null, val cols: Int = 80, val rows: Int = 24)
 
     private fun savedProfiles(): List<JSONObject> =
         (workspacePrefs.getStringSet("session_profiles", emptySet()) ?: emptySet())
@@ -280,7 +282,9 @@ class TerminalService : Service(), TerminalSession.Listener {
         return RecoveryProfile(id, kind, name, workspace, SessionRecoveryPolicy.needsRemoteReconnect(
             profile.optBoolean("remoteLaunchRequiresReview", false), workspace, name),
             profile.optString("remoteProjectPath").takeIf { it.isNotBlank() },
-            profile.optBoolean("manualLaunchRequired", false), profile.optString("workingDirectory", "/root"))
+            profile.optBoolean("manualLaunchRequired", false), profile.optString("workingDirectory", "/root"),
+            profile.optString("remoteProfileBinding").takeIf { it.matches(Regex("[a-f0-9]{64}")) },
+            profile.optInt("cols", 80).coerceIn(20, 300), profile.optInt("rows", 24).coerceIn(5, 200))
     }
 
     /** Saved launch metadata that is not attached to any current PTY. */
@@ -306,12 +310,13 @@ class TerminalService : Service(), TerminalSession.Listener {
     }
 
     /** Export a workspace's saved launch types only, including attached terminals. */
-    internal fun portableWorkspace(workspace: String): String? {
+    internal fun portableWorkspace(workspace: String, includeSize: Boolean = false): String? {
         if (workspaceSummaries().none { it.name == workspace }) return null
         val profiles = savedProfiles().mapNotNull(::profileSummary).filter { it.workspace == workspace }
         if (profiles.map { it.id }.distinct().size != profiles.size) return null
         return PortableWorkspaceProfiles.encode(profiles.sortedBy { it.id }.map {
-            PortableWorkspaceProfiles.Entry(it.kind, it.needsRemoteReconnect)
+            PortableWorkspaceProfiles.Entry(it.kind, it.needsRemoteReconnect,
+                if (includeSize && !it.needsRemoteReconnect) PortableWorkspaceProfiles.Size(it.cols, it.rows) else null)
         })
     }
 
