@@ -359,6 +359,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "spack.lock"))) {
+            val outcome = runCatching { checkSpackLock(project) }.getOrElse {
+                Outcome(emptyList(), "spack: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -367,7 +374,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, or requirements.in with requirements.txt)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, or spack.yaml with spack.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -6721,4 +6728,128 @@ internal object LockfileConsistencyCheck {
     private val pipToolsVersion = Regex("""[A-Za-z0-9][A-Za-z0-9._+!-]{0,127}""")
     private data class PipToolsDecl(val name: String, val exactVersion: String?)
     private data class PipToolsLockEntry(val version: String, val conflict: Boolean)
+
+    /** Compares root spack.yaml specs with spack.lock root versions. */
+    private fun checkSpackLock(project: File): Outcome {
+        val manifestFile = File(project, "spack.yaml")
+        val lockFile = File(project, "spack.lock")
+        if (!present(manifestFile)) return Outcome(emptyList(), "spack: no spack.yaml present.")
+        val declared = parseSpackSpecs(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseSpackLock(lockFile)
+        val rows = declared.map { dep ->
+            val entry = locked[dep.name]
+            val status = when {
+                entry == null -> Status.MISSING_FROM_LOCK
+                dep.hashPrefix != null && !entry.hash.startsWith(dep.hashPrefix) -> Status.DIFFERENT
+                dep.exactVersion == null -> Status.UNCHECKED
+                entry.version == dep.exactVersion -> Status.MATCH
+                entry.version.startsWith(dep.exactVersion + ".") || entry.version.startsWith(dep.exactVersion + "-") -> Status.UNCHECKED
+                else -> Status.DIFFERENT
+            }
+            Row("spack", "specs", dep.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "spack",
+            rows,
+            "spack.yaml spec names compare with spack.lock root versions. " +
+                "A spec written as name@version compares with the locked root version. " +
+                "A locked version that only extends that token stays unchecked. " +
+                "A bare spec, variant, compiler, or dependency spec stays unchecked when the lock contains the root. " +
+                "A /hash suffix compares with the locked root hash prefix. " +
+                "Lockfile versions 3 and 6 are read. " +
+                "Lock-only roots, transitive specs, compilers, and full concretization are not compared. " +
+                "No spack or package manager command was executed.",
+        )
+    }
+
+    private fun parseSpackSpecs(text: String): List<SpackDecl> {
+        val result = mutableListOf<SpackDecl>()
+        val seen = mutableSetOf<String>()
+        var inSpack = false
+        var inSpecs = false
+        var specsIndent = -1
+        var sawSpecs = false
+        for (raw in text.lineSequence()) {
+            require(!raw.contains('\t')) { "Unsupported spack.yaml indentation" }
+            val line = raw.substringBefore('#').trimEnd()
+            if (line.isBlank() || line.trim() == "---") continue
+            val indent = line.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) 0 else it }
+            val trimmed = line.trim()
+            if (indent == 0) {
+                inSpack = trimmed == "spack:"
+                inSpecs = false
+                continue
+            }
+            if (!inSpack) continue
+            if (trimmed == "specs:") {
+                require(!sawSpecs) { "Duplicate spack.yaml specs" }
+                sawSpecs = true
+                inSpecs = true
+                specsIndent = indent
+                continue
+            }
+            if (!inSpecs) continue
+            if (indent < specsIndent || (indent == specsIndent && !trimmed.startsWith("- "))) {
+                inSpecs = false
+                continue
+            }
+            require(trimmed.startsWith("- ")) { "Unsupported spack.yaml spec" }
+            val spec = trimmed.removePrefix("- ").trim().removeSurrounding("\"")
+            val decl = parseSpackSpec(spec)
+            require(seen.add(decl.name)) { "Duplicate spack.yaml spec" }
+            result += decl
+            require(result.size <= MAX_DECLARATIONS) { "Too many spack.yaml specs" }
+        }
+        require(sawSpecs) { "spack.yaml is missing specs" }
+        return result
+    }
+
+    private fun parseSpackSpec(spec: String): SpackDecl {
+        val match = spackSpecName.matchEntire(spec) ?: error("Unsupported spack.yaml spec")
+        val name = match.groupValues[1].lowercase()
+        val rest = match.groupValues[2]
+        if (rest.isEmpty()) return SpackDecl(name, null, null)
+        val exact = spackExactSpec.matchEntire(rest)
+        if (exact == null) return SpackDecl(name, null, null)
+        val version = exact.groupValues[1]
+        val hash = exact.groupValues[2].ifEmpty { null }
+        require(spackVersion.matches(version)) { "Unsupported spack.yaml version" }
+        if (hash != null) require(spackHashPrefix.matches(hash)) { "Unsupported spack.yaml hash" }
+        return SpackDecl(name, version, hash)
+    }
+
+    private fun parseSpackLock(lockFile: File): Map<String, SpackLockEntry> {
+        val text = readText(lockFile, LOCK_BYTES)
+        assertJsonUniqueObjectKeys(text)
+        val lock = JSONObject(text)
+        val meta = lock.optJSONObject("_meta") ?: error("spack.lock is missing _meta")
+        require(meta.optString("file-type") == "spack-lockfile") { "Unsupported spack.lock file type" }
+        val version = meta.optInt("lockfile-version", -1)
+        require(version == 3 || version == 6) { "Unsupported spack.lock version" }
+        val roots = lock.optJSONArray("roots") ?: error("spack.lock is missing roots")
+        val specs = lock.optJSONObject("concrete_specs") ?: error("spack.lock is missing concrete_specs")
+        require(roots.length() <= MAX_LOCK_ENTRIES && specs.length() <= MAX_LOCK_ENTRIES) { "Too many spack.lock specs" }
+        val result = linkedMapOf<String, SpackLockEntry>()
+        for (index in 0 until roots.length()) {
+            val root = roots.getJSONObject(index)
+            val hash = root.getString("hash")
+            require(spackHash.matches(hash)) { "Unsupported spack.lock hash" }
+            val node = specs.optJSONObject(hash) ?: error("spack.lock root is missing a concrete spec")
+            val name = node.getString("name").lowercase()
+            val lockedVersion = node.getString("version")
+            require(spackName.matches(name)) { "Unsupported spack.lock package name" }
+            require(spackVersion.matches(lockedVersion)) { "Unsupported spack.lock version" }
+            require(result.put(name, SpackLockEntry(lockedVersion, hash)) == null) { "Duplicate spack.lock root" }
+        }
+        return result
+    }
+
+    private val spackName = Regex("""[a-z0-9][a-z0-9_-]{0,127}""")
+    private val spackSpecName = Regex("""^([A-Za-z0-9][A-Za-z0-9_-]{0,127})(.*)$""")
+    private val spackExactSpec = Regex("""^@([^/@\s]+)(?:/([A-Za-z0-9]+))?$""")
+    private val spackVersion = Regex("""[A-Za-z0-9][A-Za-z0-9._+-]{0,127}""")
+    private val spackHashPrefix = Regex("""[A-Za-z0-9]{1,64}""")
+    private val spackHash = Regex("""[a-z0-9]{8,64}""")
+    private data class SpackDecl(val name: String, val exactVersion: String?, val hashPrefix: String?)
+    private data class SpackLockEntry(val version: String, val hash: String)
 }
