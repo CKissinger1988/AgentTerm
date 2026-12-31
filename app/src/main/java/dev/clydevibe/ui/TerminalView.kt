@@ -510,7 +510,13 @@ class TerminalView(context: Context) : View(context) {
         ) + (callbacks?.contextActions(this) ?: emptySet()) +
             (if (callbacks != null) setOf(TerminalContextMenu.Action.OPEN_LINK) else emptySet())
         val actions = TerminalContextMenu.actions(
-            TerminalContextMenu.State(hasSelectedText, hasClipboardText, link, supportedActions = supported)
+            TerminalContextMenu.State(
+                hasSelection = hasSelectedText,
+                hasClipboard = hasClipboardText,
+                link = link,
+                canSplit = TerminalContextMenu.Action.SPLIT_PANE in supported,
+                supportedActions = supported,
+            )
         )
         if (actions.isEmpty()) return
         val visibleFrame = Rect()
