@@ -3439,7 +3439,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val transcript = synchronized(reviewer.emulator.lock) {
             val end = (reviewer.emulator.totalLines() - 1).coerceAtLeast(0)
             val start = (reviewer.emulator.totalLines() - TerminalService.SCROLLBACK_LINES).coerceAtLeast(0)
-            reviewer.emulator.getText(start, 0, end, (reviewer.emulator.cols - 1).coerceAtLeast(0)).take(1_000_000)
+            reviewer.emulator.getText(start, 0, end, (reviewer.emulator.cols - 1).coerceAtLeast(0)).takeLast(1_000_000)
         }
         val handoff = RepairPeerReview.prompt(patch, identity)
         val evidence = handoff?.let { RepairPeerReview.captureResponse(transcript, identity, System.currentTimeMillis(), it) }

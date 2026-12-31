@@ -26,7 +26,7 @@ internal object RepairPeerReview {
         val requestedAt: Long, val outcome: Outcome, val transport: Transport = Transport.LEGACY,
         val response: ResponseEvidence? = null,
     )
-    private val verdictLine = Regex("(?im)^\\s*(APPROVE|CHANGES REQUESTED|INCONCLUSIVE)\\b")
+    private val verdictLine = Regex("(?im)^\\s*(?:(?:[-*•])\\s+)?(?:Verdict:\\s*)?(?:\\*\\*)?(APPROVE|CHANGES REQUESTED|INCONCLUSIVE)\\b")
     private const val handoffPrefix = "Independently review this proposed repair"
 
     /** A late transport callback must never overwrite a newer review or its reported outcome. */
@@ -50,7 +50,7 @@ internal object RepairPeerReview {
         handoffPrompt: String,
     ): ResponseEvidence? {
         if (capturedAt <= 0 || transcript.isBlank() || transcript.length > 1_000_000 || handoffPrompt.isBlank()) return null
-        val reviewerText = reviewerTranscript(DebugAssist.redact(transcript.takeLast(16_000)), identity, handoffPrompt)
+        val reviewerText = reviewerTranscript(DebugAssist.redact(transcript), identity, handoffPrompt)?.takeLast(16_000) ?: return null
         if (!citesIdentity(reviewerText, identity)) return null
         val excerpt = reviewerText.takeLast(4_000).trim()
         if (excerpt.isBlank() || !citesIdentity(excerpt, identity)) return null
@@ -84,9 +84,12 @@ internal object RepairPeerReview {
         redacted: String,
         identity: TaskReproductionPolicy.RepairIdentity,
         handoffPrompt: String,
-    ): String {
-        val withoutPrompt = redacted.replace(DebugAssist.redact(handoffPrompt), "\n")
-        return withoutPrompt.lineSequence().filterNot { isHandoffText(it, identity) }.joinToString("\n")
+    ): String? {
+        val prompt = DebugAssist.redact(handoffPrompt)
+        val promptAt = redacted.lastIndexOf(prompt)
+        if (prompt.isBlank() || promptAt < 0) return null
+        return redacted.substring(promptAt + prompt.length)
+            .lineSequence().filterNot { isHandoffText(it, identity) }.joinToString("\n")
     }
 
     private fun isHandoffText(text: String, identity: TaskReproductionPolicy.RepairIdentity): Boolean =

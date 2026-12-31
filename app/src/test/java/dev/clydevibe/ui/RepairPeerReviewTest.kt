@@ -82,5 +82,25 @@ class RepairPeerReviewTest {
         assertNull(RepairPeerReview.restoreResponse(evidence.digest, evidence.excerpt, "CHANGES", 400, identity))
         assertNull(RepairPeerReview.restoreResponse("0".repeat(64), evidence.excerpt, "APPROVE", 400, identity))
         assertNull(RepairPeerReview.restoreResponse(evidence.digest, prompt.take(4_000), "", 400, identity))
+        val earlier = "$prompt\nChecked HEAD: $head\npatch SHA-256: ${identity.digest}\nCHANGES REQUESTED\nEarlier reply.\n"
+        assertNull(RepairPeerReview.captureResponse(earlier + prompt, identity, 403, prompt))
+        val later = RepairPeerReview.captureResponse(
+            earlier + prompt + "\nChecked HEAD: $head\npatch SHA-256: ${identity.digest}\n- APPROVE\nLater reply.\n",
+            identity, 404, prompt,
+        )!!
+        assertEquals(RepairPeerReview.ResponseVerdict.APPROVE, later.verdict)
+        assertTrue(later.excerpt.contains("Later reply."))
+        assertFalse(later.excerpt.contains("Earlier reply."))
+        val labeled = RepairPeerReview.captureResponse(
+            "$prompt\nChecked HEAD: $head\npatch SHA-256: ${identity.digest}\nVerdict: **INCONCLUSIVE**\n",
+            identity, 405, prompt,
+        )!!
+        assertEquals(RepairPeerReview.ResponseVerdict.INCONCLUSIVE, labeled.verdict)
+        val replyTail = "\nChecked HEAD: $head\npatch SHA-256: ${identity.digest}\nAPPROVE\n"
+        val secretValue = "splitsecret" + "v".repeat(5_000)
+        val secretReply = "password=$secretValue" + "n".repeat(16_000 - secretValue.length) + replyTail
+        val clipped = RepairPeerReview.captureResponse("$prompt\n$secretReply", identity, 406, prompt)!!
+        assertFalse(clipped.excerpt.contains("splitsecret"))
+        assertTrue(clipped.excerpt.contains("[REDACTED]") || !clipped.excerpt.contains(secretValue))
     }
 }
