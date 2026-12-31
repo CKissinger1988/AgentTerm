@@ -40,6 +40,8 @@ internal object LockfileConsistencyCheck {
     private val yarnQuotedLockKey = Regex("""^"((?:@[a-zA-Z0-9._-]+/)?[a-zA-Z0-9._-]{1,214})@([^"]+)"$""")
     private val npmSections = listOf("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
     private val pnpmLockVersions = setOf("5.4", "6.0", "9.0")
+    /** Documented supported Bun text lockfile `lockfileVersion` integers when the field is present. */
+    private val bunLockfileVersions = setOf(0, 1, 2)
 
     fun inspectAll(root: File): Report {
         val project = runCatching { root.canonicalFile }.getOrElse {
@@ -77,14 +79,19 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "package.json")) && present(File(project, "bun.lock"))) {
+            val outcome = runCatching { checkBun(project) }.getOrElse {
+                Outcome(emptyList(), "bun: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        } else if (present(File(project, "package.json")) && present(File(project, "bun.lockb"))) {
+            notes += "bun: binary bun.lockb is not compared with package.json; no rows were produced."
+        }
         if (outcomes.isEmpty()) {
-            return Report(
-                listOf(
-                    "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
-                        "or package.json with pnpm-lock.yaml or yarn.lock).",
-                ),
-                emptyList(),
-            )
+            val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
+                "or package.json with pnpm-lock.yaml, yarn.lock, or bun.lock)."
+            return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
     }
@@ -653,6 +660,262 @@ internal object LockfileConsistencyCheck {
         }
         flush()
         return result
+    }
+
+    private fun checkBun(project: File): Outcome {
+        val manifestFile = File(project, "package.json")
+        val lockFile = File(project, "bun.lock")
+        val manifest = readJsonObject(manifestFile, MANIFEST_BYTES)
+        val lockText = readText(lockFile, LOCK_BYTES)
+        val locked = parseBunLockWorkspace(lockText)
+        val declared = pnpmDeclarations(manifest)
+        val lockbPresent = present(File(project, "bun.lockb"))
+        val rows = declared.map { (section, name, spec) ->
+            val lockSpec = locked[section to name]
+            val status = bunCompare(spec, lockSpec)
+            Row("bun", section, name, status)
+        }.sortedWith(compareBy<Row> { it.section }.thenBy { it.name })
+        val detail = buildString {
+            append("Declared dependencies are compared with root workspace (\"\") specifier strings in bun.lock only; ")
+            append("the packages map, resolved versions, lock-only packages and transitive dependencies are not compared. ")
+            append("Supported lockfileVersion integers when present are ${bunLockfileVersions.sorted()}. ")
+            if (lockbPresent) {
+                append("Binary bun.lockb was not compared. ")
+            }
+            append("No bun command was executed.")
+        }
+        return summary("bun", rows, detail)
+    }
+
+    private fun bunCompare(declared: String, lockSpecifier: String?): Status {
+        if (lockSpecifier == null) return Status.MISSING_FROM_LOCK
+        return if (declared == lockSpecifier) Status.MATCH else Status.DIFFERENT
+    }
+
+    private fun parseBunLockWorkspace(text: String): Map<Pair<String, String>, String> {
+        val stripped = stripBunJsonc(text)
+        assertJsonUniqueObjectKeys(stripped)
+        require(!Regex("""\,\s*[}\]]""").containsMatchIn(stripped)) { "Trailing commas in bun.lock" }
+        val root = JSONObject(stripped)
+        if (root.has("lockfileVersion")) {
+            val raw = root.get("lockfileVersion")
+            val version = when (raw) {
+                is Int -> raw
+                is Long -> raw.toInt()
+                is Double -> {
+                    require(raw.isFinite() && raw == raw.toLong().toDouble())
+                    raw.toInt()
+                }
+                else -> error("Unsupported lockfileVersion type")
+            }
+            require(version in bunLockfileVersions) { "Unsupported lockfileVersion" }
+        }
+        require(root.has("workspaces")) { "Missing workspaces in bun.lock" }
+        val workspaces = root.getJSONObject("workspaces")
+        require(workspaces.has("")) { "Missing root workspace in bun.lock" }
+        val rootWorkspace = workspaces.getJSONObject("")
+        val locked = linkedMapOf<Pair<String, String>, String>()
+        var count = 0
+        for (section in npmSections) {
+            if (!rootWorkspace.has(section)) continue
+            val values = rootWorkspace.getJSONObject(section)
+            require(values.length() + count <= MAX_LOCK_ENTRIES)
+            for (name in values.keys()) {
+                require(name.length <= 214 && npmPackageName.matches(name))
+                val value = values.get(name)
+                require(value is String && value.length <= 4096)
+                val key = section to name
+                require(locked.put(key, value) == null)
+                if (++count > MAX_LOCK_ENTRIES) error("Too many bun lock entries")
+            }
+        }
+        return locked
+    }
+
+    private fun stripBunJsonc(text: String): String {
+        val out = StringBuilder(text.length)
+        var index = 0
+        var inString = false
+        var escape = false
+        var quote = '\u0000'
+        while (index < text.length) {
+            val char = text[index]
+            if (inString) {
+                out.append(char)
+                if (escape) {
+                    escape = false
+                } else when (char) {
+                    '\\' -> escape = true
+                    quote -> inString = false
+                }
+                index++
+                continue
+            }
+            when (char) {
+                '"', '\'' -> {
+                    inString = true
+                    quote = char
+                    out.append(char)
+                    index++
+                }
+                '/' -> {
+                    if (index + 1 >= text.length) error("Incomplete comment in bun.lock")
+                    when (text[index + 1]) {
+                        '/' -> {
+                            index += 2
+                            while (index < text.length && text[index] != '\n' && text[index] != '\r') index++
+                        }
+                        '*' -> {
+                            index += 2
+                            while (index + 1 < text.length && !(text[index] == '*' && text[index + 1] == '/')) index++
+                            require(index + 1 < text.length) { "Unterminated block comment in bun.lock" }
+                            index += 2
+                        }
+                        else -> {
+                            out.append(char)
+                            index++
+                        }
+                    }
+                }
+                else -> {
+                    out.append(char)
+                    index++
+                }
+            }
+        }
+        require(!inString) { "Unterminated string in bun.lock" }
+        return out.toString()
+    }
+
+    private fun assertJsonUniqueObjectKeys(json: String) {
+        BunLockJsonUniqueKeyValidator(json).validate()
+    }
+
+    private class BunLockJsonUniqueKeyValidator(private val json: String) {
+        private var index = 0
+
+        fun validate() {
+            skipWs()
+            parseObject()
+            skipWs()
+            require(index == json.length) { "Trailing content in bun.lock" }
+        }
+
+        private fun skipWs() {
+            while (index < json.length && json[index].isWhitespace()) index++
+        }
+
+        private fun parseString(): String {
+            skipWs()
+            require(index < json.length)
+            val q = json[index]
+            require(q == '"' || q == '\'')
+            index++
+            val start = index
+            var escaped = false
+            while (index < json.length) {
+                val c = json[index]
+                if (escaped) {
+                    escaped = false
+                    index++
+                    continue
+                }
+                if (q == '"' && c == '\\') {
+                    escaped = true
+                    index++
+                    continue
+                }
+                if (c == q) {
+                    val value = json.substring(start, index)
+                    index++
+                    return value
+                }
+                index++
+            }
+            error("Unterminated JSON string")
+        }
+
+        private fun parseValue() {
+            skipWs()
+            require(index < json.length)
+            when (json[index]) {
+                '{' -> parseObject()
+                '[' -> parseArray()
+                '"', '\'' -> parseString()
+                else -> {
+                    while (index < json.length && ",]}".indexOf(json[index]) < 0) index++
+                }
+            }
+        }
+
+        private fun parseArray() {
+            skipWs()
+            require(json[index] == '[')
+            index++
+            skipWs()
+            if (index < json.length && json[index] == ']') {
+                index++
+                return
+            }
+            while (true) {
+                parseValue()
+                skipWs()
+                require(index < json.length)
+                when (json[index]) {
+                    ',' -> {
+                        index++
+                        skipWs()
+                        if (index < json.length && json[index] == ']') {
+                            index++
+                            return
+                        }
+                    }
+                    ']' -> {
+                        index++
+                        return
+                    }
+                    else -> error("Expected , or ] in JSON array")
+                }
+            }
+        }
+
+        private fun parseObject() {
+            skipWs()
+            require(json[index] == '{')
+            index++
+            skipWs()
+            if (index < json.length && json[index] == '}') {
+                index++
+                return
+            }
+            val seen = linkedSetOf<String>()
+            while (true) {
+                skipWs()
+                val key = parseString()
+                require(seen.add(key)) { "Duplicate JSON key" }
+                skipWs()
+                require(index < json.length && json[index] == ':')
+                index++
+                parseValue()
+                skipWs()
+                require(index < json.length)
+                when (json[index]) {
+                    ',' -> {
+                        index++
+                        skipWs()
+                        if (index < json.length && json[index] == '}') {
+                            index++
+                            return
+                        }
+                    }
+                    '}' -> {
+                        index++
+                        return
+                    }
+                    else -> error("Expected , or } in JSON object")
+                }
+            }
+        }
     }
 
     private fun checkYarn(project: File): Outcome {
