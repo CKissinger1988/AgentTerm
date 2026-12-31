@@ -40,9 +40,14 @@ internal class WorkbenchWakeNavigation(private val activity: Activity, private v
             }.getOrNull()
             val ideRoute = VoiceCommandRouter.secondaryWorkbenchRoute(action)
             if (ideRoute == "shortcuts") {
-                showReadOnlyShortcuts()
-                if (HeyClydeWakeService.isEnabled(activity))
-                    runCatching { activity.startService(Intent(activity, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_RESUME)) }
+                try {
+                    showReadOnlyShortcuts()
+                } catch (_: Exception) {
+                    Toast.makeText(activity, "Could not show keyboard shortcuts.", Toast.LENGTH_LONG).show()
+                } finally {
+                    if (HeyClydeWakeService.isEnabled(activity))
+                        runCatching { activity.startService(Intent(activity, HeyClydeWakeService::class.java).setAction(HeyClydeWakeService.ACTION_RESUME)) }
+                }
                 return
             }
             // IDE/API/DB treat '/' as their default /root, so never silently redirect an explicit rootfs project.
