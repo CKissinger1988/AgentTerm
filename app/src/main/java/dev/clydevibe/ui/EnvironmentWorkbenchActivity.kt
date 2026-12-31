@@ -1243,10 +1243,7 @@ class EnvironmentWorkbenchActivity : Activity() {
         output.text = ""
         val captured = StringBuilder()
         runner.run(
-            "if command -v ps >/dev/null 2>&1; then " +
-                "printf 'PID  PPID  STATE  ELAPSED  CPU%  MEM%  COMMAND\\n'; " +
-                "COLUMNS=220 ps -ww -eo pid,ppid,stat,etime,pcpu,pmem,comm,args --sort=-pcpu | head -n 60; " +
-                "else echo 'procps is not installed. Install the Core CLI / environment tools first.'; exit 127; fi",
+            ProcessInventoryRules.SNAPSHOT_COMMAND,
             object : ProjectCommandRunner.Listener {
                 override fun onOutput(text: String) {
                     if (captured.length < 32_000) captured.append(text.take(32_000 - captured.length))
@@ -1267,7 +1264,7 @@ class EnvironmentWorkbenchActivity : Activity() {
     }
 
     private fun showStopProcessDialog() {
-        val candidates = processInventory.filterNot(ProcessInventoryRules::isProtected)
+        val candidates = processInventory.filter(ProcessInventoryRules::canStop)
         if (candidates.isEmpty()) {
             Toast.makeText(this, "Refresh the process inventory first; no safe stop candidates were found.", Toast.LENGTH_LONG).show()
             return
@@ -1286,7 +1283,7 @@ class EnvironmentWorkbenchActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Send SIGTERM to process?")
             .setMessage(
-                "PID: ${entry.pid}\nParent: ${entry.ppid}\nState: ${entry.state}\nElapsed: ${entry.elapsed}\n\n${DebugAssist.redact(entry.commandLine)}\n\nClydeVibe will re-check the PID and command line before sending SIGTERM. It will not force-kill the process."
+                "PID: ${entry.pid}\nParent: ${entry.ppid}\nState: ${entry.state}\nElapsed: ${entry.elapsed}\n\n${DebugAssist.redact(entry.commandLine)}\n\nClydeVibe will re-check the PID, start time, command name and command line before sending SIGTERM. It will not force-kill the process."
             )
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Send SIGTERM") { _, _ -> stopListedProcess(entry) }
