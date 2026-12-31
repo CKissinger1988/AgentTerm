@@ -12,6 +12,18 @@ import java.util.Base64
 
 /** Bounded, digest-verified retrieval of one regular remote file into the local project. */
 internal object RemoteArtifactTransfer {
+    const val MAX_SELECTION = 5
+
+    fun candidates(folder: List<String>, entries: List<RemoteReadBrowser.Entry>): List<List<String>> =
+        entries.take(RemoteReadBrowser.MAX_ENTRIES).filterNot { it.directory }
+            .map { folder + it.name.split('/') }.filter(::eligible).distinct()
+
+    fun selection(paths: List<List<String>>, indices: List<Int>): List<List<String>>? {
+        if (indices.size !in 1..MAX_SELECTION || indices.distinct().size != indices.size) return null
+        val chosen = indices.sorted().map { paths.getOrNull(it)?.toList() ?: return null }
+        return chosen.takeIf { it.all(::eligible) && it.distinct().size == it.size }
+    }
+
     const val MAX_BYTES = 8 * 1024 * 1024
     const val MAX_OUTPUT_CHARS = 12_000_000
     const val DIRECTORY = ".clydevibe/remote-artifacts"

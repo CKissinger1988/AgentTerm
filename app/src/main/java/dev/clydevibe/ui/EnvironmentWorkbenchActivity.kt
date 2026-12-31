@@ -518,6 +518,11 @@ class EnvironmentWorkbenchActivity : Activity() {
                             }
                         }.show()
                 }
+                val candidates = RemoteArtifactTransfer.candidates(segments, listing.entries)
+                if (candidates.isNotEmpty()) option("Select files to retrieve…") {
+                    dialog.dismiss()
+                    selectArtifacts(profile, candidates)
+                }
                 option("Search this folder") { search(false) }
                 option("Search nested folders") { search(true) }
                 if (query.isNotEmpty()) option("Clear search") {
@@ -623,7 +628,28 @@ class EnvironmentWorkbenchActivity : Activity() {
         })
     }
 
-    private fun promptRemoteArtifactRetrieval(profile: RemoteSshProfile, segments: List<String>) {
+    private fun selectArtifacts(profile: RemoteSshProfile, paths: List<List<String>>) {
+        val checked = BooleanArray(paths.size)
+        val picker = AlertDialog.Builder(this).setTitle("Select up to ${RemoteArtifactTransfer.MAX_SELECTION} files")
+            .setMultiChoiceItems(paths.map { it.joinToString("/") }.toTypedArray(), checked) { _, i, value ->
+                checked[i] = value
+            }.setNegativeButton("Cancel", null).setPositiveButton("Review", null).create()
+        picker.setOnShowListener {
+            picker.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val queue = RemoteArtifactTransfer.selection(paths, checked.indices.filter { checked[it] })
+                if (queue == null) {
+                    Toast.makeText(this, "Select 1–${RemoteArtifactTransfer.MAX_SELECTION} files.", Toast.LENGTH_SHORT).show()
+                } else {
+                    picker.dismiss()
+                    promptRemoteArtifactRetrieval(profile, queue.first(), queue.drop(1))
+                }
+            }
+        }
+        picker.show()
+    }
+
+    private fun promptRemoteArtifactRetrieval(profile: RemoteSshProfile, segments: List<String>,
+                                              remainingFiles: List<List<String>> = emptyList()) {
         if (!RemoteArtifactTransfer.eligible(segments)) {
             Toast.makeText(this, "That remote file is not eligible for retrieval.", Toast.LENGTH_LONG).show()
             return
@@ -659,14 +685,14 @@ class EnvironmentWorkbenchActivity : Activity() {
                         .setPositiveButton("Close", null).show()
                     return
                 }
-                reviewRemoteArtifact(profile, reviewedSegments, reviewedRoot, preview, android.os.SystemClock.elapsedRealtime())
+                reviewRemoteArtifact(profile, reviewedSegments, reviewedRoot, preview, android.os.SystemClock.elapsedRealtime(), remainingFiles)
             }
         })
     }
 
     private fun reviewRemoteArtifact(
         profile: RemoteSshProfile, segments: List<String>, reviewedRoot: File,
-        preview: RemoteArtifactTransfer.Preview, reviewedAt: Long,
+        preview: RemoteArtifactTransfer.Preview, reviewedAt: Long, remainingFiles: List<List<String>>,
     ) {
         val name = EditText(this).apply {
             setText(segments.last())
@@ -689,7 +715,7 @@ class EnvironmentWorkbenchActivity : Activity() {
                     Toast.makeText(this, "Artifact review expired or project changed. Inspect again.", Toast.LENGTH_LONG).show()
                 } else {
                     dialog.dismiss()
-                    retrieveRemoteFile(profile, segments, requested, reviewedRoot, preview)
+                    retrieveRemoteFile(profile, segments, requested, reviewedRoot, preview, remainingFiles)
                 }
             }
         }
@@ -698,7 +724,7 @@ class EnvironmentWorkbenchActivity : Activity() {
 
     private fun retrieveRemoteFile(
         profile: RemoteSshProfile, segments: List<String>, requestedName: String, reviewedRoot: File,
-        preview: RemoteArtifactTransfer.Preview,
+        preview: RemoteArtifactTransfer.Preview, remainingFiles: List<List<String>>,
     ) {
         val command = runCatching { RemoteArtifactTransfer.command(profile, segments, preview) }.getOrElse {
             Toast.makeText(this, it.message ?: "Invalid remote file.", Toast.LENGTH_LONG).show()
@@ -756,9 +782,15 @@ class EnvironmentWorkbenchActivity : Activity() {
                                     "Size: ${transfer.size} bytes\nSHA-256: ${transfer.sha256}\n\n" +
                                     "The saved file was written without overwriting and its local digest matches the remote digest. Retrieval does not verify trust, build provenance or executable safety."
                             }
-                            AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle("Remote file retrieved")
+                            val receipt = AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle("Remote file retrieved")
                                 .setView(ScrollView(this@EnvironmentWorkbenchActivity).apply { addView(report) })
-                                .setPositiveButton("Close", null).show()
+                                .setNegativeButton("Close", null)
+                            if (remainingFiles.isNotEmpty()) receipt.setPositiveButton("Review next (${remainingFiles.size})") { _, _ ->
+                                if (runCatching { projectRoot.canonicalFile == reviewedRoot }.getOrDefault(false)) {
+                                    promptRemoteArtifactRetrieval(profile, remainingFiles.first(), remainingFiles.drop(1))
+                                } else Toast.makeText(this@EnvironmentWorkbenchActivity, "Project changed. Selection stopped.", Toast.LENGTH_LONG).show()
+                            }
+                            receipt.show()
                         }, onFailure = { failure ->
                             AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle("Artifact not saved")
                                 .setMessage(failure.message ?: "The artifact could not be saved.")
@@ -1076,9 +1108,9 @@ class EnvironmentWorkbenchActivity : Activity() {
             .setView(ScrollView(this).apply { addView(report) })
             .setCancelable(false)
             .setNegativeButton("Stop connection", null)
-            .apply { if (sequence != null) setPositiveButton("Review next", null) }.create()
+            .setPositiveButton("Review next", null).create()
         dialog.setOnShowListener {
-            if (sequence != null) dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
                 visibility = android.view.View.GONE
                 isEnabled = false
             }
@@ -1106,7 +1138,22 @@ class EnvironmentWorkbenchActivity : Activity() {
                     DebugAssist.safeHistoryOutput(capture.snapshot(), error)
                 dialog.getButton(AlertDialog.BUTTON_NEGATIVE).text = "Close"
                 val next = sequence?.next(result.outcome)
-                if (next != null && dialog.isShowing && !isFinishing && !isDestroyed) {
+                if (next == null && RemoteTaskHistory.canBrowseOutputs(result) &&
+                    dialog.isShowing && !isFinishing && !isDestroyed) {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
+                        text = "Browse outputs"
+                        visibility = android.view.View.VISIBLE
+                        isEnabled = true
+                        setOnClickListener {
+                            if (readRemoteProfile() != profile) {
+                                Toast.makeText(this@EnvironmentWorkbenchActivity, "SSH profile changed. Open the remote browser again.", Toast.LENGTH_LONG).show()
+                            } else {
+                                dialog.dismiss()
+                                browseRemote(profile)
+                            }
+                        }
+                    }
+                } else if (next != null && dialog.isShowing && !isFinishing && !isDestroyed) {
                     dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
                         visibility = android.view.View.VISIBLE
                         isEnabled = true
