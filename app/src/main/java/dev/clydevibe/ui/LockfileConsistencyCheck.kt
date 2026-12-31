@@ -415,6 +415,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "Scarb.lock"))) {
+            val outcome = runCatching { checkScarbLock(project) }.getOrElse {
+                Outcome(emptyList(), "scarb: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -423,7 +430,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, or vendir.yml with vendir.lock.yml)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, or Scarb.toml with Scarb.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -8402,4 +8409,159 @@ internal object LockfileConsistencyCheck {
     private val vendirPathPattern = Regex("""[A-Za-z0-9._@+-][A-Za-z0-9._@+/-]{0,255}""")
     private data class VendirDecl(val key: String, val gitCommit: String?, val helmVersion: String?)
     private data class VendirLock(val gitSha: String?, val helmVersion: String?)
+
+    private fun checkScarbLock(project: File): Outcome {
+        val manifestFile = File(project, "Scarb.toml")
+        if (!present(manifestFile)) return Outcome(emptyList(), "scarb: no Scarb.toml present.")
+        val declared = parseScarbManifest(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseScarbLock(readText(File(project, "Scarb.lock"), LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val version = locked[dep.name]
+            val status = when {
+                version == null && dep.name in scarbCorePackages -> Status.UNCHECKED
+                version == null -> Status.MISSING_FROM_LOCK
+                dep.kind == ScarbKind.UNCHECKED -> Status.UNCHECKED
+                dep.kind == ScarbKind.EXACT -> if (version.substringBefore('+') == dep.version) Status.MATCH else Status.DIFFERENT
+                else -> if (cargoCaretMatches(dep.version!!, version)) Status.MATCH else Status.DIFFERENT
+            }
+            Row("scarb", dep.section, dep.name, status)
+        }.sortedWith(compareBy({ it.section }, { it.name }))
+        return summary(
+            "scarb",
+            rows,
+            "Scarb.toml dependency strings compare with Scarb.lock versions. " +
+                "A plain stable version uses Cargo caret rules, and an = pin compares exactly. " +
+                "A range, git, or path dependency stays unchecked when the lock contains that package. " +
+                "starknet, assert_macros, and cairo_test stay unchecked when the lock omits them. " +
+                "Workspaces, lock-only packages, and full resolution are not compared. " +
+                "No scarb command was executed.",
+        )
+    }
+
+    private fun parseScarbManifest(text: String): List<ScarbDecl> {
+        require(!text.contains("\"\"\"") && !text.contains("'''")) { "Unsupported Scarb string" }
+        val sections = setOf("dependencies", "dev-dependencies", "build-dependencies")
+        val result = mutableListOf<ScarbDecl>()
+        val seen = mutableSetOf<String>()
+        var table: String? = null
+        for (raw in text.lineSequence()) {
+            val line = raw.substringBefore('#').trim()
+            if (line.isEmpty()) continue
+            if (line.startsWith("[[")) {
+                table = null
+                continue
+            }
+            if (line.startsWith("[")) {
+                val name = line.removePrefix("[").removeSuffix("]").trim()
+                require(name != "workspace" && !name.startsWith("workspace.")) { "Scarb workspace manifests are not compared" }
+                require(!name.contains("dependencies") || name in sections) { "Unsupported Scarb dependency table" }
+                table = name
+                continue
+            }
+            val section = table ?: continue
+            if (section !in sections) continue
+            val parts = line.split("=", limit = 2)
+            require(parts.size == 2) { "Unsupported Scarb dependency" }
+            val name = parts[0].trim().removeSurrounding("\"")
+            require(scarbName.matches(name) && seen.add(name)) { "Unsupported or duplicate Scarb dependency" }
+            result += scarbDecl(section, name, parts[1].trim())
+            require(result.size <= MAX_DECLARATIONS) { "Too many Scarb dependencies" }
+        }
+        return result
+    }
+
+    private fun scarbDecl(section: String, name: String, raw: String): ScarbDecl {
+        if (raw.startsWith("\"") && raw.endsWith("\"") && raw.length >= 2) {
+            return scarbRequirement(section, name, raw.substring(1, raw.length - 1))
+        }
+        require(raw.startsWith("{") && raw.endsWith("}")) { "Unsupported Scarb dependency" }
+        val body = raw.substring(1, raw.length - 1)
+        require(!body.contains('{') && !body.contains('}')) { "Unsupported Scarb dependency table" }
+        val fields = body.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val values = linkedMapOf<String, String>()
+        for (field in fields) {
+            val parts = field.split("=", limit = 2)
+            require(parts.size == 2) { "Unsupported Scarb dependency field" }
+            val key = parts[0].trim()
+            val value = parts[1].trim()
+            require(value.startsWith("\"") && value.endsWith("\"") && value.length >= 2) { "Unsupported Scarb dependency value" }
+            require(values.put(key, value.substring(1, value.length - 1)) == null) { "Duplicate Scarb dependency field" }
+        }
+        if ("git" in values || "path" in values || "registry" in values) {
+            return ScarbDecl(section, name, ScarbKind.UNCHECKED, null)
+        }
+        val version = values["version"] ?: error("Scarb dependency is missing a version")
+        require(values.keys == setOf("version")) { "Unsupported Scarb dependency table" }
+        return scarbRequirement(section, name, version)
+    }
+
+    private fun scarbRequirement(section: String, name: String, raw: String): ScarbDecl {
+        val value = raw.trim()
+        if (value.startsWith("=")) {
+            val version = value.substring(1).trim()
+            return if (stableSemver.matches(version)) ScarbDecl(section, name, ScarbKind.EXACT, version)
+            else ScarbDecl(section, name, ScarbKind.UNCHECKED, null)
+        }
+        val plain = value.removePrefix("^")
+        return if (stableSemver.matches(plain)) ScarbDecl(section, name, ScarbKind.CARET, plain)
+        else ScarbDecl(section, name, ScarbKind.UNCHECKED, null)
+    }
+
+    private fun parseScarbLock(text: String): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        var inPackage = false
+        var name: String? = null
+        var version: String? = null
+        var array = false
+        var lockVersion = false
+        fun flush() {
+            if (!inPackage) return
+            val pkg = name
+            val ver = version
+            require(pkg != null && ver != null && scarbName.matches(pkg) && cargoVersion.matches(ver)) { "Unsupported Scarb.lock package" }
+            require(result.put(pkg, ver) == null) { "Duplicate Scarb.lock package" }
+            require(result.size <= MAX_LOCK_ENTRIES) { "Too many Scarb.lock packages" }
+        }
+        for (raw in text.lineSequence()) {
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#")) continue
+            if (array) {
+                if (line == "]") array = false
+                else require(line.matches(Regex(""""[A-Za-z][A-Za-z0-9_-]{0,63}",?"""))) { "Unsupported Scarb.lock dependency" }
+                continue
+            }
+            when {
+                line == "[[package]]" -> { flush(); inPackage = true; name = null; version = null }
+                line.startsWith("[") -> { flush(); inPackage = false; name = null; version = null }
+                !inPackage && line == "version = 1" -> { require(!lockVersion); lockVersion = true }
+                !inPackage -> error("Unsupported Scarb.lock line")
+                line.startsWith("dependencies") -> {
+                    require(line == "dependencies = [") { "Unsupported Scarb.lock dependencies" }
+                    array = true
+                }
+                else -> {
+                    val n = Regex("""^name\s*=\s*"([^"]+)"\s*$""").matchEntire(line)
+                    val v = Regex("""^version\s*=\s*"([^"]+)"\s*$""").matchEntire(line)
+                    val s = Regex("""^source\s*=\s*"[^"]+"\s*$""").matchEntire(line)
+                    val c = Regex("""^checksum\s*=\s*"[^"]+"\s*$""").matchEntire(line)
+                    when {
+                        n != null -> { require(name == null); name = n.groupValues[1] }
+                        v != null -> { require(version == null); version = v.groupValues[1] }
+                        s != null || c != null -> {}
+                        else -> error("Unsupported Scarb.lock field")
+                    }
+                }
+            }
+        }
+        require(!array) { "Unterminated Scarb.lock dependencies" }
+        flush()
+        require(lockVersion) { "Unsupported Scarb.lock version" }
+        require(result.isNotEmpty()) { "Scarb.lock has no packages" }
+        return result
+    }
+
+    private val scarbName = Regex("""[A-Za-z][A-Za-z0-9_-]{0,63}""")
+    private val scarbCorePackages = setOf("starknet", "assert_macros", "cairo_test")
+    private enum class ScarbKind { EXACT, CARET, UNCHECKED }
+    private data class ScarbDecl(val section: String, val name: String, val kind: ScarbKind, val version: String?)
 }
