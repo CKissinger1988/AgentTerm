@@ -17,6 +17,8 @@ internal object LockfileConsistencyCheck {
     private const val MAX_LOCK_ENTRIES = 20_000
     private const val MAX_PYPROJECT_ARRAY_CHARS = 8 * 1024
     private const val MAX_PYPROJECT_ARRAY_LINES = 64
+    private const val MAX_PDM_ARRAY_CHARS = 256 * 1024
+    private const val MAX_PDM_ARRAY_LINES = 4_096
 
     enum class Status { MATCH, DIFFERENT, MISSING_FROM_LOCK, UNCHECKED }
     data class Row(val ecosystem: String, val section: String, val name: String, val status: Status)
@@ -154,6 +156,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "pdm.lock"))) {
+            val outcome = runCatching { checkPdm(project) }.getOrElse {
+                Outcome(emptyList(), "PDM: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (present(File(project, "packages.lock.json"))) {
             val outcome = runCatching { checkNuGet(project) }.getOrElse {
                 Outcome(emptyList(), "NuGet: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
@@ -282,7 +291,7 @@ internal object LockfileConsistencyCheck {
         }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
-                "pyproject.toml with poetry.lock or uv.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
+                "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
                 "root build.gradle or build.gradle.kts with gradle.lockfile, a root *.csproj with packages.lock.json, " +
                 "pubspec.yaml with pubspec.lock, Podfile with Podfile.lock, mix.exs with mix.lock, " +
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
@@ -865,6 +874,220 @@ internal object LockfileConsistencyCheck {
         val ambiguousRequiresDist: Set<String>,
         val dependencyNames: Set<String>,
     )
+
+    private data class PdmLockEntry(val version: String, val nonRegistry: Boolean)
+
+    /** Compares only `[project] dependencies` with `[[package]]` registry versions in pdm.lock. */
+    private fun checkPdm(project: File): Outcome {
+        val manifestFile = File(project, "pyproject.toml")
+        if (!present(manifestFile)) return Outcome(emptyList(), "PDM: no pyproject.toml present.")
+        val lockFile = File(project, "pdm.lock")
+        val declared = parsePyprojectDependencies(readText(manifestFile, MANIFEST_BYTES), projectOnly = true)
+            .filter { it.section == "project.dependencies" }
+        val locked = parsePdmLock(readText(lockFile, LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val norm = pepNormalize.replace(dep.name, "-").lowercase()
+            val exact = pdmExactPin(dep.requirement)
+            val entry = locked[norm]
+            val status = when {
+                pdmDeclarationUnchecked(dep.requirement) -> Status.UNCHECKED
+                exact == null -> Status.UNCHECKED
+                entry == null -> Status.MISSING_FROM_LOCK
+                entry.nonRegistry -> Status.UNCHECKED
+                else -> pdmCompareVersions(entry.version, exact)
+            }
+            Row("PDM", dep.section, dep.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "PDM",
+            rows,
+            "Only `[project] dependencies` with exact `==` pins compare with registry `[[package]]` versions in " +
+                "pdm.lock. Ranges, markers, extras, direct references, optional and dev dependency groups, and " +
+                "path, git or URL lock entries stay unchecked. Lock-only packages, hashes, transitive dependencies " +
+                "and full resolution are not compared. No pdm, pip or resolver command was executed.",
+        )
+    }
+
+    private fun pdmDeclarationUnchecked(requirement: String?): Boolean {
+        if (requirement == null) return true
+        val trimmed = requirement.trim()
+        if (trimmed.isEmpty()) return true
+        if (';' in trimmed) return true
+        if ('[' in trimmed) return true
+        if ('@' in trimmed) return true
+        return false
+    }
+
+    private fun pdmExactPin(requirement: String?): String? {
+        val trimmed = requirement?.trim() ?: return null
+        if (!trimmed.startsWith("==")) return null
+        return trimmed.substring(2).trim().takeIf { poetryVersion.matches(it) }
+    }
+
+    private fun pdmCompareVersions(locked: String, declared: String): Status {
+        when (poetryVersionsEquivalent(locked, declared)) {
+            true -> return Status.MATCH
+            false -> return Status.DIFFERENT
+            null -> Unit
+        }
+        return if (locked == declared) Status.MATCH else Status.DIFFERENT
+    }
+
+    private fun parsePdmLock(text: String): Map<String, PdmLockEntry> {
+        require(!text.contains("\"\"\"") && !text.contains("'''"))
+        val lines = text.lineSequence().toList()
+        var lockVersion: String? = null
+        var inMetadata = false
+        var inTargets = false
+        val result = linkedMapOf<String, PdmLockEntry>()
+        val assignment = Regex("""^\s*[A-Za-z0-9_.-]+\s*=\s*.+$""")
+        var inPackage = false
+        var packageRoot = false
+        var name: String? = null
+        var version: String? = null
+        var nonRegistry = false
+        var count = 0
+        val packageNameVersion = Regex("""^\s*(name|version)\s*=\s*\"([^\"\\\\]*)\"\s*(?:#.*)?$""")
+        val metadataLockVersion = Regex("""^\s*lock_version\s*=\s*\"([^\"\\\\]*)\"\s*(?:#.*)?$""")
+        fun flush() {
+            if (!inPackage) return
+            val pkg = name ?: error("PDM lock package has no name")
+            val ver = version ?: error("PDM lock package has no version")
+            require(pepName.matches(pkg) && ver.length <= 128 && poetryLockVersion.matches(ver))
+            val norm = pepNormalize.replace(pkg, "-").lowercase()
+            val existing = result[norm]
+            if (existing != null) {
+                // PDM records a base package and each extras variant as separate tables with the same version.
+                require(existing.version == ver && existing.nonRegistry == nonRegistry) { "Conflicting PDM lock package" }
+            } else {
+                if (++count > MAX_LOCK_ENTRIES) error("Too many PDM lock packages")
+                result[norm] = PdmLockEntry(ver, nonRegistry)
+            }
+        }
+        var index = 0
+        while (index < lines.size) {
+            val raw = lines[index++]
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith('#')) continue
+            when {
+                line == "[metadata]" -> {
+                    flush()
+                    inPackage = false
+                    packageRoot = false
+                    inMetadata = true
+                    inTargets = false
+                }
+                line == "[[package]]" -> {
+                    flush()
+                    inMetadata = false
+                    inTargets = false
+                    inPackage = true
+                    packageRoot = true
+                    name = null
+                    version = null
+                    nonRegistry = false
+                }
+                line == "[[metadata.targets]]" -> {
+                    flush()
+                    inMetadata = false
+                    inPackage = false
+                    packageRoot = false
+                    inTargets = true
+                }
+                line.startsWith("[") -> error("Unsupported PDM lock table")
+                inMetadata || inTargets -> {
+                    val hit = metadataLockVersion.matchEntire(raw)
+                    if (inMetadata && hit != null) {
+                        val value = hit.groupValues[1]
+                        require(value.isNotEmpty())
+                        require(lockVersion == null || lockVersion == value)
+                        lockVersion = value
+                    } else if (Regex("""^\s*[A-Za-z0-9_.-]+\s*=\s*\[""").containsMatchIn(line)) {
+                        index = skipPdmTomlArray(lines, index - 1)
+                    } else {
+                        require(assignment.matches(line)) { "Unsupported PDM lock metadata field" }
+                    }
+                }
+                inPackage && packageRoot && Regex("""^\s*(git|path|url)\s*=""").containsMatchIn(line) ->
+                    nonRegistry = true
+                inPackage && packageRoot && Regex("""^\s*(dependencies|files|groups|extras)\s*=\s*\[""").containsMatchIn(line) ->
+                    index = skipPdmTomlArray(lines, index - 1)
+                inPackage && packageRoot -> {
+                    val hit = packageNameVersion.matchEntire(raw)
+                    if (hit != null) {
+                        when (hit.groupValues[1]) {
+                            "name" -> {
+                                require(name == null)
+                                name = hit.groupValues[2]
+                            }
+                            "version" -> {
+                                require(version == null)
+                                version = hit.groupValues[2]
+                            }
+                        }
+                    } else {
+                        require(assignment.matches(line)) { "Unsupported PDM lock package field" }
+                    }
+                }
+                else -> error("Unsupported PDM lock line")
+            }
+        }
+        flush()
+        val metadataVersion = lockVersion ?: error("Missing PDM lock_version")
+        require(metadataVersion.substringBefore('.') == "4") { "Unsupported PDM lock_version" }
+        require(poetryLockVersion.matches(metadataVersion)) { "Unsupported PDM lock_version" }
+        return result
+    }
+
+    private fun skipPdmTomlArray(lines: List<String>, lineIndex: Int): Int {
+        val raw = lines[lineIndex]
+        val equal = raw.indexOf('=')
+        require(equal > 0)
+        val rhs = StringBuilder(raw.substring(equal + 1))
+        var quote: Char? = null
+        var escaped = false
+        var comment = false
+        var opened = false
+        var closed = false
+        var arrayLines = 0
+        var index = lineIndex + 1
+        fun scan(fragment: String) {
+            for (char in fragment) {
+                if (closed) break
+                if (comment) {
+                    if (char == '\n') comment = false
+                } else if (quote != null) {
+                    if (quote == '"' && char == '\\' && !escaped) escaped = true
+                    else if (char == quote && !escaped) quote = null
+                    else escaped = false
+                } else when (char) {
+                    '#' -> comment = true
+                    '"', '\'' -> quote = char
+                    '[' -> {
+                        require(!opened)
+                        opened = true
+                    }
+                    ']' -> {
+                        require(opened)
+                        closed = true
+                    }
+                }
+            }
+        }
+        arrayLines++
+        require(rhs.length <= MAX_PDM_ARRAY_CHARS)
+        scan(rhs.toString())
+        while (!closed && index < lines.size) {
+            require(arrayLines < MAX_PDM_ARRAY_LINES && rhs.length + 1 < MAX_PDM_ARRAY_CHARS)
+            val next = lines[index++]
+            require(rhs.length + 1 + next.length <= MAX_PDM_ARRAY_CHARS)
+            rhs.append('\n').append(next)
+            arrayLines++
+            scan("\n$next")
+        }
+        require(closed && quote == null)
+        return index
+    }
 
     /** Compares only `[project] dependencies` with root virtual/editable package metadata in uv.lock. */
     private fun checkUv(project: File): Outcome {
