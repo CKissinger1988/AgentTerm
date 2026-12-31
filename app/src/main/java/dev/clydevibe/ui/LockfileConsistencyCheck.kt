@@ -85,7 +85,9 @@ internal object LockfileConsistencyCheck {
                 require(value is String && value.length <= 256)
                 if (!name.contains('/')) continue
                 require(name.length <= 214 && composerName.matches(name))
+                // A dev requirement may already be part of the production lock graph.
                 val lockVersion = locked.getValue(section)[name]
+                    ?: if (section == "require-dev") locked.getValue("require")[name] else null
                 val status = when {
                     lockVersion == null -> Status.MISSING_FROM_LOCK
                     !ComposerDependencyMutation.validVersion(value) -> Status.UNCHECKED
@@ -121,8 +123,10 @@ internal object LockfileConsistencyCheck {
     private fun cargoRequirement(raw: String): CargoRequirement {
         val value = raw.trim()
         if (value.startsWith("=")) {
-            val version = value.substring(1)
-            return CargoRequirement(CargoRequirement.Kind.EXACT, version.takeIf { cargoVersion.matches(it) })
+            val version = value.substring(1).trim()
+            return if (cargoVersion.matches(version) && '+' !in version)
+                CargoRequirement(CargoRequirement.Kind.EXACT, version)
+            else CargoRequirement(CargoRequirement.Kind.UNCHECKED, null)
         }
         val plain = value.removePrefix("^")
         return if (stableSemver.matches(plain)) CargoRequirement(CargoRequirement.Kind.CARET, plain)
@@ -141,7 +145,7 @@ internal object LockfileConsistencyCheck {
             val status = when {
                 versions.isNullOrEmpty() -> Status.MISSING_FROM_LOCK
                 requirement.kind == CargoRequirement.Kind.UNCHECKED -> Status.UNCHECKED
-                requirement.kind == CargoRequirement.Kind.EXACT -> if (versions.any { it == requirement.version }) Status.MATCH else Status.DIFFERENT
+                requirement.kind == CargoRequirement.Kind.EXACT -> if (versions.any { it.substringBefore('+') == requirement.version }) Status.MATCH else Status.DIFFERENT
                 else -> if (versions.any { cargoCaretMatches(requirement.version!!, it) }) Status.MATCH else Status.DIFFERENT
             }
             Row("Cargo", section, name, status)
@@ -152,7 +156,7 @@ internal object LockfileConsistencyCheck {
 
     private fun cargoCaretMatches(required: String, locked: String): Boolean {
         val req = stableSemver.matchEntire(required)?.groupValues ?: return false
-        val lock = stableSemver.matchEntire(locked)?.groupValues ?: return false
+        val lock = stableSemver.matchEntire(locked.substringBefore('+'))?.groupValues ?: return false
         val r = listOf(req[1].toLong(), req[2].toLong(), req[3].toLong())
         val l = listOf(lock[1].toLong(), lock[2].toLong(), lock[3].toLong())
         if (r[0] > 0) return l[0] == r[0] && compareTriple(l, r) >= 0
@@ -316,16 +320,30 @@ internal object LockfileConsistencyCheck {
     }
 
     private fun parseGemfile(text: String): List<Pair<String, String?>> {
-        val lineStart = Regex("""^\s*gem\s*\(?\s*(?:"([^"]+)"|'([^']+)')(.*)$""")
+        val lineStart = Regex("""^\s*gem\s*(\(?)\s*(?:"([^"]+)"|'([^']+)')(.*)$""")
         val simpleRest = Regex("""^(?:#.*)?$""")
         val constraintOnly = Regex("""^,\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?$""")
         val result = mutableListOf<Pair<String, String?>>()
         val seen = mutableSetOf<String>()
+        var blockComment = false
         for (raw in text.lineSequence()) {
+            if (raw.startsWith("=begin") && (raw.length == 6 || raw[6].isWhitespace())) {
+                blockComment = true
+                continue
+            }
+            if (blockComment) {
+                if (raw.startsWith("=end") && (raw.length == 4 || raw[4].isWhitespace())) blockComment = false
+                continue
+            }
             val hit = lineStart.matchEntire(raw) ?: continue
-            val name = hit.groupValues[1].ifEmpty { hit.groupValues[2] }
-            require(name.length <= 100 && gemName.matches(name) && seen.add(name))
-            val rest = hit.groupValues[3].trim()
+            val name = hit.groupValues[2].ifEmpty { hit.groupValues[3] }
+            var rest = hit.groupValues[4].trim()
+            if (hit.groupValues[1] == "(") {
+                // Only a complete simple parenthesized call, optionally followed by a comment.
+                val closing = rest.lastIndexOf(')')
+                if (closing < 0 || !simpleRest.matches(rest.substring(closing + 1).trim())) continue
+                rest = rest.substring(0, closing).trim()
+            }
             val constraint: String = when {
                 simpleRest.matches(rest) -> "*"
                 else -> {
@@ -333,9 +351,11 @@ internal object LockfileConsistencyCheck {
                     c.groupValues[1].ifEmpty { c.groupValues[2] }.takeIf { it.length <= 128 } ?: error("Invalid gem constraint")
                 }
             }
+            require(name.length <= 100 && gemName.matches(name) && seen.add(name))
             result += name to constraint
             require(result.size <= MAX_DECLARATIONS)
         }
+        require(!blockComment)
         return result
     }
 
