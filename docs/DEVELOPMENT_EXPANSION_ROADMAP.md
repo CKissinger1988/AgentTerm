@@ -244,9 +244,11 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** reminder-only `BUILD_FAILURE` and `TEST_SUCCESS` review triggers arm after a definitive standalone failed build or successful test. They reuse the existing foreground event-arm rules and never start a task, resume a recipe, or schedule a background alarm. Recipe, reproduction and repair results do not arm them.
 
+**Implemented next slice:** reminder-only `TASK_SUCCESS` review trigger arms after a definitive standalone successful `build`, `test`, or `bundle` task. It uses the same foreground event-arm rules, rearms after acknowledgment, and never starts a task, resumes a recipe, or schedules a background alarm. Failed, cancelled, non-standalone, and unknown tasks do not arm it.
+
 **Implemented next slice:** automatic Release Lab capture of the reviewed smoke report file after a successful smoke command. The capture accepts exactly one confined `.clydevibe/device-tests` report, requires unique install/launch/screenshot lines, and binds the report's APK and screenshot digests to the reviewed APK and saved screenshot. Passing report evidence is stored separately from the smoke command and screenshot-content checks. It does not prove UI behavior, hardware acceptance or release approval.
 
-**Remaining:** additional authorized automated trigger policies and automatic capture for richer smoke/test workflows.
+**Remaining:** additional authorized automated trigger policies beyond the reminder-only standalone build, test, and task outcomes, and automatic capture for richer smoke/test workflows.
 
 ### Phase 9 — Remote development
 **Implemented foundation**

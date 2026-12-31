@@ -5,7 +5,8 @@ internal object WorkflowReviewTrigger {
     enum class Kind(val label: String) {
         SCHEDULED("Scheduled review"), BUILD_SUCCESS("After standalone successful build"),
         BUILD_FAILURE("After standalone failed build"), TEST_SUCCESS("After standalone successful test"),
-        TEST_FAILURE("After standalone failed test"), TASK_FAILURE("After any standalone task failure")
+        TEST_FAILURE("After standalone failed test"), TASK_FAILURE("After any standalone task failure"),
+        TASK_SUCCESS("After any standalone task success")
     }
     data class Trigger(val kind: Kind, val dueAt: Long? = null) {
         fun isDue(now: Long): Boolean = dueAt?.let { it > 0 && now >= it } == true
@@ -18,6 +19,7 @@ internal object WorkflowReviewTrigger {
                 Kind.TEST_SUCCESS -> task == "test" && exitCode == 0
                 Kind.TEST_FAILURE -> task == "test" && exitCode != 0
                 Kind.TASK_FAILURE -> task in WorkflowRecipe.allowed && exitCode != 0
+                Kind.TASK_SUCCESS -> task in WorkflowRecipe.allowed && exitCode == 0
             }
             return if (matched) copy(dueAt = now) else this
         }
