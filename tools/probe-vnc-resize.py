@@ -59,7 +59,7 @@ def read_framebuffer_update(
     deadline: float,
     pixel_bytes: int,
     bounds: tuple[int, int],
-) -> tuple[int, int, int, int, list[tuple[int, int, int, int, int, int]]] | None:
+) -> list[tuple[int, int, int, int, list[tuple[int, int, int, int, int, int]]]]:
     """Read one bounded update; consume only negotiated raw and ExtendedDesktopSize rects."""
     message_type = read_exact(sock, 1, deadline)[0]
     if message_type != 0:  # FramebufferUpdate only; other messages are inconclusive.
@@ -67,7 +67,7 @@ def read_framebuffer_update(
     _padding, rectangle_count = struct.unpack("!BH", read_exact(sock, 3, deadline))
     if rectangle_count > 32:
         raise ProbeUnavailable("server update exceeded the rectangle limit")
-    found = None
+    records = []
     for _ in range(rectangle_count):
         x, y, rect_width, rect_height, encoding = struct.unpack("!HHHHi", read_exact(sock, 12, deadline))
         if encoding == DESKTOP_SIZE_ENCODING:
@@ -102,11 +102,19 @@ def read_framebuffer_update(
             if sw == 0 or sh == 0 or sx + sw > rect_width or sy + sh > rect_height:
                 raise ProbeUnavailable("ExtendedDesktopSize screen bounds were malformed")
             screen_specs.append((screen_id, sx, sy, sw, sh, flags))
-        current = (reason, result, rect_width, rect_height, screen_specs)
-        if found is not None:
-            raise ProbeUnavailable("server sent multiple ExtendedDesktopSize rectangles")
-        found = current
-    return found
+        records.append((reason, result, rect_width, rect_height, screen_specs))
+    return records
+
+
+def resize_summary(records: list[tuple[int, int, int, int, list[tuple[int, int, int, int, int, int]]]]) -> str:
+    """Bound diagnostics to eight metadata-only ExtendedDesktopSize records."""
+    if not records:
+        return "records=none"
+    values = [f"r{reason}/s{result}:{width}x{height}/screens{len(screens)}"
+              for reason, result, width, height, screens in records[:8]]
+    if len(records) > 8:
+        values.append("...")
+    return "records=" + ",".join(values)[:220]
 
 
 def send_resize_request(
@@ -149,34 +157,63 @@ def send_resize_request(
     # acknowledgement. Basic DesktopSize (-223) alone is deliberately rejected.
     send_all(sock, struct.pack("!BBHii", 2, 0, 2, EXTENDED_DESKTOP_SIZE_ENCODING, 0), deadline)
     send_all(sock, struct.pack("!BBHHHH", 3, 0, 0, 0, 1, 1), deadline)
-    initial = read_framebuffer_update(sock, deadline, pixel_bytes, (initial_width, initial_height))
-    if initial is None or initial[0:4] != (0, 0, initial_width, initial_height):
-        raise ProbeUnavailable("server did not provide a valid initial ExtendedDesktopSize update")
-    initial_screens = initial[4]
-    if len(initial_screens) != 1:
-        raise ProbeUnavailable("multi-screen layouts are not probed")
-    screen_id, screen_x, screen_y, screen_width, screen_height, screen_flags = initial_screens[0]
-    if (screen_x, screen_y, screen_width, screen_height) != (0, 0, initial_width, initial_height):
-        raise ProbeUnavailable("initial screen does not match the full framebuffer")
+    try:
+        initial_records = read_framebuffer_update(sock, deadline, pixel_bytes, (initial_width, initial_height))
+    except ProbeUnavailable as exc:
+        raise ProbeUnavailable(f"stage=initial; {exc}; records=unavailable") from exc
+    if not initial_records:
+        raise ProbeUnavailable("stage=initial; no ExtendedDesktopSize record; records=none")
+    initial_screens = None
+    for reason, result, record_width, record_height, screens in initial_records:
+        if reason != 0 or result != 0 or (record_width, record_height) != (initial_width, initial_height):
+            raise ProbeUnavailable(
+                f"stage=initial; conflicting initialization report; {resize_summary(initial_records)}")
+        if len(screens) != 1:
+            raise ProbeUnavailable(f"stage=initial; multi-screen layout is not probed; {resize_summary(initial_records)}")
+        screen_id, screen_x, screen_y, screen_width, screen_height, screen_flags = screens[0]
+        if (screen_x, screen_y, screen_width, screen_height) != (0, 0, initial_width, initial_height):
+            raise ProbeUnavailable(f"stage=initial; screen does not match full framebuffer; {resize_summary(initial_records)}")
+        if initial_screens is None:
+            initial_screens = screens
+        elif screens != initial_screens:
+            raise ProbeUnavailable(f"stage=initial; non-identical repeated screen report; {resize_summary(initial_records)}")
+    assert initial_screens is not None
+    screen_id, _screen_x, _screen_y, _screen_width, _screen_height, screen_flags = initial_screens[0]
 
     # SetDesktopSize is an 8-byte header followed by one 16-byte screen record.
     header = struct.pack("!BBHHBB", 251, 0, width, height, 1, 0)
     screen = struct.pack("!IHHHHI", screen_id, 0, 0, width, height, screen_flags)
     send_all(sock, header + screen, deadline)
     send_all(sock, struct.pack("!BBHHHH", 3, 0, 0, 0, 1, 1), deadline)
-    ack = read_framebuffer_update(sock, deadline, pixel_bytes, (width, height))
-    if ack is None:
-        raise ProbeUnavailable("server did not acknowledge ExtendedDesktopSize")
-    reason, result, ack_width, ack_height, ack_screens = ack
-    if reason != 1:
-        raise ProbeUnavailable("server returned a non-client-request resize response")
-    if result != 0:
-        raise ProbeUnavailable(f"server rejected SetDesktopSize with result {result}")
-    if (ack_width, ack_height) != (width, height):
-        raise ProbeUnavailable("server acknowledged different framebuffer dimensions")
-    if len(ack_screens) != 1 or ack_screens[0][0] != screen_id:
-        raise ProbeUnavailable("server changed the single-screen identity during resize")
-    return ack_width, ack_height
+    try:
+        ack_records = read_framebuffer_update(sock, deadline, pixel_bytes, (width, height))
+    except ProbeUnavailable as exc:
+        raise ProbeUnavailable(f"stage=ack; {exc}; records=unavailable") from exc
+    if not ack_records:
+        raise ProbeUnavailable("stage=ack; no ExtendedDesktopSize acknowledgement; records=none")
+    valid_acks = 0
+    for reason, result, ack_width, ack_height, ack_screens in ack_records:
+        exact_target = (ack_width, ack_height) == (width, height) and len(ack_screens) == 1 and \
+            ack_screens[0] == (screen_id, 0, 0, width, height, screen_flags)
+        exact_initial = (ack_width, ack_height) == (initial_width, initial_height) and \
+            ack_screens == initial_screens
+        if reason == 1:
+            if result != 0:
+                raise ProbeUnavailable(f"stage=ack; client resize failed with result {result}; {resize_summary(ack_records)}")
+            if not exact_target:
+                raise ProbeUnavailable(f"stage=ack; contradictory client resize result; {resize_summary(ack_records)}")
+            valid_acks += 1
+        elif reason == 0:
+            if result != 0 or not exact_initial:
+                raise ProbeUnavailable(f"stage=ack; conflicting initialization report; {resize_summary(ack_records)}")
+        elif reason == 2:
+            if result != 0 or not exact_target:
+                raise ProbeUnavailable(f"stage=ack; conflicting server layout report; {resize_summary(ack_records)}")
+        else:
+            raise ProbeUnavailable(f"stage=ack; unknown resize reason {reason}; {resize_summary(ack_records)}")
+    if valid_acks != 1:
+        raise ProbeUnavailable(f"stage=ack; expected one successful client acknowledgement; {resize_summary(ack_records)}")
+    return width, height
 
 
 def x_display_size() -> tuple[int, int] | None:
