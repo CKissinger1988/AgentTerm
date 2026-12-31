@@ -324,6 +324,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "Brewfile.lock.json"))) {
+            val outcome = runCatching { checkBrewfile(project) }.getOrElse {
+                Outcome(emptyList(), "Homebrew: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -332,7 +339,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, or cpanfile with cpanfile.snapshot)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, or Brewfile with Brewfile.lock.json)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -5821,5 +5828,113 @@ internal object LockfileConsistencyCheck {
         }
         require(quote == null) { "Unterminated cpanfile string" }
         return line
+    }
+
+    private val brewName = Regex("""[A-Za-z0-9][A-Za-z0-9@+._/-]{0,127}""")
+    private val brewVersion = Regex("""[A-Za-z0-9][A-Za-z0-9._+-]{0,127}""")
+    private val brewEntry = Regex("""^(brew|cask)\s+(['"])([^'"]+)\2(?:\s*,\s*version:\s*(['"])([^'"]+)\4)?$""")
+    private val brewTap = Regex("""^tap\s+(['"])([^'"]+)\1(?:\s*,\s*trusted:\s*(?:true|false))?$""")
+
+    private data class BrewDecl(val section: String, val name: String, val exactVersion: String?)
+
+    /** Compares root Brewfile brew, cask, and tap entries with Brewfile.lock.json. */
+    private fun checkBrewfile(project: File): Outcome {
+        val manifestFile = File(project, "Brewfile")
+        val lockFile = File(project, "Brewfile.lock.json")
+        if (!present(manifestFile)) return Outcome(emptyList(), "Homebrew: no Brewfile present.")
+        val declared = parseBrewfile(readText(manifestFile, MANIFEST_BYTES))
+        val lockText = readText(lockFile, LOCK_BYTES)
+        assertJsonUniqueObjectKeys(lockText)
+        val locked = parseBrewLock(JSONObject(lockText))
+        val rows = declared.map { dep ->
+            val section = locked[dep.section].orEmpty()
+            val lockVersion = section[dep.name]
+            val status = when {
+                dep.name !in section -> Status.MISSING_FROM_LOCK
+                dep.exactVersion == null -> Status.UNCHECKED
+                lockVersion == dep.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("Homebrew", dep.section, dep.name, status)
+        }.sortedWith(compareBy({ it.section }, { it.name }))
+        return summary(
+            "Homebrew",
+            rows,
+            "Brewfile brew and cask names compare with Brewfile.lock.json entries. " +
+                "A version: pin compares with the locked version; an unpinned name stays unchecked when the lock contains it. " +
+                "Tap names compare after Homebrew homebrew- prefix normalization, and a present tap stays unchecked because the lock records a revision. " +
+                "mas, vscode, whalebrew, lock-only entries, bottle checksums, and full resolution are not compared. " +
+                "No brew or package manager command was executed.",
+        )
+    }
+
+    private fun parseBrewfile(text: String): List<BrewDecl> {
+        val result = mutableListOf<BrewDecl>()
+        val seen = mutableSetOf<String>()
+        for (raw in text.lineSequence()) {
+            val line = stripCpanComment(raw).trim()
+            if (line.isEmpty()) continue
+            val tap = brewTap.matchEntire(line)
+            if (tap != null) {
+                val name = normalizeBrewTap(tap.groupValues[2])
+                require(seen.add("tap:$name")) { "Duplicate Brewfile tap" }
+                result += BrewDecl("tap", name, null)
+                require(result.size <= MAX_DECLARATIONS) { "Too many Brewfile entries" }
+                continue
+            }
+            val entry = brewEntry.matchEntire(line) ?: error("Unsupported Brewfile line")
+            val section = entry.groupValues[1]
+            val name = entry.groupValues[3]
+            require(brewName.matches(name)) { "Unsupported Brewfile name" }
+            require(seen.add("$section:$name")) { "Duplicate Brewfile entry" }
+            val version = entry.groupValues[5].ifEmpty { null }
+            if (version != null) require(brewVersion.matches(version)) { "Unsupported Brewfile version" }
+            result += BrewDecl(section, name, version)
+            require(result.size <= MAX_DECLARATIONS) { "Too many Brewfile entries" }
+        }
+        return result
+    }
+
+    private fun parseBrewLock(root: JSONObject): Map<String, Map<String, String?>> {
+        val entries = root.getJSONObject("entries")
+        val result = mutableMapOf<String, Map<String, String?>>()
+        for (section in listOf("brew", "cask", "tap")) {
+            if (!entries.has(section)) {
+                result[section] = emptyMap()
+                continue
+            }
+            val group = entries.getJSONObject(section)
+            require(group.length() <= MAX_LOCK_ENTRIES) { "Too many Brewfile.lock.json entries" }
+            val values = linkedMapOf<String, String?>()
+            val names = group.keys()
+            while (names.hasNext()) {
+                val rawName = names.next()
+                val name = if (section == "tap") normalizeBrewTap(rawName) else rawName
+                require(brewName.matches(name)) { "Unsupported Brewfile.lock.json name" }
+                val entry = group.get(rawName)
+                require(entry is JSONObject) { "Unsupported Brewfile.lock.json entry" }
+                val version = if (section == "tap") {
+                    require(entry.has("revision") && entry.get("revision") is String) { "Missing Brewfile.lock.json tap revision" }
+                    null
+                } else {
+                    val locked = entry.getString("version")
+                    require(brewVersion.matches(locked)) { "Unsupported Brewfile.lock.json version" }
+                    locked
+                }
+                require(values.put(name, version) == null) { "Duplicate Brewfile.lock.json name" }
+            }
+            result[section] = values
+        }
+        return result
+    }
+
+    private fun normalizeBrewTap(name: String): String {
+        val parts = name.split('/')
+        require(parts.size == 2 && parts.all { it.isNotEmpty() }) { "Unsupported Brewfile tap" }
+        val repo = parts[1].removePrefix("homebrew-")
+        require(repo.isNotEmpty()) { "Unsupported Brewfile tap" }
+        val normalized = parts[0] + "/" + repo
+        require(brewName.matches(normalized)) { "Unsupported Brewfile tap" }
+        return normalized
     }
 }
