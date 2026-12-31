@@ -4,7 +4,7 @@ package dev.clydevibe.ui
 internal object ReviewedRepairPatch {
     const val MAX_CHARS = 24_000
     private val header = Regex("diff --git .*")
-    private val index = Regex("index [0-9a-f]+\\.\\.[0-9a-f]+(?: 100(?:644|755))?")
+    private val index = Regex("index [0-9a-f]+\\.\\.[0-9a-f]+(?: 100(?:644|755)| 120000)?")
     private val hunk = Regex("@@ -([0-9]+)(?:,([0-9]+))? \\+([0-9]+)(?:,([0-9]+))? @@.*")
     private val binaryBlock = Regex("(literal|delta) (0|[1-9][0-9]{0,6})")
     private val headPattern = Regex("[0-9a-f]{40}|[0-9a-f]{64}")
@@ -17,15 +17,29 @@ internal object ReviewedRepairPatch {
         val fromMode: String? = null,
         val toMode: String? = null,
         val binary: Boolean = false,
+        val symlink: Boolean = false,
+        val symlinkTarget: String? = null,
     ) {
-        val destructive: Boolean get() = binary || operation in setOf(
+        val destructive: Boolean get() = binary || symlink || operation in setOf(
             Operation.CREATE_EXECUTABLE, Operation.DELETE, Operation.RENAME, Operation.RENAME_EDIT,
             Operation.COPY, Operation.COPY_EDIT, Operation.MODE, Operation.MODE_EDIT)
         val description: String get() = when (operation) {
-            Operation.MODIFY -> if (binary) "Modify binary $source" else "Modify $source"
-            Operation.CREATE -> if (binary) "Create binary $destination" else "Create $destination"
+            Operation.MODIFY -> when {
+                binary -> "Modify binary $source"
+                symlink -> " retarget symlink $source → $symlinkTarget".trimStart()
+                else -> "Modify $source"
+            }
+            Operation.CREATE -> when {
+                binary -> "Create binary $destination"
+                symlink -> "Create symlink $destination → $symlinkTarget"
+                else -> "Create $destination"
+            }
             Operation.CREATE_EXECUTABLE -> if (binary) "Create executable binary $destination" else "Create executable $destination"
-            Operation.DELETE -> if (binary) "Delete binary $source" else "Delete $source"
+            Operation.DELETE -> when {
+                binary -> "Delete binary $source"
+                symlink -> "Delete symlink $source"
+                else -> "Delete $source"
+            }
             Operation.RENAME -> if (toMode != null) "Rename $source → $destination and change mode $fromMode → $toMode" else "Rename $source → $destination"
             Operation.RENAME_EDIT -> when {
                 binary && toMode != null -> "Rename and edit binary $source → $destination and change mode $fromMode → $toMode"
@@ -104,11 +118,19 @@ internal object ReviewedRepairPatch {
                     i++
                     Change(Operation.CREATE_EXECUTABLE, null, destination)
                 }
+                lines.getOrNull(i) == "new file mode 120000" -> {
+                    i++
+                    Change(Operation.CREATE, null, destination, symlink = true)
+                }
                 lines.getOrNull(i)?.startsWith("new file mode ") == true -> error(
-                    "Only nonexecutable and executable new-file modes are supported.")
+                    "Only nonexecutable, executable, and symlink new-file modes are supported.")
                 lines.getOrNull(i) in setOf("deleted file mode 100644", "deleted file mode 100755") -> {
                     i++
                     Change(Operation.DELETE, source, null)
+                }
+                lines.getOrNull(i) == "deleted file mode 120000" -> {
+                    i++
+                    Change(Operation.DELETE, source, null, symlink = true)
                 }
                 lines.getOrNull(i)?.startsWith("old mode ") == true -> {
                     val fromMode = lines[i].removePrefix("old mode ")
@@ -135,7 +157,19 @@ internal object ReviewedRepairPatch {
             // Pure renames, copies, and mode-only changes have no text hunks.
             if (change.operation == Operation.RENAME || change.operation == Operation.COPY || change.operation == Operation.MODE) continue
             if (i < lines.size && index.matches(lines[i])) {
+                val symlinkIndex = lines[i].endsWith(" 120000")
                 i++
+                if (symlinkIndex || change.symlink) {
+                    require(!change.binary && change.operation in setOf(Operation.MODIFY, Operation.CREATE, Operation.DELETE)) {
+                        "Symlink patches are supported only for create, modify, and delete."
+                    }
+                    require(!symlinkIndex || change.operation == Operation.MODIFY || change.symlink) {
+                        "A symlink patch must use mode 120000."
+                    }
+                    require(change.operation != Operation.MODIFY || symlinkIndex) { "A symlink patch must use mode 120000." }
+                    changes[changes.lastIndex] = change.copy(symlink = true)
+                    require(lines.getOrNull(i) != "GIT binary patch") { "Symlink patches cannot contain a Git binary patch." }
+                }
                 if (lines.getOrNull(i) == "GIT binary patch") {
                     require(change.operation in setOf(
                         Operation.MODIFY, Operation.CREATE, Operation.CREATE_EXECUTABLE, Operation.DELETE,
@@ -157,6 +191,9 @@ internal object ReviewedRepairPatch {
             }
             var hunks = 0
             var hasTextChange = false
+            var removedTarget: String? = null
+            var addedTarget: String? = null
+            var sawNoNewline = false
             while (i < lines.size && lines[i].startsWith("@@ ")) {
                 val range = hunk.matchEntire(lines[i++]) ?: error("Invalid hunk header.")
                 var old = count(range.groupValues[2])
@@ -171,15 +208,39 @@ internal object ReviewedRepairPatch {
                     val line = lines.getOrNull(i++) ?: error("Incomplete hunk.")
                     when (line.firstOrNull()) {
                         ' ' -> { old--; new-- }
-                        '-' -> { old--; hasTextChange = true }
-                        '+' -> { new--; hasTextChange = true }
+                        '-' -> { old--; hasTextChange = true; removedTarget = line.substring(1) }
+                        '+' -> { new--; hasTextChange = true; addedTarget = line.substring(1) }
                         else -> error("Invalid hunk content.")
                     }
                     require(old >= 0 && new >= 0) { "Hunk length mismatch." }
-                    if (lines.getOrNull(i) == "\\ No newline at end of file") i++
+                    if (lines.getOrNull(i) == "\\ No newline at end of file") {
+                        sawNoNewline = true
+                        i++
+                    }
                 }
             }
             require(hunks > 0 && hasTextChange) { "Edited file operations must contain a text change." }
+            val parsed = changes.last()
+            if (parsed.symlink) {
+                require(hunks == 1 && sawNoNewline) { "A symlink patch must contain one target line without a trailing newline." }
+                val target = when (parsed.operation) {
+                    Operation.CREATE -> {
+                        require(removedTarget == null) { "A symlink create must add one target." }
+                        addedTarget
+                    }
+                    Operation.DELETE -> {
+                        require(addedTarget == null) { "A symlink delete must remove one target." }
+                        removedTarget
+                    }
+                    else -> {
+                        require(removedTarget != null && addedTarget != null && removedTarget != addedTarget) {
+                            "A symlink change must replace one target."
+                        }
+                        addedTarget
+                    }
+                }
+                changes[changes.lastIndex] = parsed.copy(symlinkTarget = safeSymlinkTarget(requireNotNull(target)))
+            }
             if (change.operation == Operation.MODE_EDIT) {
                 require(change.fromMode in supportedModes && change.toMode in supportedModes)
             }
@@ -219,6 +280,16 @@ internal object ReviewedRepairPatch {
     private fun count(value: String): Int =
         if (value.isEmpty()) 1 else value.toIntOrNull()?.takeIf { it in 0..MAX_CHARS }
             ?: error("Unsupported hunk length.")
+
+    private fun safeSymlinkTarget(target: String): String {
+        require(target.isNotEmpty() && target.length <= 240 && !target.startsWith("/") && target.none { it.isISOControl() }) {
+            "Only a bounded relative symlink target is supported."
+        }
+        require(target.split('/').all { it.isNotEmpty() && it != "." && it != ".." && !it.equals(".git", ignoreCase = true) }) {
+            "Only a bounded relative symlink target is supported."
+        }
+        return target
+    }
 
     private fun safePath(path: String): Boolean =
         path.length <= 240 && path.none { it.isISOControl() } && path.split('/').all {
@@ -405,7 +476,10 @@ internal object ReviewedRepairPatch {
             change.source?.let { path ->
                 appendLine("entry=\$(git ls-files --stage -- ${quote(path)})")
                 val expectedMode = change.fromMode
-                if (expectedMode != null) {
+                if (change.symlink) {
+                    appendLine("case \"\$entry\" in 120000\\ *) ;; *) echo 'Patch source is not a tracked symlink.'; exit 1;; esac")
+                    appendLine("test -L ${quote(path)} || { echo 'Patch source is not a symlink.'; exit 1; }")
+                } else if (expectedMode != null) {
                     appendLine("case \"\$entry\" in $expectedMode\\ *) ;; *) echo 'Patch source mode does not match the reviewed old mode.'; exit 1;; esac")
                     if (expectedMode == "100755") {
                         appendLine("test -x ${quote(path)} || { echo 'Patch source mode does not match the reviewed old mode.'; exit 1; }")
@@ -415,7 +489,9 @@ internal object ReviewedRepairPatch {
                 } else {
                     appendLine("case \"\$entry\" in 100644\\ *|100755\\ *) ;; *) echo 'Patch source is not a tracked regular file.'; exit 1;; esac")
                 }
-                appendLine("test -f ${quote(path)} && test ! -L ${quote(path)} || { echo 'Patch source is not a regular file.'; exit 1; }")
+                if (!change.symlink) {
+                    appendLine("test -f ${quote(path)} && test ! -L ${quote(path)} || { echo 'Patch source is not a regular file.'; exit 1; }")
+                }
             }
             if (change.operation in setOf(Operation.CREATE, Operation.CREATE_EXECUTABLE, Operation.RENAME, Operation.RENAME_EDIT, Operation.COPY, Operation.COPY_EDIT)) {
                 val target = quote(requireNotNull(change.destination))
@@ -483,6 +559,16 @@ internal object ReviewedRepairPatch {
             }
             if (change.operation == Operation.MODE) {
                 appendLine("git cat-file blob HEAD:$path | cmp -s - $path || { echo 'Verification blocked: reviewed mode change not present.'; exit 2; }")
+            }
+        }
+        for (change in patch.changes.filter { it.symlink }) {
+            if (change.operation == Operation.DELETE) {
+                val path = quote(requireNotNull(change.source))
+                appendLine("test ! -e $path && test ! -L $path || { echo 'Verification blocked: reviewed symlink change not present.'; exit 2; }")
+            } else {
+                val path = quote(requireNotNull(if (change.operation == Operation.CREATE) change.destination else change.source))
+                val target = quote(requireNotNull(change.symlinkTarget))
+                appendLine("test -L $path && test \"\$(readlink -- $path)\" = $target || { echo 'Verification blocked: reviewed symlink change not present.'; exit 2; }")
             }
         }
         appendLine("echo 'Reviewed repair preflight passed; starting configured task.'")
