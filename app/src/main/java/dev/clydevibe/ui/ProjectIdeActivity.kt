@@ -175,6 +175,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val reproductionOf: String? = null,
         val repair: TaskReproductionPolicy.RepairIdentity? = null,
         val recipeStep: String? = null,
+        val workflowLink: WorkflowExecutionEvidence.Link? = null,
     )
 
     private val terminalConnection = object : ServiceConnection {
@@ -4197,6 +4198,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             reproductionOf = activeTaskReproductionOf,
             repair = activeTaskRepair,
             recipeStep = activeRecipe?.display,
+            workflowLink = activeRecipe?.let(WorkflowExecutionEvidence::fromCursor),
         ))
         while (taskHistory.size > 8) taskHistory.removeAt(taskHistory.lastIndex)
         activeTaskName = null
@@ -4234,6 +4236,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val links = TaskReproductionPolicy.linkedRuns(records, origin)
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            if (entry.workflowLink != null) addView(actionItem("Workflow execution evidence") { showWorkflowEvidence(entry) })
             if (links.isNotEmpty()) addView(actionItem("Compare linked runs (${links.size})") {
                 val runs = links.map { history[it] }
                 val labels = runs.mapIndexed { position, run ->
@@ -4273,6 +4276,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             exitCode = failed.exitCode ?: -1,
             error = null,
             output = failed.output,
+            workflowEvidence = workflowEvidence(failed)?.render(),
         )
         if (prompt == null) {
             Toast.makeText(this, "The selected run did not contain a failure.", Toast.LENGTH_SHORT).show()
@@ -4378,13 +4382,14 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     task = item.optString("task", "task"),
                     startedAt = item.optLong("startedAt"),
                     durationMs = item.optLong("durationMs"),
-                    exitCode = if (item.isNull("exitCode")) null else item.optInt("exitCode"),
+                    exitCode = WorkflowExecutionEvidence.strictInt(item, "exitCode"),
                     status = item.optString("status", "failed"),
                     output = DebugAssist.safeHistoryOutput(item.optString("output"), null),
                     id = item.optString("id").takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString(),
                     reproductionOf = item.optString("reproductionOf").takeIf { it.isNotBlank() && !item.isNull("reproductionOf") },
                     repair = TaskReproductionPolicy.restoreRepairIdentity(item.optString("repairHead"), item.optString("repairDigest")),
                     recipeStep = item.optString("recipeStep").take(100).takeIf { it.isNotBlank() && !item.isNull("recipeStep") },
+                    workflowLink = WorkflowExecutionEvidence.readLink(item),
                 )
             }
         }
@@ -4399,6 +4404,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 entry.reproductionOf?.let { put("reproductionOf", it) }
                 entry.repair?.let { put("repairHead", it.head); put("repairDigest", it.digest) }
                 entry.recipeStep?.let { put("recipeStep", it) }
+                entry.workflowLink?.let { WorkflowExecutionEvidence.writeLink(this, it) }
                 put("startedAt", entry.startedAt)
                 put("durationMs", entry.durationMs)
                 if (entry.exitCode == null) put("exitCode", JSONObject.NULL) else put("exitCode", entry.exitCode)
@@ -4448,8 +4454,30 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             if (entry.reproductionOf != null) {
                 row.addView(actionItem("Compare") { showReproductionComparison(entry) })
             }
+            if (entry.workflowLink != null && entry.status != "failed") {
+                row.addView(actionItem("Workflow") { showWorkflowEvidence(entry) })
+            }
             container.addView(row)
         }
+    }
+
+    private fun workflowEvidence(entry: TaskHistoryEntry): WorkflowExecutionEvidence.Graph? =
+        WorkflowExecutionEvidence.graph(taskHistory.map {
+            WorkflowExecutionEvidence.Run(it.id, it.task, it.status, it.exitCode, it.workflowLink)
+        }, taskHistory.indexOf(entry))
+
+    private fun showWorkflowEvidence(entry: TaskHistoryEntry) {
+        val graph = workflowEvidence(entry)
+        val report = TextView(this).apply {
+            text = graph?.render() ?: "Workflow evidence unavailable or ambiguous. No links were inferred."
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        AlertDialog.Builder(this).setTitle("Workflow execution evidence")
+            .setView(ScrollView(this).apply { addView(report) })
+            .setNegativeButton("Close", null).show()
     }
 
     private fun TaskHistoryEntry.runLink() = TaskReproductionPolicy.RunLink(id, task, status, reproductionOf)
@@ -6154,34 +6182,24 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (event.isCtrlPressed && event.isShiftPressed && keyCode == KeyEvent.KEYCODE_P) {
-            showCommandPalette()
-            return true
+        val decision = ProjectIdeShortcuts.resolve(keyCode, event.isCtrlPressed, event.isShiftPressed,
+            event.isAltPressed, event.isMetaPressed, event.action, event.repeatCount)
+            ?: return super.onKeyDown(keyCode, event)
+        if (!decision.execute) return true
+        when (decision.action) {
+            ProjectIdeShortcuts.Action.COMMAND_PALETTE -> showCommandPalette()
+            ProjectIdeShortcuts.Action.PREVIOUS_TAB -> runEditorAction { cycleOpenTab(-1) }
+            ProjectIdeShortcuts.Action.LEAVE_IDE -> leaveIde()
+            ProjectIdeShortcuts.Action.SAVE -> runEditorAction { saveCurrent() }
+            ProjectIdeShortcuts.Action.QUICK_OPEN -> runEditorAction { showQuickOpen() }
+            ProjectIdeShortcuts.Action.FIND -> runEditorAction { showFind() }
+            ProjectIdeShortcuts.Action.CLOSE_TAB -> runEditorAction { closeActiveTab() }
+            ProjectIdeShortcuts.Action.NEXT_TAB -> runEditorAction { cycleOpenTab(1) }
+            ProjectIdeShortcuts.Action.SHELL -> launchTask("shell")
+            ProjectIdeShortcuts.Action.BUILD -> launchTask("build")
+            ProjectIdeShortcuts.Action.PREVIEW -> { showPanel(WorkspacePanel.PREVIEW); loadPreview() }
         }
-        if (event.isCtrlPressed && event.isShiftPressed) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_P -> { showCommandPalette(); return true }
-                KeyEvent.KEYCODE_TAB -> { runEditorAction { cycleOpenTab(-1) }; return true }
-                KeyEvent.KEYCODE_W -> { leaveIde(); return true }
-            }
-        }
-        if (event.isCtrlPressed && !event.isShiftPressed) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_S -> { runEditorAction { saveCurrent() }; return true }
-                KeyEvent.KEYCODE_P -> { runEditorAction { showQuickOpen() }; return true }
-                KeyEvent.KEYCODE_F -> { runEditorAction { showFind() }; return true }
-                KeyEvent.KEYCODE_W -> { runEditorAction { closeActiveTab() }; return true }
-                KeyEvent.KEYCODE_TAB -> { runEditorAction { cycleOpenTab(1) }; return true }
-                KeyEvent.KEYCODE_GRAVE -> { launchTask("shell"); return true }
-                KeyEvent.KEYCODE_B -> { launchTask("build"); return true }
-            }
-        }
-        if (keyCode == KeyEvent.KEYCODE_F5) {
-            showPanel(WorkspacePanel.PREVIEW)
-            loadPreview()
-            return true
-        }
-        return super.onKeyDown(keyCode, event)
+        return true
     }
 
     private fun runEditorAction(action: () -> Unit) {

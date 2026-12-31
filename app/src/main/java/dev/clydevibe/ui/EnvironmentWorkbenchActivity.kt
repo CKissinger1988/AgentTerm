@@ -337,12 +337,20 @@ class EnvironmentWorkbenchActivity : Activity() {
             .show()
     }
 
+    private fun recoveryProjectCurrent(): Boolean = !intent.getBooleanExtra(EXTRA_RECOVERY, false) ||
+        dev.clydevibe.term.SessionRecoveryPolicy.reviewedRemoteProjectCurrent(
+            env.rootfs, intent.getStringExtra(EXTRA_PROJECT), projectRoot)
+
     private fun startRemoteTerminalCommand(
         profile: RemoteSshProfile,
         title: String,
         command: String,
         message: String,
     ): dev.clydevibe.term.TerminalSession? {
+        if (!recoveryProjectCurrent()) {
+            Toast.makeText(this, "Local project changed. Reopen recovery.", Toast.LENGTH_LONG).show()
+            return null
+        }
         val service = terminalService
         if (service == null) {
             Toast.makeText(this, "Terminal service is still starting. Try again in a moment.", Toast.LENGTH_LONG).show()
@@ -659,8 +667,9 @@ class EnvironmentWorkbenchActivity : Activity() {
             return
         }
         val reviewedSegments = segments.toList()
-        val reviewedRoot = runCatching { projectRoot.canonicalFile }.getOrElse {
-            Toast.makeText(this, "Local project identity is unavailable.", Toast.LENGTH_LONG).show()
+        val reviewedRoot = projectRoot.absoluteFile
+        if (!RemoteArtifactTransfer.projectCurrent(reviewedRoot) || readRemoteProfile() != profile) {
+            Toast.makeText(this, "Local project or SSH profile changed. Reopen the remote browser.", Toast.LENGTH_LONG).show()
             return
         }
         val command = runCatching { RemoteArtifactTransfer.previewCommand(profile, reviewedSegments) }.getOrElse {
@@ -713,10 +722,10 @@ class EnvironmentWorkbenchActivity : Activity() {
                 val requested = name.text.toString().trim()
                 if (!RemoteArtifactTransfer.validName(requested)) {
                     name.error = "Enter a simple file name up to 128 characters (letters, digits, dots, underscores, hyphens)."
-                } else if (runCatching { projectRoot.canonicalFile != reviewedRoot }.getOrDefault(true) ||
+                } else if (!RemoteArtifactTransfer.projectCurrent(reviewedRoot) || readRemoteProfile() != profile ||
                     android.os.SystemClock.elapsedRealtime() - reviewedAt !in 0..RemoteArtifactTransfer.MAX_PREVIEW_AGE_MS) {
                     dialog.dismiss()
-                    Toast.makeText(this, "Artifact review expired or project changed. Inspect again.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Artifact review expired or project or SSH profile changed. Inspect again.", Toast.LENGTH_LONG).show()
                 } else {
                     dialog.dismiss()
                     retrieveRemoteFile(profile, segments, requested, reviewedRoot, preview, remainingFiles)
@@ -770,7 +779,7 @@ class EnvironmentWorkbenchActivity : Activity() {
                         return@Thread
                     }
                     val saved = if (transfer.sha256 != preview.sha256 || transfer.size != preview.size ||
-                        runCatching { projectRoot.canonicalFile == reviewedRoot }.getOrDefault(false).not())
+                        !RemoteArtifactTransfer.projectCurrent(reviewedRoot))
                         Result.failure(IllegalStateException("Artifact or project changed after review. Inspect again."))
                     else RemoteArtifactTransfer.save(reviewedRoot, requestedName, transfer)
                     runOnUiThread {
@@ -790,9 +799,9 @@ class EnvironmentWorkbenchActivity : Activity() {
                                 .setView(ScrollView(this@EnvironmentWorkbenchActivity).apply { addView(report) })
                                 .setNegativeButton("Close", null)
                             if (remainingFiles.isNotEmpty()) receipt.setPositiveButton("Review next (${remainingFiles.size})") { _, _ ->
-                                if (runCatching { projectRoot.canonicalFile == reviewedRoot }.getOrDefault(false)) {
+                                if (RemoteArtifactTransfer.projectCurrent(reviewedRoot) && readRemoteProfile() == profile) {
                                     promptRemoteArtifactRetrieval(profile, remainingFiles.first(), remainingFiles.drop(1))
-                                } else Toast.makeText(this@EnvironmentWorkbenchActivity, "Project changed. Selection stopped.", Toast.LENGTH_LONG).show()
+                                } else Toast.makeText(this@EnvironmentWorkbenchActivity, "Project or SSH profile changed. Selection stopped.", Toast.LENGTH_LONG).show()
                             }
                             receipt.show()
                         }, onFailure = { failure ->
@@ -1149,8 +1158,8 @@ class EnvironmentWorkbenchActivity : Activity() {
                         visibility = android.view.View.VISIBLE
                         isEnabled = true
                         setOnClickListener {
-                            if (readRemoteProfile() != profile) {
-                                Toast.makeText(this@EnvironmentWorkbenchActivity, "SSH profile changed. Open the remote browser again.", Toast.LENGTH_LONG).show()
+                            if (!RemoteArtifactTransfer.projectCurrent(projectRoot) || readRemoteProfile() != profile) {
+                                Toast.makeText(this@EnvironmentWorkbenchActivity, "Project or SSH profile changed. Open the remote browser again.", Toast.LENGTH_LONG).show()
                             } else {
                                 dialog.dismiss()
                                 browseRemote(profile)
@@ -1337,8 +1346,7 @@ class EnvironmentWorkbenchActivity : Activity() {
             }.toTypedArray()) { _, index ->
                 val selected = profiles[index].profile
                 fun load(connect: Boolean) {
-                    if (recovery && dev.clydevibe.term.SessionRecoveryPolicy.remoteProject(env.rootfs,
-                            intent.getStringExtra(EXTRA_PROJECT)) != intent.getStringExtra(EXTRA_PROJECT)) {
+                    if (recovery && !recoveryProjectCurrent()) {
                         Toast.makeText(this, "Local project changed. Reopen recovery.", Toast.LENGTH_LONG).show()
                         return
                     }

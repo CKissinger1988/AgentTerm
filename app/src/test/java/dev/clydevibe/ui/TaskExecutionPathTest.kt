@@ -87,6 +87,39 @@ class TaskExecutionPathTest {
         assertEquals(12, analysis.taskTrail.size)
     }
 
+    @Test fun extractsMavenCompilerAndPytestShortSummaryCluesSafelyAndBoundedly() {
+        val log = buildString {
+            appendLine("[ERROR] src/main/java/demo/App.java:[17,9] cannot find symbol")
+            appendLine("[ERROR] /tmp/project/src/main/java/demo/Absolute.java:[2,3] absolute")
+            appendLine("[ERROR] ../outside/Hidden.java:[3,4] traversal")
+            appendLine("[ERROR] src/main/java/demo/Malformed.java:[bad,2] malformed")
+            appendLine("[ERROR] src/main/java/demo/MissingColumn.java:[5,] malformed")
+            appendLine("FAILED tests/unit/test_api.py::TestClient::test_fetch[private-token] - assertion details")
+            appendLine("FAILED /tmp/test_api.py::test_absolute - hidden")
+            appendLine("FAILED ../test_api.py::test_traversal - hidden")
+            appendLine("FAILED tests/unit/test_api.py:: - malformed")
+            appendLine("FAILED tests/unit/test_api.py::test_unclosed[private-token - malformed")
+            appendLine("FAILED tests/unit/test_api.py::test_nested[one[two]] - malformed")
+            appendLine("FAILED tests/unit/test_api.py::TestClient::::test_bad - malformed")
+            appendLine("FAILED tests/unit/test_api.py::test_bad[]tail - malformed")
+            appendLine("FAILED tests/unit/test_api.py test_plain - no node separator")
+            appendLine("FAILED tests/unit/not_python.txt::test_not_py - not a pytest path")
+            appendLine("FAILED tests\\unit\\test_windows.py::TestClient::test_fetch[private-token] - windows path")
+            repeat(25) { appendLine("FAILED tests/unit/test_case.py::test_$it - details") }
+            repeat(5) { appendLine("FAILED tests/unit/test_case.py::test_0 - duplicate") }
+        }
+        val result = TaskExecutionPath.analyze(log)
+        assertEquals(listOf("src/main/java/demo/App.java"), result.sourceLocations.map { it.path })
+        assertEquals(TaskExecutionPath.SourceLocation("src/main/java/demo/App.java", 17, 9, "cannot find symbol"), result.sourceLocations.single())
+        assertEquals(20, result.testFailures.size)
+        assertEquals("tests/unit/test_api.py::TestClient::test_fetch[parameter]", result.testFailures.first().identity)
+        assertEquals("tests/unit/test_windows.py::TestClient::test_fetch[parameter]", result.testFailures[1].identity)
+        assertEquals(1, result.testFailures.count { it.identity == "tests/unit/test_case.py::test_0" })
+        assertTrue(result.testFailures.none { it.identity.startsWith("/") || ".." in it.identity })
+        assertFalse(TaskExecutionPath.render(result).contains("assertion details"))
+        assertFalse(TaskExecutionPath.render(result).contains("private-token"))
+    }
+
     @Test fun extractsOnlyExplicitGradleCycleEdgesAndKeepsSiblingParents() {
         val log = """
             > Task :app:unrelated

@@ -25,6 +25,23 @@ class SessionRecoveryPolicyTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun reviewCannotBeReusedForMissingRedirectedOrDifferentLocalProject() {
+        val root = java.nio.file.Files.createTempDirectory("reviewed-remote-project").toFile().canonicalFile
+        try {
+            val project = java.io.File(root, "project").apply { mkdir() }
+            val other = java.io.File(root, "other").apply { mkdir() }
+            assertTrue(SessionRecoveryPolicy.reviewedRemoteProjectCurrent(root, "/project", project))
+            assertTrue(SessionRecoveryPolicy.reviewedRemoteProjectCurrent(root, "/", root))
+            assertFalse(SessionRecoveryPolicy.reviewedRemoteProjectCurrent(root, null, project))
+            assertFalse(SessionRecoveryPolicy.reviewedRemoteProjectCurrent(root, "/project", other))
+            assertTrue(project.delete())
+            assertFalse(SessionRecoveryPolicy.reviewedRemoteProjectCurrent(root, "/project", project))
+            java.nio.file.Files.createSymbolicLink(project.toPath(), other.toPath())
+            assertFalse(SessionRecoveryPolicy.reviewedRemoteProjectCurrent(root, "/project", project))
+            assertFalse(SessionRecoveryPolicy.reviewedRemoteProjectCurrent(root, "/project", other))
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun retainsUnexpectedEarlyFailureOnly() {
         assertTrue(SessionRecoveryPolicy.retainFailedLaunch(true, false, 1, 500))
         assertTrue(SessionRecoveryPolicy.retainFailedLaunch(true, false, 1, 10_000))

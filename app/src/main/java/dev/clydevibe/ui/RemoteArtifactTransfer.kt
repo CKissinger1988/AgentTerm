@@ -191,17 +191,26 @@ finally:
         Transfer(header[1], size, bytes)
     }
 
+    /** The reviewed destination must remain an existing, canonical directory. Never recreate it. */
+    fun projectCurrent(root: File): Boolean = runCatching {
+        root.isDirectory && root.absoluteFile == root.canonicalFile
+    }.getOrDefault(false)
+
     fun save(root: File, requestedName: String, transfer: Transfer): Result<File> = runCatching {
         require(validName(requestedName)) { "Enter a simple file name of at most 128 letters, digits, dots, underscores or hyphens." }
         require(transfer.bytes.size == transfer.size && transfer.bytes.size <= MAX_BYTES) { "Transfer is larger than the limit." }
         require(digest(transfer.bytes) == transfer.sha256) { "Transfer digest changed." }
-        val base = root.canonicalFile
+        require(projectCurrent(root)) { "The reviewed local project no longer exists or was redirected." }
+        val base = root.absoluteFile
         val stateDir = File(base, ".clydevibe")
         require(!Files.isSymbolicLink(stateDir.toPath())) { "The project .clydevibe directory must not be a symbolic link." }
         if (stateDir.exists()) require(stateDir.isDirectory) { "The project .clydevibe path is not a directory." }
         val directory = File(stateDir, "remote-artifacts")
         require(!Files.isSymbolicLink(directory.toPath())) { "The remote-artifacts directory must not be a symbolic link." }
-        if (!directory.exists()) require(directory.mkdirs() || directory.isDirectory) { "Could not create the remote-artifacts directory." }
+        // Create only direct children: mkdirs() could silently recreate a deleted project.
+        if (!stateDir.exists()) require(stateDir.mkdir() || stateDir.isDirectory) { "Could not create the project state directory." }
+        require(projectCurrent(base) && !Files.isSymbolicLink(stateDir.toPath())) { "The reviewed project changed." }
+        if (!directory.exists()) require(directory.mkdir() || directory.isDirectory) { "Could not create the remote-artifacts directory." }
         require(directory.isDirectory) { "The remote-artifacts path is not a directory." }
         require(directory.canonicalPath.startsWith(base.path + File.separator)) { "Artifact directory escapes the project." }
         val ignore = File(directory, ".gitignore")

@@ -139,6 +139,26 @@ class RemoteArtifactTransferTest {
         }
     }
 
+    @Test fun removedOrRedirectedReviewedProjectCannotReceiveArtifacts() {
+        val parent = Files.createTempDirectory("reviewed-project-parent").toFile().canonicalFile
+        try {
+            val project = File(parent, "project").apply { mkdir() }
+            val other = File(parent, "other").apply { mkdir() }
+            val bytes = byteArrayOf(1, 2, 3)
+            val transfer = RemoteArtifactTransfer.Transfer(sha(bytes), bytes.size, bytes)
+            assertTrue(RemoteArtifactTransfer.projectCurrent(project))
+            assertTrue(project.delete())
+            assertFalse(RemoteArtifactTransfer.projectCurrent(project))
+            assertTrue(RemoteArtifactTransfer.save(project, "artifact.bin", transfer).isFailure)
+            assertFalse(project.exists())
+            Files.createSymbolicLink(project.toPath(), other.toPath())
+            assertFalse(RemoteArtifactTransfer.projectCurrent(project))
+            assertTrue(RemoteArtifactTransfer.save(project, "artifact.bin", transfer).isFailure)
+            assertFalse(File(other, ".clydevibe").exists())
+            assertTrue(Files.isSymbolicLink(project.toPath()))
+        } finally { parent.deleteRecursively() }
+    }
+
     @Test fun reviewedSelectionUsesEligibleFilesInPageOrder() {
         val entries = listOf("a.apk", "sub/b.txt", ".ssh/key", "../bad", ".env", "a.apk")
             .map { RemoteReadBrowser.Entry(it, false) } + RemoteReadBrowser.Entry("dir", true)
