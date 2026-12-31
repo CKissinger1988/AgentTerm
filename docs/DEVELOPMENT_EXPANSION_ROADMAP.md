@@ -52,7 +52,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Pending recovery profiles can be batch-transferred between existing workspace groups after explicit destination review. The transfer is all-or-nothing if a selected profile becomes attached, moves, disappears or has ambiguous identity; task notes, bookmarks, unknown future metadata and remote reconnect requirements remain intact. No processes or commands are started.
 
-- Both primary terminal and project IDE transcript exports retain an app-private bounded snapshot through activity recreation, clean up after completion/cancellation, and report missing snapshots rather than silently failing.
+- Both primary terminal and project IDE transcript exports retain an app-private bounded snapshot through activity recreation, clean up after completion/cancellation, and report missing snapshots rather than silently failing. When retained scrollback exceeds 1,000,000 characters, the export keeps the newest characters.
 
 - New remote terminal launches save the original local project binding separately from the remote endpoint and shell cwd. Explicit recovery opens that validated local project’s SSH controls; unavailable or legacy bindings require confirmation of the replacement local project, never replaying commands/transfers.
 

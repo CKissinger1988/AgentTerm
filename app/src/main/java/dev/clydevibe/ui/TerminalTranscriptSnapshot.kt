@@ -10,6 +10,10 @@ internal object TerminalTranscriptSnapshot {
     private const val MAX_BYTES = 4_000_000L
     private const val MAX_AGE_MS = 24L * 60 * 60 * 1000
 
+    /** Keep the newest bounded transcript. Export is user-directed and is not redacted. */
+    fun boundedExport(text: String): String =
+        if (text.length <= MAX_CHARS) text else text.takeLast(MAX_CHARS)
+
     fun create(cache: File, text: String): File {
         require(text.length <= MAX_CHARS)
         val file = File(cache, "terminal-transcript-${UUID.randomUUID()}.txt")

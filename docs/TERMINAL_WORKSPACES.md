@@ -12,7 +12,7 @@ ClydeVibe keeps terminal scrollback in the live PTY session. This feature adds m
 
 ## Transcript export
 - Save the active terminal's retained scrollback through Android's document picker as a plain-text file.
-- Export is bounded to 5,000 lines and 1,000,000 characters.
+- Export is bounded to 5,000 lines and 1,000,000 characters. When the retained scrollback exceeds 1,000,000 characters, the export keeps the newest characters.
 - Export happens only after the user chooses a destination. No output is uploaded or sent automatically.
 - Existing copy/share controls remain available.
 

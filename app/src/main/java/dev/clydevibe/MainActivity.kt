@@ -4825,7 +4825,9 @@ jobs:
         val transcript = synchronized(emulator.lock) {
             val start = (emulator.totalLines() - TerminalService.SCROLLBACK_LINES).coerceAtLeast(0)
             val end = (emulator.totalLines() - 1).coerceAtLeast(start)
-            emulator.getText(start, 0, end, (emulator.cols - 1).coerceAtLeast(0)).take(1_000_000)
+            TerminalTranscriptSnapshot.boundedExport(
+                emulator.getText(start, 0, end, (emulator.cols - 1).coerceAtLeast(0)),
+            )
         }
         if (transcript.isBlank()) {
             Toast.makeText(this, "There is no terminal output to export.", Toast.LENGTH_SHORT).show()
