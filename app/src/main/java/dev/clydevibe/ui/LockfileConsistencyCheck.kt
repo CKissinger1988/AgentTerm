@@ -42,6 +42,15 @@ internal object LockfileConsistencyCheck {
     private val pnpmLockVersions = setOf("5.4", "6.0", "9.0")
     /** Documented supported Bun text lockfile `lockfileVersion` integers when the field is present. */
     private val bunLockfileVersions = setOf(0, 1, 2)
+    private val nugetPackageId = Regex("""(?:[A-Za-z0-9])[A-Za-z0-9._-]{0,127}""")
+    private val nugetExactVersion = Regex("""(?:0|[1-9][0-9]*)(?:\.[0-9A-Za-z-]+)*(?:\+[0-9A-Za-z.-]+)?""")
+    private val nugetLockRequestedOpen = Regex("""^\[([^,\]]+),\s*\)$""")
+    private val nugetLockRequestedExact = Regex("""^\[([^,\]]+)\]$""")
+    private val csprojAttrPattern = Regex("""([A-Za-z_][A-Za-z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+    private val csprojAllowedAttributes = setOf(
+        "Include", "Version", "Condition", "PrivateAssets", "IncludeAssets", "ExcludeAssets",
+        "GeneratePathProperty", "Aliases",
+    )
 
     fun inspectAll(root: File): Report {
         val project = runCatching { root.canonicalFile }.getOrElse {
@@ -95,9 +104,17 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "packages.lock.json"))) {
+            val outcome = runCatching { checkNuGet(project) }.getOrElse {
+                Outcome(emptyList(), "NuGet: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
-                "pyproject.toml with poetry.lock or uv.lock, or package.json with pnpm-lock.yaml, yarn.lock, or bun.lock)."
+                "pyproject.toml with poetry.lock or uv.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
+                "or a root *.csproj with packages.lock.json)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -1935,5 +1952,240 @@ internal object LockfileConsistencyCheck {
         }
         require(!raw.contains('#'))
         return raw
+    }
+
+    private data class NuGetDecl(val name: String, val exactVersion: String?)
+
+    private fun checkNuGet(project: File): Outcome {
+        if (present(File(project, "Directory.Packages.props"))) {
+            return Outcome(
+                emptyList(),
+                "NuGet: comparison unavailable (Directory.Packages.props central package management is not compared).",
+            )
+        }
+        val csprojNames = rootCsprojNames(project)
+        if (csprojNames.size != 1) {
+            return Outcome(
+                emptyList(),
+                "NuGet: comparison unavailable (expected exactly one root *.csproj when packages.lock.json is present).",
+            )
+        }
+        val manifestFile = File(project, csprojNames.single())
+        val lockFile = File(project, "packages.lock.json")
+        val declared = parseCsprojPackageReferences(readText(manifestFile, MANIFEST_BYTES).removePrefix("\uFEFF"))
+        val lockText = readText(lockFile, LOCK_BYTES).removePrefix("\uFEFF")
+        assertJsonUniqueObjectKeys(lockText)
+        val lock = JSONObject(lockText)
+        requireNuGetLockVersion(lock)
+        val directRequested = parseNuGetLockDirect(lock)
+        val rows = declared.map { decl ->
+            val status = nuGetCompare(decl, directRequested[decl.name.lowercase()])
+            Row("NuGet", "PackageReference", decl.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "NuGet",
+            rows,
+            "Declared PackageReference entries are compared with Direct packages.lock.json entries only; " +
+                "Transitive and Project lock entries, lock-only packages, resolved versions, restore state and central " +
+                "package management are not compared. Version ranges, wildcards and floating manifest versions are " +
+                "unchecked. No dotnet or NuGet command was executed.",
+        )
+    }
+
+    private fun rootCsprojNames(project: File): List<String> {
+        val names = mutableListOf<String>()
+        val children = project.listFiles() ?: error("Unreadable project directory")
+        for (child in children) {
+            if (!child.name.endsWith(".csproj")) continue
+            require(Files.isRegularFile(child.toPath(), LinkOption.NOFOLLOW_LINKS)) { "Linked or non-regular csproj" }
+            names += child.name
+        }
+        return names.sorted()
+    }
+
+    private fun requireNuGetLockVersion(lock: JSONObject) {
+        require(lock.has("version")) { "Missing packages.lock.json version" }
+        val raw = lock.get("version")
+        val version = when (raw) {
+            is Int -> raw
+            is Long -> raw.toInt()
+            is Double -> {
+                require(raw.isFinite() && raw == raw.toLong().toDouble())
+                raw.toInt()
+            }
+            else -> error("Unsupported packages.lock.json version")
+        }
+        require(version == 1) { "Unsupported packages.lock.json version" }
+    }
+
+    private fun parseNuGetLockDirect(lock: JSONObject): Map<String, String> {
+        require(lock.has("dependencies")) { "Missing dependencies in packages.lock.json" }
+        val frameworks = lock.getJSONObject("dependencies")
+        val requestedByName = linkedMapOf<String, String>()
+        val seenNames = mutableMapOf<String, String>()
+        var count = 0
+        for (framework in frameworks.keys()) {
+            require(framework.length <= 128)
+            val packages = frameworks.getJSONObject(framework)
+            require(packages.length() + count <= MAX_LOCK_ENTRIES)
+            for (packageName in packages.keys()) {
+                require(packageName.length <= 128 && nugetPackageId.matches(packageName))
+                val key = packageName.lowercase()
+                val priorSpelling = seenNames.put(key, packageName)
+                if (priorSpelling != null && priorSpelling != packageName) error("Duplicate lock package name")
+                val entry = packages.getJSONObject(packageName)
+                require(entry.has("type")) { "Lock entry missing type" }
+                val type = entry.getString("type")
+                if (type != "Direct") {
+                    require(type == "Transitive" || type == "Project") { "Unsupported lock entry type" }
+                    continue
+                }
+                require(entry.has("requested")) { "Direct entry missing requested" }
+                val requested = entry.getString("requested")
+                require(requested.length <= 256)
+                val existing = requestedByName.put(key, requested)
+                if (existing != null && existing != requested) error("Conflicting Direct requested values")
+                if (++count > MAX_LOCK_ENTRIES) error("Too many Direct lock entries")
+            }
+        }
+        return requestedByName
+    }
+
+    private fun nuGetCompare(decl: NuGetDecl, requested: String?): Status {
+        if (decl.exactVersion == null) return Status.UNCHECKED
+        if (requested == null) return Status.MISSING_FROM_LOCK
+        if (decl.exactVersion == requested) return Status.MATCH
+        nugetLockRequestedOpen.matchEntire(requested)?.let { hit ->
+            val inner = hit.groupValues[1].trim()
+            return if (inner == decl.exactVersion) Status.MATCH else Status.DIFFERENT
+        }
+        nugetLockRequestedExact.matchEntire(requested)?.let { hit ->
+            val inner = hit.groupValues[1].trim()
+            return if (inner == decl.exactVersion) Status.MATCH else Status.DIFFERENT
+        }
+        return if (nugetExactVersion.matches(requested)) Status.DIFFERENT else Status.UNCHECKED
+    }
+
+    private fun parseCsprojPackageReferences(text: String): List<NuGetDecl> {
+        val upper = text.uppercase()
+        require("<!DOCTYPE" !in upper && "<!ENTITY" !in upper && "<![CDATA[" !in upper)
+        val tokenPattern = Regex("""<!--.*?-->|<\?.*?\?>|<[^<>]+>""", RegexOption.DOT_MATCHES_ALL)
+        val tagPattern = Regex("""^<\s*(/?)\s*([A-Za-z_][A-Za-z0-9_.:-]*)(.*?)(/?)\s*>$""", RegexOption.DOT_MATCHES_ALL)
+        data class XmlToken(val name: String, val kind: String, val raw: String, val start: Int)
+        val tokens = mutableListOf<XmlToken>()
+        var consumed = 0
+        for (match in tokenPattern.findAll(text)) {
+            require('<' !in text.substring(consumed, match.range.first))
+            val raw = match.value
+            consumed = match.range.last + 1
+            if (raw.startsWith("<!--") || raw.startsWith("<?")) continue
+            val hit = tagPattern.matchEntire(raw) ?: error("Unsupported XML tag syntax")
+            if (hit.groupValues[1].isNotEmpty() && hit.groupValues[4].isNotEmpty()) error("Malformed XML closing tag")
+            val name = hit.groupValues[2]
+            val kind = when {
+                hit.groupValues[1].isNotEmpty() -> "close"
+                hit.groupValues[4].isNotEmpty() -> "self"
+                else -> "open"
+            }
+            tokens += XmlToken(name, kind, raw, match.range.first)
+        }
+        require('<' !in text.substring(consumed))
+        val stack = ArrayDeque<String>()
+        var currentRef: MutableMap<String, String>? = null
+        var captureVersionStart: Int? = null
+        val decls = mutableListOf<NuGetDecl>()
+        val seenNames = mutableSetOf<String>()
+        for ((name, kind, raw, start) in tokens) {
+            require(name.substringAfterLast(':') != "PackageReference" || name == "PackageReference") {
+                "Prefixed PackageReference is unsupported"
+            }
+            when (kind) {
+                "open" -> {
+                    if (name == "PackageReference") {
+                        require(isNuGetPackageReferenceContext(stack)) { "PackageReference outside ItemGroup" }
+                        require(currentRef == null)
+                        currentRef = parsePackageReferenceTag(raw)
+                    } else if (currentRef != null && name == "Version" && stack.last() == "PackageReference" &&
+                        stack[0] == "Project"
+                    ) {
+                        require(captureVersionStart == null)
+                        require("Version" !in currentRef) { "PackageReference declares Version twice" }
+                        val close = raw.indexOf('>')
+                        require(close > 0)
+                        captureVersionStart = start + close + 1
+                    } else if (currentRef != null && stack.lastOrNull() == "PackageReference") {
+                        error("Unsupported PackageReference child")
+                    }
+                    stack.addLast(name)
+                }
+                "self" -> {
+                    if (name == "PackageReference") {
+                        require(isNuGetPackageReferenceContext(stack)) { "PackageReference outside ItemGroup" }
+                        decls += finishPackageReference(parsePackageReferenceTag(raw), seenNames)
+                        currentRef = null
+                    } else if (currentRef != null && stack.lastOrNull() == "PackageReference") {
+                        error("Unsupported PackageReference child")
+                    }
+                }
+                "close" -> {
+                    if (stack.isEmpty() || stack.removeLast() != name) error("Malformed XML nesting")
+                    if (name == "Version" && captureVersionStart != null && currentRef != null) {
+                        val value = text.substring(captureVersionStart!!, start).trim()
+                        require('<' !in value && '&' !in value)
+                        currentRef["Version"] = value
+                        captureVersionStart = null
+                    }
+                    if (name == "PackageReference" && currentRef != null) {
+                        decls += finishPackageReference(currentRef, seenNames)
+                        currentRef = null
+                        captureVersionStart = null
+                    }
+                }
+            }
+            require(decls.size <= MAX_DECLARATIONS) { "Too many PackageReference entries" }
+        }
+        require(stack.isEmpty() && currentRef == null && captureVersionStart == null)
+        require(tokens.any { it.name == "Project" }) { "Missing Project root element" }
+        return decls
+    }
+
+    private fun isNuGetPackageReferenceContext(stack: ArrayDeque<String>): Boolean =
+        stack.isNotEmpty() && stack[0] == "Project" && stack.all { it == "Project" || it == "ItemGroup" }
+
+    private fun parsePackageReferenceTag(raw: String): MutableMap<String, String> {
+        val body = raw.substringAfter('<').substringBeforeLast('>').trim().removeSuffix("/").trim()
+        val afterName = body.substringAfter(' ', missingDelimiterValue = "").trim()
+        val attrs = mutableMapOf<String, String>()
+        var consumed = 0
+        for (match in csprojAttrPattern.findAll(afterName)) {
+            require(afterName.substring(consumed, match.range.first).isBlank()) { "Unsupported PackageReference syntax" }
+            val key = match.groupValues[1]
+            require(key in csprojAllowedAttributes) { "Unsupported PackageReference attribute" }
+            val value = match.groupValues[2].ifEmpty { match.groupValues[3] }
+            require(attrs.put(key, value) == null) { "Duplicate attribute" }
+            consumed = match.range.last + 1
+        }
+        require(afterName.substring(consumed).isBlank()) { "Unsupported PackageReference syntax" }
+        require(attrs.containsKey("Include")) { "PackageReference missing Include" }
+        return attrs
+    }
+
+    private fun finishPackageReference(attrs: MutableMap<String, String>, seenNames: MutableSet<String>): NuGetDecl {
+        val include = attrs.getValue("Include").trim()
+        require(include.length <= 128 && nugetPackageId.matches(include))
+        val key = include.lowercase()
+        require(seenNames.add(key)) { "Duplicate PackageReference name" }
+        val versionRaw = attrs["Version"]?.trim()
+        val conditional = attrs.containsKey("Condition")
+        val exact = versionRaw?.takeIf { !conditional && nuGetManifestVersionIsExact(it) }
+        return NuGetDecl(include, exact)
+    }
+
+    private fun nuGetManifestVersionIsExact(version: String): Boolean {
+        if (version.isEmpty()) return false
+        if ('*' in version || ',' in version || '(' in version || ')' in version) return false
+        if (version.startsWith('[') || version.startsWith('~') || version.startsWith('^')) return false
+        if ('>' in version || '<' in version) return false
+        return nugetExactVersion.matches(version)
     }
 }
