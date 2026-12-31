@@ -146,7 +146,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Reviewed Rust root Cargo.toml dependency edits: add/change an exact full-semver version as a `=version` requirement or remove one root `[dependencies]` entry on a bounded private snapshot. Preserves unrelated lines, comments and other tables; rejects duplicate keys, complex inline tables or dependency subtables, workspace/patch/replace manifests, multi-line entries and strings, non-semver existing requirements, symlinks and malformed input. Only the reviewed single-file Git patch can update `Cargo.toml`; no Cargo command, network access or `Cargo.lock` mutation occurs.
 
-**Remaining:** broader dependency management across package managers, reviewed dependency mutations (root npm, Go, Python and Rust/Cargo manifest slices implemented above; lockfile/dependency resolution and other managers remain), and richer preview-to-editor workflow. SQLite editing is now explicit, validated, and transactional.
+- Reviewed Gradle version catalog version edits: add/change an exact full-semver version or remove one alias in `gradle/libs.versions.toml` `[versions]` on a bounded private snapshot. Preserves comments, unrelated lines and other tables; rejects duplicate aliases (case-insensitive), quoted/subtable/complex entries, multi-line strings, dynamic/range version values, symlinked directories or files, removing a version referenced by `version.ref`/`ref`, and unchanged input. Only the reviewed single-file Git patch can update the catalog; no Gradle command, dependency resolution or lockfile change occurs.
+
+**Remaining:** broader dependency management across package managers, reviewed dependency mutations (root npm, Go, Python, Rust/Cargo and Gradle version catalog slices implemented above; lockfile/dependency resolution and other managers remain), and richer preview-to-editor workflow. SQLite editing is now explicit, validated, and transactional.
 
 ### Phase 7 — Checkpoints and isolated agent work
 **Partially implemented**
