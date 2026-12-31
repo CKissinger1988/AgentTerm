@@ -21,6 +21,17 @@ class TerminalTranscriptSnapshotTest {
         assertNull(TerminalTranscriptSnapshot.resolve(cache, snapshot.name))
     }
 
+    @Test fun boundedExportKeepsNewestText() {
+        val recent = "recent-output-marker"
+        val oldest = "oldest-output-marker"
+        val text = oldest + "n".repeat(1_000_050) + recent
+        val exported = TerminalTranscriptSnapshot.boundedExport(text)
+        assertEquals(1_000_000, exported.length)
+        assertTrue(exported.endsWith(recent))
+        assertFalse(exported.contains(oldest))
+        assertEquals("token=abc123\nvisible", TerminalTranscriptSnapshot.boundedExport("token=abc123\nvisible"))
+    }
+
     @Test fun pruningKeepsPendingSnapshotAndUnrelatedFiles() {
         val cache = temporary.root
         val keep = TerminalTranscriptSnapshot.create(cache, "keep")
