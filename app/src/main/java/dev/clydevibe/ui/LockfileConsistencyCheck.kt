@@ -457,6 +457,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "lake-manifest.json"))) {
+            val outcome = runCatching { checkLakeLock(project) }.getOrElse {
+                Outcome(emptyList(), "lake: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -465,7 +472,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, or esy.json with esy.lock.json)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, or lakefile.toml with lake-manifest.json)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -9248,4 +9255,112 @@ internal object LockfileConsistencyCheck {
     private val esyName = Regex("""@?[A-Za-z0-9][A-Za-z0-9@._/-]{0,127}""")
     private val esyExact = Regex("""[vV]?[0-9]+(?:\.[0-9A-Za-z]+)*""")
     private data class EsyDecl(val section: String, val name: String, val exact: String?)
+
+    private fun checkLakeLock(project: File): Outcome {
+        val toml = File(project, "lakefile.toml")
+        val lean = File(project, "lakefile.lean")
+        require(!(present(toml) && present(lean))) { "Both Lake manifests are present" }
+        require(present(toml)) { "lakefile.toml is required" }
+        val declared = parseLakeManifest(readText(toml, MANIFEST_BYTES))
+        val locked = parseLakeLock(readText(File(project, "lake-manifest.json"), LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val entry = locked[dep.name]
+            val status = when {
+                entry == null -> Status.MISSING_FROM_LOCK
+                dep.path || entry.type == "path" -> Status.UNCHECKED
+                dep.git != null && !lakeUrlMatches(dep.git, entry.url) -> Status.UNCHECKED
+                dep.commit != null -> if (entry.rev.equals(dep.commit, ignoreCase = true)) Status.MATCH else Status.DIFFERENT
+                dep.rev != null && entry.inputRev == dep.rev -> Status.MATCH
+                dep.rev != null && entry.inputRev != null && lakeCommit.matches(entry.inputRev) -> Status.UNCHECKED
+                dep.rev != null && entry.inputRev != null -> Status.DIFFERENT
+                else -> Status.UNCHECKED
+            }
+            Row("lake", "require", dep.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "lake",
+            rows,
+            "lakefile.toml require entries compare with lake-manifest.json. " +
+                "A 40-character revision compares with the locked rev. " +
+                "A tag or branch compares with the locked inputRev only when that inputRev is the same request. " +
+                "A tag or branch stays unchecked when the lock stored a resolved commit instead of the request. " +
+                "A require without a revision, a path require, or a git URL that differs from the lock stays unchecked when the lock contains that package. " +
+                "lakefile.lean, inherited packages, and full resolution are not compared. " +
+                "No lake command was executed.",
+        )
+    }
+
+    private fun parseLakeManifest(text: String): List<LakeDecl> {
+        val result = mutableListOf<LakeDecl>()
+        val seen = mutableSetOf<String>()
+        var current: MutableMap<String, String>? = null
+        fun flush() {
+            val fields = current ?: return
+            val name = fields["name"] ?: error("Lake require is missing a name")
+            require(lakeName.matches(name) && seen.add(name)) { "Unsupported or duplicate Lake require" }
+            require(!(fields.containsKey("path") && fields.containsKey("git"))) { "Unsupported Lake require" }
+            val rev = fields["rev"] ?: fields["version"]
+            val commit = rev?.takeIf { lakeCommit.matches(it) }
+            result += LakeDecl(name, fields["git"], rev, commit, fields.containsKey("path"))
+            require(result.size <= MAX_DECLARATIONS) { "Too many Lake requires" }
+            current = null
+        }
+        for (raw in text.lineSequence()) {
+            val line = raw.substringBefore('#').trim()
+            if (line.isEmpty()) continue
+            if (line == "[[require]]") {
+                flush()
+                current = mutableMapOf()
+                continue
+            }
+            if (line.startsWith("[")) {
+                flush()
+                continue
+            }
+            val fields = current ?: continue
+            val parts = line.split("=", limit = 2)
+            require(parts.size == 2) { "Unsupported Lake require field" }
+            val key = parts[0].trim()
+            val value = unquoteToml(parts[1].trim())
+            require(key in setOf("name", "scope", "git", "rev", "path", "version", "subDir")) { "Unsupported Lake require field" }
+            require(fields.put(key, value) == null) { "Duplicate Lake require field" }
+        }
+        flush()
+        return result
+    }
+
+    private fun parseLakeLock(text: String): Map<String, LakeLock> {
+        assertJsonUniqueObjectKeys(text)
+        val lock = JSONObject(text)
+        val packages = lock.getJSONArray("packages")
+        require(packages.length() <= MAX_LOCK_ENTRIES) { "Too many lake-manifest packages" }
+        val result = linkedMapOf<String, LakeLock>()
+        val seenLakeNames = mutableSetOf<String>()
+        for (index in 0 until packages.length()) {
+            val item = packages.getJSONObject(index)
+            val name = item.getString("name")
+            require(lakeName.matches(name)) { "Unsupported lake-manifest name" }
+            val type = item.optString("type")
+            require(type == "git" || type == "path") { "Unsupported lake-manifest type" }
+            val inherited = item.optBoolean("inherited", false)
+            val rev = if (item.has("rev") && !item.isNull("rev")) item.getString("rev") else ""
+            val url = if (!item.has("url") || item.isNull("url")) "" else item.getString("url")
+            val inputRev = if (!item.has("inputRev") || item.isNull("inputRev")) null else item.getString("inputRev")
+            if (type == "git") require(lakeCommit.matches(rev)) { "Unsupported lake-manifest rev" }
+            require(!result.containsKey(name) && seenLakeNames.add(name)) { "Duplicate lake-manifest package" }
+            if (inherited) continue
+            result[name] = LakeLock(type, rev, url, inputRev)
+        }
+        return result
+    }
+
+    private fun lakeUrlMatches(declared: String, locked: String): Boolean {
+        fun normalize(url: String) = url.trim().removeSuffix("/").removeSuffix(".git")
+        return normalize(declared) == normalize(locked)
+    }
+
+    private val lakeName = Regex("""[A-Za-z][A-Za-z0-9_-]{0,63}""")
+    private val lakeCommit = Regex("""[0-9a-fA-F]{40}""")
+    private data class LakeDecl(val name: String, val git: String?, val rev: String?, val commit: String?, val path: Boolean)
+    private data class LakeLock(val type: String, val rev: String, val url: String, val inputRev: String?)
 }
