@@ -471,6 +471,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "buf.lock"))) {
+            val outcome = runCatching { checkBufLock(project) }.getOrElse {
+                Outcome(emptyList(), "buf: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -479,7 +486,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, or spago.yaml with spago.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, spago.yaml with spago.lock, or buf.yaml with buf.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -9582,6 +9589,127 @@ internal object LockfileConsistencyCheck {
         return SpagoLock(registry, extras, packages)
     }
 
+    private fun checkBufLock(project: File): Outcome {
+        val yaml = File(project, "buf.yaml")
+        require(present(yaml)) { "buf.yaml is required" }
+        val lockFile = File(project, "buf.lock")
+        require(present(lockFile)) { "buf.lock is required" }
+        val declared = parseBufManifest(readText(yaml, MANIFEST_BYTES))
+        val locked = parseBufLock(readText(lockFile, LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val entry = locked[dep.name]
+            val status = when {
+                entry == null -> Status.MISSING_FROM_LOCK
+                dep.commit == null -> Status.UNCHECKED
+                dep.commit.equals(entry, ignoreCase = true) -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("buf", "deps", dep.name, status)
+        }
+        return Outcome(
+            rows,
+            "buf: compared ${declared.size} root buf.yaml deps with buf.lock. " +
+                "A 32-character commit compares with the locked commit. An unpinned module or a label stays unchecked when the lock contains that module. " +
+                "Versions other than v2, duplicate names, symlinks, and malformed entries fail closed. " +
+                "Lock-only modules, digests, and full resolution are not compared. No buf command was executed and no file was changed.",
+        )
+    }
+
+    private fun parseBufManifest(text: String): List<BufDep> {
+        require(!text.contains('\t') && !text.contains('\u0000'))
+        val deps = mutableListOf<BufDep>()
+        var version: String? = null
+        var inDeps = false
+        var sawDeps = false
+        for (raw in text.lineSequence()) {
+            val line = raw.substringBefore(" #").trimEnd()
+            if (line.isBlank() || line.trimStart().startsWith("#")) continue
+            require(line == line.trimEnd())
+            val trimmed = line.trim()
+            val column0 = !line.startsWith(" ")
+            when {
+                column0 && trimmed.startsWith("version:") -> {
+                    require(version == null)
+                    version = trimmed.substringAfter(':').trim()
+                    inDeps = false
+                }
+                column0 && (trimmed == "deps:" || trimmed.startsWith("deps:")) -> {
+                    require(!sawDeps && (trimmed == "deps:" || trimmed == "deps: []"))
+                    sawDeps = true
+                    inDeps = trimmed == "deps:"
+                }
+                inDeps && line.startsWith("  - ") -> {
+                    val request = trimmed.removePrefix("- ").trim()
+                    require(request.isNotEmpty() && !request.contains(' ') && request.count { it == ':' } <= 1)
+                    val name = request.substringBefore(':')
+                    val reference = request.substringAfter(':', "").ifEmpty { null }
+                    require(bufModule.matches(name))
+                    require(reference == null || bufReference.matches(reference))
+                    require(deps.none { it.name == name })
+                    if (deps.size >= MAX_LOCK_ENTRIES) error("Too many buf deps")
+                    deps += BufDep(name, reference?.takeIf { bufCommit.matches(it) })
+                }
+                inDeps && column0 && trimmed.contains(':') -> inDeps = false
+                inDeps && !column0 -> error("Unsupported buf dependency")
+                else -> if (column0) inDeps = false
+            }
+        }
+        require(version == "v2") { "Unsupported buf.yaml version" }
+        return deps
+    }
+
+    private fun parseBufLock(text: String): Map<String, String> {
+        require(!text.contains('\t') && !text.contains('\u0000'))
+        val locked = linkedMapOf<String, String>()
+        var version: String? = null
+        var current: String? = null
+        var commit: String? = null
+        var digest = false
+        fun flush() {
+            val name = current ?: return
+            require(commit != null && digest && name !in locked)
+            if (locked.size >= MAX_LOCK_ENTRIES) error("Too many buf lock deps")
+            locked[name] = commit!!
+            current = null
+            commit = null
+            digest = false
+        }
+        for (raw in text.lineSequence()) {
+            val line = raw.substringBefore(" #").trimEnd()
+            if (line.isBlank() || line.trimStart().startsWith("#")) continue
+            require(!line.contains('\t'))
+            val indent = line.takeWhile { it == ' ' }.length
+            val trimmed = line.trim()
+            when {
+                indent == 0 && trimmed.startsWith("version:") -> {
+                    require(version == null)
+                    version = trimmed.substringAfter(':').trim()
+                }
+                indent == 0 && trimmed == "deps:" -> Unit
+                indent == 2 && trimmed.startsWith("- name:") -> {
+                    flush()
+                    current = trimmed.substringAfter(':').trim()
+                    require(bufModule.matches(current!!))
+                }
+                indent == 4 && trimmed.startsWith("commit:") -> {
+                    require(current != null && commit == null)
+                    commit = trimmed.substringAfter(':').trim()
+                    require(bufCommit.matches(commit!!))
+                }
+                indent == 4 && trimmed.startsWith("digest:") -> {
+                    require(current != null && !digest)
+                    val value = trimmed.substringAfter(':').trim()
+                    require(bufDigest.matches(value))
+                    digest = true
+                }
+                else -> error("Unsupported buf.lock line")
+            }
+        }
+        flush()
+        require(version == "v2") { "Unsupported buf.lock version" }
+        return locked
+    }
+
     private val spagoName = Regex("""[a-z0-9][a-z0-9-]{0,63}""")
     private val spagoCommit = Regex("""[0-9a-fA-F]{40}""")
     private val spagoRegistry = Regex("""[0-9]+(?:\.[0-9]+){1,3}""")
@@ -9591,4 +9719,9 @@ internal object LockfileConsistencyCheck {
     private data class SpagoExtraLock(val version: String?, val git: String?, val ref: String?)
     private data class SpagoPackageLock(val type: String, val version: String?, val rev: String?)
     private data class SpagoLock(val registry: String?, val extras: Map<String, SpagoExtraLock>, val packages: Map<String, SpagoPackageLock>)
+    private val bufModule = Regex("""[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9])?(?:/[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9])?){2}""")
+    private val bufReference = Regex("""[A-Za-z0-9][A-Za-z0-9._+-]{0,127}""")
+    private val bufCommit = Regex("""[0-9a-fA-F]{32}""")
+    private val bufDigest = Regex("""b[0-9]+:[0-9a-f]{64,}""")
+    private data class BufDep(val name: String, val commit: String?)
 }
