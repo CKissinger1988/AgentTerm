@@ -1,6 +1,6 @@
 package dev.clydevibe.ui
 
-/** A peer-review handoff is advisory. It never reads agent output or authorizes applying a patch. */
+/** A peer-review handoff is advisory. Captured reviewer text never authorizes applying a patch. */
 internal object RepairPeerReview {
     data class Agent(val id: Int, val startedAt: Long, val kind: String)
     enum class Outcome(val label: String) {
@@ -13,10 +13,20 @@ internal object RepairPeerReview {
         LEGACY("Transport not recorded"), QUEUED("PTY delivery not yet confirmed"),
         CONFIRMED("Local PTY write confirmed"), UNCONFIRMED("PTY delivery unconfirmed")
     }
+    enum class ResponseVerdict(val label: String) {
+        APPROVE("Captured reviewer text contains APPROVE"),
+        CHANGES("Captured reviewer text contains CHANGES REQUESTED"),
+        INCONCLUSIVE("Captured reviewer text contains INCONCLUSIVE")
+    }
+    data class ResponseEvidence(
+        val digest: String, val excerpt: String, val verdict: ResponseVerdict?, val capturedAt: Long,
+    )
     data class Receipt(
         val identity: TaskReproductionPolicy.RepairIdentity, val author: Agent, val reviewer: Agent,
         val requestedAt: Long, val outcome: Outcome, val transport: Transport = Transport.LEGACY,
+        val response: ResponseEvidence? = null,
     )
+    private val verdictLine = Regex("(?im)^\\s*(APPROVE|CHANGES REQUESTED|INCONCLUSIVE)\\b")
 
     /** A late transport callback must never overwrite a newer review or its reported outcome. */
     fun updateTransport(current: Receipt?, requested: Receipt, success: Boolean): Receipt? {
@@ -26,6 +36,33 @@ internal object RepairPeerReview {
 
     fun updateOutcome(current: Receipt?, reviewed: Receipt, outcome: Outcome): Receipt? =
         current?.takeIf { sameRequest(it, reviewed) && outcome != Outcome.REQUESTED }?.copy(outcome = outcome)
+
+    /**
+     * Bind a user-requested reviewer transcript excerpt to the checked patch identity.
+     * A captured verdict is evidence of terminal text only, not independent approval.
+     */
+    fun captureResponse(transcript: String, identity: TaskReproductionPolicy.RepairIdentity, capturedAt: Long): ResponseEvidence? {
+        if (capturedAt <= 0 || transcript.isBlank() || transcript.length > 1_000_000) return null
+        val window = transcript.takeLast(16_000)
+        val redacted = DebugAssist.redact(window)
+        if (!redacted.contains(identity.head) || !redacted.contains(identity.digest)) return null
+        val excerpt = redacted.takeLast(4_000)
+        if (!excerpt.contains(identity.digest)) return null
+        val verdicts = verdictLine.findAll(excerpt).map { it.groupValues[1].uppercase() }.toSet()
+        val verdict = when (verdicts.singleOrNull()) {
+            "APPROVE" -> ResponseVerdict.APPROVE
+            "CHANGES REQUESTED" -> ResponseVerdict.CHANGES
+            "INCONCLUSIVE" -> ResponseVerdict.INCONCLUSIVE
+            else -> null
+        }
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(excerpt.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return ResponseEvidence(digest, excerpt, verdict, capturedAt)
+    }
+
+    fun attachResponse(current: Receipt?, reviewed: Receipt, evidence: ResponseEvidence): Receipt? =
+        current?.takeIf { sameRequest(it, reviewed) && evidence.capturedAt >= it.requestedAt }?.copy(response = evidence)
 
     private fun sameRequest(a: Receipt, b: Receipt): Boolean =
         a.identity == b.identity && a.author == b.author && a.reviewer == b.reviewer && a.requestedAt == b.requestedAt

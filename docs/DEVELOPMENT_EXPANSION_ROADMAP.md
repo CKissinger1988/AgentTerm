@@ -34,7 +34,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Peer-review handoff records whether the exact paste reached the local PTY write stream, with queued/confirmed/unconfirmed/legacy states. Transport evidence is independent of the user-reported review outcome, and stale callbacks cannot overwrite newer requests or outcomes. A successful local write does not demonstrate agent submission, response, or independent approval.
 
-**Remaining:** independent review across other agent workflows and richer process-level activity evidence.
+**Remaining:** independent review across other agent workflows, richer process-level activity evidence, and review evidence that proves reviewer origin rather than only captured terminal text.
 
 ### Phase 2 — Persistent terminal workspaces
 **Partially implemented**
@@ -110,7 +110,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Retained workflow execution evidence now stores full workflow run and recipe UUIDs, one-based step and total alongside each task result. The read-only workflow view and failure diagnosis link only adjacent retained steps from the same unambiguous run after a verified successful preceding exit. Legacy display-only records, duplicates, malformed numeric metadata, out-of-order steps and missing history never create inferred edges. Missing steps remain explicitly unknown; sequence progression is not proof of causality or repair success.
 
-**Remaining:** deeper execution-path analysis (structured task/source clues and exact observed workflow progression implemented above; broader cross-task causal graphs remain), broader repair formats, and independently verified review evidence beyond the user-reported patch review.
+- User-requested peer-review capture records a bounded redacted reviewer transcript excerpt only when it cites the checked HEAD and patch SHA-256. A single verdict line is stored as terminal-text evidence. The capture does not change the user-reported outcome, prove reviewer independence, or authorize applying the patch.
+
+**Remaining:** deeper execution-path analysis (structured task/source clues and exact observed workflow progression implemented above; broader cross-task causal graphs remain), broader repair formats, and independently verified review evidence beyond captured reviewer terminal text and the user-reported patch review.
 
 
 ### Phase 5 — Android device bridge and visual debugging

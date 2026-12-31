@@ -50,4 +50,26 @@ class RepairPeerReviewTest {
         assertEquals(RepairPeerReview.Transport.UNCONFIRMED, RepairPeerReview.updateTransport(receipt, receipt, false)!!.transport)
         assertNull(RepairPeerReview.updateTransport(receipt.copy(transport = RepairPeerReview.Transport.LEGACY), receipt, true))
     }
+
+    @Test fun capturedReviewerTextBindsIdentityWithoutBecomingApproval() {
+        val identity = TaskReproductionPolicy.repairIdentity(head, diff)!!
+        val a = RepairPeerReview.Agent(1, 100, "codex")
+        val b = RepairPeerReview.Agent(2, 200, "claude")
+        val receipt = RepairPeerReview.Receipt(identity, a, b, 300, RepairPeerReview.Outcome.REQUESTED, RepairPeerReview.Transport.CONFIRMED)
+        val transcript = "noise\nChecked HEAD: $head\npatch SHA-256: ${identity.digest}\nAPPROVE\nLooks bounded.\n"
+        val evidence = RepairPeerReview.captureResponse(transcript, identity, 400)!!
+        assertEquals(RepairPeerReview.ResponseVerdict.APPROVE, evidence.verdict)
+        assertTrue(evidence.excerpt.contains(identity.digest))
+        val attached = RepairPeerReview.attachResponse(receipt, receipt, evidence)!!
+        assertEquals(RepairPeerReview.Outcome.REQUESTED, attached.outcome)
+        assertEquals(evidence.digest, attached.response!!.digest)
+        assertNull(RepairPeerReview.captureResponse("APPROVE\nno identity", identity, 400))
+        assertNull(RepairPeerReview.captureResponse(transcript.replace(identity.digest, "0".repeat(64)), identity, 400))
+        val conflict = RepairPeerReview.captureResponse(transcript + "CHANGES REQUESTED\n", identity, 401)!!
+        assertNull(conflict.verdict)
+        val secret = RepairPeerReview.captureResponse(transcript + "password=hidden\n", identity, 402)!!
+        assertFalse(secret.excerpt.contains("hidden"))
+        assertNull(RepairPeerReview.attachResponse(receipt.copy(requestedAt = 301), receipt, evidence))
+        assertNull(RepairPeerReview.attachResponse(receipt, receipt, evidence.copy(capturedAt = 200)))
+    }
 }
