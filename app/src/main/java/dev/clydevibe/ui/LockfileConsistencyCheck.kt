@@ -115,6 +115,7 @@ internal object LockfileConsistencyCheck {
             Triple("Cargo.toml", "Cargo", ::checkCargo),
             Triple("Pipfile", "Pipfile", ::checkPipfile),
             Triple("Gemfile", "Bundler", ::checkBundler),
+            Triple("gems.rb", "Bundler", ::checkGemsLocked),
             Triple("pyproject.toml", "Poetry", ::checkPoetry),
         )
         for ((manifest, label, check) in checks) {
@@ -500,7 +501,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, spago.yaml with spago.lock, buf.yaml with buf.lock, Gopkg.toml with Gopkg.lock, or glide.yaml with glide.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, spago.yaml with spago.lock, buf.yaml with buf.lock, Gopkg.toml with Gopkg.lock, glide.yaml with glide.lock, or gems.rb with gems.locked)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -743,6 +744,27 @@ internal object LockfileConsistencyCheck {
             require(result.size <= MAX_DECLARATIONS)
         }
         return result
+    }
+
+    private fun checkGemsLocked(project: File): Outcome {
+        require(!present(File(project, "Gemfile"))) { "Gemfile and gems.rb are both present" }
+        val lockFile = File(project, "gems.locked")
+        if (!present(lockFile)) return Outcome(emptyList(), "Bundler: no gems.locked present.")
+        val declared = parseGemfile(readText(File(project, "gems.rb"), MANIFEST_BYTES))
+        val locked = parseGemfileLock(readText(lockFile, LOCK_BYTES))
+        val rows = declared.map { (name, constraint) ->
+            val versions = locked[name]
+            val status = when {
+                versions.isNullOrEmpty() -> Status.MISSING_FROM_LOCK
+                constraint == null -> Status.UNCHECKED
+                constraint == "*" -> Status.MATCH
+                gemExact.matches(constraint) -> if (versions.any { it == constraint }) Status.MATCH else Status.DIFFERENT
+                else -> Status.UNCHECKED
+            }
+            Row("Bundler", "gem", name, status)
+        }.sortedBy { it.name }
+        return summary("Bundler", rows,
+            "Only simple gems.rb gem declarations with an exact version are compared with gems.locked; options, groups and ranges are unchecked or ignored. Lock-only transitive gems are not listed. No Bundler command was executed.")
     }
 
     private fun checkBundler(project: File): Outcome {
