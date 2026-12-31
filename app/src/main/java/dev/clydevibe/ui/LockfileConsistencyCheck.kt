@@ -3014,15 +3014,20 @@ internal object LockfileConsistencyCheck {
         return result
     }
 
-    private data class SwiftPmDecl(val identity: String, val exactVersion: String?, val pathOnly: Boolean = false)
+    private data class SwiftPmDecl(
+        val identity: String,
+        val exactVersion: String?,
+        val pathOnly: Boolean = false,
+        val location: String? = null,
+    )
 
-    private val swiftExactVersion = Regex("""[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?""")
+    private val swiftExactVersion = Regex("""[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?""")
     private val swiftNamePrefix = """(?:name:\s*"[^"]+"\s*,\s*)?"""
     private val swiftUrlExact = Regex(
         """^\.package\(\s*${swiftNamePrefix}url:\s*"([^"]+)"\s*,\s*(?:exact:\s*"([^"]+)"|\.exact\(\s*"([^"]+)"\s*\))\s*\)$""",
     )
     private val swiftUrlUnchecked = Regex(
-        """^\.package\(\s*${swiftNamePrefix}url:\s*"([^"]+)"\s*,\s*(?:from:\s*"[^"]+"|\.upToNextMajor\(\s*from:\s*"[^"]+"\s*\)|\.upToNextMinor\(\s*from:\s*"[^"]+"\s*\)|branch:\s*"[^"]+"|revision:\s*"[^"]+"|"[^"]+"\s*(?:\.\.<|\.\.\.)\s*"[^"]+")\s*\)$""",
+        """^\.package\(\s*${swiftNamePrefix}url:\s*"([^"]+)"\s*,\s*(?:from:\s*"[^"]+"|\.upToNextMajor\(\s*from:\s*"[^"]+"\s*\)|\.upToNextMinor\(\s*from:\s*"[^"]+"\s*\)|branch:\s*"[^"]+"|revision:\s*"[^"]+"|\.branch\(\s*"[^"]+"\s*\)|\.revision\(\s*"[^"]+"\s*\)|"[^"]+"\s*(?:\.\.<|\.\.\.)\s*"[^"]+")\s*\)$""",
     )
     private val swiftPathPackage = Regex("""^\.package\(\s*${swiftNamePrefix}path:\s*"([^"]+)"\s*\)$""")
     private val swiftRegistryExact = Regex(
@@ -3045,6 +3050,7 @@ internal object LockfileConsistencyCheck {
             val status = when {
                 decl.pathOnly -> Status.UNCHECKED
                 pin == null -> Status.MISSING_FROM_LOCK
+                decl.location != null && pin.location != null && decl.location != pin.location -> Status.UNCHECKED
                 decl.exactVersion == null || pin.version == null -> Status.UNCHECKED
                 pin.version == decl.exactVersion -> Status.MATCH
                 else -> Status.DIFFERENT
@@ -3062,20 +3068,26 @@ internal object LockfileConsistencyCheck {
     }
 
     private fun parsePackageSwift(text: String): List<SwiftPmDecl> {
-        require("\"\"\"" !in text) { "Unsupported SwiftPM string" }
+        require("\"\"\"" !in text && "#\"" !in text) { "Unsupported SwiftPM string" }
         val cleaned = stripSwiftComments(text)
+        require("#if" !in cleaned && "#elseif" !in cleaned && "#else" !in cleaned && "#endif" !in cleaned) {
+            "Conditional SwiftPM dependencies are not compared"
+        }
         val result = mutableListOf<SwiftPmDecl>()
         val seen = mutableSetOf<String>()
         var index = 0
         while (true) {
             val start = findSwiftPackageCall(cleaned, index) ?: break
-            val open = start + ".package".length
+            var open = start + ".package".length
+            while (open < cleaned.length && cleaned[open].isWhitespace()) open++
             require(open < cleaned.length && cleaned[open] == '(') { "Unsupported SwiftPM package declaration" }
             val end = matchingSwiftParen(cleaned, open)
             val slice = cleaned.substring(start, end + 1)
             require(slice.length <= MAX_SWIFT_PACKAGE_CHARS) { "SwiftPM package declaration is too long" }
             require(slice.count { it == '\n' } < MAX_SWIFT_PACKAGE_LINES) { "SwiftPM package declaration spans too many lines" }
-            val decl = parseSwiftPackageDecl(slice.replace(Regex("""\s+"""), " ").trim())
+            val decl = parseSwiftPackageDecl(
+                slice.replace(Regex("""\s+"""), " ").trim().replace(Regex("""^\.package\s+\("""), ".package("),
+            )
             require(seen.add(decl.identity)) { "Duplicate SwiftPM package" }
             result += decl
             require(result.size <= MAX_DECLARATIONS) { "Too many declarations" }
@@ -3088,13 +3100,15 @@ internal object LockfileConsistencyCheck {
         swiftUrlExact.matchEntire(decl)?.let { hit ->
             val version = hit.groupValues[2].ifEmpty { hit.groupValues[3] }
             require(swiftExactVersion.matches(version)) { "Unsupported SwiftPM exact version" }
-            return SwiftPmDecl(swiftUrlIdentity(hit.groupValues[1]), version)
+            val url = hit.groupValues[1]
+            return SwiftPmDecl(swiftUrlIdentity(url), version, location = swiftLocationKey(url))
         }
         swiftUrlUnchecked.matchEntire(decl)?.let { hit ->
-            return SwiftPmDecl(swiftUrlIdentity(hit.groupValues[1]), null)
+            val url = hit.groupValues[1]
+            return SwiftPmDecl(swiftUrlIdentity(url), null, location = swiftLocationKey(url))
         }
         swiftPathPackage.matchEntire(decl)?.let { hit ->
-            return SwiftPmDecl(swiftPathIdentity(hit.groupValues[1]), null, pathOnly = true)
+            return SwiftPmDecl(swiftPathLabel(hit.groupValues[1]), null, pathOnly = true)
         }
         swiftRegistryExact.matchEntire(decl)?.let { hit ->
             val version = hit.groupValues[2].ifEmpty { hit.groupValues[3] }
@@ -3113,7 +3127,7 @@ internal object LockfileConsistencyCheck {
         var inString = false
         var escape = false
         var inLine = false
-        var inBlock = false
+        var blockDepth = 0
         while (index < text.length) {
             val char = text[index]
             when {
@@ -3124,9 +3138,12 @@ internal object LockfileConsistencyCheck {
                     }
                     index++
                 }
-                inBlock -> {
-                    if (char == '*' && index + 1 < text.length && text[index + 1] == '/') {
-                        inBlock = false
+                blockDepth > 0 -> {
+                    if (char == '/' && index + 1 < text.length && text[index + 1] == '*') {
+                        blockDepth++
+                        index += 2
+                    } else if (char == '*' && index + 1 < text.length && text[index + 1] == '/') {
+                        blockDepth--
                         index += 2
                     } else {
                         if (char == '\n') out.append(char)
@@ -3150,7 +3167,7 @@ internal object LockfileConsistencyCheck {
                     index += 2
                 }
                 char == '/' && index + 1 < text.length && text[index + 1] == '*' -> {
-                    inBlock = true
+                    blockDepth = 1
                     index += 2
                 }
                 else -> {
@@ -3159,7 +3176,7 @@ internal object LockfileConsistencyCheck {
                 }
             }
         }
-        require(!inString && !inBlock) { "Unterminated SwiftPM string or comment" }
+        require(!inString && blockDepth == 0) { "Unterminated SwiftPM string or comment" }
         return out.toString()
     }
 
@@ -3181,7 +3198,11 @@ internal object LockfileConsistencyCheck {
                 index++
                 continue
             }
-            if (text.startsWith(".package(", index)) return index
+            if (text.startsWith(".package", index)) {
+                var next = index + ".package".length
+                while (next < text.length && text[next].isWhitespace()) next++
+                if (next < text.length && text[next] == '(') return index
+            }
             index++
         }
         require(!inString) { "Unterminated SwiftPM string" }
@@ -3221,10 +3242,16 @@ internal object LockfileConsistencyCheck {
         return swiftBasename(trimmed)
     }
 
-    private fun swiftPathIdentity(path: String): String {
-        val trimmed = path.trim().trimEnd('/')
-        require(trimmed.isNotEmpty() && trimmed.none { it.isWhitespace() })
-        return swiftBasename(trimmed)
+    private fun swiftPathLabel(path: String): String {
+        val label = path.trim()
+        require(label.isNotEmpty() && label.length <= 240 && label.none { it.isISOControl() })
+        return label
+    }
+
+    private fun swiftLocationKey(url: String): String {
+        val trimmed = url.trim().trimEnd('/').removeSuffix(".git").lowercase()
+        require(trimmed.isNotEmpty() && trimmed.length <= 500)
+        return trimmed
     }
 
     private fun swiftRegistryIdentity(id: String): String {
@@ -3239,7 +3266,7 @@ internal object LockfileConsistencyCheck {
         return name
     }
 
-    private data class SwiftPmPin(val version: String?)
+    private data class SwiftPmPin(val version: String?, val location: String?)
 
     private fun parsePackageResolved(text: String): Map<String, SwiftPmPin> {
         assertJsonUniqueObjectKeys(text)
@@ -3252,13 +3279,14 @@ internal object LockfileConsistencyCheck {
         for (i in 0 until pins.length()) {
             val pin = pins.getJSONObject(i)
             val identity = swiftLockIdentity(pin, version)
+            val location = swiftLockLocation(pin, version)
             val state = pin.getJSONObject("state")
             val resolved = if (state.has("version") && !state.isNull("version")) {
                 state.getString("version").also { require(swiftExactVersion.matches(it)) }
             } else {
                 null
             }
-            require(result.put(identity, SwiftPmPin(resolved)) == null) { "Duplicate Package.resolved identity" }
+            require(result.put(identity, SwiftPmPin(resolved, location)) == null) { "Duplicate Package.resolved identity" }
         }
         return result
     }
@@ -3274,7 +3302,7 @@ internal object LockfileConsistencyCheck {
             } else if (pin.has("identity") && !pin.isNull("identity")) {
                 swiftRegistryIdentity(pin.getString("identity"))
             } else {
-                swiftPathIdentity(location)
+                swiftBasename(location.trim().trimEnd('/'))
             }
             if (pin.has("identity") && !pin.isNull("identity") && (location.contains("://") || location.startsWith("git@"))) {
                 require(swiftRegistryIdentity(pin.getString("identity")) == derived) {
@@ -3284,5 +3312,15 @@ internal object LockfileConsistencyCheck {
             return derived
         }
         return swiftRegistryIdentity(pin.getString("identity"))
+    }
+
+    private fun swiftLockLocation(pin: JSONObject, version: Int): String? {
+        val raw = when {
+            version == 1 -> pin.getString("repositoryURL")
+            pin.has("location") && !pin.isNull("location") -> pin.getString("location")
+            else -> return null
+        }
+        if (!raw.contains("://") && !raw.startsWith("git@")) return null
+        return swiftLocationKey(raw)
     }
 }

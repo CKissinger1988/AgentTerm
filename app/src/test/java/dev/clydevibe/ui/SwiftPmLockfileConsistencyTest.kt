@@ -194,8 +194,82 @@ class SwiftPmLockfileConsistencyTest {
         val report = LockfileConsistencyCheck.inspectAll(temp.root)
         val s = statuses(report)
         assertEquals(LockfileConsistencyCheck.Status.MATCH, s["multi-pkg"])
-        assertEquals(LockfileConsistencyCheck.Status.UNCHECKED, s["locallib"])
+        assertEquals(LockfileConsistencyCheck.Status.UNCHECKED, s["../LocalLib"])
         assertFalse(s.containsKey("commented"))
+    }
+
+    @Test fun reviewFindingsStayBounded() {
+        put(
+            "Package.swift",
+            manifest(
+                """.package (url: "https://example.com/spaced.git", exact: "1.0.0-beta.1+build.2")""",
+                """.package(url: "https://example.com/branch.git", .branch("main"))""",
+                """.package(path: "..")""",
+            ),
+        )
+        put(
+            "Package.resolved",
+            resolvedV2(
+                pin("spaced", "1.0.0-beta.1+build.2"),
+                pin("branch", "1.0.0"),
+            ),
+        )
+        val report = LockfileConsistencyCheck.inspectAll(temp.root)
+        val s = statuses(report)
+        assertEquals(LockfileConsistencyCheck.Status.MATCH, s["spaced"])
+        assertEquals(LockfileConsistencyCheck.Status.UNCHECKED, s["branch"])
+        assertEquals(LockfileConsistencyCheck.Status.UNCHECKED, s[".."])
+    }
+
+    @Test fun differentRepositoryLocationStaysUnchecked() {
+        put("Package.swift", manifest(""".package(url: "https://example.com/fork/foo.git", exact: "1.0.0")"""))
+        put(
+            "Package.resolved",
+            resolvedV2(
+                """{"identity":"foo","kind":"remoteSourceControl","location":"https://example.com/upstream/foo.git","state":{"revision":"abc","version":"1.0.0"}}""",
+            ),
+        )
+        val report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertEquals(LockfileConsistencyCheck.Status.UNCHECKED, statuses(report)["foo"])
+    }
+
+    @Test fun nestedCommentAndConditionalFailClosedOrIgnore() {
+        put(
+            "Package.swift",
+            """
+            // swift-tools-version:5.9
+            import PackageDescription
+            let package = Package(
+              name: "Demo",
+              dependencies: [
+                .package(url: "https://example.com/foo.git", exact: "1.0.0"),
+                /* outer
+                   /* inner */
+                   .package(url: "https://example.com/ghost.git", exact: "9.9.9")
+                */
+              ]
+            )
+            """.trimIndent(),
+        )
+        put("Package.resolved", resolvedV2(pin("foo", "1.0.0")))
+        val nested = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertEquals(LockfileConsistencyCheck.Status.MATCH, statuses(nested)["foo"])
+        assertFalse(statuses(nested).containsKey("ghost"))
+
+        put(
+            "Package.swift",
+            """
+            // swift-tools-version:5.9
+            import PackageDescription
+            #if false
+            let hidden = Package(name: "Hidden", dependencies: [.package(url: "https://example.com/ghost.git", exact: "1.0.0")])
+            #endif
+            let package = Package(name: "Demo", dependencies: [.package(url: "https://example.com/foo.git", exact: "1.0.0")])
+            """.trimIndent(),
+        )
+        val conditional = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertTrue(conditional.notes.any { it.startsWith("SwiftPM: comparison unavailable") })
+        assertTrue(conditional.rows.none { it.ecosystem == "SwiftPM" })
     }
 
     @Test fun registryExactPinComparesIdentity() {
