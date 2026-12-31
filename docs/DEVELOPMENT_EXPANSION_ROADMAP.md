@@ -321,6 +321,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Secondary workbenches can open the existing npm dependency declaration comparison for the current canonical project. The spoken command only opens that review dialog. Refresh re-reads the bounded manifest and lockfile. Opening the manifest still requires the dialog button. Secondary panels do not install packages or change package.json.
 
+- Secondary workbenches can open the existing Go checksum inventory for the current canonical project. The spoken command only opens that read-only dialog. Refresh re-reads bounded go.mod and go.sum records and does not run Go. Opening go.mod still requires the dialog button.
+
 **Remaining:** validated offline model availability for supported devices/languages, dedicated wake-word model, further secondary-panel commands that would start a shell, close a tab, change layout, or mutate project data, and Galaxy battery/DeX acceptance testing.
 
 ### Phase 12 — OBD / OBD-II vehicle workbench

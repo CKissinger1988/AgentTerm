@@ -526,6 +526,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "diagnosis" -> { showPanel(WorkspacePanel.TASKS); copyLatestFailureDiagnosis() }
             "lockfile" -> showLockfileConsistencyCheck()
             "npm_audit" -> showNpmDependencyAudit()
+            "go_checksums" -> showGoChecksumInventory()
             "close_tab" -> runEditorAction { closeActiveTab() }
             "next_tab" -> runEditorAction { cycleOpenTab(1) }
             "previous_tab" -> runEditorAction { cycleOpenTab(-1) }
