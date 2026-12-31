@@ -478,6 +478,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "Gopkg.lock"))) {
+            val outcome = runCatching { checkGopkgLock(project) }.getOrElse {
+                Outcome(emptyList(), "dep: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -486,7 +493,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, spago.yaml with spago.lock, or buf.yaml with buf.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, spago.yaml with spago.lock, buf.yaml with buf.lock, or Gopkg.toml with Gopkg.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -9724,4 +9731,180 @@ internal object LockfileConsistencyCheck {
     private val bufCommit = Regex("""[0-9a-fA-F]{32}""")
     private val bufDigest = Regex("""b[0-9]+:[0-9a-f]{64,}""")
     private data class BufDep(val name: String, val commit: String?)
+
+    private fun checkGopkgLock(project: File): Outcome {
+        val manifestFile = File(project, "Gopkg.toml")
+        require(present(manifestFile)) { "Gopkg.toml is required" }
+        val lockFile = File(project, "Gopkg.lock")
+        require(present(lockFile)) { "Gopkg.lock is required" }
+        val declared = parseGopkgManifest(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseGopkgLock(readText(lockFile, LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val entry = gopkgLookup(locked, dep.name)
+            val status = when {
+                entry == null -> Status.MISSING_FROM_LOCK
+                dep.revision != null && dep.revision.equals(entry.revision, ignoreCase = true) -> Status.MATCH
+                dep.revision != null -> Status.DIFFERENT
+                dep.exact != null && entry.version != null && gopkgVersion(dep.exact) == gopkgVersion(entry.version) -> Status.MATCH
+                dep.exact != null && entry.version != null -> Status.DIFFERENT
+                else -> Status.UNCHECKED
+            }
+            Row("dep", dep.section, dep.name, status)
+        }
+        return Outcome(
+            rows,
+            "dep: compared ${declared.size} root Gopkg.toml constraints and overrides with Gopkg.lock. " +
+                "A version prefixed with = compares with the locked version after ignoring one leading v. " +
+                "A bare version is a caret range and stays unchecked, as do other ranges, branches, and source-only rules, when the lock contains that project. " +
+                "A 40-character revision compares with the locked revision. A missing declared project is reported. " +
+                "Duplicate names, symlinks, and malformed entries fail closed. Lock-only projects and full resolution are not compared. " +
+                "No dep command was executed and no file was changed.",
+        )
+    }
+
+    private fun gopkgLookup(locked: Map<String, GopkgProject>, name: String): GopkgProject? {
+        locked[name]?.let { return it }
+        val matches = locked.keys.filter { it.equals(name, ignoreCase = true) }
+        require(matches.size <= 1)
+        return matches.singleOrNull()?.let { locked[it] }
+    }
+
+    private fun gopkgVersion(value: String): String = value.removePrefix("v").removePrefix("V")
+
+    private fun parseGopkgManifest(text: String): List<GopkgDep> {
+        require(!text.contains('\t') && !text.contains('\u0000'))
+        val deps = mutableListOf<GopkgDep>()
+        var section: String? = null
+        var name: String? = null
+        var version: String? = null
+        var branch: String? = null
+        var revision: String? = null
+        var skippingArray = false
+        var skippingTable = false
+        fun flush() {
+            val current = name
+            if (current == null) {
+                require(version == null && branch == null && revision == null)
+                return
+            }
+            require(gopkgName.matches(current))
+            require(listOfNotNull(version, branch, revision).size <= 1)
+            require(deps.none { it.name.equals(current, ignoreCase = true) })
+            if (deps.size >= MAX_DECLARATIONS) error("Too many Gopkg constraints")
+            val exact = version?.takeIf { it.startsWith("=") }?.removePrefix("=")?.trim()?.takeIf { gopkgExact.matches(it) }
+            if (version != null && version!!.startsWith("=")) require(exact != null)
+            val rev = revision?.takeIf { gopkgCommit.matches(it) }
+            if (revision != null) require(rev != null)
+            deps += GopkgDep(section!!, current, exact, rev)
+            name = null
+            version = null
+            branch = null
+            revision = null
+        }
+        for (raw in text.lineSequence()) {
+            val line = raw.substringBefore(" #").trim()
+            if (line.isEmpty() || line.startsWith("#")) continue
+            if (skippingArray) {
+                if (line.contains(']')) skippingArray = false
+                continue
+            }
+            if (line.startsWith("[[") && line.endsWith("]]")) {
+                flush()
+                val table = line.removePrefix("[[").removeSuffix("]]")
+                section = when (table) {
+                    "constraint", "dependencies" -> "constraint"
+                    "override" -> "override"
+                    else -> null
+                }
+                skippingTable = section == null
+                continue
+            }
+            if (line.startsWith("[") && line.endsWith("]")) {
+                flush()
+                section = null
+                skippingTable = true
+                continue
+            }
+            if (section == null) {
+                if (line.startsWith("required") || line.startsWith("ignored") || line.startsWith("noverify")) {
+                    if (!line.contains(']')) skippingArray = true
+                }
+                continue
+            }
+            if (skippingTable) continue
+            val key = line.substringBefore('=').trim()
+            val value = line.substringAfter('=', "").trim().removeSurrounding("\"")
+            when (key) {
+                "name" -> { require(name == null); name = value }
+                "version" -> { require(version == null); version = value }
+                "branch" -> { require(branch == null); branch = value }
+                "revision" -> { require(revision == null); revision = value }
+                "source" -> require(value.isNotEmpty())
+                else -> error("Unsupported Gopkg field")
+            }
+        }
+        flush()
+        return deps
+    }
+
+    private fun parseGopkgLock(text: String): Map<String, GopkgProject> {
+        require(!text.contains('\t') && !text.contains('\u0000'))
+        val locked = linkedMapOf<String, GopkgProject>()
+        var inProject = false
+        var name: String? = null
+        var version: String? = null
+        var revision: String? = null
+        var skippingArray = false
+        fun flush() {
+            val current = name
+            if (current == null) {
+                require(version == null && revision == null)
+                return
+            }
+            require(gopkgName.matches(current) && revision != null && gopkgCommit.matches(revision!!))
+            require(locked.keys.none { it.equals(current, ignoreCase = true) })
+            if (locked.size >= MAX_LOCK_ENTRIES) error("Too many Gopkg projects")
+            locked[current] = GopkgProject(version, revision!!)
+            name = null
+            version = null
+            revision = null
+        }
+        for (raw in text.lineSequence()) {
+            val line = raw.substringBefore(" #").trim()
+            if (line.isEmpty() || line.startsWith("#")) continue
+            if (skippingArray) {
+                if (line.contains(']')) skippingArray = false
+                continue
+            }
+            if (line == "[[projects]]") {
+                flush()
+                inProject = true
+                continue
+            }
+            if (line.startsWith("[")) {
+                flush()
+                inProject = false
+                continue
+            }
+            if (!inProject) continue
+            val key = line.substringBefore('=').trim()
+            val value = line.substringAfter('=', "").trim().removeSurrounding("\"")
+            when (key) {
+                "name" -> { require(name == null); name = value }
+                "version" -> { require(version == null); version = value }
+                "revision" -> { require(revision == null); revision = value }
+                "branch", "source", "digest", "pruneopts" -> Unit
+                "packages" -> if (!line.contains(']')) skippingArray = true
+                else -> error("Unsupported Gopkg.lock field")
+            }
+        }
+        flush()
+        return locked
+    }
+
+    private val gopkgName = Regex("""[A-Za-z0-9][A-Za-z0-9._~/-]{0,200}""")
+    private val gopkgCommit = Regex("""[0-9a-fA-F]{40}""")
+    private val gopkgExact = Regex("""v?[0-9][0-9A-Za-z.+_-]{0,63}""")
+    private data class GopkgDep(val section: String, val name: String, val exact: String?, val revision: String?)
+    private data class GopkgProject(val version: String?, val revision: String)
 }
