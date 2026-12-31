@@ -436,6 +436,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "alire.lock"))) {
+            val outcome = runCatching { checkAlireLock(project) }.getOrElse {
+                Outcome(emptyList(), "alire: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -444,7 +451,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, or idf_component.yml with dependencies.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, or alire.toml with alire.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -8902,4 +8909,119 @@ internal object LockfileConsistencyCheck {
     private val idfLockVersion = Regex("""[0-9]+(?:\.[0-9A-Za-z]+)*(?:~[0-9]+)?""")
     private enum class IdfKind { EXACT, CARET, UNCHECKED }
     private data class IdfDecl(val name: String, val kind: IdfKind, val version: String?)
+
+    private fun checkAlireLock(project: File): Outcome {
+        val manifestFile = File(project, "alire.toml")
+        if (!present(manifestFile)) return Outcome(emptyList(), "alire: no alire.toml present.")
+        val declared = parseAlireManifest(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseAlireLock(readText(File(project, "alire.lock"), LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val version = locked[dep.name]
+            val status = when {
+                version == null -> Status.MISSING_FROM_LOCK
+                dep.exact == null || version.isEmpty() -> Status.UNCHECKED
+                version == dep.exact -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("alire", "depends-on", dep.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "alire",
+            rows,
+            "alire.toml depends-on crates compare with alire.lock release versions. " +
+                "An exact version compares with the locked release. " +
+                "A caret, tilde, or other constraint stays unchecked when the lock contains that crate. " +
+                "Conditional dependencies, lock-only crates, and full resolution are not compared. " +
+                "No alr command was executed.",
+        )
+    }
+
+    private fun parseAlireManifest(text: String): List<AlireDecl> {
+        val result = mutableListOf<AlireDecl>()
+        val seen = mutableSetOf<String>()
+        var inDepends = false
+        var multiline: String? = null
+        for (raw in text.lineSequence()) {
+            if (multiline != null) {
+                if (raw.contains(multiline)) multiline = null
+                continue
+            }
+            val line = raw.substringBefore('#').trim()
+            if (line.isEmpty()) continue
+            val triple = when {
+                line.contains("\"\"\"") -> "\"\"\""
+                line.contains("'''") -> "'''"
+                else -> null
+            }
+            if (triple != null) {
+                val start = line.indexOf(triple)
+                require(!inDepends) { "Unsupported Alire string" }
+                if (line.indexOf(triple, start + 3) < 0) multiline = triple
+                continue
+            }
+            if (line.startsWith("[")) {
+                require(!line.startsWith("[depends-on.")) { "Conditional Alire dependencies are not compared" }
+                inDepends = line == "[[depends-on]]"
+                continue
+            }
+            if (!inDepends) continue
+            val parts = line.split("=", limit = 2)
+            require(parts.size == 2) { "Unsupported Alire dependency" }
+            val name = parts[0].trim().removeSurrounding("\"")
+            val value = parts[1].trim()
+            require(alireName.matches(name) && seen.add(name)) { "Unsupported or duplicate Alire dependency" }
+            require(value.startsWith("\"") && value.endsWith("\"") && value.length >= 2) { "Unsupported Alire dependency version" }
+            val version = value.substring(1, value.length - 1).trim()
+            val exact = if (alireExact.matches(version)) version else null
+            result += AlireDecl(name, exact)
+            require(result.size <= MAX_DECLARATIONS) { "Too many Alire dependencies" }
+        }
+        return result
+    }
+
+    private fun parseAlireLock(text: String): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        var inState = false
+        var inRelease = false
+        var crate: String? = null
+        var version: String? = null
+        fun flush() {
+            val name = crate ?: return
+            require(alireName.matches(name)) { "Unsupported alire.lock crate" }
+            require(result.put(name, version.orEmpty()) == null) { "Duplicate alire.lock crate" }
+            require(result.size <= MAX_LOCK_ENTRIES) { "Too many alire.lock crates" }
+            crate = null
+            version = null
+        }
+        for (raw in text.lineSequence()) {
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#")) continue
+            when {
+                line == "[[solution.state]]" -> { flush(); inState = true; inRelease = false }
+                line == "[solution.state.release]" -> { require(inState); inRelease = true }
+                line.startsWith("[") -> {
+                    if (inState && !line.startsWith("[solution.state.release")) flush()
+                    inState = line.startsWith("[solution.state")
+                    inRelease = line == "[solution.state.release]"
+                }
+                inState && !inRelease && line.startsWith("crate") -> {
+                    val match = Regex("""^crate\s*=\s*"([^"]+)"\s*$""").matchEntire(line) ?: error("Unsupported alire.lock crate")
+                    require(crate == null)
+                    crate = match.groupValues[1]
+                }
+                inState && inRelease && line.startsWith("version") -> {
+                    val match = Regex("""^version\s*=\s*"([^"]+)"\s*$""").matchEntire(line) ?: error("Unsupported alire.lock version")
+                    require(version == null)
+                    version = match.groupValues[1]
+                }
+            }
+        }
+        flush()
+        require(result.isNotEmpty() || text.contains("solved = true")) { "alire.lock has no solution" }
+        return result
+    }
+
+    private val alireName = Regex("""[A-Za-z][A-Za-z0-9_-]{0,63}""")
+    private val alireExact = Regex("""[0-9]+(?:\.[0-9A-Za-z]+)*""")
+    private data class AlireDecl(val name: String, val exact: String?)
 }
