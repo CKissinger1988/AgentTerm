@@ -464,6 +464,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "spago.lock"))) {
+            val outcome = runCatching { checkSpagoLock(project) }.getOrElse {
+                Outcome(emptyList(), "spago: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -472,7 +479,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, or lakefile.toml with lake-manifest.json)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, or spago.yaml with spago.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -9363,4 +9370,225 @@ internal object LockfileConsistencyCheck {
     private val lakeCommit = Regex("""[0-9a-fA-F]{40}""")
     private data class LakeDecl(val name: String, val git: String?, val rev: String?, val commit: String?, val path: Boolean)
     private data class LakeLock(val type: String, val rev: String, val url: String, val inputRev: String?)
+
+    private fun checkSpagoLock(project: File): Outcome {
+        require(!present(File(project, "spago.dhall"))) { "spago.dhall is present" }
+        val manifestFile = File(project, "spago.yaml")
+        require(present(manifestFile)) { "spago.yaml is required" }
+        val declared = parseSpagoManifest(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseSpagoLock(readText(File(project, "spago.lock"), LOCK_BYTES))
+        val rows = mutableListOf<Row>()
+        if (declared.registry != null) {
+            val status = when {
+                locked.registry == null -> Status.MISSING_FROM_LOCK
+                locked.registry == declared.registry -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            rows += Row("spago", "package-set", "registry", status)
+        }
+        for (dep in declared.dependencies) {
+            val status = if (dep.name in locked.packages) Status.UNCHECKED else Status.MISSING_FROM_LOCK
+            rows += Row("spago", dep.section, dep.name, status)
+        }
+        for (extra in declared.extras) {
+            val lockedExtra = locked.extras[extra.name]
+            val lockedPackage = locked.packages[extra.name]
+            val status = when {
+                lockedExtra == null || lockedPackage == null -> Status.MISSING_FROM_LOCK
+                extra.version != null && lockedExtra.version != null ->
+                    if (extra.version == lockedExtra.version) Status.MATCH else Status.DIFFERENT
+                extra.commit != null && lockedExtra.ref != null && spagoCommit.matches(lockedExtra.ref) ->
+                    if (lockedExtra.ref.equals(extra.commit, true) && lockedPackage.rev?.equals(extra.commit, true) == true) Status.MATCH else Status.DIFFERENT
+                extra.git != null && lockedExtra.git != null && !lakeUrlMatches(extra.git, lockedExtra.git) -> Status.UNCHECKED
+                else -> Status.UNCHECKED
+            }
+            rows += Row("spago", "extra", extra.name, status)
+        }
+        return summary(
+            "spago",
+            rows.sortedWith(compareBy({ it.section }, { it.name })),
+            "spago.yaml dependencies compare with spago.lock. " +
+                "A declared dependency stays unchecked when the lock contains that package, because Spago version text is a range. " +
+                "A registry package-set version compares with the locked registry. " +
+                "An extra package exact version compares with the locked extra version. " +
+                "A 40-character extra ref compares with the locked extra ref and package rev. " +
+                "A branch or tag extra ref stays unchecked when the lock contains that package. " +
+                "YAML lockfiles, spago.dhall, multi-package workspaces, and full resolution are not compared. " +
+                "No spago command was executed.",
+        )
+    }
+
+    private fun parseSpagoManifest(text: String): SpagoManifest {
+        val dependencies = mutableListOf<SpagoDep>()
+        val extras = mutableListOf<SpagoExtra>()
+        val seenDeps = mutableSetOf<String>()
+        val seenExtras = mutableSetOf<String>()
+        var registry: String? = null
+        var section = ""
+        var subsection = ""
+        var extraName: String? = null
+        var extraGit: String? = null
+        var extraRef: String? = null
+        var extraVersion: String? = null
+        fun flushExtra() {
+            val name = extraName ?: return
+            require(spagoName.matches(name) && seenExtras.add(name)) { "Unsupported or duplicate Spago extra package" }
+            val commit = extraRef?.takeIf { spagoCommit.matches(it) }
+            extras += SpagoExtra(name, extraVersion, extraGit, extraRef, commit)
+            extraName = null
+            extraGit = null
+            extraRef = null
+            extraVersion = null
+        }
+        fun addDep(sectionName: String, raw: String) {
+            val item = raw.trim()
+            val name: String
+            if (":" in item) {
+                val parts = item.split(":", limit = 2)
+                name = unquoteToml(parts[0].trim())
+                require(unquoteToml(parts[1].trim()).isNotEmpty()) { "Unsupported Spago dependency" }
+            } else {
+                name = unquoteToml(item)
+            }
+            require(spagoName.matches(name) && seenDeps.add("$sectionName:$name")) { "Unsupported or duplicate Spago dependency" }
+            dependencies += SpagoDep(sectionName, name)
+            require(dependencies.size <= MAX_DECLARATIONS) { "Too many Spago dependencies" }
+        }
+        for (raw in text.lineSequence()) {
+            require('\t' !in raw) { "Spago manifest contains a tab" }
+            val indent = raw.indexOfFirst { it != ' ' }.let { if (it < 0) raw.length else it }
+            val line = raw.substring(indent).substringBefore(" #").trim()
+            if (line.isEmpty() || line.startsWith("#")) continue
+            if (indent == 0) {
+                flushExtra()
+                require(line == "package:" || line == "workspace:") { "Unsupported Spago manifest section" }
+                section = line.removeSuffix(":")
+                subsection = ""
+                continue
+            }
+            if (section == "package" && indent == 2) {
+                flushExtra()
+                subsection = when {
+                    line == "dependencies:" || line == "dependencies: []" -> "dependencies"
+                    line == "test:" -> "test"
+                    line.startsWith("name:") || line.startsWith("description:") || line == "publish:" || line == "build:" -> "skip"
+                    else -> error("Unsupported Spago package field")
+                }
+                continue
+            }
+            if (section == "package" && subsection == "dependencies" && indent == 4 && line.startsWith("- ")) {
+                addDep("dependencies", line.removePrefix("- "))
+                continue
+            }
+            if (section == "package" && (subsection == "test" || subsection == "test-dependencies") && indent == 4) {
+                subsection = when {
+                    line == "dependencies:" || line == "dependencies: []" -> "test-dependencies"
+                    line.startsWith("main:") || line == "censorTestWarnings:" -> "test"
+                    else -> error("Unsupported Spago test field")
+                }
+                continue
+            }
+            if (section == "package" && subsection == "test-dependencies" && indent == 6 && line.startsWith("- ")) {
+                addDep("test", line.removePrefix("- "))
+                continue
+            }
+            if (section == "package" && subsection == "test" && indent >= 6) continue
+            if (section == "package" && (subsection == "skip" || subsection == "test") && indent >= 4) continue
+            if (section == "workspace" && indent == 2) {
+                flushExtra()
+                subsection = when {
+                    line == "packageSet:" -> "packageSet"
+                    line == "extraPackages:" || line == "extraPackages: {}" -> "extraPackages"
+                    line == "buildOpts:" -> "skip"
+                    else -> error("Unsupported Spago workspace field")
+                }
+                continue
+            }
+            if (section == "workspace" && subsection == "packageSet" && indent == 4) {
+                require(line.startsWith("registry:")) { "Unsupported Spago package set" }
+                val value = unquoteToml(line.substringAfter(":").trim())
+                require(spagoRegistry.matches(value) && registry == null) { "Unsupported Spago registry" }
+                registry = value
+                continue
+            }
+            if (section == "workspace" && subsection == "extraPackages" && indent == 4) {
+                flushExtra()
+                val parts = line.split(":", limit = 2)
+                require(parts.size == 2) { "Unsupported Spago extra package" }
+                extraName = unquoteToml(parts[0].trim())
+                val value = parts[1].trim()
+                if (value.isNotEmpty()) extraVersion = unquoteToml(value)
+                continue
+            }
+            if (section == "workspace" && subsection == "extraPackages" && indent >= 6 && extraName != null) {
+                if (line == "dependencies:" || line.startsWith("- ")) continue
+                val parts = line.split(":", limit = 2)
+                require(parts.size == 2) { "Unsupported Spago extra package field" }
+                val key = parts[0].trim()
+                val value = unquoteToml(parts[1].trim())
+                when (key) {
+                    "git" -> extraGit = value
+                    "ref" -> extraRef = value
+                    "subdir" -> Unit
+                    "dependencies" -> Unit
+                    else -> error("Unsupported Spago extra package field")
+                }
+                continue
+            }
+            if (section == "workspace" && subsection == "skip" && indent >= 4) continue
+            error("Unsupported Spago manifest line")
+        }
+        flushExtra()
+        require(dependencies.isNotEmpty() || extras.isNotEmpty() || registry != null) { "Spago manifest has no comparable entries" }
+        return SpagoManifest(registry, dependencies, extras)
+    }
+
+    private fun parseSpagoLock(text: String): SpagoLock {
+        require(text.trimStart().startsWith("{")) { "Unsupported Spago lock format" }
+        assertJsonUniqueObjectKeys(text)
+        val lock = JSONObject(text)
+        val workspace = lock.getJSONObject("workspace")
+        val workspacePackages = workspace.getJSONObject("packages")
+        require(workspacePackages.length() == 1) { "Spago workspace has multiple packages" }
+        val only = workspacePackages.keys().next()
+        val path = workspacePackages.getJSONObject(only).getString("path")
+        require(path == "./" || path == ".") { "Unsupported Spago workspace path" }
+        val registry = workspace.optJSONObject("package_set")?.optJSONObject("address")?.optString("registry")?.takeIf { it.isNotEmpty() }
+        val extras = linkedMapOf<String, SpagoExtraLock>()
+        val extraObject = workspace.optJSONObject("extra_packages") ?: JSONObject()
+        extraObject.keys().forEach { name ->
+            require(spagoName.matches(name)) { "Unsupported Spago extra package" }
+            val value = extraObject.get(name)
+            extras[name] = when (value) {
+                is String -> SpagoExtraLock(value, null, null)
+                is JSONObject -> SpagoExtraLock(null, value.optString("git").takeIf { it.isNotEmpty() }, value.optString("ref").takeIf { it.isNotEmpty() })
+                else -> error("Unsupported Spago extra package lock")
+            }
+        }
+        val packages = linkedMapOf<String, SpagoPackageLock>()
+        val packageObject = lock.getJSONObject("packages")
+        require(packageObject.length() <= MAX_LOCK_ENTRIES) { "Too many Spago lock packages" }
+        packageObject.keys().forEach { name ->
+            require(spagoName.matches(name)) { "Unsupported Spago lock package" }
+            val item = packageObject.getJSONObject(name)
+            val type = item.getString("type")
+            require(type == "registry" || type == "git" || type == "path") { "Unsupported Spago lock type" }
+            val version = item.optString("version").takeIf { it.isNotEmpty() }
+            val rev = item.optString("rev").takeIf { it.isNotEmpty() }
+            if (type == "registry") require(version != null) { "Spago registry package is missing a version" }
+            if (type == "git") require(rev != null && spagoCommit.matches(rev)) { "Spago git package is missing a commit" }
+            packages[name] = SpagoPackageLock(type, version, rev)
+        }
+        return SpagoLock(registry, extras, packages)
+    }
+
+    private val spagoName = Regex("""[a-z0-9][a-z0-9-]{0,63}""")
+    private val spagoCommit = Regex("""[0-9a-fA-F]{40}""")
+    private val spagoRegistry = Regex("""[0-9]+(?:\.[0-9]+){1,3}""")
+    private data class SpagoDep(val section: String, val name: String)
+    private data class SpagoExtra(val name: String, val version: String?, val git: String?, val ref: String?, val commit: String?)
+    private data class SpagoManifest(val registry: String?, val dependencies: List<SpagoDep>, val extras: List<SpagoExtra>)
+    private data class SpagoExtraLock(val version: String?, val git: String?, val ref: String?)
+    private data class SpagoPackageLock(val type: String, val version: String?, val rev: String?)
+    private data class SpagoLock(val registry: String?, val extras: Map<String, SpagoExtraLock>, val packages: Map<String, SpagoPackageLock>)
 }
