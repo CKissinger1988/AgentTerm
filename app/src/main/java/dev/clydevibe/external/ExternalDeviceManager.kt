@@ -49,6 +49,7 @@ class ExternalDeviceManager(private val context: Context) {
         const val TCP_PORT = 35001
         private const val TAG = "ClydeVibe.Devices"
         const val ACTION_USB_PERMISSION = "dev.clydevibe.USB_PERMISSION"
+        private const val EXTRA_USB_REQUEST_TOKEN = "dev.clydevibe.USB_REQUEST_TOKEN"
         private val SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
         private val CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")
         private val NUS_SERVICE = UUID.fromString("6e400001-b5a3-f393-e0a9-e50e24dcca9e")
@@ -64,6 +65,7 @@ class ExternalDeviceManager(private val context: Context) {
     @Volatile private var obdSession = false
     private val activeClient = AtomicReference<Socket?>()
     private val deviceLock = Any()
+    private val usbPermissionGate = UsbPermissionRequestGate()
     private val bleLock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scanResults = ConcurrentHashMap<String, BleDeviceInfo>()
@@ -90,19 +92,31 @@ class ExternalDeviceManager(private val context: Context) {
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context, intent: Intent) {
-            try {
-                if (intent.action == UsbManager.ACTION_USB_DEVICE_DETACHED) {
-                    val detached = parcelUsbDevice(intent) ?: return
-                    if (activeUsbDeviceId == detached.deviceId) disconnect()
-                    return
+            synchronized(this@ExternalDeviceManager) {
+                try {
+                    if (intent.action == UsbManager.ACTION_USB_DEVICE_DETACHED) {
+                        val detached = parcelUsbDevice(intent) ?: return
+                        usbPermissionGate.cancelDevice(detached.deviceId, detached.deviceName)
+                        if (activeUsbDeviceId == detached.deviceId) disconnect()
+                        return
+                    }
+                    if (intent.action != ACTION_USB_PERMISSION) return
+                    val device = parcelUsbDevice(intent) ?: return
+                    if (!usbPermissionGate.consume(intent.getStringExtra(EXTRA_USB_REQUEST_TOKEN), device.deviceId,
+                            device.deviceName, android.os.SystemClock.elapsedRealtime()) || closed) return
+                    val manager = usbManager ?: return
+                    val attached = manager.deviceList[device.deviceName]
+                    if (attached == null || attached.deviceId != device.deviceId) {
+                        activeName = "Requested USB device is no longer attached"
+                        return
+                    }
+                    if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) && manager.hasPermission(attached)) {
+                        connectUsb(attached)
+                    } else activeName = "USB permission denied"
+                } catch (e: Exception) {
+                    activeName = "USB device event failed: ${e.message ?: e.javaClass.simpleName}"
+                    Log.w(TAG, "USB receiver callback failed", e)
                 }
-                if (intent.action != ACTION_USB_PERMISSION) return
-                val device = parcelUsbDevice(intent) ?: return
-                if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) connectUsb(device)
-                else activeName = "USB permission denied"
-            } catch (e: Exception) {
-                activeName = "USB device event failed: ${e.message ?: e.javaClass.simpleName}"
-                Log.w(TAG, "USB receiver callback failed", e)
             }
         }
 
@@ -114,6 +128,7 @@ class ExternalDeviceManager(private val context: Context) {
             }
     }
 
+    @Synchronized
     fun start() {
         if (tcpServer != null || !closed && tcpReady) return
         closed = false
@@ -129,7 +144,6 @@ class ExternalDeviceManager(private val context: Context) {
         val manager = usbManager
         if (manager != null && usbPermissionBridge == null) {
             usbPermissionBridge = UsbPermissionBridge(
-                manager,
                 devices = ::usbDevices,
                 driverName = ::usbDriverName,
                 hasPermission = manager::hasPermission,
@@ -139,6 +153,7 @@ class ExternalDeviceManager(private val context: Context) {
         }
     }
 
+    @Synchronized
     fun stop() {
         closed = true
         usbPermissionBridge?.stop()
@@ -153,8 +168,9 @@ class ExternalDeviceManager(private val context: Context) {
     }
 
     fun usbDevices(): List<UsbDevice> = try {
-        val manager = usbManager ?: return emptyList()
-        UsbSerialProber.getDefaultProber().findAllDrivers(manager).map { it.device }
+        usbManager?.let { manager ->
+            UsbSerialProber.getDefaultProber().findAllDrivers(manager).map { it.device }
+        }.orEmpty()
     } catch (e: Exception) {
         Log.w(TAG, "Could not enumerate USB serial devices", e)
         emptyList()
@@ -167,41 +183,68 @@ class ExternalDeviceManager(private val context: Context) {
         "Unavailable USB serial"
     }
 
-    fun requestUsbPermission(device: UsbDevice) {
-        val manager = usbManager ?: run { activeName = "USB host service unavailable"; return }
-        if (manager.hasPermission(device)) {
-            connectUsb(device)
-            return
+    @Synchronized
+    fun requestUsbPermission(device: UsbDevice): Boolean {
+        val manager = usbManager ?: run { activeName = "USB host service unavailable"; return false }
+        if (closed) return false
+        usbPermissionGate.cancel()
+        val attached = manager.deviceList[device.deviceName]
+        if (attached == null || attached.deviceId != device.deviceId) {
+            activeName = "Requested USB device is no longer attached"
+            return false
         }
-        val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        else PendingIntent.FLAG_UPDATE_CURRENT
+        if (manager.hasPermission(attached)) {
+            return connectUsb(attached)
+        }
+        val request = usbPermissionGate.create(attached.deviceId, attached.deviceName, android.os.SystemClock.elapsedRealtime())
+        val flags = PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_CANCEL_CURRENT or
+            if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
         val intent = Intent(ACTION_USB_PERMISSION).setPackage(context.packageName)
-        val pi = PendingIntent.getBroadcast(context, device.deviceId, intent, flags)
-        manager.requestPermission(device, pi)
+            .putExtra(EXTRA_USB_REQUEST_TOKEN, request.token)
+        var pendingIntent: PendingIntent? = null
+        try {
+            val pi = PendingIntent.getBroadcast(context, request.token.hashCode(), intent, flags)
+            pendingIntent = pi
+            manager.requestPermission(attached, pi)
+            return true
+        } catch (e: Exception) {
+            usbPermissionGate.cancel(request)
+            pendingIntent?.cancel()
+            activeName = "USB permission request failed"
+            Log.w(TAG, "USB permission request failed", e)
+            return false
+        }
     }
 
-    fun connectUsb(device: UsbDevice, baudRate: Int = 115200) {
-        val manager = usbManager ?: run { activeName = "USB host service unavailable"; return }
+    @Synchronized
+    fun connectUsb(device: UsbDevice, baudRate: Int = 115200): Boolean {
+        val manager = usbManager ?: run { activeName = "USB host service unavailable"; return false }
+        if (closed || !manager.hasPermission(device) ||
+            manager.deviceList[device.deviceName]?.deviceId != device.deviceId) {
+            activeName = "USB device is detached or not authorized"
+            return false
+        }
         val driver = UsbSerialProber.getDefaultProber().probeDevice(device) ?: run {
             activeName = "${device.productName ?: "USB device"}: unsupported USB-serial chipset"
-            return
+            return false
         }
         val port = driver.ports.firstOrNull() ?: run {
             activeName = "${device.productName ?: "USB device"}: no serial ports"
-            return
+            return false
         }
         disconnect()
         val connection = manager.openDevice(device) ?: run {
             activeName = "Could not open ${device.productName ?: "USB device"}"
-            return
+            return false
         }
         try {
             port.open(connection)
             port.setParameters(baudRate, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
         } catch (e: Exception) {
-            try { port.close() } catch (_: IOException) {}
+            try { port.close() } catch (_: Exception) {}
+            try { connection.close() } catch (_: Exception) {}
             activeName = "${device.productName ?: "USB device"}: ${e.message ?: "serial driver open failed"}"
-            return
+            return false
         }
         usbSerialPort = port
         activeUsbDeviceId = device.deviceId
@@ -222,6 +265,7 @@ class ExternalDeviceManager(private val context: Context) {
             }
             if (usbSerialPort === port) disconnect()
         }, "clydevibe-usb-device").start()
+        return true
     }
 
     fun bluetoothDevices(): List<android.bluetooth.BluetoothDevice> {
@@ -548,7 +592,9 @@ class ExternalDeviceManager(private val context: Context) {
         try { gatt.close() } catch (_: Exception) {}
     }
 
+    @Synchronized
     fun disconnect() {
+        usbPermissionGate.cancel()
         obdSession = false
         obdResponses.clear()
         writeTransport = null
@@ -599,7 +645,7 @@ class ExternalDeviceManager(private val context: Context) {
     }
 
     fun status(): String =
-        "Bridge: ${if (tcpReady) "127.0.0.1:$TCP_PORT" else tcpError ?: "starting"} (USB permission control: 127.0.0.1:${UsbPermissionBridgePolicy.PORT})\nActive: $activeName"
+        "Bridge: ${if (tcpReady) "127.0.0.1:$TCP_PORT" else tcpError ?: "starting"} (USB permission control: ${if (usbPermissionBridge?.isReady == true) "127.0.0.1:${UsbPermissionBridgePolicy.PORT}" else "unavailable"})\nActive: $activeName"
 
     private fun startTcpServer() {
         try {

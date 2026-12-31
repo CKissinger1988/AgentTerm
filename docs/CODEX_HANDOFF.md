@@ -459,3 +459,24 @@ The canonical list remains in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`. Roadmap i
 - Current slice branch: `feat/task-execution-path`; original PR CI run 52888311890 succeeded. Reconciled with newer main (afd90f8), preserving USB and task-source history; refreshed CI required. All roadmap items remain listed.
 
 - Lead review: bound failed-task count consistently and remove bidi/control characters from execution clues; selecting a diagnostic for the already-open file now switches to the editor panel without discarding changes. Shell regression suite and diff checks passed; refreshed Android CI required because Gradle is unavailable locally.
+
+### USB bridge regression review (after PR #212)
+
+- Fresh fetch established `afd90f8` as the starting main commit. The earlier local USB permission gate work was preserved and reconciled on a clean branch. Other old worktrees were not overwritten.
+- Hardened callback matching to a single short-lived random token bound to the current device ID/name, rechecked actual Android permission and attachment before opening, cancelled stale requests on detach/disconnect, and closed failed serial connections. Serialized USB request/callback and lifecycle operations.
+- Hardened the localhost control bridge: bounded newline-terminated ASCII framing, absolute read deadline, reject extra arguments and ambiguous duplicate VID/PID matches, report request/connect failure instead of unconditional success, and close active sockets on stop. Fixed USB enumeration's expression-body early return.
+- Added policy tests for callback identity, replay, expiry, cancellation, oversized/unterminated/invalid command framing. Shell helper suite passed; diff whitespace checks passed. Local Android compilation and Kotlin unit tests were blocked by unavailable Gradle 8.9 distribution (network unreachable). CI and owner physical-device/DeX acceptance remain required. No new APK or release.
+- Reviewed the cumulative file inventory since recovery handoff; see the following lead-review work log for targeted source review and pending CI. No roadmap items are removed or marked complete.
+
+
+### Lead review and regression fixes after PR #212
+
+- Main advanced to `741e5fc`: PR #213 (USB bridge status UI) passed CI `52897093544`, merged as `79dd981`; PR #209 (task execution-path clues and editor line selection) reconciled with current main, corrected bounds/format handling and preserved editor state, passed CI `52897647259`, merged as `741e5fc`.
+- PR #214 (USB callback gate and control channel) reconciled with merged #209/#213, preserving both documentation histories. Refreshed CI required.
+- PR #215: retrieved-artifact framing bounded by declared size, off-main-thread decoding/hashing, no partial payload in diagnostics, exclusive no-follow channel save/check; existing destination and ignore-file regression coverage. CI pending.
+- PR #216: independently validate Gradle version catalog before/after with Python 3.11+ tomllib, detect single-quoted and expanded version references, normalized alias collisions and dotted aliases; six direct embedded Python cases passed. CI pending.
+- PR #217: lockfile comparison fixes for shared Composer dev/production packages, Cargo exact/stable caret build metadata and unsupported constraints, and simple parenthesized Gemfile calls/block comments. CI pending.
+- PR #218: review delegate and lead hardened HTML asset lookup for complete tags, exact attributes, comments, raw text, duplicate attrs and malformed tags. CI pending.
+- PR #219: Cargo/Pipfile/Pyproject TOML semantic checks with Python 3.11+ (available in default Ubuntu 24.04), reject target array tables, quote dotted package names, preserve pyproject line endings and comma-before-comment; 13 direct embedded Python cases passed plus delegated focused checks. CI pending.
+- Two lower-cost review agents handled bounded preview and TOML inspection; lead reviewed and improved both before pushing. Shell helper suite passed twice; local Gradle download failed (network unreachable). GitHub CI is required before further merges. Do not claim a new signed APK, physical USB/DeX acceptance or complete roadmap. Signing secrets remain unverified/incomplete per prior evidence.
+- Old dirty worktrees remain preserved, not overwritten. Remaining review and roadmap work: deeper task/process evidence, richer workflow/smoke capture, broader resolver/remote orchestration, voice/model and vehicle/device-specific acceptance. Canonical roadmap is still mandatory.

@@ -21,6 +21,18 @@ class UsbPermissionBridgePolicyTest {
             UsbPermissionBridgePolicy.parse("request " + "a".repeat(400)))
     }
 
+    @Test fun rejectsTruncatedOversizedAndAmbiguousFraming() {
+        fun read(raw: String) = UsbPermissionBridgePolicy.readCommand(raw.byteInputStream())
+        assertEquals(UsbPermissionBridgePolicy.Command.List, read("list\r\n"))
+        assertEquals(UsbPermissionBridgePolicy.Command.Request("0403:6001"), read("request 0403:6001\n"))
+        assertEquals(UsbPermissionBridgePolicy.Command.Invalid, read("list"))
+        assertEquals(UsbPermissionBridgePolicy.Command.Invalid, read("list unexpected\n"))
+        assertEquals(UsbPermissionBridgePolicy.Command.Invalid, read("help unexpected\n"))
+        assertEquals(UsbPermissionBridgePolicy.Command.Invalid, read("list" + " ".repeat(300) + "\n"))
+        assertEquals(UsbPermissionBridgePolicy.Command.Invalid, read("list\u0000\n"))
+        assertEquals(UsbPermissionBridgePolicy.Command.Invalid, UsbPermissionBridgePolicy.parse("list" + " ".repeat(300)))
+    }
+
     @Test fun helpDocumentsAndroidApprovalAndSerialBridge() {
         val text = UsbPermissionBridgePolicy.help()
         assertTrue(text.contains("Android approval is always required"))
