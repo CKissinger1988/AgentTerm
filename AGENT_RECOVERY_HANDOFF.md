@@ -4,8 +4,8 @@ Updated: 2026-12-30
 ## Resume immediately
 Repository: https://github.com/CKissinger1988/ClydeVibe
 Default branch: main. Package: dev.clydevibe.
-Recent commit observed through GitHub: 2c8ee10c65aa5c1c356d25a4c441f61bdd6bc9a8 (verify actual branch HEAD).
-Fetch all refs, inspect git status and existing local work before pulling; preserve uncommitted changes. Locate authoritative roadmap and prior handoff documents throughout the repository and previous workspace. Root HANDOFF.md and ROADMAP.md were not found in this session. This recovery document supplements rather than replaces existing requirements.
+Recent merged main baseline: 08f2935b9f994ad0465d2a963d0c86d92ba2a6b0 (verify actual branch HEAD).
+Fetch all refs, inspect git status and existing local work before pulling; preserve uncommitted changes. Locate authoritative roadmap and prior handoff documents throughout the repository and previous workspace. Authoritative documents are `docs/CODEX_HANDOFF.md` and `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`. This recovery document supplements rather than replaces existing requirements.
 
 ## Execution
 Review every change since the previous handoff; fix regressions and improve weak implementations. Complete every roadmap item without silently removing, deferring or replacing existing functionality. Review, fix, test and merge outstanding PRs. Commit and push tested milestones; update handoff and roadmap with exact evidence. Use lower-cost agents for suitable tasks when available, targeted searches, incremental tests and concise context. Avoid repetitive status messages and unnecessary token expenditure.
@@ -20,5 +20,26 @@ Launch crashes, proot execve/function-not-implemented and missing ELF interprete
 ## Build and acceptance
 Verify access to both test and release signing credentials in the actual development environment without printing secrets; report verified certificate fingerprints and configuration status only. Do not invent credentials or rotate signing keys without authorization. Preserve update compatibility. Merge intended changes before building; produce one APK per test release and provide direct APK download link. Run build, unit/integration tests and applicable UI tests; record actual results. All releases remain alpha until stable signing is configured. User performs real Galaxy hardware testing. Mobile success was reported on 2026-12-29 for an earlier build, not necessarily current HEAD. Final acceptance requires Samsung DeX with physical keyboard and mouse; CI alone is insufficient. Prior instruction allows completing roadmap development before final signing/DeX acceptance, not bypassing those gates for stable release.
 
-## Current session facts
-GitHub access confirmed with pull/push/admin permissions. No source changes, builds, tests, PR merges or signing verification performed in this session. Full development environment unavailable. Local work from other agents cannot be confirmed here. Do not claim roadmap completion. Resume from actual repository state and existing handoff evidence, not assumptions.
+## Current session facts — lead continuation, 2026-12-30
+
+The lead reviewed the previous agent's cumulative changes, preserved older dirty worktrees, corrected regressions, and submitted the following fixes. Check current PR heads and CI before merging, since status below is a point-in-time snapshot.
+
+| PR | Scope | CI run | State at handoff update |
+|---|---|---|---|
+| #209 | Task execution clues, bounds and safe editor navigation | 52897647259 | Merged `741e5fc` |
+| #213 | USB bridge status UI | 52897093544 | Merged `79dd981` |
+| #214 | One-shot USB permission callback, attached-device validation, serialized control channel | 52898747682 | In progress |
+| #215 | Remote artifact bounded decode, worker-thread hashing, exclusive save | 52897781620 | Merged `0e93acf` |
+| #216 | Semantic Gradle version catalog mutation safeguards | 52897954982 | In progress |
+| #217 | Composer/Cargo/Gemfile lockfile consistency accuracy | 52898203124 | In progress |
+| #218 | HTML asset lookup: exact attributes, skip comments/raw text | 52898280622 | In progress |
+| #219 | Cargo/Pipfile/Pyproject semantic TOML checks | 52898537421 | Merged `08f2935` |
+| #220 | Process stop validates stable start identity rather than changing elapsed time | 52899282942 | In progress |
+| #221 | Maven/Gemfile semantic integrity | 52899148947 | In progress |
+| #222 | Cargo root normal/dev/build dependency section selection | 52899747009 | In progress |
+
+Local shell helper suite passed repeatedly. Direct embedded Python fixtures passed for Gradle catalog (6), TOML editors (13), Maven/Gemfile (6), and Cargo sections (5). Process identity was exercised against a disposable Linux process, including refusal of stale identity and successful termination after elapsed time advanced. Git diff whitespace checks passed. Lower-cost agents performed scoped HTML/TOML review; lead verified changes before pushing. Local Gradle 8.9 download is blocked and this environment lacks Android SDK; require GitHub CI for Android compilation, unit tests, APK and runtime checks. Do not merge a failed or stale head.
+
+No new APK or physical acceptance from this session. Prior repository signing-secret check found a complete stable-secret name set but only the test keystore secret, not test password/alias secrets; actual keys and certificates were not verified. Do not expose credentials. All builds remain Alpha.
+
+Next: resolve any CI failures/conflicts, merge passing heads, refresh this snapshot and canonical handoff; continue independent debugging and process evidence, workflow/smoke automation, dependency resolution, remote orchestration, voice/model integration and validated vehicle/device capabilities per the full roadmap. Preserve all existing features. CSS preview parsing still needs further regression review. Actual Galaxy/DeX, USB, SSH, notification, vehicle and signed-update acceptance remain explicitly unverified.
