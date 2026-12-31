@@ -5469,6 +5469,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             return
         }
         if (canonical == activeFile) {
+            if (line != null && activePanel != WorkspacePanel.EDITOR) {
+                activePanel = WorkspacePanel.EDITOR
+                renderWorkspace()
+            }
             selectEditorLine(line)
             return
         }

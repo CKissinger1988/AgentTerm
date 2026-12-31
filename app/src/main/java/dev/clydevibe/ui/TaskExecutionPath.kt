@@ -33,7 +33,7 @@ internal object TaskExecutionPath {
 
     fun analyze(output: String): Analysis {
         val lines = DebugAssist.redact(output.take(MAX_CHARS)).lineSequence().take(MAX_LINES)
-            .map { line -> line.trim().filterNot { it.isISOControl() }.take(400) }.toList()
+            .map { line -> line.trim().filterNot { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }.take(400) }.toList()
         val failedTasks = linkedSetOf<String>()
         val trail = ArrayDeque<String>()
         val locations = linkedSetOf<SourceLocation>()
@@ -51,7 +51,7 @@ internal object TaskExecutionPath {
             gradleTask.matchEntire(raw)?.let { hit ->
                 val name = hit.groupValues[1].take(160)
                 val status = hit.groupValues[2]
-                if ("FAILED" in status) failedTasks += name
+                if ("FAILED" in status && failedTasks.size < 80) failedTasks += name
                 if (trail.size >= MAX_TRAIL) trail.removeFirst()
                 trail.addLast(name + if (status.isBlank()) "" else " $status")
                 return@let

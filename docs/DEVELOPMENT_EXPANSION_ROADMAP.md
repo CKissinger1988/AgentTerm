@@ -119,7 +119,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** after a successful reviewed Android smoke command, require one emitted reviewed-APK SHA-256, screenshot SHA-256 and capture path; verify the digest against the safely resolved exact capture off the UI thread and record bounded PNG-content evidence separately from command-exit evidence. Uniform or unsupported/invalid captures are blocked sampled-content checks. Pixel variation does not establish expected UI, hardware acceptance or release approval. Manual screenshot verification and user-reported checks remain available.
 
-**Remaining:** direct Android USB permission forwarding into the Linux environment. Wireless debugging still requires the device owner's pairing approval; no Android authorization is bypassed.
+- Localhost-only USB permission control bridge for Linux sessions (`clydevibe-usb` / localhost control port) can list attached USB serial devices, report permission state, and trigger the normal Android USB permission dialog; no Android permission is bypassed and raw `/dev/bus/usb` is not exposed into PRoot. Serial data remains on the existing localhost bridge after approval. On-device USB permission flow still requires physical-device validation.
+
+**Remaining:** physical-device validation of the USB permission bridge and broader device workflows. Wireless debugging still requires the device owner's pairing approval; no Android authorization is bypassed.
 
 ### Phase 6 — Development workbenches
 **Partially implemented**
@@ -314,7 +316,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Reviewed project-specific Gradle release signing configuration. **IDE → ⋮ → Release signing config** (and the command palette) validates a key alias and absolute keystore path, then reviews the exact new `app/clydevibe-signing.gradle` shared script and one apply line for an `app/build.gradle` or `app/build.gradle.kts` module. The script reads passwords only from `CLYDEVIBE_SIGNING_STORE_PASSWORD` and `CLYDEVIBE_SIGNING_KEY_PASSWORD` environment variables and fails release tasks when signing is not ready. Application rechecks the exact inspected build-file SHA-256, creates the script without overwrite, appends the single line, and removes the new script if the build file changed. Existing signing configuration, an existing script file, symbolic links, both Groovy and Kotlin build files, missing `android { }` blocks and changed inputs are refused. No password is stored in project files, no release build is run, and ClydeVibe's own release signing is unchanged. Post-handoff correction: Kotlin build files apply the same dynamic Groovy script instead of relying on unavailable Kotlin applied-script Android accessors. Existing legacy scripts are preserved, not overwritten; release task guarding also covers direct packaging, signing, install and flavored release tasks.
 
-**Remaining:** direct Android USB permission forwarding into Linux, reviewed project-specific Gradle signing configuration (implemented slice listed above; pending Codex review), and richer app-run/debug feedback and instrumentation.
+- Localhost-only USB permission forwarding/control for Linux sessions is implemented (`clydevibe-usb`, localhost control port) to list/status/request Android USB serial permission via the normal system dialog; no permission bypass and no raw `/dev/bus/usb` exposure into PRoot. Real-device validation remains required.
+
+**Remaining:** physical-device validation of USB permission forwarding, reviewed project-specific Gradle signing configuration (implemented slice listed above; pending Codex review), and richer app-run/debug feedback and instrumentation.
 
 ## Next implementation priorities
 

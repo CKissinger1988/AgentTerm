@@ -80,4 +80,10 @@ class TaskExecutionPathTest {
         assertTrue(rendered.contains("Only the first 10 failed tests"))
         assertTrue(rendered.length < 5_000)
     }
+    @Test fun boundsFailedTasksFromGradleTaskStatusLines() {
+        val output = (1..200).joinToString("\n") { "> Task :app:task$it FAILED" }
+        val analysis = TaskExecutionPath.analyze(output)
+        assertEquals(80, analysis.failedTasks.size)
+        assertEquals(12, analysis.taskTrail.size)
+    }
 }
