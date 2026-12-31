@@ -83,6 +83,24 @@ internal object LockfileConsistencyCheck {
         """^(?:target(?:\s|\()|platform(?:\s|\(|:)|source(?:\s|\(|:)|use_frameworks!|end|do)\b?.*$""",
     )
     private val podLockEntry = Regex("""^  - ([^(\s]+(?:/[^(\s]+)?)(?: \(([^)]+)\))?(?::)?\s*$""")
+    private val mixDepName = Regex("""[a-z][a-z0-9_]{0,63}""")
+    private val mixExactVersion = Regex("""[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?""")
+    private val mixDepsFn = Regex("""\b(defp|def)\s+deps\b""")
+    private val mixDepsInline = Regex("""\b(?:defp|def)\s+deps\s*,\s*do:\s*(.+)$""")
+    private val mixDepExactTuple = Regex(
+        """^\s*\{:([a-z][a-z0-9_]{0,63})\s*,\s*"([0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?)"\s*\},?\s*$""",
+    )
+    private val mixDepEqTuple = Regex(
+        """^\s*\{:([a-z][a-z0-9_]{0,63})\s*,\s*"==\s+([0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?)"\s*\},?\s*$""",
+    )
+    private val mixDepTwoString = Regex("""^\s*\{:([a-z][a-z0-9_]{0,63})\s*,\s*"([^"]*)"\s*\},?\s*$""")
+    private val mixDepOptionTuple = Regex("""^\s*\{:([a-z][a-z0-9_]{0,63})\s*,\s*"[^"]*"\s*,.+},?\s*$""")
+    private val mixDepSourceTuple = Regex(
+        """^\s*\{:([a-z][a-z0-9_]{0,63})\s*,\s*(github|path|git):\s*.+},?\s*$""",
+    )
+    private val mixDepTupleStart = Regex("""^\s*\{:\s*[a-z]""")
+    private val mixLockEntry = Regex("""^"([a-z][a-z0-9_]{0,63})"\s*:\s*(\{.+)\s*,?\s*$""")
+    private val mixLockHexValue = Regex("""^\{:hex,\s*:([a-z][a-z0-9_]{0,63}),\s*"([^"]+)"\s*[,]""")
 
     fun inspectAll(root: File): Report {
         val project = runCatching { root.canonicalFile }.getOrElse {
@@ -164,11 +182,18 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "mix.lock"))) {
+            val outcome = runCatching { checkMix(project) }.getOrElse {
+                Outcome(emptyList(), "Mix: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock or uv.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
                 "root build.gradle or build.gradle.kts with gradle.lockfile, a root *.csproj with packages.lock.json, " +
-                "pubspec.yaml with pubspec.lock, or Podfile with Podfile.lock)."
+                "pubspec.yaml with pubspec.lock, Podfile with Podfile.lock, or mix.exs with mix.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -2840,6 +2865,144 @@ internal object LockfileConsistencyCheck {
             if (++count > MAX_LOCK_ENTRIES) error("Too many lock entries")
         }
         require(podsSeen) { "Missing PODS section" }
+        return result
+    }
+
+    private data class MixDepDecl(val name: String, val exactVersion: String?)
+
+    private fun checkMix(project: File): Outcome {
+        val manifestFile = File(project, "mix.exs")
+        val lockFile = File(project, "mix.lock")
+        if (!present(manifestFile)) return Outcome(emptyList(), "Mix: no mix.exs present.")
+        val declared = parseMixExs(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseMixLock(readText(lockFile, LOCK_BYTES))
+        val rows = declared.map { decl ->
+            val lockVersion = locked[decl.name]
+            val status = when {
+                lockVersion == null -> Status.MISSING_FROM_LOCK
+                decl.exactVersion == null -> Status.UNCHECKED
+                lockVersion == decl.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("Mix", "dep", decl.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "Mix",
+            rows,
+            "Only supported mix.exs deps tuples with exact hex versions compare with mix.lock :hex entries; " +
+                "requirement operators, path, git, github and keyword options are unchecked. " +
+                "Non-hex lock sources, lock-only packages, transitive dependencies, and full resolution are not compared. " +
+                "No mix, elixir or network command was executed.",
+        )
+    }
+
+    private fun parseMixExs(text: String): List<MixDepDecl> {
+        val result = mutableListOf<MixDepDecl>()
+        val seen = mutableSetOf<String>()
+        var foundDeps = false
+        var bodyDepth = 0
+        for (raw in text.lineSequence()) {
+            val trimmed = raw.substringBefore('#').trim()
+            if (trimmed.isEmpty()) continue
+            if (!foundDeps) {
+                if (!mixDepsFn.containsMatchIn(trimmed)) continue
+                foundDeps = true
+                val inline = mixDepsInline.find(trimmed)
+                if (inline != null) {
+                    appendMixDepLines(listOf(inline.groupValues[1]), result, seen)
+                    return result
+                }
+                require(trimmed.contains(" do")) { "Unsupported deps function form" }
+                bodyDepth = 1
+                appendMixDepLines(listOf(trimmed), result, seen)
+                continue
+            }
+            bodyDepth += mixKeywordDelta(trimmed, "do")
+            bodyDepth -= mixKeywordDelta(trimmed, "end")
+            if (bodyDepth <= 0) break
+            appendMixDepLines(listOf(trimmed), result, seen)
+        }
+        require(foundDeps) { "Missing deps function" }
+        return result
+    }
+
+    private fun mixKeywordDelta(line: String, keyword: String): Int {
+        var count = 0
+        var index = 0
+        while (true) {
+            val hit = line.indexOf(keyword, index)
+            if (hit < 0) break
+            val before = hit == 0 || !line[hit - 1].isLetterOrDigit() && line[hit - 1] != '_'
+            val after = hit + keyword.length >= line.length ||
+                (!line[hit + keyword.length].isLetterOrDigit() && line[hit + keyword.length] != '_')
+            if (before && after) count++
+            index = hit + keyword.length
+        }
+        return count
+    }
+
+    private fun appendMixDepLines(lines: List<String>, result: MutableList<MixDepDecl>, seen: MutableSet<String>) {
+        for (line in lines) {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty() || trimmed == "[" || trimmed == "]" || trimmed == "],") continue
+            if (!mixDepTupleStart.containsMatchIn(trimmed)) continue
+            val decl = parseMixDepTuple(trimmed)
+            require(mixDepName.matches(decl.name))
+            require(seen.add(decl.name)) { "Duplicate mix dependency" }
+            result += decl
+            require(result.size <= MAX_DECLARATIONS)
+        }
+    }
+
+    private fun parseMixDepTuple(trimmed: String): MixDepDecl {
+        mixDepExactTuple.matchEntire(trimmed)?.let { hit ->
+            val name = hit.groupValues[1]
+            val version = hit.groupValues[2]
+            require(mixExactVersion.matches(version))
+            return MixDepDecl(name, version)
+        }
+        mixDepEqTuple.matchEntire(trimmed)?.let { hit ->
+            val name = hit.groupValues[1]
+            val version = hit.groupValues[2]
+            require(mixExactVersion.matches(version))
+            return MixDepDecl(name, version)
+        }
+        if (mixDepOptionTuple.matches(trimmed) || mixDepSourceTuple.matches(trimmed)) {
+            val name = Regex("""^\s*\{:([a-z][a-z0-9_]{0,63})""").find(trimmed)?.groupValues?.get(1)
+                ?: error("Unsupported mix dependency")
+            return MixDepDecl(name, null)
+        }
+        mixDepTwoString.matchEntire(trimmed)?.let { hit ->
+            return MixDepDecl(hit.groupValues[1], null)
+        }
+        error("Unsupported mix dependency")
+    }
+
+    private fun parseMixLock(text: String): Map<String, String> {
+        val trimmed = text.trim()
+        require(trimmed.startsWith("%{") && trimmed.endsWith("}")) { "Invalid mix.lock envelope" }
+        val result = linkedMapOf<String, String>()
+        val seenKeys = mutableSetOf<String>()
+        var entryCount = 0
+        for (raw in text.lineSequence()) {
+            val line = raw.substringBefore('#').trim()
+            if (line.isEmpty() || line == "%{" || line == "}" || line == "},") continue
+            val hit = mixLockEntry.matchEntire(line) ?: error("Malformed mix.lock entry")
+            val key = hit.groupValues[1]
+            val value = hit.groupValues[2].trim()
+            require(mixDepName.matches(key))
+            require(seenKeys.add(key)) { "Duplicate mix.lock key" }
+            if (value.startsWith("{:hex,")) {
+                val hex = mixLockHexValue.find(value) ?: error("Malformed mix.lock hex entry")
+                require(hex.groupValues[1] == key) { "mix.lock hex atom does not match key" }
+                val version = hex.groupValues[2]
+                require(mixExactVersion.matches(version))
+                require(result.put(key, version) == null) { "Duplicate mix.lock hex entry" }
+                if (++entryCount > MAX_LOCK_ENTRIES) error("Too many lock entries")
+            } else {
+                require(value.startsWith("{:")) { "Unsupported mix.lock entry" }
+            }
+        }
         return result
     }
 }
