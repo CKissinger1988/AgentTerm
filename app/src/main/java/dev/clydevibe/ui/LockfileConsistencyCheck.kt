@@ -387,6 +387,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "mise.lock"))) {
+            val outcome = runCatching { checkMiseLock(project) }.getOrElse {
+                Outcome(emptyList(), "mise: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -395,7 +402,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, or pyproject.toml with pylock.toml)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, or mise.toml with mise.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -7499,4 +7506,191 @@ internal object LockfileConsistencyCheck {
     private val pylockVersion = Regex("""[A-Za-z0-9][A-Za-z0-9._+-]{0,127}""")
     private data class PylockDecl(val name: String, val exactVersion: String?)
     private data class PylockLock(val version: String?, val conflict: Boolean)
+
+    /** Compares root mise.toml tool requests with mise.lock versions. */
+    private fun checkMiseLock(project: File): Outcome {
+        val plain = File(project, "mise.toml")
+        val dotted = File(project, ".mise.toml")
+        val hasPlain = present(plain)
+        val hasDotted = present(dotted)
+        require(!(hasPlain && hasDotted)) { "Both mise.toml and .mise.toml are present" }
+        if (!hasPlain && !hasDotted) return Outcome(emptyList(), "mise: no mise.toml present.")
+        require(!present(File(project, "mise.local.toml")) && !present(File(project, ".mise.local.toml"))) {
+            "mise local override is present"
+        }
+        val manifestFile = if (hasPlain) plain else dotted
+        val declared = parseMiseManifest(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parseMiseLock(readText(File(project, "mise.lock"), LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val entry = locked[dep.name]
+            val status = when {
+                entry == null -> Status.MISSING_FROM_LOCK
+                entry.conflict -> Status.UNCHECKED
+                dep.exactVersion == null -> Status.UNCHECKED
+                entry.version == dep.exactVersion -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("mise", "tools", dep.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "mise",
+            rows,
+            "mise.toml tool requests compare with mise.lock versions as written. " +
+                "A dotted exact version compares with the locked version. " +
+                "A prefix, latest, or other request stays unchecked when the lock contains the tool. " +
+                "Quoted backend names and inline version tables are read. " +
+                "Local overrides, platforms, checksums, specifiers, lock-only tools, and full resolution are not compared. " +
+                "No mise or package manager command was executed.",
+        )
+    }
+
+    private fun parseMiseManifest(text: String): List<MiseDecl> {
+        val result = mutableListOf<MiseDecl>()
+        val seen = mutableSetOf<String>()
+        var inTools = false
+        var multiline = false
+        for (raw in text.lineSequence()) {
+            if (multiline) {
+                if (raw.contains("\"\"\"") || raw.contains("'''")) multiline = false
+                continue
+            }
+            if (raw.contains("\"\"\"") || raw.contains("'''")) {
+                val triples = raw.split("\"\"\"").size - 1 + raw.split("'''").size - 1
+                if (triples % 2 == 1) {
+                    require(!inTools) { "Unsupported mise.toml multiline string" }
+                    multiline = true
+                    continue
+                }
+            }
+            val line = stripMiseComment(raw).trim()
+            if (line.isEmpty()) continue
+            if (line.startsWith("[") && line.endsWith("]") && !line.startsWith("[[")) {
+                inTools = line == "[tools]"
+                continue
+            }
+            if (!inTools) continue
+            val assignment = miseAssignment.matchEntire(line) ?: error("Unsupported mise.toml tool")
+            val name = assignment.groupValues[1].ifEmpty { assignment.groupValues[2] }
+            require(miseName.matches(name)) { "Unsupported mise.toml tool name" }
+            require(seen.add(name)) { "Duplicate mise.toml tool" }
+            result += MiseDecl(name, miseExactRequest(assignment.groupValues[3].trim()))
+            require(result.size <= MAX_DECLARATIONS) { "Too many mise.toml tools" }
+        }
+        require(!multiline) { "Unterminated mise.toml string" }
+        return result
+    }
+
+    private fun miseExactRequest(value: String): String? {
+        val request = when {
+            value.startsWith('"') || value.startsWith('\'') -> miseQuoted(value)
+            value.startsWith("{") && value.endsWith("}") -> {
+                val version = miseInlineVersion.find(value) ?: return null
+                version.groupValues[1].ifEmpty { version.groupValues[2] }
+            }
+            value.startsWith("[") && value.endsWith("]") -> return null
+            else -> error("Unsupported mise.toml tool value")
+        }
+        return request.takeIf { miseExactVersion.matches(it) }
+    }
+
+    private fun parseMiseLock(text: String): Map<String, MiseLock> {
+        val result = linkedMapOf<String, MiseLock>()
+        var lockVersion: Int? = null
+        var sawLockVersion = false
+        var current: String? = null
+        var version: String? = null
+        var entries = 0
+        var arrayLines = 0
+        var inArray = false
+        fun finish() {
+            require(!inArray) { "Unterminated mise.lock array" }
+            val name = current ?: return
+            require(version != null && miseLockVersion.matches(version!!)) { "mise.lock tool is missing a version" }
+            val previous = result[name]
+            result[name] = when {
+                previous == null -> MiseLock(version, false)
+                previous.conflict || previous.version != version -> MiseLock(previous.version, true)
+                else -> previous
+            }
+            current = null
+            version = null
+        }
+        for (raw in text.lineSequence()) {
+            val line = stripMiseComment(raw).trim()
+            if (line.isEmpty()) continue
+            if (inArray) {
+                arrayLines++
+                require(arrayLines <= 64 && line.length <= 512) { "mise.lock array is too long" }
+                if (line == "]" || line.endsWith("]")) inArray = false
+                else require(miseLockArrayItem.matches(line)) { "Unsupported mise.lock array item" }
+                continue
+            }
+            if (line.startsWith("[[") || (line.startsWith("[") && line.endsWith("]"))) {
+                finish()
+                val tool = miseLockTool.matchEntire(line)
+                if (tool != null) {
+                    val name = tool.groupValues[1].ifEmpty { tool.groupValues[2] }
+                    require(miseName.matches(name)) { "Unsupported mise.lock tool name" }
+                    current = name
+                    entries++
+                    require(entries <= MAX_LOCK_ENTRIES) { "Too many mise.lock tools" }
+                }
+                continue
+            }
+            if (current == null) {
+                val versionLine = miseLockfileVersion.matchEntire(line)
+                if (versionLine != null) {
+                    require(!sawLockVersion) { "Duplicate mise.lock version" }
+                    sawLockVersion = true
+                    lockVersion = versionLine.groupValues[1].toInt()
+                    require(lockVersion in 0..8) { "Unsupported mise.lock version" }
+                }
+                continue
+            }
+            val openArray = miseLockOpenArray.matchEntire(line)
+            if (openArray != null) {
+                inArray = true
+                arrayLines = 0
+                continue
+            }
+            val field = miseLockField.matchEntire(line) ?: error("Unsupported mise.lock tool field")
+            if (field.groupValues[1] == "version") {
+                require(version == null) { "Duplicate mise.lock tool version" }
+                version = field.groupValues[2].ifEmpty { field.groupValues[3] }
+            }
+        }
+        finish()
+        return result
+    }
+
+    private fun stripMiseComment(line: String): String {
+        var quote: Char? = null
+        for (index in line.indices) {
+            val char = line[index]
+            if (quote == null && (char == '"' || char == '\'')) quote = char
+            else if (char == quote) quote = null
+            if (char == '#' && quote == null) return line.substring(0, index)
+        }
+        require(quote == null) { "Unterminated mise string" }
+        return line
+    }
+
+    private fun miseQuoted(value: String): String {
+        val match = Regex("""^(?:\"([^\"\\\\]*)\"|'([^'\\\\]*)')$""").matchEntire(value)
+            ?: error("Unsupported mise string")
+        return match.groupValues[1].ifEmpty { match.groupValues[2] }
+    }
+
+    private val miseName = Regex("""[A-Za-z0-9][A-Za-z0-9._:/+-]{0,191}""")
+    private val miseExactVersion = Regex("""v?[0-9]+(?:\.[0-9]+){1,4}(?:[-+][0-9A-Za-z.-]+)?""")
+    private val miseLockVersion = Regex("""[A-Za-z0-9][A-Za-z0-9._+-]{0,127}""")
+    private val miseAssignment = Regex("""^(?:([A-Za-z0-9][A-Za-z0-9._:/+-]*)|"([^"]+)")\s*=\s*(.+)$""")
+    private val miseInlineVersion = Regex("""(?:^|[,{]\s*)version\s*=\s*(?:\"([^\"\\\\]*)\"|'([^'\\\\]*)')""")
+    private val miseLockTool = Regex("""^\[\[tools\.(?:([A-Za-z0-9][A-Za-z0-9._:/+-]*)|"([^"]+)")\]\]$""")
+    private val miseLockfileVersion = Regex("""^lockfile_version\s*=\s*([0-9]+)$""")
+    private val miseLockField = Regex("""^([A-Za-z0-9_-]+)\s*=\s*(?:\"([^\"\\\\]*)\"|'([^'\\\\]*)'|\{.*}|\[.*]|true|false|[0-9]+)$""")
+    private val miseLockOpenArray = Regex("""^[A-Za-z0-9_-]+\s*=\s*\[$""")
+    private val miseLockArrayItem = Regex("""^(?:\"[^\"\\\\]*\"|'[^'\\\\]*'),?$""")
+    private data class MiseDecl(val name: String, val exactVersion: String?)
+    private data class MiseLock(val version: String?, val conflict: Boolean)
 }
