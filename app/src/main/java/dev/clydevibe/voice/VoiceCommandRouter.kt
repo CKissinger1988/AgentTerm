@@ -64,6 +64,7 @@ object VoiceCommandRouter {
         Action.SHOW_GIT_CHANGES, Action.SHOW_TASKS, Action.SHOW_PROJECT_INTELLIGENCE,
         Action.SHOW_DEVICE_HISTORY, Action.SHOW_AGENT_WORKTREES, Action.SHOW_CHECKPOINTS,
         Action.SHOW_GIT_BRANCHES, Action.SHOW_PULL_REQUESTS, Action.SHOW_GIT_CONFLICTS,
+        Action.REVIEW_REPAIR_PATCH,
         Action.OPEN_ANDROID_DEVICE, Action.BUILD_HELP, Action.TEST_HELP -> ideRoute(action)
         else -> null
     }

@@ -108,7 +108,8 @@ class VoiceCommandRouterTest {
         val accepted = mapOf("show project files" to "files", "open file src/Main.kt" to "open_file",
             "search project for MainActivity" to "search_query", "show git changes" to "changes",
             "show tasks" to "tasks", "show device test history" to "device_history", "build help" to "tasks",
-            "open device testing" to "android_device", "show checkpoints" to "snapshots")
+            "open device testing" to "android_device", "show checkpoints" to "snapshots",
+            "review repair patch" to "review_patch", "open patch review" to "review_patch")
         accepted.forEach { (spoken, route) ->
             assertEquals(route, VoiceCommandRouter.secondaryWorkbenchRoute(VoiceCommandRouter.parse(spoken)))
         }
