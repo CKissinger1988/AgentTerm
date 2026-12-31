@@ -3263,7 +3263,12 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val identity = TaskReproductionPolicy.repairIdentity(head, patch.text) ?: return
         val receipt = readRepairReview(identity)
         val preview = TextView(this).apply {
-            val review = receipt?.let { "${it.outcome.label} · ${it.reviewer.kind} session #${it.reviewer.id} · ${it.transport.label}" } ?: "No peer review recorded"
+            val review = receipt?.let {
+                val captured = it.response?.let { evidence ->
+                    " · captured response ${evidence.verdict?.label ?: "without a single verdict"} · excerpt SHA-256 ${evidence.digest}"
+                }.orEmpty()
+                "${it.outcome.label} · ${it.reviewer.kind} session #${it.reviewer.id} · ${it.transport.label}$captured"
+            } ?: "No peer review recorded"
             text = "Checked HEAD: $head\nPatch SHA-256: ${identity.digest}\n$review (advisory)\nOperations:\n${patch.changes.joinToString("\n") { it.description }}\n\n${patch.text}"
             textSize = 12f
             typeface = Typeface.MONOSPACE
@@ -3374,8 +3379,13 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val author = agent("author")
         val reviewer = agent("reviewer")
         if (!RepairPeerReview.distinct(author, reviewer)) return@runCatching null
+        val response = RepairPeerReview.restoreResponse(
+            item.optString("responseDigest"), item.optString("responseExcerpt"),
+            item.optString("responseVerdict"), item.optLong("responseCapturedAt"), identity,
+        )
         RepairPeerReview.Receipt(identity, author, reviewer, item.getLong("requestedAt"), RepairPeerReview.Outcome.valueOf(item.getString("outcome")),
-            runCatching { RepairPeerReview.Transport.valueOf(item.optString("transport")) }.getOrDefault(RepairPeerReview.Transport.LEGACY))
+            runCatching { RepairPeerReview.Transport.valueOf(item.optString("transport")) }.getOrDefault(RepairPeerReview.Transport.LEGACY),
+            response)
     }.getOrNull()
 
     private fun writeRepairReview(receipt: RepairPeerReview.Receipt) {
@@ -3384,6 +3394,12 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             put("requestedAt", receipt.requestedAt); put("outcome", receipt.outcome.name); put("transport", receipt.transport.name)
             put("authorId", receipt.author.id); put("authorStart", receipt.author.startedAt); put("authorKind", receipt.author.kind)
             put("reviewerId", receipt.reviewer.id); put("reviewerStart", receipt.reviewer.startedAt); put("reviewerKind", receipt.reviewer.kind)
+            receipt.response?.let { evidence ->
+                put("responseDigest", evidence.digest)
+                put("responseExcerpt", evidence.excerpt)
+                put("responseCapturedAt", evidence.capturedAt)
+                evidence.verdict?.let { put("responseVerdict", it.name) }
+            }
         }
         getSharedPreferences("repair_peer_review", MODE_PRIVATE).edit().putString(projectRoot.absolutePath, item.toString()).apply()
     }
@@ -3391,18 +3407,53 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun showRepairReviewOutcome(patch: ReviewedRepairPatch.Patch, identity: TaskReproductionPolicy.RepairIdentity,
                                         failure: TaskHistoryEntry?, receipt: RepairPeerReview.Receipt) {
         val outcomes = listOf(RepairPeerReview.Outcome.APPROVED, RepairPeerReview.Outcome.CHANGES, RepairPeerReview.Outcome.INCONCLUSIVE)
+        val actions = outcomes.map { it.label } + listOf("Capture reviewer response", "Request new peer review")
         AlertDialog.Builder(this).setTitle("Record personally reviewed outcome (advisory)")
-            .setItems((outcomes.map { it.label } + "Request new peer review").toTypedArray()) { _, index ->
-                if (index == outcomes.size) requestRepairPeerReview(patch, identity, failure)
-                else {
-                    outcomes.getOrNull(index)?.let { outcome ->
-                        val updated = RepairPeerReview.updateOutcome(readRepairReview(identity), receipt, outcome)
-                        if (updated != null) writeRepairReview(updated)
-                        else Toast.makeText(this, "Review request changed. Reopen the current receipt before recording an outcome.", Toast.LENGTH_LONG).show()
+            .setItems(actions.toTypedArray()) { _, index ->
+                when {
+                    index == outcomes.size -> captureRepairReviewResponse(patch, identity, failure, receipt)
+                    index == outcomes.size + 1 -> requestRepairPeerReview(patch, identity, failure)
+                    else -> {
+                        outcomes.getOrNull(index)?.let { outcome ->
+                            val updated = RepairPeerReview.updateOutcome(readRepairReview(identity), receipt, outcome)
+                            if (updated != null) writeRepairReview(updated)
+                            else Toast.makeText(this, "Review request changed. Reopen the current receipt before recording an outcome.", Toast.LENGTH_LONG).show()
+                        }
+                        showCheckedRepairPatch(patch, identity.head, failure)
                     }
-                    showCheckedRepairPatch(patch, identity.head, failure)
                 }
             }.setNegativeButton("Back") { _, _ -> showCheckedRepairPatch(patch, identity.head, failure) }.show()
+    }
+
+    private fun captureRepairReviewResponse(patch: ReviewedRepairPatch.Patch, identity: TaskReproductionPolicy.RepairIdentity,
+                                            failure: TaskHistoryEntry?, receipt: RepairPeerReview.Receipt) {
+        val reviewer = terminalService?.sessions?.firstOrNull {
+            it.id == receipt.reviewer.id && it.startedAtMs == receipt.reviewer.startedAt &&
+                it.kind.label == receipt.reviewer.kind && it.isRunning && !it.userClosed
+        }
+        if (reviewer == null) {
+            Toast.makeText(this, "The reviewer session is no longer available. Captured response was not recorded.", Toast.LENGTH_LONG).show()
+            showRepairReviewOutcome(patch, identity, failure, receipt)
+            return
+        }
+        val transcript = synchronized(reviewer.emulator.lock) {
+            val end = (reviewer.emulator.totalLines() - 1).coerceAtLeast(0)
+            val start = (reviewer.emulator.totalLines() - TerminalService.SCROLLBACK_LINES).coerceAtLeast(0)
+            reviewer.emulator.getText(start, 0, end, (reviewer.emulator.cols - 1).coerceAtLeast(0))
+        }
+        val handoff = RepairPeerReview.prompt(patch, identity)
+        val evidence = handoff?.let { RepairPeerReview.captureResponse(transcript, identity, System.currentTimeMillis(), it) }
+        val updated = evidence?.let { RepairPeerReview.attachResponse(readRepairReview(identity), receipt, it) }
+        if (updated == null) {
+            Toast.makeText(this, "Reviewer output did not cite the checked HEAD and patch digest outside the handoff prompt. Nothing was recorded.", Toast.LENGTH_LONG).show()
+            showRepairReviewOutcome(patch, identity, failure, receipt)
+            return
+        }
+        writeRepairReview(updated)
+        AlertDialog.Builder(this).setTitle("Captured reviewer response (advisory)")
+            .setMessage("This excerpt is bound to the checked patch identity. It does not prove the reviewer is independent, and it does not approve applying the patch.\n\n${updated.response?.verdict?.label ?: "No single verdict line was found."}\nExcerpt SHA-256: ${updated.response?.digest}")
+            .setPositiveButton("Back") { _, _ -> showCheckedRepairPatch(patch, identity.head, failure) }
+            .show()
     }
 
     private fun confirmRepairVerification(failure: TaskHistoryEntry, patch: ReviewedRepairPatch.Patch, head: String) {
