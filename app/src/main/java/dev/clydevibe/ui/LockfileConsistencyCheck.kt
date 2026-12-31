@@ -530,6 +530,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "luarocks.lock"))) {
+            val outcome = runCatching { checkLuarocksLock(project) }.getOrElse {
+                Outcome(emptyList(), "luarocks: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -538,7 +545,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot or carton.lock, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, requirements.txt with requirements.lock, xmake.lua with xmake-requires.lock, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, spago.yaml with spago.lock, buf.yaml with buf.lock, Gopkg.toml with Gopkg.lock, glide.yaml with glide.lock, gems.rb with gems.locked, Puppetfile with Puppetfile.lock, or Cheffile with Cheffile.lock)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot or carton.lock, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, requirements.txt with requirements.lock, xmake.lua with xmake-requires.lock, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, pyproject.toml with pylock.toml, mise.toml with mise.lock, helmfile.yaml with helmfile.lock, jsonnetfile.json with jsonnetfile.lock.json, vendir.yml with vendir.lock.yml, Scarb.toml with Scarb.lock, Berksfile with Berksfile.lock, idf_component.yml with dependencies.lock, alire.toml with alire.lock, foundry.toml with soldeer.lock, esy.json with esy.lock.json, lakefile.toml with lake-manifest.json, spago.yaml with spago.lock, buf.yaml with buf.lock, Gopkg.toml with Gopkg.lock, glide.yaml with glide.lock, gems.rb with gems.locked, Puppetfile with Puppetfile.lock, Cheffile with Cheffile.lock, or a root *.rockspec with luarocks.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -7404,6 +7411,188 @@ internal object LockfileConsistencyCheck {
 
     private val xmakePackageName = Regex("""[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}""")
     private val xmakeVersionToken = Regex("""[A-Za-z0-9][A-Za-z0-9.+_:-]{0,127}""")
+
+    private val luarocksName = Regex("""[A-Za-z0-9][A-Za-z0-9._-]{0,127}""")
+    private val luarocksVersion = Regex("""[A-Za-z0-9][A-Za-z0-9._+-]{0,127}""")
+    private val luarocksExact = Regex("""^([A-Za-z0-9][A-Za-z0-9._-]{0,127})\s+==\s*([A-Za-z0-9][A-Za-z0-9._+-]{0,127})$""")
+    private val luarocksConstraint = Regex("""^([A-Za-z0-9][A-Za-z0-9._-]{0,127})(?:\s+(?:==|~=|>=|<=|>|<)\s*[A-Za-z0-9][A-Za-z0-9._+-]{0,127}(?:\s*,\s*(?:==|~=|>=|<=|>|<)\s*[A-Za-z0-9][A-Za-z0-9._+-]{0,127})*)?$""")
+    private val luarocksLockKey = Regex("""^(?:([A-Za-z0-9][A-Za-z0-9._-]{0,127})|\["([A-Za-z0-9][A-Za-z0-9._-]{0,127})"\])\s*=\s*"([^"]+)"\s*,?$""")
+    private data class LuarocksDecl(val section: String, val name: String, val exactVersion: String?)
+
+    /** Compares one root rockspec with luarocks.lock. The Lua runtime constraint is not a locked rock. */
+    private fun checkLuarocksLock(project: File): Outcome {
+        val rocks = project.listFiles()?.filter { it.name.endsWith(".rockspec") && present(it) }.orEmpty()
+        require(rocks.size == 1) { "Expected exactly one root rockspec" }
+        val declared = parseRockspec(readText(rocks.single(), MANIFEST_BYTES))
+        val locked = parseLuarocksLock(readText(File(project, "luarocks.lock"), LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val entry = if (dep.name == "lua") null else locked[dep.section]?.get(dep.name)
+            val status = when {
+                dep.name == "lua" -> Status.UNCHECKED
+                entry == null -> Status.MISSING_FROM_LOCK
+                dep.exactVersion == null -> Status.UNCHECKED
+                luarocksVersionMatches(dep.exactVersion, entry) -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("luarocks", dep.section, dep.name, status)
+        }.sortedWith(compareBy<Row> { it.section }.thenBy { it.name })
+        return summary(
+            "luarocks",
+            rows,
+            "One root rockspec compares dependencies and test_dependencies with luarocks.lock. " +
+                "An == pin matches the locked version, or the same version plus a numeric rock revision. " +
+                "A bare name or range stays unchecked when the lock contains that rock. The lua runtime constraint stays unchecked. " +
+                "Lock-only rocks and full resolution are not compared. No LuaRocks command was executed.",
+        )
+    }
+
+    private fun luarocksVersionMatches(declared: String, locked: String): Boolean {
+        if (declared == locked) return true
+        if ('-' in declared) return false
+        return locked.startsWith("$declared-") && locked.substring(declared.length + 1).all { it.isDigit() } &&
+            locked.length > declared.length + 1
+    }
+
+    private fun parseRockspec(text: String): List<LuarocksDecl> {
+        val result = mutableListOf<LuarocksDecl>()
+        val seen = mutableSetOf<String>()
+        var section: String? = null
+        var buffer = StringBuilder()
+        fun flush() {
+            val current = section ?: return
+            val body = buffer.toString()
+            buffer = StringBuilder()
+            val entries = splitRockspecEntries(body)
+            for (raw in entries) {
+                val item = raw.trim().removeSuffix(",").trim()
+                if (item.isEmpty()) continue
+                require(item.length >= 2 && item.first() == '"' && item.last() == '"') { "Unsupported rockspec dependency" }
+                val spec = item.substring(1, item.length - 1).trim()
+                val hit = luarocksConstraint.matchEntire(spec) ?: error("Unsupported rockspec dependency")
+                val name = hit.groupValues[1]
+                require(luarocksName.matches(name)) { "Unsupported rockspec dependency name" }
+                require(seen.add("$current:$name")) { "Duplicate rockspec dependency" }
+                val exact = luarocksExact.matchEntire(spec)?.groupValues?.get(2)
+                if (exact != null) require(luarocksVersion.matches(exact)) { "Unsupported rockspec version" }
+                result += LuarocksDecl(current, name, exact)
+                require(result.size <= MAX_DECLARATIONS) { "Too many rockspec dependencies" }
+            }
+            section = null
+        }
+        var depth = 0
+        for (raw in text.lineSequence()) {
+            val line = stripLuaComment(raw).trim()
+            if (section == null) {
+                val start = Regex("""^(dependencies|test_dependencies)\s*=\s*\{(.*)$""").matchEntire(line) ?: continue
+                require(depth == 0) { "Nested rockspec dependency table" }
+                section = start.groupValues[1]
+                buffer.append(start.groupValues[2]).append('\n')
+                depth = braceDelta(start.groupValues[2]) + 1
+                if (depth == 0) {
+                    buffer.setLength(buffer.length - start.groupValues[2].length - 1)
+                    buffer.append(start.groupValues[2].substringBeforeLast('}')).append('\n')
+                    flush()
+                } else require(depth > 0) { "Unbalanced rockspec dependency table" }
+                continue
+            }
+            buffer.append(line).append('\n')
+            depth += braceDelta(line)
+            require(depth >= 0) { "Unbalanced rockspec dependency table" }
+            if (depth == 0) {
+                val closed = buffer.toString()
+                buffer = StringBuilder(closed.substringBeforeLast('}'))
+                flush()
+            }
+        }
+        require(section == null) { "Unterminated rockspec dependency table" }
+        return result
+    }
+
+    private fun splitRockspecEntries(body: String): List<String> {
+        val entries = mutableListOf<String>()
+        val current = StringBuilder()
+        var quoted = false
+        for (ch in body) {
+            when {
+                ch == '"' -> { quoted = !quoted; current.append(ch) }
+                ch == ',' && !quoted -> { entries += current.toString(); current.clear() }
+                else -> current.append(ch)
+            }
+        }
+        require(!quoted) { "Unterminated rockspec dependency string" }
+        if (current.toString().isNotBlank()) entries += current.toString()
+        return entries
+    }
+
+    private fun parseLuarocksLock(text: String): Map<String, Map<String, String>> {
+        val sections = linkedMapOf<String, MutableMap<String, String>>()
+        var section: String? = null
+        var sawReturn = false
+        var depth = 0
+        for (raw in text.lineSequence()) {
+            val line = stripLuaComment(raw).trim()
+            if (line.isEmpty()) continue
+            if (!sawReturn) {
+                require(line == "return {") { "luarocks.lock must start with return" }
+                sawReturn = true
+                depth = 1
+                continue
+            }
+            if (section == null) {
+                if (line == "}" || line == "},") {
+                    depth += braceDelta(line)
+                    continue
+                }
+                val start = Regex("""^(dependencies|test_dependencies)\s*=\s*\{$""").matchEntire(line)
+                    ?: error("Unsupported luarocks.lock section")
+                section = start.groupValues[1]
+                require(section !in sections) { "Duplicate luarocks.lock section" }
+                sections[section] = linkedMapOf()
+                depth++
+                continue
+            }
+            if (line == "}" || line == "},") {
+                section = null
+                depth--
+                continue
+            }
+            val hit = luarocksLockKey.matchEntire(line) ?: error("Unsupported luarocks.lock entry")
+            val name = hit.groupValues[1].ifEmpty { hit.groupValues[2] }
+            val version = hit.groupValues[3]
+            require(luarocksVersion.matches(version)) { "Unsupported luarocks.lock version" }
+            val bucket = sections.getValue(section)
+            require(name !in bucket) { "Duplicate luarocks.lock entry" }
+            bucket[name] = version
+            require(bucket.size <= MAX_LOCK_ENTRIES) { "Too many luarocks.lock entries" }
+        }
+        require(sawReturn && section == null && depth == 0) { "Unterminated luarocks.lock" }
+        return sections
+    }
+
+    private fun stripLuaComment(line: String): String {
+        var quoted = false
+        var i = 0
+        while (i < line.length) {
+            val ch = line[i]
+            if (ch == '"') quoted = !quoted
+            else if (!quoted && ch == '-' && i + 1 < line.length && line[i + 1] == '-') return line.substring(0, i)
+            i++
+        }
+        return line
+    }
+
+    private fun braceDelta(line: String): Int {
+        var quoted = false
+        var delta = 0
+        for (ch in line) {
+            when {
+                ch == '"' -> quoted = !quoted
+                !quoted && ch == '{' -> delta++
+                !quoted && ch == '}' -> delta--
+            }
+        }
+        return delta
+    }
 
     /** Compares root spack.yaml specs with spack.lock root versions. */
     private fun checkSpackLock(project: File): Outcome {
