@@ -11,7 +11,7 @@ object VoiceCommandRouter {
         SAVE_CURRENT_FILE, BUILD_PROJECT, RUN_PROJECT_TESTS, SHOW_GIT_CHANGES, SHOW_TASKS,
         SHOW_PREVIEW, SHOW_TERMINAL, TOGGLE_SPLIT_WORKSPACE, REFRESH_GIT, OPEN_FILE_BY_NAME,
         SEARCH_PROJECT_FOR, FIND_TEXT_IN_FILE,
-        SHOW_PROJECT_INTELLIGENCE, SHOW_DEVICE_HISTORY, SHOW_AGENT_WORKTREES, REVIEW_REPAIR_PATCH, SHOW_CHECKPOINTS, CREATE_CHECKPOINT, SHOW_GIT_BRANCHES, SHOW_PULL_REQUESTS, SHOW_GIT_CONFLICTS, PREPARE_GIT_COMMIT, PREPARE_PULL_REQUEST, PREPARE_FAILURE_DIAGNOSIS, CLOSE_EDITOR_TAB, NEXT_EDITOR_TAB, PREVIOUS_EDITOR_TAB, CREATE_FILE
+        SHOW_PROJECT_INTELLIGENCE, SHOW_DEVICE_HISTORY, SHOW_AGENT_WORKTREES, REVIEW_REPAIR_PATCH, SHOW_CHECKPOINTS, CREATE_CHECKPOINT, SHOW_GIT_BRANCHES, SHOW_PULL_REQUESTS, SHOW_GIT_CONFLICTS, PREPARE_GIT_COMMIT, PREPARE_PULL_REQUEST, PREPARE_FAILURE_DIAGNOSIS, SHOW_LOCKFILE_CONSISTENCY, CLOSE_EDITOR_TAB, NEXT_EDITOR_TAB, PREVIOUS_EDITOR_TAB, CREATE_FILE
     }
 
     /** The same stable project route is used by terminal, wake and push-to-talk input. */
@@ -50,6 +50,7 @@ object VoiceCommandRouter {
         Action.PREPARE_GIT_COMMIT -> "commit"
         Action.PREPARE_PULL_REQUEST -> "create_pr"
         Action.PREPARE_FAILURE_DIAGNOSIS -> "diagnosis"
+        Action.SHOW_LOCKFILE_CONSISTENCY -> "lockfile"
         Action.CLOSE_EDITOR_TAB -> "close_tab"
         Action.NEXT_EDITOR_TAB -> "next_tab"
         Action.PREVIOUS_EDITOR_TAB -> "previous_tab"
@@ -72,6 +73,8 @@ object VoiceCommandRouter {
         Action.FIND_TEXT_IN_FILE -> "find_prefill"
         // Open the redacted diagnosis review only. Copying or sending the prompt still requires the dialog.
         Action.PREPARE_FAILURE_DIAGNOSIS -> "diagnosis"
+        // Open the existing read-only lockfile report. Refresh only re-reads manifests and lockfiles.
+        Action.SHOW_LOCKFILE_CONSISTENCY -> "lockfile"
         else -> null
     }
 
@@ -139,6 +142,7 @@ object VoiceCommandRouter {
             text in setOf("prepare git commit", "commit staged changes") -> Action.PREPARE_GIT_COMMIT
             text in setOf("prepare pull request", "create pull request") -> Action.PREPARE_PULL_REQUEST
             text in setOf("diagnose last failure", "prepare agent diagnosis", "diagnose failed task") -> Action.PREPARE_FAILURE_DIAGNOSIS
+            text in setOf("review lockfile consistency", "show lockfile consistency", "check lockfile consistency") -> Action.SHOW_LOCKFILE_CONSISTENCY
             text in setOf("close editor tab", "close current editor tab") -> Action.CLOSE_EDITOR_TAB
             text in setOf("next editor tab") -> Action.NEXT_EDITOR_TAB
             text in setOf("previous editor tab") -> Action.PREVIOUS_EDITOR_TAB

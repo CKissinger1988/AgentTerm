@@ -89,6 +89,7 @@ class VoiceCommandRouterTest {
             "prepare git commit" to "commit",
             "prepare pull request" to "create_pr",
             "diagnose last failure" to "diagnosis",
+            "review lockfile consistency" to "lockfile",
             "close current editor tab" to "close_tab",
             "next editor tab" to "next_tab",
             "previous editor tab" to "previous_tab",
@@ -114,7 +115,8 @@ class VoiceCommandRouterTest {
             "next editor tab" to "next_tab", "previous editor tab" to "previous_tab",
             "show shortcuts" to "shortcuts", "keyboard shortcuts" to "shortcuts",
             "find foo in current file" to "find_prefill",
-            "diagnose last failure" to "diagnosis", "prepare agent diagnosis" to "diagnosis")
+            "diagnose last failure" to "diagnosis", "prepare agent diagnosis" to "diagnosis",
+            "review lockfile consistency" to "lockfile", "show lockfile consistency" to "lockfile")
         accepted.forEach { (spoken, route) ->
             assertEquals(route, VoiceCommandRouter.secondaryWorkbenchRoute(VoiceCommandRouter.parse(spoken)))
         }

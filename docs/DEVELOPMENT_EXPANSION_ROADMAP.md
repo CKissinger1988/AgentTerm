@@ -317,6 +317,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Secondary workbenches can open the existing failure-diagnosis review for the current canonical project. The spoken command only opens that review surface. The prompt stays secret-redacted, and copying it or sending it to an agent still requires the existing dialog confirmation. Secondary panels do not paste the diagnosis into a terminal.
 
+- Secondary workbenches can open the existing lockfile consistency report for the current canonical project. The spoken command only opens that read-only dialog. Refresh re-reads bounded manifests and lockfiles and does not run a package manager or change a file.
+
 **Remaining:** validated offline model availability for supported devices/languages, dedicated wake-word model, further secondary-panel commands that would start a shell, close a tab, change layout, or mutate project data, and Galaxy battery/DeX acceptance testing.
 
 ### Phase 12 — OBD / OBD-II vehicle workbench
