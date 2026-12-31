@@ -310,7 +310,8 @@ internal object PreviewSourceNavigation {
     /**
      * Existing local text files named by a local source map for a JS/CSS/TS source.
      * Does not map a preview coordinate to a source line, and does not execute scripts.
-     * Index maps, remote maps, inline data maps, and unsafe paths are refused.
+     * Remote maps, inline data maps, unsafe paths, and malformed index maps are refused.
+     * Bounded version-3 index maps list existing originals from embedded or local section maps.
      */
     fun sourceMapCandidates(root: File, sourceRelative: String, content: String): List<String> {
         if (content.length > 512 * 1024) return emptyList()
@@ -327,19 +328,64 @@ internal object PreviewSourceNavigation {
         val mapText = runCatching { mapFile.readText() }.getOrNull() ?: return emptyList()
         if (mapText.length > 512 * 1024) return emptyList()
         val map = runCatching { JSONObject(mapText) }.getOrNull() ?: return emptyList()
-        if (map.optInt("version", -1) != 3 || map.has("sections")) return emptyList()
-        val sources = map.optJSONArray("sources") ?: return emptyList()
+        if (map.optInt("version", -1) != 3) return emptyList()
+        val choices = linkedSetOf<String>()
+        val scanBudget = intArrayOf(0)
+        if (map.has("sections")) {
+            if (map.has("sources")) return emptyList()
+            val sections = map.optJSONArray("sections") ?: return emptyList()
+            if (sections.length() == 0 || sections.length() > 40) return emptyList()
+            val indexBase = mapRelative.split('/').dropLast(1)
+            for (sectionIndex in 0 until sections.length()) {
+                val section = sections.optJSONObject(sectionIndex) ?: return emptyList()
+                val hasMap = section.has("map")
+                val hasUrl = section.has("url")
+                if (hasMap == hasUrl) return emptyList()
+                val (sectionMap, sectionMapRelative) = if (hasMap) {
+                    val embedded = section.optJSONObject("map") ?: return emptyList()
+                    embedded to mapRelative
+                } else {
+                    val urlRaw = section.optString("url", "")
+                    if (urlRaw.isEmpty()) return emptyList()
+                    val sectionRelative = resolveLocalPath(indexBase, urlRaw, allowAbsolute = false) ?: return emptyList()
+                    val sectionFile = resolveMap(root, sectionRelative) ?: return emptyList()
+                    val sectionText = runCatching { sectionFile.readText() }.getOrNull() ?: return emptyList()
+                    if (sectionText.length > 512 * 1024) return emptyList()
+                    val parsed = runCatching { JSONObject(sectionText) }.getOrNull() ?: return emptyList()
+                    parsed to sectionRelative
+                }
+                if (!collectSourcesFromRegularMap(root, sectionMap, sectionMapRelative, choices, scanBudget)) {
+                    return emptyList()
+                }
+            }
+            return choices.toList()
+        }
+        if (!collectSourcesFromRegularMap(root, map, mapRelative, choices, scanBudget)) return emptyList()
+        return choices.toList()
+    }
+
+    private fun collectSourcesFromRegularMap(
+        root: File,
+        map: JSONObject,
+        mapRelative: String,
+        choices: LinkedHashSet<String>,
+        sourcesScanned: IntArray,
+    ): Boolean {
+        if (map.optInt("version", -1) != 3 || map.has("sections")) return false
+        val sources = map.optJSONArray("sources") ?: return false
         val sourceRoot = map.optString("sourceRoot", "")
         val mapBase = mapRelative.split('/').dropLast(1)
         val rootSegments = when {
             sourceRoot.isEmpty() -> emptyList()
             sourceRoot.length > 1024 || sourceRoot.startsWith("//") || scheme.containsMatchIn(sourceRoot) ||
-                sourceRoot.contains('\\') || sourceRoot.startsWith("/") -> return emptyList()
-            else -> resolveRelativeSegments(emptyList(), sourceRoot) ?: return emptyList()
+                sourceRoot.contains('\\') || sourceRoot.startsWith("/") -> return false
+            else -> resolveRelativeSegments(emptyList(), sourceRoot) ?: return false
         }
-        val choices = linkedSetOf<String>()
-        val limit = minOf(sources.length(), 200)
+        val remaining = 200 - sourcesScanned[0]
+        if (remaining <= 0) return true
+        val limit = minOf(sources.length(), remaining)
         for (index in 0 until limit) {
+            sourcesScanned[0]++
             if (choices.size >= 40) break
             val raw = sources.optString(index, "")
             if (raw.isEmpty() || raw.length > 1024 || raw.startsWith("//") || scheme.containsMatchIn(raw) ||
@@ -356,7 +402,7 @@ internal object PreviewSourceNavigation {
             val relative = runCatching { file.relativeTo(root.canonicalFile).invariantSeparatorsPath }.getOrNull()
             if (!relative.isNullOrEmpty()) choices += relative
         }
-        return choices.toList()
+        return true
     }
 
     fun mappedExtensions(): Set<String> = mappedExtensions
