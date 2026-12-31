@@ -9,7 +9,7 @@ internal object ReviewedRepairPatch {
     private val binaryBlock = Regex("(literal|delta) (0|[1-9][0-9]{0,6})")
     private val headPattern = Regex("[0-9a-f]{40}|[0-9a-f]{64}")
 
-    enum class Operation { MODIFY, CREATE, CREATE_EXECUTABLE, DELETE, RENAME, RENAME_EDIT, COPY, COPY_EDIT, MODE, MODE_EDIT }
+    enum class Operation { MODIFY, CREATE, CREATE_EXECUTABLE, DELETE, RENAME, RENAME_EDIT, COPY, COPY_EDIT, MODE, MODE_EDIT, TYPECHANGE }
     data class Change(
         val operation: Operation,
         val source: String?,
@@ -22,7 +22,7 @@ internal object ReviewedRepairPatch {
     ) {
         val destructive: Boolean get() = binary || symlink || operation in setOf(
             Operation.CREATE_EXECUTABLE, Operation.DELETE, Operation.RENAME, Operation.RENAME_EDIT,
-            Operation.COPY, Operation.COPY_EDIT, Operation.MODE, Operation.MODE_EDIT)
+            Operation.COPY, Operation.COPY_EDIT, Operation.MODE, Operation.MODE_EDIT, Operation.TYPECHANGE)
         val description: String get() = when (operation) {
             Operation.MODIFY -> when {
                 binary -> "Modify binary $source"
@@ -56,6 +56,11 @@ internal object ReviewedRepairPatch {
             }
             Operation.MODE -> "Change mode $source $fromMode → $toMode"
             Operation.MODE_EDIT -> if (binary) "Change mode and edit binary $source $fromMode → $toMode" else "Change mode and edit $source $fromMode → $toMode"
+            Operation.TYPECHANGE -> when {
+                toMode == "120000" -> "Change $source from a file to symlink $symlinkTarget"
+                binary -> "Change binary $source from a symlink to a file"
+                else -> "Change $source from a symlink to a file"
+            }
         }
     }
     data class Patch internal constructor(val text: String, val changes: List<Change>) {
@@ -125,12 +130,13 @@ internal object ReviewedRepairPatch {
                 lines.getOrNull(i)?.startsWith("new file mode ") == true -> error(
                     "Only nonexecutable, executable, and symlink new-file modes are supported.")
                 lines.getOrNull(i) in setOf("deleted file mode 100644", "deleted file mode 100755") -> {
+                    val fromMode = lines[i].removePrefix("deleted file mode ")
                     i++
-                    Change(Operation.DELETE, source, null)
+                    Change(Operation.DELETE, source, null, fromMode = fromMode)
                 }
                 lines.getOrNull(i) == "deleted file mode 120000" -> {
                     i++
-                    Change(Operation.DELETE, source, null, symlink = true)
+                    Change(Operation.DELETE, source, null, fromMode = "120000", symlink = true)
                 }
                 lines.getOrNull(i)?.startsWith("old mode ") == true -> {
                     val fromMode = lines[i].removePrefix("old mode ")
@@ -148,7 +154,9 @@ internal object ReviewedRepairPatch {
             }
             changes += change
             require(changes.size <= 20) { "Patch touches more than 20 file operations." }
+            val pendingTypeChange = changes.size >= 2 && typeChangePair(changes[changes.lastIndex - 1], change)
             listOfNotNull(change.source, change.destination).distinct().forEach { path ->
+                if (pendingTypeChange && path == change.destination) return@forEach
                 require(paths.none { it == path || it.startsWith("$path/") || path.startsWith("$it/") }) {
                     "Duplicate or overlapping file paths in patch."
                 }
@@ -245,11 +253,47 @@ internal object ReviewedRepairPatch {
                 require(change.fromMode in supportedModes && change.toMode in supportedModes)
             }
         }
+        var index = 1
+        while (index < changes.size) {
+            if (typeChangePair(changes[index - 1], changes[index])) {
+                changes[index - 1] = mergeTypeChange(changes[index - 1], changes[index])
+                changes.removeAt(index)
+            } else {
+                index++
+            }
+        }
         require(paths.isNotEmpty()) { "Paste a unified Git diff first." }
         Patch(text, changes.toList())
     }
 
     private val supportedModes = setOf("100644", "100755")
+
+    private fun typeChangePair(delete: Change, create: Change): Boolean {
+        if (delete.operation != Operation.DELETE || create.operation !in setOf(Operation.CREATE, Operation.CREATE_EXECUTABLE)) return false
+        if (delete.source == null || delete.source != create.destination) return false
+        return delete.symlink != create.symlink
+    }
+
+    private fun mergeTypeChange(delete: Change, create: Change): Change {
+        val fromMode = requireNotNull(delete.fromMode)
+        val toMode = when {
+            create.symlink -> "120000"
+            create.operation == Operation.CREATE_EXECUTABLE -> "100755"
+            else -> "100644"
+        }
+        require(fromMode in supportedModes + "120000" && toMode in supportedModes + "120000")
+        require((fromMode == "120000") != (toMode == "120000")) { "A type change must switch between a file and a symlink." }
+        return Change(
+            Operation.TYPECHANGE,
+            delete.source,
+            create.destination,
+            fromMode,
+            toMode,
+            binary = delete.binary || create.binary,
+            symlink = create.symlink,
+            symlinkTarget = create.symlinkTarget,
+        )
+    }
 
     private fun consumeBinaryPatch(lines: List<String>, start: Int): Int {
         var i = start
@@ -487,7 +531,21 @@ if any(part in ("", ".", "..") or part.lower() == ".git" for part in parts):
             change.source?.let { path ->
                 appendLine("entry=\$(git ls-files --stage -- ${quote(path)})")
                 val expectedMode = change.fromMode
-                if (change.symlink) {
+                if (change.operation == Operation.TYPECHANGE) {
+                    val fromMode = requireNotNull(change.fromMode)
+                    appendLine("case \"\$entry\" in $fromMode\\ *) ;; *) echo 'Patch source type does not match the reviewed old type.'; exit 1;; esac")
+                    if (fromMode == "120000") {
+                        appendLine("test -L ${quote(path)} || { echo 'Patch source is not a symlink.'; exit 1; }")
+                        appendLine("python3 -I -c ${quote(SAFE_SYMLINK_TARGET)} \"\$(readlink -- ${quote(path)})\" || { echo 'Only a bounded relative symlink target is supported.'; exit 1; }")
+                    } else {
+                        appendLine("test -f ${quote(path)} && test ! -L ${quote(path)} || { echo 'Patch source is not a regular file.'; exit 1; }")
+                        if (fromMode == "100755") {
+                            appendLine("test -x ${quote(path)} || { echo 'Patch source mode does not match the reviewed old mode.'; exit 1; }")
+                        } else {
+                            appendLine("test ! -x ${quote(path)} || { echo 'Patch source mode does not match the reviewed old mode.'; exit 1; }")
+                        }
+                    }
+                } else if (change.symlink) {
                     appendLine("case \"\$entry\" in 120000\\ *) ;; *) echo 'Patch source is not a tracked symlink.'; exit 1;; esac")
                     appendLine("test -L ${quote(path)} || { echo 'Patch source is not a symlink.'; exit 1; }")
                 } else if (expectedMode != null) {
@@ -587,7 +645,23 @@ if any(part in ("", ".", "..") or part.lower() == ".git" for part in parts):
                 appendLine("git cat-file blob HEAD:$path | cmp -s - $path || { echo 'Verification blocked: reviewed mode change not present.'; exit 2; }")
             }
         }
-        for (change in patch.changes.filter { it.symlink }) {
+        for (change in patch.changes.filter { it.operation == Operation.TYPECHANGE }) {
+            val path = quote(requireNotNull(change.source))
+            val toMode = requireNotNull(change.toMode)
+            if (toMode == "120000") {
+                val target = quote(requireNotNull(change.symlinkTarget))
+                appendLine("test -L $path && test \"\$(readlink -- $path)\" = $target || { echo 'Verification blocked: reviewed type change not present.'; exit 2; }")
+                appendLine("python3 -I -c ${quote(SAFE_SYMLINK_TARGET)} \"\$(readlink -- $path)\" || { echo 'Verification blocked: reviewed type change not present.'; exit 2; }")
+            } else {
+                appendLine("test -f $path && test ! -L $path || { echo 'Verification blocked: reviewed type change not present.'; exit 2; }")
+                if (toMode == "100755") {
+                    appendLine("test -x $path || { echo 'Verification blocked: reviewed type change not present.'; exit 2; }")
+                } else {
+                    appendLine("test ! -x $path || { echo 'Verification blocked: reviewed type change not present.'; exit 2; }")
+                }
+            }
+        }
+        for (change in patch.changes.filter { it.symlink && it.operation != Operation.TYPECHANGE }) {
             if (change.operation == Operation.DELETE) {
                 val path = quote(requireNotNull(change.source))
                 appendLine("test ! -e $path && test ! -L $path || { echo 'Verification blocked: reviewed symlink change not present.'; exit 2; }")

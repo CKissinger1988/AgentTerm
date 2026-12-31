@@ -1046,4 +1046,119 @@ class ReviewedRepairPatchTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun fileAndSymlinkTypeChangeRequiresConfirmationAndVerifiesResult() {
+        assumeTrue(runCatching { ProcessBuilder("git", "--version").start().waitFor() == 0 }.getOrDefault(false))
+        val root = Files.createTempDirectory("repair-typechange").toFile()
+        try {
+            fun run(command: String): Pair<Int, String> {
+                val process = ProcessBuilder("bash", "-c", command).directory(root).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().readText()
+                return process.waitFor() to output
+            }
+            fun ok(command: String): String {
+                val (status, output) = run(command)
+                assertEquals(output, 0, status)
+                return output
+            }
+            fun gitDiff(vararg args: String): String {
+                val process = ProcessBuilder(listOf("git") + args).directory(root).start()
+                val output = process.inputStream.bufferedReader().readText()
+                assertEquals(output, 0, process.waitFor())
+                return output
+            }
+            ok("git init -q && git config user.name Test && git config user.email test@example.invalid && git config commit.gpgsign false")
+            File(root, "note.txt").writeText("hello\n")
+            File(root, "run.sh").apply { writeText("#!/bin/sh\n"); setExecutable(true) }
+            File(root, "blob.bin").writeBytes(byteArrayOf(0, 1, 2, 3))
+            java.nio.file.Files.createSymbolicLink(File(root, "link.txt").toPath(), File("note.txt").toPath())
+            ok("git add . && git commit -qm initial")
+
+            File(root, "note.txt").delete()
+            java.nio.file.Files.createSymbolicLink(File(root, "note.txt").toPath(), File("link.txt").toPath())
+            val toLink = ReviewedRepairPatch.parse(gitDiff("diff", "--", "note.txt")).getOrThrow()
+            assertEquals(ReviewedRepairPatch.Operation.TYPECHANGE, toLink.changes.single().operation)
+            assertTrue(toLink.destructive)
+            assertEquals("link.txt", toLink.changes.single().symlinkTarget)
+            ok("git checkout -q -- .")
+            val toLinkHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(toLink)))!!
+            ok(ReviewedRepairPatch.command(toLink, toLinkHead))
+            assertEquals("link.txt", java.nio.file.Files.readSymbolicLink(File(root, "note.txt").toPath()).toString())
+            assertTrue(ok("git diff --cached --name-only").isBlank())
+            ok(ReviewedRepairPatch.verificationPrefix(toLink, toLinkHead))
+            java.nio.file.Files.delete(File(root, "note.txt").toPath())
+            java.nio.file.Files.createSymbolicLink(File(root, "note.txt").toPath(), File("run.sh").toPath())
+            assertNotEquals(0, run(ReviewedRepairPatch.verificationPrefix(toLink, toLinkHead)).first)
+            ok("git reset --hard -q HEAD")
+
+            java.nio.file.Files.delete(File(root, "link.txt").toPath())
+            File(root, "link.txt").writeText("now a file\n")
+            val toFile = ReviewedRepairPatch.parse(gitDiff("diff", "--", "link.txt")).getOrThrow()
+            assertEquals(ReviewedRepairPatch.Operation.TYPECHANGE, toFile.changes.single().operation)
+            assertEquals("100644", toFile.changes.single().toMode)
+            ok("git checkout -q -- .")
+            val toFileHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(toFile)))!!
+            ok(ReviewedRepairPatch.command(toFile, toFileHead))
+            assertEquals("now a file\n", File(root, "link.txt").readText())
+            assertFalse(java.nio.file.Files.isSymbolicLink(File(root, "link.txt").toPath()))
+            ok(ReviewedRepairPatch.verificationPrefix(toFile, toFileHead))
+            ok("git reset --hard -q HEAD")
+
+            java.nio.file.Files.delete(File(root, "link.txt").toPath())
+            File(root, "link.txt").apply { writeText("#!/bin/sh\n"); setExecutable(true) }
+            val toExec = ReviewedRepairPatch.parse(gitDiff("diff", "--", "link.txt")).getOrThrow()
+            assertEquals("100755", toExec.changes.single().toMode)
+            ok("git reset --hard -q HEAD")
+            val execFileHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(toExec)))!!
+            ok(ReviewedRepairPatch.command(toExec, execFileHead))
+            assertTrue(File(root, "link.txt").canExecute())
+            assertFalse(java.nio.file.Files.isSymbolicLink(File(root, "link.txt").toPath()))
+            ok(ReviewedRepairPatch.verificationPrefix(toExec, execFileHead))
+            File(root, "link.txt").setExecutable(false)
+            assertNotEquals(0, run(ReviewedRepairPatch.verificationPrefix(toExec, execFileHead)).first)
+            ok("git reset --hard -q HEAD")
+
+            java.nio.file.Files.delete(File(root, "link.txt").toPath())
+            File(root, "link.txt").writeBytes(byteArrayOf(0, 9, 8, 7))
+            assertTrue(ReviewedRepairPatch.parse(gitDiff("diff", "--", "link.txt")).isFailure)
+            val linkToBinary = ReviewedRepairPatch.parse(gitDiff("diff", "--binary", "--", "link.txt")).getOrThrow()
+            assertEquals(ReviewedRepairPatch.Operation.TYPECHANGE, linkToBinary.changes.single().operation)
+            assertTrue(linkToBinary.changes.single().binary)
+            ok("git checkout -q -- .")
+            val linkBinaryHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(linkToBinary)))!!
+            ok(ReviewedRepairPatch.command(linkToBinary, linkBinaryHead))
+            assertArrayEquals(byteArrayOf(0, 9, 8, 7), File(root, "link.txt").readBytes())
+            ok(ReviewedRepairPatch.verificationPrefix(linkToBinary, linkBinaryHead))
+            ok("git reset --hard -q HEAD")
+
+            File(root, "run.sh").delete()
+            java.nio.file.Files.createSymbolicLink(File(root, "run.sh").toPath(), File("note.txt").toPath())
+            val execToLink = ReviewedRepairPatch.parse(gitDiff("diff", "--", "run.sh")).getOrThrow()
+            assertEquals("100755", execToLink.changes.single().fromMode)
+            ok("git checkout -q -- .")
+            val execHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(execToLink)))!!
+            ok(ReviewedRepairPatch.command(execToLink, execHead))
+            ok(ReviewedRepairPatch.verificationPrefix(execToLink, execHead))
+            ok("git reset --hard -q HEAD")
+
+            File(root, "blob.bin").delete()
+            java.nio.file.Files.createSymbolicLink(File(root, "blob.bin").toPath(), File("note.txt").toPath())
+            assertTrue(ReviewedRepairPatch.parse(gitDiff("diff", "--", "blob.bin")).isFailure)
+            val binaryToLink = ReviewedRepairPatch.parse(gitDiff("diff", "--binary", "--", "blob.bin")).getOrThrow()
+            assertEquals(ReviewedRepairPatch.Operation.TYPECHANGE, binaryToLink.changes.single().operation)
+            assertTrue(binaryToLink.changes.single().binary)
+            ok("git checkout -q -- .")
+            val binaryHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(binaryToLink)))!!
+            ok(ReviewedRepairPatch.command(binaryToLink, binaryHead))
+            assertEquals("note.txt", java.nio.file.Files.readSymbolicLink(File(root, "blob.bin").toPath()).toString())
+            ok(ReviewedRepairPatch.verificationPrefix(binaryToLink, binaryHead))
+            ok("git reset --hard -q HEAD")
+
+            val rewrite = "diff --git a/note.txt b/note.txt\ndeleted file mode 100644\n--- a/note.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-hello\n" +
+                "diff --git a/note.txt b/note.txt\nnew file mode 100644\n--- /dev/null\n+++ b/note.txt\n@@ -0,0 +1 @@\n+other\n"
+            assertTrue(ReviewedRepairPatch.parse(rewrite).isFailure)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }
