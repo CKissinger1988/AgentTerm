@@ -217,4 +217,61 @@ class ReviewedRepairPatchTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun exactCopyKeepsSourceRequiresConfirmationAndAppliesWithoutStaging() {
+        val copy = "diff --git a/src.txt b/copy.txt\nsimilarity index 100%\ncopy from src.txt\ncopy to copy.txt\n"
+        val patch = ReviewedRepairPatch.parse(copy).getOrThrow()
+        val change = patch.changes.single()
+        assertEquals(ReviewedRepairPatch.Operation.COPY, change.operation)
+        assertEquals("Copy src.txt → copy.txt", change.description)
+        assertTrue(change.destructive)
+        assertTrue(ReviewedRepairPatch.parse(copy.replace("100%", "80%")).isFailure)
+        assertTrue(ReviewedRepairPatch.parse(copy.replace("copy to copy.txt", "copy to other.txt")).isFailure)
+        assertTrue(ReviewedRepairPatch.parse(copy + "--- a/copy.txt\n+++ b/copy.txt\n@@ -1 +1 @@\n-hello\n+edited\n").isFailure)
+        assumeTrue(runCatching { ProcessBuilder("git", "--version").start().waitFor() == 0 }.getOrDefault(false))
+        val root = Files.createTempDirectory("repair-copy").toFile()
+        try {
+            fun run(command: String): Pair<Int, String> {
+                val process = ProcessBuilder("bash", "-c", command).directory(root).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().readText()
+                return process.waitFor() to output
+            }
+            fun ok(command: String): String {
+                val (status, output) = run(command)
+                assertEquals(output, 0, status)
+                return output
+            }
+            ok("git init -q && git config user.name Test && git config user.email test@example.invalid && git config commit.gpgsign false")
+            File(root, "src.txt").writeText("hello\n")
+            File(root, "bin").mkdir()
+            val script = File(root, "bin/run.sh").apply { writeText("#!/bin/sh\n"); setExecutable(true) }
+            ok("git add . && git update-index --chmod=+x bin/run.sh && git commit -qm initial")
+            val head = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(patch)))!!
+            File(root, "copy.txt").writeText("already here\n")
+            assertNotEquals(0, run(ReviewedRepairPatch.command(patch, head)).first)
+            assertEquals("already here\n", File(root, "copy.txt").readText())
+            File(root, "copy.txt").delete()
+            ok(ReviewedRepairPatch.command(patch, head))
+            assertEquals("hello\n", File(root, "src.txt").readText())
+            assertEquals("hello\n", File(root, "copy.txt").readText())
+            assertTrue(ok("git diff --cached --name-only").isBlank())
+            ok(ReviewedRepairPatch.verificationPrefix(patch, head))
+            File(root, "copy.txt").writeText("changed\n")
+            assertNotEquals(0, run(ReviewedRepairPatch.verificationPrefix(patch, head)).first)
+            File(root, "copy.txt").writeText("hello\n")
+            ok(ReviewedRepairPatch.verificationPrefix(patch, head))
+            File(root, "copy.txt").delete()
+            val execCopy = ReviewedRepairPatch.parse(
+                "diff --git a/bin/run.sh b/bin/run2.sh\nsimilarity index 100%\ncopy from bin/run.sh\ncopy to bin/run2.sh\n",
+            ).getOrThrow()
+            val execHead = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(execCopy)))!!
+            ok(ReviewedRepairPatch.command(execCopy, execHead))
+            assertTrue(script.canExecute())
+            assertTrue(File(root, "bin/run2.sh").canExecute())
+            assertTrue(File(root, "bin/run.sh").isFile)
+            assertTrue(ok("git diff --cached --name-only").isBlank())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

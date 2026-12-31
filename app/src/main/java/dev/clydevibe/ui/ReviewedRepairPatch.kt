@@ -8,10 +8,10 @@ internal object ReviewedRepairPatch {
     private val hunk = Regex("@@ -([0-9]+)(?:,([0-9]+))? \\+([0-9]+)(?:,([0-9]+))? @@.*")
     private val headPattern = Regex("[0-9a-f]{40}|[0-9a-f]{64}")
 
-    enum class Operation { MODIFY, CREATE, CREATE_EXECUTABLE, DELETE, RENAME, RENAME_EDIT }
+    enum class Operation { MODIFY, CREATE, CREATE_EXECUTABLE, DELETE, RENAME, RENAME_EDIT, COPY }
     data class Change(val operation: Operation, val source: String?, val destination: String?) {
         val destructive: Boolean get() = operation in setOf(
-            Operation.CREATE_EXECUTABLE, Operation.DELETE, Operation.RENAME, Operation.RENAME_EDIT)
+            Operation.CREATE_EXECUTABLE, Operation.DELETE, Operation.RENAME, Operation.RENAME_EDIT, Operation.COPY)
         val description: String get() = when (operation) {
             Operation.MODIFY -> "Modify $source"
             Operation.CREATE -> "Create $destination"
@@ -19,6 +19,7 @@ internal object ReviewedRepairPatch {
             Operation.DELETE -> "Delete $source"
             Operation.RENAME -> "Rename $source → $destination"
             Operation.RENAME_EDIT -> "Rename and edit $source → $destination"
+            Operation.COPY -> "Copy $source → $destination"
         }
     }
     data class Patch internal constructor(val text: String, val changes: List<Change>) {
@@ -44,10 +45,20 @@ internal object ReviewedRepairPatch {
                     val similarity = Regex("similarity index (0|[1-9][0-9]?|100)%")
                         .matchEntire(lines.getOrNull(i++).orEmpty())?.groupValues?.get(1)?.toInt()
                         ?: error("Expected a valid Git similarity index.")
-                    require(lines.getOrNull(i++) == "rename from $source" && lines.getOrNull(i++) == "rename to $destination") {
-                        "Expected matching rename source and destination."
+                    val from = lines.getOrNull(i)
+                    val to = lines.getOrNull(i + 1)
+                    when {
+                        from == "rename from $source" && to == "rename to $destination" -> {
+                            i += 2
+                            Change(if (similarity == 100) Operation.RENAME else Operation.RENAME_EDIT, source, destination)
+                        }
+                        from == "copy from $source" && to == "copy to $destination" -> {
+                            require(similarity == 100) { "Only exact 100% copies are supported." }
+                            i += 2
+                            Change(Operation.COPY, source, destination)
+                        }
+                        else -> error("Expected matching rename or copy source and destination.")
                     }
-                    Change(if (similarity == 100) Operation.RENAME else Operation.RENAME_EDIT, source, destination)
                 }
                 lines.getOrNull(i) == "new file mode 100644" -> {
                     i++
@@ -73,8 +84,8 @@ internal object ReviewedRepairPatch {
                 }
                 paths += path
             }
-            // Pure renames have no text hunks.
-            if (change.operation == Operation.RENAME) continue
+            // Pure renames and copies have no text hunks.
+            if (change.operation == Operation.RENAME || change.operation == Operation.COPY) continue
             if (i < lines.size && index.matches(lines[i])) i++
             val oldHeader = change.source?.let { "--- a/$it" } ?: "--- /dev/null"
             val newHeader = change.destination?.let { "+++ b/$it" } ?: "+++ /dev/null"
@@ -149,7 +160,7 @@ internal object ReviewedRepairPatch {
                 appendLine("case \"\$entry\" in 100644\\ *|100755\\ *) ;; *) echo 'Patch source is not a tracked regular file.'; exit 1;; esac")
                 appendLine("test -f ${quote(path)} && test ! -L ${quote(path)} || { echo 'Patch source is not a regular file.'; exit 1; }")
             }
-            if (change.operation in setOf(Operation.CREATE, Operation.CREATE_EXECUTABLE, Operation.RENAME, Operation.RENAME_EDIT)) {
+            if (change.operation in setOf(Operation.CREATE, Operation.CREATE_EXECUTABLE, Operation.RENAME, Operation.RENAME_EDIT, Operation.COPY)) {
                 val target = quote(requireNotNull(change.destination))
                 appendLine("test ! -e $target && test ! -L $target || { echo 'Patch destination already exists.'; exit 1; }")
                 appendLine("test -z \"\$(git ls-files -- $target)\" || { echo 'Patch destination is already tracked.'; exit 1; }")
@@ -169,7 +180,22 @@ internal object ReviewedRepairPatch {
         appendLine("export LC_ALL=C GIT_OPTIONAL_LOCKS=0")
         appendLine("test \"\$(git rev-parse --show-prefix)\" = '' || { echo 'Verification requires the Git root.'; exit 2; }")
         appendLine("test \"\$(git rev-parse --verify HEAD)\" = ${quote(head)} || { echo 'Verification blocked: HEAD changed.'; exit 2; }")
-        appendLine("printf '%s' ${quote(patch.text)} | git apply --reverse --check - || { echo 'Verification blocked: reviewed patch not present.'; exit 2; }")
+        val copies = patch.changes.filter { it.operation == Operation.COPY }
+        if (copies.isEmpty()) {
+            appendLine("printf '%s' ${quote(patch.text)} | git apply --reverse --check - || { echo 'Verification blocked: reviewed patch not present.'; exit 2; }")
+        } else {
+            // git apply --reverse treats this copy form as recreating the source, which already exists.
+            if (copies.size != patch.changes.size) {
+                appendLine("echo 'Verification blocked: copy verification cannot be combined with other file operations.'; exit 2")
+            }
+            for (change in copies) {
+                val source = quote(requireNotNull(change.source))
+                val destination = quote(requireNotNull(change.destination))
+                appendLine("test -f $source && test ! -L $source && test -f $destination && test ! -L $destination || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
+                appendLine("cmp -s $source $destination || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
+                appendLine("test \"\$(stat -c %a -- $source)\" = \"\$(stat -c %a -- $destination)\" || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
+            }
+        }
         appendLine("echo 'Reviewed repair preflight passed; starting configured task.'")
     }
 

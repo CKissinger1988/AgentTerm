@@ -102,6 +102,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Reviewed repair now also accepts bounded rename-and-text-edit diffs with explicit destructive-operation confirmation, matching rename headers, validated text hunks, unchanged mode, collision checks and real Git check/apply/reverse-check regression coverage. Binary patches and mode changes on existing files remain rejected.
 
+- Reviewed repair also accepts pure 100%-similarity copies with matching copy headers, source-file retention, destination collision and symlink checks, extra confirmation, and real Git check/apply coverage. A copied file keeps the source mode. Git cannot reverse-check this copy patch form, so later verification confirms that each copied destination is a regular file with the same bytes and mode as its source. Copy verification refuses a patch that mixes copies with other file operations. Copy-and-edit diffs, binary patches, and mode changes on existing files remain rejected.
+
 - Bounded execution-path analysis for retained redacted task logs: extracts failing Gradle tasks, the last 12 task steps, up to 40 relative source locations (Kotlin/Java, Maven compiler, TypeScript, C/C++/Go-style colon diagnostics, Rust arrows, Python tracebacks), up to 20 failed test identities (Gradle and pytest short summaries) and a small exception chain. Unsafe, absolute, hidden or traversal paths are refused; pytest parameter values are masked. Task triage and diagnosis prompts include the clues; source locations open only through the guarded project file check and select the reported line only after the file opens. Clues are not a verified root cause.
 
 - Failed task triage links directly to retained reruns and repair verifications in newest-first order. Each comparison requires a unique, older failed run of the same task. Multi-step comparisons show the retained failure chain and the immediate parent output without executing commands.
@@ -112,7 +114,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - User-requested peer-review capture records a bounded redacted reviewer transcript excerpt only when reviewer text after the current handoff prompt cites the checked HEAD and patch SHA-256. A single verdict line is stored as terminal-text evidence. The capture does not change the user-reported outcome, prove reviewer independence, or authorize applying the patch.
 
-**Remaining:** deeper execution-path analysis (structured task/source clues and exact observed workflow progression implemented above; broader cross-task causal graphs remain), broader repair formats, and independently verified review evidence beyond captured reviewer terminal text and the user-reported patch review.
+**Remaining:** deeper execution-path analysis (structured task/source clues and exact observed workflow progression implemented above; broader cross-task causal graphs remain), broader repair formats (pure 100% copies implemented above; copy-and-edit diffs, binary patches, and existing-file mode changes remain), and independently verified review evidence beyond captured reviewer terminal text and the user-reported patch review.
 
 
 ### Phase 5 — Android device bridge and visual debugging
