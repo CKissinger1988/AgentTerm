@@ -29,6 +29,10 @@ internal object PyprojectDependencyMutation {
             mkdir "${'$'}tmp/a" "${'$'}tmp/b"
             python3 -I - "${'$'}tmp/a/pyproject.toml" "${'$'}tmp/b/pyproject.toml" '${request.name}' '${request.action.name}' '${request.version.orEmpty()}' <<'CV_PYPROJECT_EDIT'
             import os, re, stat, sys
+            try:
+                import tomllib
+            except ImportError:
+                raise SystemExit('Reviewed TOML edits require Python 3.11 or newer.')
             LIMIT = 262144
             fd = os.open('pyproject.toml', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(fd, 'rb') as src:
@@ -42,6 +46,7 @@ internal object PyprojectDependencyMutation {
             try:
                 text = data.decode('utf-8')
                 if '\x00' in text: raise ValueError()
+                expected = tomllib.loads(text)
             except (UnicodeError, ValueError):
                 raise SystemExit('Malformed pyproject.toml.')
             target, action, version = sys.argv[3:]
@@ -120,7 +125,7 @@ internal object PyprojectDependencyMutation {
                             continue
                         hit = re.match(r'^(\s*)(["\'])([^"\'\\]+)\2(\s*,)?(\s*(?:#.*)?)$', inner)
                         if hit:
-                            entries.append((j, hit, inner, line[len(body):]))
+                            entries.append((j, hit, inner, lines[j][len(inner):]))
                         elif inner.strip().startswith('[') or inner.strip().startswith('{'):
                             raise SystemExit('Nested arrays and inline tables are unsupported in project.dependencies.')
                         else:
@@ -168,8 +173,8 @@ internal object PyprojectDependencyMutation {
                         close = lines[end]
                         eol = close[len(close.rstrip('\r\n')):] or '\n'
                         if entries and not entries[-1][1].group(4):
-                            last = entries[-1][0]
-                            out[last] = lines[last].rstrip('\r\n') + ',' + lines[last][len(lines[last].rstrip('\r\n')):]
+                            last, last_hit, _, last_eol = entries[-1]
+                            out[last] = last_hit.group(1) + last_hit.group(2) + last_hit.group(3) + last_hit.group(2) + ',' + last_hit.group(5) + last_eol
                         out.insert(end, indent + quote + target + '==' + version + quote + ',' + eol)
                     else:
                         close = project_end
@@ -182,6 +187,27 @@ internal object PyprojectDependencyMutation {
             rendered_bytes = ''.join(out).encode('utf-8')
             if len(rendered_bytes) > LIMIT: raise SystemExit('pyproject.toml is oversized.')
             if rendered_bytes == data: raise SystemExit('No change.')
+            project = expected.get('project')
+            if not isinstance(project, dict): raise SystemExit('Missing project table.')
+            declared = project.setdefault('dependencies', [])
+            if not isinstance(declared, list): raise SystemExit('Unsupported dependency array.')
+            indices = [i for i, dep in enumerate(declared) if isinstance(dep, str)
+                and dep_re.fullmatch(dep) and norm(dep.split('==', 1)[0]) == norm(target)]
+            if len(indices) > 1: raise SystemExit('Duplicate dependency name.')
+            if action == 'SET':
+                if indices:
+                    i = indices[0]
+                    declared[i] = declared[i].split('==', 1)[0] + '==' + version
+                else:
+                    declared.append(target + '==' + version)
+            else:
+                if not indices: raise SystemExit('Missing dependency declaration.')
+                del declared[indices[0]]
+            try:
+                if tomllib.loads(rendered_bytes.decode('utf-8')) != expected:
+                    raise ValueError()
+            except (ValueError, RecursionError):
+                raise SystemExit('Dependency edit would change unrelated TOML data.')
             for path, content in ((sys.argv[1], data), (sys.argv[2], rendered_bytes)):
                 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(fd, 'wb') as dest: dest.write(content)

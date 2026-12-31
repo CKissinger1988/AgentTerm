@@ -37,7 +37,7 @@ class PyprojectDependencyMutationTest {
 
     @Test fun realPreviewAppliesOnlyReviewedProjectDependenciesChangeAndRejectsUnsupportedInput() {
         assumeTrue(runCatching {
-            ProcessBuilder("bash", "-c", "command -v python3 && command -v git").start().waitFor() == 0
+            ProcessBuilder("bash", "-c", "python3 -c 'import tomllib' && command -v git").start().waitFor() == 0
         }.getOrDefault(false))
         val root = Files.createTempDirectory("pyproject-mutation").toFile()
         try {
@@ -112,6 +112,12 @@ class PyprojectDependencyMutationTest {
             File(root, "missing.patch").writeText(ReviewedRepairPatch.parse(missingOutput).getOrThrow().text)
             assertEquals(0, run("git apply missing.patch").first)
             assertTrue(file.readText().contains("dependencies = [\n    \"requests==2.32.3\",\n]"))
+
+            file.writeText("[project]\nname = \"demo\"\ndependencies = [\n  \"requests==2.31.0\" # keep\n]\n")
+            val (commentCode, commentOutput) = run(PyprojectDependencyMutation.previewCommand(set("urllib3", "2.2.2")))
+            assertEquals(commentOutput, 0, commentCode)
+            assertTrue(commentOutput.contains("+  \"requests==2.31.0\", # keep"))
+            assertTrue(commentOutput.contains("+  \"urllib3==2.2.2\","))
 
             listOf(
                 "[project]\ndependencies = [\"requests>=2.0\"]\n",
