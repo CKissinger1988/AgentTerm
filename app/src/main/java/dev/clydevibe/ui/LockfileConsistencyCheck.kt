@@ -380,6 +380,13 @@ internal object LockfileConsistencyCheck {
             notes += outcome.note
             outcomes += outcome
         }
+        if (present(File(project, "pylock.toml"))) {
+            val outcome = runCatching { checkPylock(project) }.getOrElse {
+                Outcome(emptyList(), "pylock: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
                 "pyproject.toml with poetry.lock, uv.lock, or pdm.lock, package.json with pnpm-lock.yaml, yarn.lock, or bun.lock, " +
@@ -388,7 +395,7 @@ internal object LockfileConsistencyCheck {
                 "Package.swift with Package.resolved, deno.json with deno.lock, conanfile.txt with conan.lock, " +
                 "Cartfile with Cartfile.resolved, paket.dependencies with paket.lock, Chart.yaml with Chart.lock, " +
                 "shard.yml with shard.lock, cabal.project with cabal.project.freeze, stack.yaml with stack.yaml.lock, " +
-                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, or root .tf files with .terraform.lock.hcl)."
+                "Project.toml with Manifest.toml, gleam.toml with manifest.toml, a root .nimble file with nimble.lock, rebar.config with rebar.lock, dub.json with dub.selections.json, DESCRIPTION with renv.lock, DESCRIPTION with packrat/packrat.lock, a root *.opam with a matching *.opam.locked, cpanfile with cpanfile.snapshot, Brewfile with Brewfile.lock.json, environment.yml with conda-lock.yml, flake.nix with flake.lock, pixi.toml with pixi.lock, requirements.in with requirements.txt, spack.yaml with spack.lock, channels.scm with channels-lock.scm or channels.locked.scm, root .tf files with .terraform.lock.hcl, or pyproject.toml with pylock.toml)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -7320,4 +7327,176 @@ internal object LockfileConsistencyCheck {
     private val terraformLockAddress = Regex("""[A-Za-z0-9.-]+(/[A-Za-z0-9._-]+){2}""")
     private val terraformVersion = Regex("""[0-9]+(?:\.[0-9]+){1,3}(?:-[0-9A-Za-z.-]+)?""")
     private data class TerraformDecl(val name: String, val source: String, val exactVersion: String?)
+
+    /** Compares root pyproject.toml project dependencies with pylock.toml. */
+    private fun checkPylock(project: File): Outcome {
+        val manifestFile = File(project, "pyproject.toml")
+        if (!present(manifestFile)) return Outcome(emptyList(), "pylock: no pyproject.toml present.")
+        val declared = parsePylockProjectDependencies(readText(manifestFile, MANIFEST_BYTES))
+        val locked = parsePylockPackages(readText(File(project, "pylock.toml"), LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val key = pepNormalize.replace(dep.name, "-").lowercase()
+            val entry = locked[key]
+            val exact = dep.exactVersion
+            val status = when {
+                entry == null -> Status.MISSING_FROM_LOCK
+                entry.conflict -> Status.UNCHECKED
+                exact == null -> Status.UNCHECKED
+                entry.version == null -> Status.UNCHECKED
+                entry.version == exact -> Status.MATCH
+                else -> Status.DIFFERENT
+            }
+            Row("pylock", "project.dependencies", dep.name, status)
+        }.sortedBy { it.name.lowercase() }
+        return summary(
+            "pylock",
+            rows,
+            "pyproject.toml project dependencies compare with pylock.toml package versions. " +
+                "An == pin compares with the locked version after PEP 503 normalization. " +
+                "A range, marker, or extra stays unchecked when the lock contains the package. " +
+                "Optional dependencies, lock-only packages, hashes, and full resolution are not compared. " +
+                "No pip, uv, or package manager command was executed.",
+        )
+    }
+
+    private fun parsePylockProjectDependencies(text: String): List<PylockDecl> {
+        val lines = text.lineSequence().toList()
+        var table: String? = null
+        var index = 0
+        val result = mutableListOf<PylockDecl>()
+        val seen = mutableSetOf<String>()
+        while (index < lines.size) {
+            val raw = lines[index++]
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#")) continue
+            val header = Regex("""^\[([^\[\]]+)\]\s*(?:#.*)?$""").matchEntire(line)
+            if (header != null) {
+                table = header.groupValues[1].trim()
+                continue
+            }
+            if (line.startsWith("[[")) {
+                table = null
+                continue
+            }
+            if (table != "project" || !Regex("""^dependencies\s*=""").containsMatchIn(line)) continue
+            val equal = raw.indexOf('=')
+            require(equal > 0 && raw.substring(0, equal).trim() == "dependencies") { "Unsupported pylock dependency array" }
+            val rhs = StringBuilder(raw.substring(equal + 1))
+            var arrayLines = 1
+            while (!pylockArrayClosed(rhs.toString()) && index < lines.size) {
+                require(arrayLines < MAX_PYPROJECT_ARRAY_LINES) { "pylock dependency array is too long" }
+                val next = lines[index++]
+                require(rhs.length + 1 + next.length <= MAX_PYPROJECT_ARRAY_CHARS) { "pylock dependency array is oversized" }
+                rhs.append('\n').append(next)
+                arrayLines++
+            }
+            require(pylockArrayClosed(rhs.toString())) { "Unterminated pylock dependency array" }
+            for (requirement in parseTomlStringArray(rhs.toString())) {
+                val match = Regex("""^([A-Za-z0-9](?:[A-Za-z0-9._-]{0,211}[A-Za-z0-9])?)(.*)$""").matchEntire(requirement)
+                    ?: error("Unsupported pylock dependency")
+                val name = match.groupValues[1]
+                require(pepName.matches(name)) { "Unsupported pylock dependency name" }
+                val key = pepNormalize.replace(name, "-").lowercase()
+                require(seen.add(key)) { "Duplicate pylock dependency" }
+                val rest = match.groupValues[2].trim()
+                val exact = if (rest.startsWith("==") && !rest.contains(';') && !rest.startsWith("===")) {
+                    rest.substring(2).trim().takeIf { pylockVersion.matches(it) }
+                } else null
+                result += PylockDecl(name, exact)
+                require(result.size <= MAX_DECLARATIONS) { "Too many pylock dependencies" }
+            }
+        }
+        return result
+    }
+
+    private fun pylockArrayClosed(value: String): Boolean {
+        var quote: Char? = null
+        var depth = 0
+        var index = 0
+        while (index < value.length) {
+            val char = value[index]
+            if (quote != null) {
+                if (char == quote) quote = null
+            } else when (char) {
+                '"', '\'' -> quote = char
+                '#' -> while (index + 1 < value.length && value[index + 1] != '\n') index++
+                '[' -> depth++
+                ']' -> {
+                    depth--
+                    if (depth == 0) return true
+                }
+            }
+            index++
+        }
+        return false
+    }
+
+    private fun parsePylockPackages(text: String): Map<String, PylockLock> {
+        var lockVersion: String? = null
+        var table = ""
+        var name: String? = null
+        var version: String? = null
+        var inPackage = false
+        val result = linkedMapOf<String, PylockLock>()
+        fun finish() {
+            if (!inPackage) return
+            require(name != null && pepName.matches(name!!)) { "pylock package is missing a name" }
+            val key = pepNormalize.replace(name!!, "-").lowercase()
+            val previous = result[key]
+            val next = when {
+                previous == null -> PylockLock(version, false)
+                previous.conflict || previous.version != version -> PylockLock(previous.version, true)
+                else -> previous
+            }
+            result[key] = next
+            require(result.size <= MAX_DECLARATIONS) { "Too many pylock packages" }
+            name = null
+            version = null
+            inPackage = false
+        }
+        for (raw in text.lineSequence()) {
+            val line = stripTomlComment(raw).trim()
+            if (line.isEmpty()) continue
+            if (line == "[[packages]]") {
+                finish()
+                inPackage = true
+                table = "packages"
+                continue
+            }
+            if (line.startsWith("[")) {
+                finish()
+                table = line.trim('[', ']').trim()
+                continue
+            }
+            val assignment = Regex("""^([A-Za-z0-9_-]+)\s*=\s*(.+)$""").matchEntire(line) ?: continue
+            val key = assignment.groupValues[1]
+            val value = assignment.groupValues[2].trim()
+            if (table.isEmpty() && key == "lock-version") {
+                lockVersion = pylockQuoted(value)
+            }
+            if (table == "packages" && inPackage && key == "name") {
+                require(name == null) { "Duplicate pylock package name" }
+                name = pylockQuoted(value)
+            }
+            if (table == "packages" && inPackage && key == "version") {
+                require(version == null) { "Duplicate pylock package version" }
+                version = pylockQuoted(value)
+                require(version == null || pylockVersion.matches(version!!)) { "Unsupported pylock package version" }
+            }
+        }
+        finish()
+        require(lockVersion == "1.0") { "Unsupported pylock version" }
+        require(result.isNotEmpty()) { "pylock has no packages" }
+        return result
+    }
+
+    private fun pylockQuoted(value: String): String {
+        val match = Regex("""^(?:\"([^\"\\\\]*)\"|'([^'\\\\]*)')$""").matchEntire(value)
+            ?: error("Unsupported pylock string")
+        return match.groupValues[1].ifEmpty { match.groupValues[2] }
+    }
+
+    private val pylockVersion = Regex("""[A-Za-z0-9][A-Za-z0-9._+-]{0,127}""")
+    private data class PylockDecl(val name: String, val exactVersion: String?)
+    private data class PylockLock(val version: String?, val conflict: Boolean)
 }
