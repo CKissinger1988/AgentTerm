@@ -4416,17 +4416,25 @@ internal object LockfileConsistencyCheck {
         return raw
     }
 
-    private data class JuliaDecl(val name: String, val exactVersion: String?)
+    private data class JuliaDecl(val name: String, val uuid: String?, val exactVersion: String?)
+    private data class JuliaLock(val uuid: String, val version: String?)
 
     private val juliaName = Regex("""[A-Za-z][A-Za-z0-9_]{0,63}""")
     private val juliaExactCompat = Regex("""^=([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$""")
     private val juliaVersion = Regex("""[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?""")
     private val juliaAssign = Regex("""^([A-Za-z][A-Za-z0-9_]{0,63})\s*=\s*"([^"]*)"$""")
+    private val juliaUuid = Regex("""[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}""")
     private val juliaSection = Regex("""^\[([A-Za-z][A-Za-z0-9_-]*)\]$""")
+    private val juliaAuthorTable = Regex("""^\[\[authors\]\]$""")
     private val juliaManifestDep = Regex("""^\[\[deps\.([A-Za-z][A-Za-z0-9_]{0,63})\]\]$""")
-    private val juliaManifestField = Regex("""^(uuid|version|path|git-tree-sha1|repo-url|repo-rev)\s*=\s*"([^"]*)"$""")
-    private val juliaManifestDeps = Regex("""^deps\s*=\s*\[.*\]$""")
+    private val juliaRegistry = Regex("""^\[registries\.[A-Za-z][A-Za-z0-9_.-]{0,63}\]$""")
+    private val juliaManifestField = Regex("""^(uuid|version|git-tree-sha1|repo-url|repo-rev)\s*=\s*"([^"]*)"$""")
+    private val juliaManifestPath = Regex("""^path\s*=\s*(?:"([^"]*)"|(\S+))$""")
+    private val juliaClosedArray = Regex("""^(deps|registries)\s*=\s*\[.*\]$""")
+    private val juliaOpenArray = Regex("""^(deps|registries)\s*=\s*\[$""")
+    private val juliaArrayItem = Regex("""^"[^"]*",?$""")
     private val juliaTopAssign = Regex("""^(julia_version|manifest_format|project_hash)\s*=\s*"[^"]*"$""")
+    private val juliaRegistryField = Regex("""^(uuid|url)\s*=\s*"[^"]*"$""")
     private val versionedManifest = Regex("""Manifest-v[0-9]+\.[0-9]+\.toml""")
 
     private fun checkJulia(project: File): Outcome {
@@ -4437,17 +4445,20 @@ internal object LockfileConsistencyCheck {
             "Version-specific Julia manifests are not compared"
         }
         val declared = parseJuliaProject(readText(manifestFile, MANIFEST_BYTES))
-        val locked = mutableMapOf<String, String?>()
+        val locked = mutableMapOf<String, JuliaLock>()
         for (entry in parseJuliaManifest(readText(lockFile, LOCK_BYTES))) {
-            require(locked.put(entry.name, entry.exactVersion) == null) { "Duplicate Julia manifest package" }
+            require(locked.put(entry.name, JuliaLock(entry.uuid ?: error("Manifest package is missing a UUID"), entry.exactVersion)) == null) {
+                "Duplicate Julia manifest package"
+            }
         }
         val rows = declared.map { decl ->
-            val lockVersion = locked[decl.name]
+            val lock = locked[decl.name]
             val status = when {
                 decl.exactVersion == null -> Status.UNCHECKED
-                !locked.containsKey(decl.name) -> Status.MISSING_FROM_LOCK
-                lockVersion == null -> Status.UNCHECKED
-                lockVersion == decl.exactVersion -> Status.MATCH
+                lock == null -> Status.MISSING_FROM_LOCK
+                lock.uuid != decl.uuid -> Status.DIFFERENT
+                lock.version == null -> Status.UNCHECKED
+                lock.version == decl.exactVersion -> Status.MATCH
                 else -> Status.DIFFERENT
             }
             Row("Julia", "deps", decl.name, status)
@@ -4455,40 +4466,59 @@ internal object LockfileConsistencyCheck {
         return summary(
             "Julia",
             rows,
-            "Only Project.toml [deps] entries with an exact [compat] pin of the form =1.2.3 compare with Manifest.toml versions; " +
+            "Only Project.toml [deps] entries with an exact [compat] pin of the form =1.2.3 compare with Manifest.toml versions and UUIDs; " +
                 "caret, tilde, and other compat ranges stay unchecked. " +
                 "No julia or Pkg command was executed; the check does not prove an instantiated environment.",
         )
     }
 
     private fun parseJuliaProject(text: String): List<JuliaDecl> {
-        val deps = linkedSetOf<String>()
+        val deps = linkedMapOf<String, String>()
         val compat = mutableMapOf<String, String>()
         var section = ""
+        var openArray = false
+        var authorTable = false
         for (raw in text.lineSequence()) {
             val line = stripStackComment(raw).trim()
             if (line.isEmpty()) continue
+            if (openArray) {
+                if (line == "]" || line == "],") openArray = false
+                continue
+            }
             val header = juliaSection.matchEntire(line)
             if (header != null) {
+                authorTable = false
                 section = header.groupValues[1]
                 continue
             }
+            if (juliaAuthorTable.matches(line)) {
+                authorTable = true
+                section = ""
+                continue
+            }
+            if (authorTable) continue
             if (section == "deps") {
                 val match = juliaAssign.matchEntire(line) ?: error("Unsupported Project.toml dependency")
-                require(deps.add(match.groupValues[1])) { "Duplicate Project.toml dependency" }
+                require(juliaUuid.matches(match.groupValues[2])) { "Invalid Project.toml dependency UUID" }
+                require(deps.put(match.groupValues[1], match.groupValues[2].lowercase()) == null) { "Duplicate Project.toml dependency" }
                 require(deps.size <= MAX_DECLARATIONS) { "Too many declarations" }
             } else if (section == "compat") {
                 val match = juliaAssign.matchEntire(line) ?: error("Unsupported Project.toml compat entry")
                 require(compat.put(match.groupValues[1], match.groupValues[2]) == null) { "Duplicate Project.toml compat entry" }
             } else if (section.isEmpty()) {
+                if (line == "authors = [" || line == "keywords = [") {
+                    openArray = true
+                    continue
+                }
                 require(juliaAssign.matches(line) || line.startsWith("authors ") || line.startsWith("keywords ")) {
                     "Unsupported Project.toml line"
                 }
             }
         }
-        return deps.map { name ->
+        require(!openArray) { "Unterminated Project.toml array" }
+        return deps.map { (name, uuid) ->
             val spec = compat[name]
-            JuliaDecl(name, spec?.let { juliaExactCompat.matchEntire(it)?.groupValues?.get(1) })
+            JuliaDecl(name, uuid, spec?.let { juliaExactCompat.matchEntire(it)?.groupValues?.get(1) })
         }
     }
 
@@ -4496,35 +4526,65 @@ internal object LockfileConsistencyCheck {
         val result = mutableListOf<JuliaDecl>()
         val seen = mutableSetOf<String>()
         var current: String? = null
+        var uuid: String? = null
         var version: String? = null
+        var inRegistry = false
+        var openArray = false
         fun flush() {
             val name = current ?: return
             require(seen.add(name)) { "Duplicate Julia manifest package" }
-            result += JuliaDecl(name, version?.takeIf { juliaVersion.matches(it) })
+            val id = uuid ?: error("Manifest package is missing a UUID")
+            result += JuliaDecl(name, id, version?.takeIf { juliaVersion.matches(it) })
             require(result.size <= MAX_LOCK_ENTRIES) { "Too many lock entries" }
             current = null
+            uuid = null
             version = null
         }
         for (raw in text.lineSequence()) {
             val line = stripStackComment(raw).trim()
             if (line.isEmpty()) continue
+            if (openArray) {
+                if (line == "]" || line == "],") openArray = false
+                else require(juliaArrayItem.matches(line)) { "Unsupported Manifest.toml array item" }
+                continue
+            }
             val dep = juliaManifestDep.matchEntire(line)
             if (dep != null) {
                 flush()
+                inRegistry = false
                 current = dep.groupValues[1]
+                continue
+            }
+            if (juliaRegistry.matches(line)) {
+                flush()
+                inRegistry = true
+                continue
+            }
+            if (inRegistry) {
+                require(juliaRegistryField.matches(line)) { "Unsupported Manifest.toml registry field" }
                 continue
             }
             if (current == null) {
                 require(juliaTopAssign.matches(line)) { "Unsupported Manifest.toml line" }
                 continue
             }
-            if (juliaManifestDeps.matches(line) || line == "pinned = true" || line == "pinned = false") continue
+            if (juliaClosedArray.matches(line) || line == "pinned = true" || line == "pinned = false" || juliaManifestPath.matches(line)) continue
+            if (juliaOpenArray.matches(line)) {
+                openArray = true
+                continue
+            }
+            if (line.matches(Regex("""^registries\s*=\s*"[^"]*"$"""))) continue
             val field = juliaManifestField.matchEntire(line) ?: error("Unsupported Manifest.toml field")
-            if (field.groupValues[1] == "version") {
+            if (field.groupValues[1] == "uuid") {
+                require(uuid == null) { "Duplicate Manifest.toml UUID" }
+                require(juliaUuid.matches(field.groupValues[2])) { "Invalid Manifest.toml UUID" }
+                uuid = field.groupValues[2].lowercase()
+            } else if (field.groupValues[1] == "version") {
                 require(version == null) { "Duplicate Manifest.toml version" }
                 version = field.groupValues[2]
             }
         }
+        require(!openArray) { "Unterminated Manifest.toml array" }
         flush()
         return result
     }
