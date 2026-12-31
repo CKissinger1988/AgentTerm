@@ -204,4 +204,219 @@ class UvLockfileConsistencyTest {
             statuses(report)[Triple("uv", "project.dependencies", "requests")],
         )
     }
+
+    @Test fun quotedPoetryKeysDoNotDisableUvComparison() {
+        put(
+            "pyproject.toml",
+            """
+            [project]
+            dependencies = ["requests==2.31.0"]
+
+            [tool.poetry.dependencies]
+            "requests" = "==2.31.0"
+            """.trimIndent(),
+        )
+        put(
+            "uv.lock",
+            """
+            version = 1
+            [[package]]
+            name = "app"
+            source = { virtual = "." }
+            [package.metadata]
+            requires-dist = [{ name = "requests", specifier = "==2.31.0" }]
+            """.trimIndent(),
+        )
+        val report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertEquals(
+            LockfileConsistencyCheck.Status.MATCH,
+            statuses(report)[Triple("uv", "project.dependencies", "requests")],
+        )
+        assertTrue(report.notes.any { it.startsWith("Poetry: no poetry.lock present.") })
+    }
+
+    @Test fun specifierWhitespaceAndClauseOrderMatchFreshUvLocks() {
+        put(
+            "pyproject.toml",
+            """
+            [project]
+            dependencies = ["requests >= 2.0, < 3", "idna<4,>=3"]
+            """.trimIndent(),
+        )
+        put(
+            "uv.lock",
+            """
+            version = 1
+            [[package]]
+            name = "app"
+            source = { virtual = "." }
+            [package.metadata]
+            requires-dist = [
+             { name = "requests", specifier = ">=2.0,<3" },
+             { name = "idna", specifier = ">=3,<4" },
+            ]
+            """.trimIndent(),
+        )
+        val report = LockfileConsistencyCheck.inspectAll(temp.root)
+        val s = statuses(report)
+        assertEquals(LockfileConsistencyCheck.Status.MATCH, s[Triple("uv", "project.dependencies", "requests")])
+        assertEquals(LockfileConsistencyCheck.Status.MATCH, s[Triple("uv", "project.dependencies", "idna")])
+    }
+
+    @Test fun directReferenceDeclarationRemainsUnchecked() {
+        put(
+            "pyproject.toml",
+            """
+            [project]
+            dependencies = ["demo-dep @ https://example.invalid/demo-dep-1.0.0-py3-none-any.whl"]
+            """.trimIndent(),
+        )
+        put(
+            "uv.lock",
+            """
+            version = 1
+            [[package]]
+            name = "app"
+            source = { virtual = "." }
+            [package.metadata]
+            requires-dist = [{ name = "demo-dep", url = "https://example.invalid/demo-dep-1.0.0-py3-none-any.whl" }]
+            """.trimIndent(),
+        )
+        val report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertEquals(
+            LockfileConsistencyCheck.Status.UNCHECKED,
+            statuses(report)[Triple("uv", "project.dependencies", "demo-dep")],
+        )
+    }
+
+    @Test fun markerOnlyLockRecordDoesNotMatchUnconditionalDeclaration() {
+        put(
+            "pyproject.toml",
+            """
+            [project]
+            dependencies = ["trio==0.25.0"]
+            """.trimIndent(),
+        )
+        put(
+            "uv.lock",
+            """
+            version = 1
+            [[package]]
+            name = "app"
+            source = { virtual = "." }
+            [package.metadata]
+            requires-dist = [{ name = "trio", marker = "sys_platform == 'darwin'", specifier = "==0.25.0" }]
+            """.trimIndent(),
+        )
+        val report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertEquals(
+            LockfileConsistencyCheck.Status.UNCHECKED,
+            statuses(report)[Triple("uv", "project.dependencies", "trio")],
+        )
+    }
+
+    @Test fun nestedResolvedDependencyRecordsDoNotBlockRequiresDist() {
+        put(
+            "pyproject.toml",
+            """
+            [project]
+            dependencies = ["typing-extensions>=4"]
+            """.trimIndent(),
+        )
+        put(
+            "uv.lock",
+            """
+            version = 1
+            [[package]]
+            name = "demo"
+            version = "0.1.0"
+            source = { virtual = "." }
+            dependencies = [
+             { name = "typing-extensions", version = "4.4.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'old'" },
+             { name = "typing-extensions", version = "4.16.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'new'" },
+            ]
+
+            [package.optional-dependencies]
+            new = [
+             { name = "typing-extensions", version = "4.16.0", source = { registry = "https://pypi.org/simple" } },
+            ]
+
+            [package.metadata]
+            requires-dist = [
+             { name = "typing-extensions", specifier = ">=4" },
+             { name = "typing-extensions", marker = "extra == 'new'", specifier = ">=4.8" },
+            ]
+            """.trimIndent(),
+        )
+        val report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertEquals(
+            LockfileConsistencyCheck.Status.MATCH,
+            statuses(report)[Triple("uv", "project.dependencies", "typing-extensions")],
+        )
+    }
+
+    @Test fun groupTableNamedDependenciesDoesNotOverrideRootNames() {
+        put(
+            "pyproject.toml",
+            """
+            [project]
+            dependencies = ["requests"]
+            """.trimIndent(),
+        )
+        put(
+            "uv.lock",
+            """
+            version = 1
+            [[package]]
+            name = "app"
+            source = { virtual = "." }
+            dependencies = [{ name = "requests" }]
+
+            [package.dev-dependencies.dependencies]
+            dependencies = [{ name = "pytest" }]
+            """.trimIndent(),
+        )
+        val report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertEquals(
+            LockfileConsistencyCheck.Status.UNCHECKED,
+            statuses(report)[Triple("uv", "project.dependencies", "requests")],
+        )
+    }
+
+    @Test fun repeatedRequiresDistAssignmentFailsClosed() {
+        put("pyproject.toml", "[project]\ndependencies = [\"requests==2.32.0\"]\n")
+        put(
+            "uv.lock",
+            """
+            version = 1
+            [[package]]
+            name = "app"
+            source = { virtual = "." }
+            [package.metadata]
+            requires-dist = [{ name = "requests", specifier = "==2.31.0" }]
+            requires-dist = [{ name = "requests", specifier = "==2.32.0" }]
+            """.trimIndent(),
+        )
+        val report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertTrue(report.notes.any { it.startsWith("uv: comparison unavailable") })
+        assertTrue(report.rows.none { it.ecosystem == "uv" })
+    }
+
+    @Test fun repeatedRootDependenciesAssignmentFailsClosed() {
+        put("pyproject.toml", "[project]\ndependencies = [\"requests\"]\n")
+        put(
+            "uv.lock",
+            """
+            version = 1
+            [[package]]
+            name = "app"
+            source = { virtual = "." }
+            dependencies = [{ name = "requests" }]
+            dependencies = [{ name = "pytest" }]
+            """.trimIndent(),
+        )
+        val report = LockfileConsistencyCheck.inspectAll(temp.root)
+        assertTrue(report.notes.any { it.startsWith("uv: comparison unavailable") })
+        assertTrue(report.rows.none { it.ecosystem == "uv" })
+    }
 }

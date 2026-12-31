@@ -477,7 +477,7 @@ internal object LockfileConsistencyCheck {
             "Only supported exact pins with one source-free Poetry lock record are compared. Ranges, markers, extras, path/git/source dependencies and ambiguous or unsupported version forms are unchecked. No Poetry, pip or resolver command was executed.")
     }
 
-    private fun parsePyprojectDependencies(text: String): List<PythonDecl> {
+    private fun parsePyprojectDependencies(text: String, projectOnly: Boolean = false): List<PythonDecl> {
         require(!text.contains("\"\"\"") && !text.contains("'''"))
         val tableHeader = Regex("""^\s*\[([^\[\]]+)\]\s*(?:#.*)?$""")
         val assignment = Regex("""^\s*([A-Za-z0-9][A-Za-z0-9._-]{0,211})\s*=\s*(.*?)\s*(?:#.*)?$""")
@@ -539,7 +539,7 @@ internal object LockfileConsistencyCheck {
                 }
                 continue
             }
-            if (table != "tool.poetry.dependencies") continue
+            if (projectOnly || table != "tool.poetry.dependencies") continue
             val hit = assignment.matchEntire(raw) ?: error("Unsupported Poetry dependency entry")
             val name = hit.groupValues[1]
             if (name.equals("python", true)) continue
@@ -679,7 +679,7 @@ internal object LockfileConsistencyCheck {
     private fun checkUv(project: File): Outcome {
         val manifestFile = File(project, "pyproject.toml")
         val lockFile = File(project, "uv.lock")
-        val declared = parsePyprojectDependencies(readText(manifestFile, MANIFEST_BYTES))
+        val declared = parsePyprojectDependencies(readText(manifestFile, MANIFEST_BYTES), projectOnly = true)
             .filter { it.section == "project.dependencies" }
         val root = parseUvLock(readText(lockFile, LOCK_BYTES))
         val rows = declared.map { dep ->
@@ -691,8 +691,9 @@ internal object LockfileConsistencyCheck {
             rows,
             "Only `[project] dependencies` compare with root package `[package.metadata] requires-dist` specifier " +
                 "strings when present; otherwise root `dependencies` name presence is checked without specifier " +
-                "comparison. `tool.poetry` sections, markers, extras, lock-only packages, resolved versions, " +
-                "transitive dependencies and full resolution are not compared. No uv, pip or resolver command was executed.",
+                "comparison. Specifier comparison ignores whitespace and clause order. `tool.poetry` sections, " +
+                "markers, direct references, extras, lock-only packages, resolved versions, transitive dependencies " +
+                "and full resolution are not compared. No uv, pip or resolver command was executed.",
         )
     }
 
@@ -702,7 +703,18 @@ internal object LockfileConsistencyCheck {
         if (trimmed.isEmpty()) return false
         if (';' in trimmed) return true
         if ('[' in trimmed) return true
+        if ('@' in trimmed) return true
         return false
+    }
+
+    private fun normalizeUvSpecifier(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        if ('@' in trimmed || ';' in trimmed || '[' in trimmed) return null
+        val clauses = trimmed.split(',').map { clause -> clause.filterNot { it.isWhitespace() } }
+        if (clauses.any { it.isEmpty() }) return null
+        if (clauses.any { clause -> clause.none { it.isDigit() } && !clause.startsWith("==") && !clause.startsWith("!=") }) return null
+        return clauses.sorted().joinToString(",")
     }
 
     private fun uvCompare(dep: PythonDecl, root: UvRootLock): Status {
@@ -713,8 +725,9 @@ internal object LockfileConsistencyCheck {
         if (requiresDist != null) {
             if (norm in root.ambiguousRequiresDist) return Status.UNCHECKED
             if (norm !in requiresDist) return Status.MISSING_FROM_LOCK
-            val lockSpec = requiresDist.getValue(norm).trim()
-            return if (specifier == lockSpec) Status.MATCH else Status.DIFFERENT
+            val declaredSpec = normalizeUvSpecifier(specifier) ?: return Status.UNCHECKED
+            val lockSpec = normalizeUvSpecifier(requiresDist.getValue(norm)) ?: return Status.UNCHECKED
+            return if (declaredSpec == lockSpec) Status.MATCH else Status.DIFFERENT
         }
         return if (norm in root.dependencyNames) Status.UNCHECKED else Status.MISSING_FROM_LOCK
     }
@@ -723,7 +736,10 @@ internal object LockfileConsistencyCheck {
         var versionLines = 0
         var inPackage = false
         var packageBody = false
+        var inPackageTable = false
         var inMetadata = false
+        var sawRequiresDist = false
+        var sawDependencies = false
         var isRoot = false
         var name: String? = null
         var rootPackages = 0
@@ -745,7 +761,10 @@ internal object LockfileConsistencyCheck {
             }
             inPackage = false
             packageBody = false
+            inPackageTable = false
             inMetadata = false
+            sawRequiresDist = false
+            sawDependencies = false
             isRoot = false
             name = null
             currentRequiresDist = null
@@ -772,9 +791,13 @@ internal object LockfileConsistencyCheck {
                 flushPackage()
                 inPackage = true
                 packageBody = true
+                inPackageTable = true
                 isRoot = false
+                sawRequiresDist = false
+                sawDependencies = false
                 name = null
                 currentRequiresDist = null
+                currentAmbiguous = emptySet()
                 currentDependencyNames = null
                 index++
                 continue
@@ -788,6 +811,7 @@ internal object LockfileConsistencyCheck {
                 // Optional, dev, and group tables can appear before [package.metadata].
                 inMetadata = Regex("""^\[\s*package\.metadata\s*]\s*(?:#.*)?$""").matches(trimmed)
                 packageBody = !inMetadata
+                inPackageTable = false
                 index++
                 continue
             }
@@ -821,13 +845,17 @@ internal object LockfileConsistencyCheck {
                     index = parseUvLockInlineArray(lines, index, raw, "requires-dist").nextIndex
                     continue
                 }
+                require(!sawRequiresDist) { "Duplicate uv requires-dist assignment" }
+                sawRequiresDist = true
                 val parsed = parseUvLockInlineArray(lines, index, raw, "requires-dist")
                 index = parsed.nextIndex
                 currentRequiresDist = parsed.requiresDist
                 currentAmbiguous = parsed.ambiguousRequiresDist
                 continue
             }
-            if (!inMetadata && isRoot && Regex("""^dependencies\s*=""").containsMatchIn(trimmed)) {
+            if (inPackageTable && isRoot && Regex("""^dependencies\s*=""").containsMatchIn(trimmed)) {
+                require(!sawDependencies) { "Duplicate uv dependencies assignment" }
+                sawDependencies = true
                 val parsed = parseUvLockInlineArray(lines, index, raw, "dependencies")
                 index = parsed.nextIndex
                 currentDependencyNames = parsed.dependencyNames
@@ -864,6 +892,12 @@ internal object LockfileConsistencyCheck {
                 val pkg = fields["name"] ?: error("Missing uv requires-dist name")
                 require(pepName.matches(pkg))
                 val norm = pepNormalize.replace(pkg, "-").lowercase()
+                if (!fields["marker"].isNullOrBlank()) {
+                    if (norm !in result) ambiguous += norm
+                    require(result.size + ambiguous.size <= MAX_LOCK_ENTRIES)
+                    continue
+                }
+                ambiguous -= norm
                 val specifier = fields["specifier"] ?: ""
                 val previous = result.putIfAbsent(norm, specifier)
                 if (previous != null && previous != specifier) ambiguous += norm
@@ -880,9 +914,8 @@ internal object LockfileConsistencyCheck {
             val fields = parseUvInlineTable(table)
             val pkg = fields["name"] ?: error("Missing uv dependency name")
             require(pepName.matches(pkg))
-            if (fields.keys.any { it != "name" && it != "marker" }) error("Unsupported uv dependency field")
             val norm = pepNormalize.replace(pkg, "-").lowercase()
-            require(names.add(norm))
+            names += norm
             require(names.size <= MAX_LOCK_ENTRIES)
         }
         return UvLockArrayParse(dependencyNames = names, nextIndex = start + arrayCollected.lineCount)
@@ -980,6 +1013,27 @@ internal object LockfileConsistencyCheck {
                 val value = body.substring(valueStart, index)
                 index++
                 require(result.put(key, value) == null) { "Duplicate uv inline table key" }
+            } else if (index < body.length && body[index] == '{') {
+                var depth = 0
+                var inString = false
+                while (index < body.length) {
+                    val char = body[index]
+                    if (inString) {
+                        if (char == '"') inString = false
+                    } else when (char) {
+                        '"' -> inString = true
+                        '{' -> depth++
+                        '}' -> {
+                            depth--
+                            if (depth == 0) {
+                                index++
+                                break
+                            }
+                        }
+                    }
+                    index++
+                }
+                require(depth == 0 && !inString) { "Unterminated uv inline table value" }
             } else {
                 // Real uv entries can include array fields such as extras or hashes.
                 require(index < body.length && body[index] == '[') { "Unsupported uv inline table value" }
