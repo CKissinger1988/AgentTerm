@@ -101,6 +101,15 @@ class FakeRfbServer:
 
                 if self.response in ("success", "duplicate-initial"):
                     send_extended_update(client, 1, 0, 1300, 760)
+                elif self.response == "tigervnc-observed":
+                    target_report = (0, 0, 1300, 760, [(7, 0, 0, 1300, 760, 5)])
+                    ack = (1, 0, 1300, 760, [(7, 0, 0, 1300, 760, 5)])
+                    send_extended_update(client, 1, 0, 1300, 760,
+                                         records=[target_report, target_report, target_report, ack, target_report])
+                elif self.response == "stale-after-ack":
+                    ack = (1, 0, 1300, 760, [(7, 0, 0, 1300, 760, 5)])
+                    stale = (0, 0, 1280, 720, [(7, 0, 0, 1280, 720, 5)])
+                    send_extended_update(client, 1, 0, 1300, 760, records=[ack, stale])
                 elif self.response == "ack-unrelated":
                     records = [
                         (0, 0, 1280, 720, [(7, 0, 0, 1280, 720, 5)]),
@@ -144,6 +153,13 @@ class ProbeTests(unittest.TestCase):
 
     def test_exact_extended_desktop_size_ack_confirms_dimensions(self):
         self.assertEqual(self.run_probe("success"), (1300, 760))
+
+    def test_observed_tigervnc_reports_around_exact_client_ack_are_accepted(self):
+        self.assertEqual(self.run_probe("tigervnc-observed"), (1300, 760))
+
+    def test_initial_geometry_after_client_ack_is_rejected(self):
+        with self.assertRaisesRegex(probe.ProbeUnavailable, "conflicting initialization"):
+            self.run_probe("stale-after-ack")
 
     def test_basic_desktop_size_is_rejected(self):
         with self.assertRaisesRegex(probe.ProbeUnavailable, "basic DesktopSize"):

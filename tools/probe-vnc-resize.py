@@ -204,7 +204,11 @@ def send_resize_request(
                 raise ProbeUnavailable(f"stage=ack; contradictory client resize result; {resize_summary(ack_records)}")
             valid_acks += 1
         elif reason == 0:
-            if result != 0 or not exact_initial:
+            # TigerVNC may repeat reason=0 reports at the requested dimensions
+            # around the client-request acknowledgement. A report at the old
+            # dimensions is harmless only before the acknowledgement arrives;
+            # after it, that would mean the framebuffer reverted.
+            if result != 0 or not (exact_target or (exact_initial and valid_acks == 0)):
                 raise ProbeUnavailable(f"stage=ack; conflicting initialization report; {resize_summary(ack_records)}")
         elif reason == 2:
             if result != 0 or not exact_target:
