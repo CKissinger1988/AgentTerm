@@ -2321,9 +2321,51 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun previewComposerDependencyMutation(request: ComposerDependencyMutation.Request) =
         previewDependencyManifestPatch("composer.json", ComposerDependencyMutation.previewCommand(request), "Python and Git")
 
+    private fun showRubygemMutation() {
+        if (!repairReady()) return
+        AlertDialog.Builder(this).setTitle("Review Gemfile gem change")
+            .setItems(arrayOf("Add or change exact version", "Remove gem declaration")) { _, index ->
+                val action = if (index == 0) RubyGemfileMutation.Action.SET else RubyGemfileMutation.Action.REMOVE
+                val name = EditText(this).apply {
+                    hint = "Gem name (e.g. rake)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(100))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact version (e.g. 13.2.1)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(name)
+                    if (action == RubyGemfileMutation.Action.SET) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare Gemfile change")
+                    .setMessage("Edit one simple gem declaration in a bounded private Gemfile snapshot. Complex options, multiple constraints and version ranges are refused. A new gem is appended at the end of the top level. No Bundler command, network or Gemfile.lock change runs.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = RubyGemfileMutation.validate(name.text.toString().trim(), action,
+                            if (action == RubyGemfileMutation.Action.SET) version.text.toString().trim() else null)
+                        if (request == null) name.error = "Enter a valid gem name and, for changes, a plain exact version."
+                        else if (repairReady()) {
+                            dialog.dismiss()
+                            previewRubygemMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewRubygemMutation(request: RubyGemfileMutation.Request) =
+        previewDependencyManifestPatch("Gemfile", RubyGemfileMutation.previewCommand(request), "Python and Git")
+
     /** Dependency flows pass the same single-file, bounded Git patch and explicit review gate. */
     private fun previewDependencyManifestPatch(manifest: String, command: String, toolLabel: String) {
-        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Cargo.toml", "composer.json", "pom.xml", GradleVersionCatalogMutation.PATH))
+        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Gemfile", "Cargo.toml", "composer.json", "pom.xml", GradleVersionCatalogMutation.PATH))
         val dialog = AlertDialog.Builder(this).setTitle("Preparing private manifest diff")
             .setMessage("Preparing a private $manifest snapshot. No packages are installed or downloaded.")
             .setCancelable(false).show()
@@ -4980,6 +5022,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Review Gradle version catalog change" to { showGradleCatalogMutation() },
             "Review Maven dependency change" to { showMavenDependencyMutation() },
             "Review Composer dependency change" to { showComposerDependencyMutation() },
+            "Review Gemfile gem change" to { showRubygemMutation() },
             "Inspect Go dependency checksum records" to { showGoChecksumInventory() },
             "Review Git changes" to { showPanel(WorkspacePanel.CHANGES) },
             "Open project preview" to { showPanel(WorkspacePanel.PREVIEW); loadPreview() },

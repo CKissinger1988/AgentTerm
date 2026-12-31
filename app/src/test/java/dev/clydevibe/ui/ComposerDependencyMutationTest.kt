@@ -10,13 +10,18 @@ class ComposerDependencyMutationTest {
     @Test fun validatesNamesExactVersionsAndKnownSections() {
         val set = ComposerDependencyMutation.Action.SET
         val remove = ComposerDependencyMutation.Action.REMOVE
+        listOf("3.7.0", "v11.2.0-RC1", "0.0.0", "1.0.0-alpha.1+build.5", "1.0.0-0A").forEach {
+            assertTrue("valid: $it", ComposerDependencyMutation.validVersion(it))
+        }
+        listOf("", "3.7", "3.7.0.1", "^3.7.0", "~3.7.0", ">=3.7.0", "3.*", "*", "3.07.0", "v03.7.0", "3.7.0-01", "3.7.0-alpha.01", "3.7.0+bad tag", "3.7.0".repeat(20)).forEach {
+            assertFalse("invalid: $it", ComposerDependencyMutation.validVersion(it))
+        }
         assertNotNull(ComposerDependencyMutation.validate("require", "monolog/monolog", set, "3.7.0"))
         assertNotNull(ComposerDependencyMutation.validate("require-dev", "phpunit/phpunit", set, "v11.2.0-RC1"))
         assertNull(ComposerDependencyMutation.validate("scripts", "monolog/monolog", set, "3.7.0"))
         assertNull(ComposerDependencyMutation.validate("require", "Monolog/Monolog", set, "3.7.0"))
         assertNull(ComposerDependencyMutation.validate("require", "monolog", set, "3.7.0"))
         assertNull(ComposerDependencyMutation.validate("require", "monolog/monolog", set, "^3.7"))
-        assertNull(ComposerDependencyMutation.validate("require", "monolog/monolog", set, "3.7"))
         assertNull(ComposerDependencyMutation.validate("require", "monolog/monolog", set, "3.07.0"))
         assertNull(ComposerDependencyMutation.validate("require", "monolog/monolog", remove, "3.7.0"))
     }
@@ -103,6 +108,7 @@ class ComposerDependencyMutationTest {
 
             listOf(
                 "{\"require\":{\"monolog/monolog\":\"^3.0\"}}",
+                "{\"require\":{\"monolog/monolog\":\"3.6.0-01\"}}",
                 "{\"require\":{\"monolog/monolog\":3}}",
                 "{\"require\":{\"monolog/monolog\":\"3.6.0\",\"monolog/monolog\":\"3.7.0\"}}",
                 "{\"require\":[]}",
