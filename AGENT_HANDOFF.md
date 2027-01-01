@@ -465,3 +465,7 @@ Before editing, inspect git status, worktrees, remote state, active claims and t
 ## Independently keyed review assertions — 2027-01-01
 - Branch feature/signed-review-evidence follows #448. Checked repair and failure diagnosis dialogs can verify a detached RSA SHA-256 signature from an independently fingerprinted key over a copyable fixed-format subject identity and APPROVE/CHANGES_REQUESTED/INCONCLUSIVE verdict. No agent output is automatically sent, no review outcome is changed, and no patch or task is authorized. This is key-holder evidence only, not provider independence.
 - Added signature/identity/verdict binding tests. git diff --check passed; exact Android CI and external reviewer acceptance required.
+## Observed build declarations — 2027-01-01
+- Branch feature/observed-build-settings adds bounded root gradle.properties observations to existing opt-in pre-run and explicit current tool captures. Only typed allowlisted booleans, worker count and Kotlin style are retained. Arbitrary properties and environment variables are excluded.
+- Retained observations and comparisons distinguish absent, unavailable and present files. These are project declarations, not effective Gradle settings or proof of historical configuration.
+- Added focused parsing, storage, comparison, secret-exclusion and symlink tests. Android CI and device acceptance remain required.

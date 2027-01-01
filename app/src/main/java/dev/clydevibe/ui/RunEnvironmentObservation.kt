@@ -8,7 +8,7 @@ internal object RunEnvironmentObservation {
     val tools = listOf("python", "git", "node", "go", "cargo", "rustc", "java")
     private val version = Regex("[0-9]{1,5}\\.[0-9]{1,5}(?:\\.[0-9]{1,5})?")
     data class Sample(val at: Long, val versions: Map<String, String?>, val target: Target? = null,
-                      val path: Map<String, Boolean?>? = null)
+                      val path: Map<String, Boolean?>? = null, val buildSettings: ObservedBuildSettings.Sample? = null)
     fun missingRequired(required: Set<String>, sample: Sample?): Set<String> =
         tools.filter { it in required && sample?.path?.get(it) != true }.toSet()
 
@@ -42,6 +42,7 @@ internal object RunEnvironmentObservation {
         require(valid(sample))
         return JSONObject().put("at", sample.at).apply {
             sample.target?.let { put("target", it.name) }
+            sample.buildSettings?.let { put("buildSettings", ObservedBuildSettings.encode(it)) }
             sample.path?.let { paths -> put("path", JSONObject().apply {
                 paths.forEach { (tool, found) -> put(tool, found ?: JSONObject.NULL) }
             }) }
@@ -60,7 +61,8 @@ internal object RunEnvironmentObservation {
         val versions = row.getJSONObject("versions")
         val target = if (row.has("target")) Target.valueOf(row.getString("target")) else null
         val path = if (row.has("path")) readPath(row.getJSONObject("path")) else null
-        parse("CV_TOOL_VERSIONS_1 $versions", at)?.copy(target = target, path = path)?.takeIf(::valid)
+        val settings = if (row.has("buildSettings")) ObservedBuildSettings.decode(row.getJSONObject("buildSettings")) ?: error("Invalid settings") else null
+        parse("CV_TOOL_VERSIONS_1 $versions", at)?.copy(target = target, path = path, buildSettings = settings)?.takeIf(::valid)
     }.getOrNull()
 
     fun describe(sample: Sample): String = buildString {
@@ -68,6 +70,7 @@ internal object RunEnvironmentObservation {
         appendLine("Owner-declared target: ${sample.target?.name?.lowercase() ?: "unspecified"}")
         tools.forEach { appendLine("$it · system version ${sample.versions[it] ?: "unavailable"} · PATH " +
             when (sample.path?.get(it)) { true -> "found"; false -> "missing"; null -> "unknown" }) }
+        appendLine(ObservedBuildSettings.describe(sample.buildSettings))
         append("PATH presence does not verify executable behavior. The earlier run's environment may differ.")
     }
 
@@ -85,6 +88,7 @@ internal object RunEnvironmentObservation {
             appendLine("$tool · $result · PATH ${before.path?.get(tool)?.toString() ?: "unknown"} → " +
                 "${after.path?.get(tool)?.toString() ?: "unknown"}")
         }
+        appendLine(ObservedBuildSettings.compare(before.buildSettings, after.buildSettings))
         append("Version differences provide context and do not establish the cause of a run result.")
     }
 }

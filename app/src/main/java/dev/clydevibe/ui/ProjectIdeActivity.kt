@@ -5113,7 +5113,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val enabled = runToolCaptureEnabled()
         AlertDialog.Builder(this).setTitle("Tool capture for this project")
             .setMessage("Capture fixed system tool versions before each IDE task and attach the timestamped result to run history. " +
-                "This adds a short preflight. Project PATH, environment variables and command output are not recorded. " +
+                "This adds a short preflight. Allowlisted root Gradle declarations are recorded; arbitrary environment variables and command output are excluded. " +
                 "The build target label is owner-declared and does not change or verify the command. " +
                 "Currently ${if (enabled) "enabled" else "disabled"}.")
             .setNegativeButton("Cancel", null)
@@ -5124,6 +5124,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun captureBeforeRun(callback: (RunEnvironmentObservation.Sample?) -> Unit) {
+        val root = projectRoot
         val target = declaredRunTarget()
         environmentRunner?.close()
         val runner = ProjectCommandRunner(env, projectRoot)
@@ -5152,7 +5153,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     runner.close()
                     progress.dismiss()
                     if (!isFinishing && !isDestroyed) callback(if (exitCode == 0 && error == null && !overflow)
-                        RunEnvironmentObservation.parse(output.toString(), System.currentTimeMillis())?.copy(target = target) else null)
+                        RunEnvironmentObservation.parse(output.toString(), System.currentTimeMillis())?.copy(
+                            target = target, buildSettings = ObservedBuildSettings.inspect(root)) else null)
                 }
             })
     }
@@ -6158,7 +6160,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     progress.dismiss()
                     if (isFinishing || isDestroyed || projectRoot.absolutePath != root) return
                     val sample = if (exitCode == 0 && error == null && !overflow)
-                        RunEnvironmentObservation.parse(output.toString(), System.currentTimeMillis())?.copy(target = target) else null
+                        RunEnvironmentObservation.parse(output.toString(), System.currentTimeMillis())?.copy(
+                            target = target, buildSettings = ObservedBuildSettings.inspect(projectRoot)) else null
                     val index = taskHistory.indexOf(entry)
                     if (sample == null || index < 0) {
                         Toast.makeText(this@ProjectIdeActivity, "Tool observation unavailable or run changed.", Toast.LENGTH_LONG).show()
