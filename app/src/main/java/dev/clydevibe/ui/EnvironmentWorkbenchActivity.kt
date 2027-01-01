@@ -656,25 +656,71 @@ class EnvironmentWorkbenchActivity : Activity() {
                 }
                 if (isFinishing || isDestroyed) return@setOnClickListener
                 dialog.dismiss()
-                showRemotePreviewSearchResults(result)
+                showRemotePreviewSearchResults(preview, result)
             }
         }
         dialog.show()
     }
 
-    private fun showRemotePreviewSearchResults(result: RemoteReadBrowser.PreviewSearchResult) {
-        val viewer = TextView(this).apply {
-            text = RemoteReadBrowser.formatPreviewSearchResult(result)
+    private fun showRemotePreviewSearchResults(
+        preview: RemoteReadBrowser.Preview,
+        result: RemoteReadBrowser.PreviewSearchResult,
+    ) {
+        if (isFinishing || isDestroyed) return
+        val summaryText = RemoteReadBrowser.formatPreviewSearchResult(result)
+        if (!RemoteReadBrowser.previewSearchResultHasJumpTargets(result)) {
+            val viewer = TextView(this).apply {
+                text = summaryText
+                typeface = android.graphics.Typeface.MONOSPACE
+                textSize = 12f
+                setTextIsSelectable(true)
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Preview search")
+                .setView(ScrollView(this).apply { addView(viewer) })
+                .setPositiveButton("Close", null)
+                .show()
+            return
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+        }
+        val summary = TextView(this).apply {
+            text = summaryText
             typeface = android.graphics.Typeface.MONOSPACE
             textSize = 12f
             setTextIsSelectable(true)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
         }
-        AlertDialog.Builder(this)
+        val list = android.widget.ListView(this)
+        val options = result.matches.map { RemoteReadBrowser.formatPreviewSearchMatchOption(it) }
+        list.adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_list_item_1, options)
+        panel.addView(summary)
+        panel.addView(list, LinearLayout.LayoutParams(-1,
+            minOf(dp(400), (resources.displayMetrics.heightPixels * 0.45f).toInt()).coerceAtLeast(dp(96))))
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Preview search")
-            .setView(ScrollView(this).apply { addView(viewer) })
-            .setPositiveButton("Close", null)
-            .show()
+            .setMessage("Tap a match to open that line in the preview.")
+            .setView(panel)
+            .setNegativeButton("Close", null)
+            .create()
+        list.setOnItemClickListener { _, _, index, _ ->
+            val match = result.matches.getOrNull(index) ?: return@setOnItemClickListener
+            if (isFinishing || isDestroyed) return@setOnItemClickListener
+            RemoteReadBrowser.previewSearchMatchJumpError(preview, match)?.let { message ->
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                return@setOnItemClickListener
+            }
+            val jump = RemoteReadBrowser.jumpToPreviewLineFromSearchMatch(preview, match).getOrElse {
+                Toast.makeText(this, it.message ?: "Line jump failed.", Toast.LENGTH_LONG).show()
+                return@setOnItemClickListener
+            }
+            if (isFinishing || isDestroyed) return@setOnItemClickListener
+            dialog.dismiss()
+            showRemotePreviewLineJumpResult(jump)
+        }
+        dialog.show()
     }
 
     private fun showRemotePreviewLineJump(preview: RemoteReadBrowser.Preview) {

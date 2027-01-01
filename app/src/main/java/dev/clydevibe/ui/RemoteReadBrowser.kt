@@ -66,6 +66,17 @@ internal object RemoteReadBrowser {
         }
     }
 
+    fun previewSearchResultHasJumpTargets(result: PreviewSearchResult): Boolean = result.matches.isNotEmpty()
+
+    fun formatPreviewSearchMatchOption(match: PreviewSearchMatch): String = "Line ${match.line}: ${match.excerpt}"
+
+    /** Reuses line-jump validation for a search-listed 1-based line; no remote I/O. */
+    fun previewSearchMatchJumpError(preview: Preview, match: PreviewSearchMatch): String? =
+        previewLineJumpInputError(match.line.toString(), preview)
+
+    fun jumpToPreviewLineFromSearchMatch(preview: Preview, match: PreviewSearchMatch): Result<PreviewLineJumpResult> =
+        jumpToPreviewLine(preview, match.line.toString())
+
     const val PREVIEW_TRUNCATED_LABEL = "[Preview truncated]"
 
     /** Line count for preview text; a trailing newline does not add an extra line. */

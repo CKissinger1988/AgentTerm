@@ -199,6 +199,49 @@ class RemoteReadBrowserTest {
         assertTrue(formatted.contains("shown preview prefix"))
     }
 
+    @Test fun previewSearchMatchOpensListedLineJump() {
+        val preview = RemoteReadBrowser.Preview("LINE one\nTwo LINE\naaa", false)
+        val search = RemoteReadBrowser.searchPreview(preview, "LINE").getOrThrow()
+        val listed = search.matches[1]
+        val fromSearch = RemoteReadBrowser.jumpToPreviewLineFromSearchMatch(preview, listed).getOrThrow()
+        val fromLine = RemoteReadBrowser.jumpToPreviewLine(preview, "2").getOrThrow()
+        assertEquals(fromLine, fromSearch)
+        assertEquals(
+            RemoteReadBrowser.formatPreviewLineJumpResult(fromLine),
+            RemoteReadBrowser.formatPreviewLineJumpResult(fromSearch))
+    }
+
+    @Test fun previewSearchMatchesOnSameLineShareLineJump() {
+        val preview = RemoteReadBrowser.Preview("aa needle aa\nnext", false)
+        val search = RemoteReadBrowser.searchPreview(preview, "aa").getOrThrow()
+        assertEquals(2, search.matches.size)
+        assertEquals(listOf(1, 1), search.matches.map { it.line })
+        val first = RemoteReadBrowser.jumpToPreviewLineFromSearchMatch(preview, search.matches[0]).getOrThrow()
+        val second = RemoteReadBrowser.jumpToPreviewLineFromSearchMatch(preview, search.matches[1]).getOrThrow()
+        assertEquals(first, second)
+        assertEquals("aa needle aa", first.excerpt)
+    }
+
+    @Test fun previewSearchMatchJumpNotesTruncatedPreview() {
+        val preview = RemoteReadBrowser.Preview("alpha\nbeta", true)
+        val match = RemoteReadBrowser.searchPreview(preview, "beta").getOrThrow().matches.single()
+        val jump = RemoteReadBrowser.jumpToPreviewLineFromSearchMatch(preview, match).getOrThrow()
+        assertTrue(jump.previewTruncated)
+        assertTrue(RemoteReadBrowser.formatPreviewLineJumpResult(jump).contains("shown preview prefix"))
+    }
+
+    @Test fun previewSearchWithoutMatchesHasNoJumpTargets() {
+        val result = RemoteReadBrowser.searchPreview(RemoteReadBrowser.Preview("alpha", false), "missing").getOrThrow()
+        assertFalse(RemoteReadBrowser.previewSearchResultHasJumpTargets(result))
+    }
+
+    @Test fun previewSearchMatchOutsideShownPrefixFailsClosed() {
+        val preview = RemoteReadBrowser.Preview("alpha\nbeta", false)
+        val bogus = RemoteReadBrowser.PreviewSearchMatch(9, "beta")
+        assertNotNull(RemoteReadBrowser.previewSearchMatchJumpError(preview, bogus))
+        assertTrue(RemoteReadBrowser.jumpToPreviewLineFromSearchMatch(preview, bogus).isFailure)
+    }
+
     @Test fun actualReadOnlyScriptListsPreviewsAndRefusesSymlinkEscape() {
         assumeTrue(runCatching {
             ProcessBuilder("bash", "-c", "find --version && head --version && base64 --version")
