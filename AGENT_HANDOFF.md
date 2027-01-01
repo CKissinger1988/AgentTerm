@@ -379,3 +379,7 @@ Before editing, inspect git status, worktrees, remote state, active claims and t
 ## Declared build target context — 2027-01-01
 - Branch feature/run-build-target-context follows #431. Project owners can label observations with a bounded declared build target. The label does not change or verify the executed command. Legacy observations remain readable.
 - Added target persistence and comparison display and a focused round-trip test. git diff --check passed. Android CI required.
+
+## Required system tools — 2027-01-01
+- Branch feature/required-tool-readiness follows #432. Owners can select required system tools per project. A preflight observes fixed system versions and asks before continuing when a required version is unavailable. Project PATH may differ.
+- Added a focused missing-tool policy test. git diff --check passed. Android CI required.

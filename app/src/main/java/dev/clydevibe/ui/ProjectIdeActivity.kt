@@ -3978,6 +3978,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         root.addView(actionItem("Regression watch") { showRegressionWatch() }, LinearLayout.LayoutParams(-1, dp(36)))
         root.addView(actionItem("Workflow change budget") { editWorkflowChangeBudget() }, LinearLayout.LayoutParams(-1, dp(36)))
         root.addView(actionItem("Tool capture settings") { editRunToolCapture() }, LinearLayout.LayoutParams(-1, dp(36)))
+        root.addView(actionItem("Required system tools") { editRequiredRunTools() }, LinearLayout.LayoutParams(-1, dp(36)))
         root.addView(label("Recent runs", 11f, 0xff91a4b8.toInt()).apply {
             setPadding(dp(10), dp(4), dp(10), dp(2))
         })
@@ -4910,6 +4911,22 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun runToolCaptureEnabled() = getSharedPreferences("run_tool_capture", MODE_PRIVATE)
         .getBoolean(projectRoot.absolutePath, false)
 
+    private fun requiredRunTools(): Set<String> =
+        getSharedPreferences("run_required_tools", MODE_PRIVATE).getStringSet(projectRoot.absolutePath, emptySet())
+            .orEmpty().intersect(RunEnvironmentObservation.tools.toSet())
+
+    private fun editRequiredRunTools() {
+        val root = projectRoot.absolutePath
+        val tools = RunEnvironmentObservation.tools
+        val selected = requiredRunTools().toMutableSet()
+        AlertDialog.Builder(this).setTitle("Required system tools · preflight")
+            .setMultiChoiceItems(tools.toTypedArray(), tools.map { it in selected }.toBooleanArray()) { _, index, checked ->
+                if (checked) selected.add(tools[index]) else selected.remove(tools[index])
+            }.setNegativeButton("Cancel", null).setPositiveButton("Save") { _, _ ->
+                getSharedPreferences("run_required_tools", MODE_PRIVATE).edit().putStringSet(root, selected.toSet()).apply()
+            }.show()
+    }
+
     private fun declaredRunTarget(): RunEnvironmentObservation.Target {
         val raw = getSharedPreferences("run_declared_target", MODE_PRIVATE)
             .getString(projectRoot.absolutePath, null)
@@ -5087,7 +5104,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         recipeCursor: WorkflowRecipe.Cursor? = null, budgetChecked: Boolean = false,
         environmentChecked: Boolean = false, environment: RunEnvironmentObservation.Sample? = null,
     ) {
-        if (!environmentChecked && runToolCaptureEnabled()) {
+        val requiredTools = requiredRunTools()
+        if (!environmentChecked && (runToolCaptureEnabled() || requiredTools.isNotEmpty())) {
             if (activeTaskName != null) {
                 taskStatus?.text = "Stop the current task before capturing tool versions."
                 return
@@ -5099,7 +5117,15 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     isFinishing || isDestroyed) return@captureBeforeRun
                 fun proceed() = launchProjectCommand(task, reproductionOf, repair, verificationPrefix, recipeCursor,
                     environmentChecked = true, environment = sample)
-                if (sample != null) proceed()
+                val missing = RunEnvironmentObservation.missingRequired(requiredTools, sample)
+                if (sample != null && missing.isEmpty()) proceed()
+                else if (sample != null) AlertDialog.Builder(this).setTitle("Required tools unavailable")
+                    .setMessage("System versions were unavailable for: ${missing.joinToString()}. " +
+                        "Project PATH may differ. Review before continuing.")
+                    .setNegativeButton("Stop", null).setPositiveButton("Continue once") { _, _ ->
+                        if (taskLaunchEpoch == epoch && projectRoot.absolutePath == root && activeTaskName == null &&
+                            !isFinishing && !isDestroyed) proceed()
+                    }.show()
                 else AlertDialog.Builder(this).setTitle("Tool capture unavailable")
                     .setMessage("The current system versions could not be captured. Continue this run without tool evidence?")
                     .setNegativeButton("Stop", null).setPositiveButton("Continue") { _, _ ->

@@ -708,3 +708,5 @@ The IDE task history can attach an owner-reviewed, timestamped observation of sy
 An optional per-project setting now captures the fixed system tool versions before each IDE task and attaches the observation to its retained result. The owner can cancel preflight or explicitly continue after capture failure. These observations exclude project PATH and nonsecret build target settings, which remain to be implemented.
 
 Tool observations can also include a per-project owner-declared target label for Android debug, Android release, Linux native or web. The label is contextual and does not verify or change the actual build command.
+
+Project owners can select required system tools for IDE preflight. Missing system versions trigger an explicit continue-or-stop decision. This check does not establish project PATH resolution, provider sign-in or remote service availability.
