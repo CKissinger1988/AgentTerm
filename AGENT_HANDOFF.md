@@ -563,3 +563,11 @@ Added read-only project and configured SDK checks, including aapt2 ELF architect
 
 ### Main CI verified — 2027-01-01
 - Android CI run 53209926902 on main cc5f5fd0 completed SUCCESS (same code tree as PR #472 head d3f370a6). Earlier main runs 53209398002 and 53209829241 were superseded/cancelled by subsequent docs commits, not failures. Current main is clean, synced with origin/main, with zero open PRs before the parallel Phase 16 policy PRs.
+
+### Parallel Phase 16 policy wave integrated — 2027-01-01
+- Owner authorized parallel roadmap work with sub-agents on isolated worktrees. Primary integrated three pure `dev.clydevibe.term` policy units, each with focused JUnit4 tests and exact-head Android CI SUCCESS:
+  - PR #473 (`feature/provider-capability-policy`, head ffac4c64, CI 53214254180): `ProviderCapabilityPolicy` with unverified/empty defaults, explicit owner override and routing reasons; no live capability claims. Local targeted `lab-build` test passed.
+  - PR #474 (`feature/offline-request-queue-policy`, head d2890f8d, CI 53214419692): `OfflineRequestQueue` bounded metadata-only queue with connectivity-return review and no automatic dispatch.
+  - PR #475 (`feature/handoff-resume-review`, head ba1cf4f6, CI 53215014094): `HandoffResumeReview` pure paused/resume pending-work and stale-checkpoint review decision; no session mutation.
+- Merged in order (#473 as fc6015a9, #474 as d279c16b, #475 as 52b25a6c). Phase 16/20 roadmap wording now distinguishes these policy units and existing recipe-local dry run / synthetic rehearsal from still-required UI wiring, live evidence and enforcement. No device/UI, provider sign-in or stable signing acceptance claimed.
+- Next: UI wiring of accepted policies into Agent Operations Center and continued mandatory roadmap units.
