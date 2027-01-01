@@ -70,6 +70,7 @@ import dev.clydevibe.term.TaskDecisionLog
 import dev.clydevibe.term.PortableTaskMetadata
 import dev.clydevibe.term.TaskRecoveryBundle
 import dev.clydevibe.term.CheckpointRecoveryDrill
+import dev.clydevibe.term.TaskTimeSummary
 import dev.clydevibe.term.TaskIntake
 import dev.clydevibe.term.TaskReadiness
 import dev.clydevibe.term.TaskInboxStore
@@ -4190,6 +4191,26 @@ jobs:
             }.show()
     }
 
+    private fun showTaskTimeSummary() {
+        val svc = service ?: return
+        val events = svc.agentActivityEvents()
+        val ids = events.mapNotNull { it.taskLink?.lineageId }.distinct()
+        if (ids.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("Task time summary")
+                .setMessage("No linked task activity retained yet.")
+                .setPositiveButton("Back") { _, _ -> showAgentOperationsCenter() }.show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Select task lineage")
+            .setItems(ids.toTypedArray()) { _, index ->
+                val summary = TaskTimeSummary.summarize(svc.agentActivityEvents(), ids[index])
+                AlertDialog.Builder(this).setTitle("Task time summary")
+                    .setMessage(summary?.let(TaskTimeSummary::describe) ?: "No retained data")
+                    .setNegativeButton("Back") { _, _ -> showTaskTimeSummary() }
+                    .setPositiveButton("Close") { _, _ -> showAgentOperationsCenter() }.show()
+            }.setNegativeButton("Back") { _, _ -> showAgentOperationsCenter() }.show()
+    }
+
     private fun showCheckpointRecoveryDrill() {
         val svc = service ?: return
         val retained = ProviderFailoverState.retainedCheckpoints(
@@ -5454,6 +5475,15 @@ jobs:
             setTextColor(0xff8bd5ff.toInt())
             isFocusable = true
             setOnClickListener { dialog?.dismiss(); showTaskBoard() }
+        })
+        panel.addView(TextView(this).apply {
+            text = "Task time summary"
+            textSize = 13f
+            minHeight = (48 * dp).toInt()
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(0xff8bd5ff.toInt())
+            isFocusable = true
+            setOnClickListener { dialog?.dismiss(); showTaskTimeSummary() }
         })
         panel.addView(TextView(this).apply {
             text = "Checkpoint recovery drill"

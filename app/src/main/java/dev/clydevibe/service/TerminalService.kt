@@ -836,7 +836,12 @@ class TerminalService : Service(), TerminalSession.Listener {
 
     override fun onSessionFinished(s: TerminalSession, exitCode: Int) {
         stagedInstructions.remove(s)?.delete()
-        recordAgentEvent(s, if (s.userClosed) AgentActivityJournal.Type.CLOSED else AgentActivityJournal.Type.EXITED, exitCode)
+        val revision = AgentTaskIdentity.create(stableSessionProfileId(s), s.taskUpdatedAtMs)
+        val lineage = taskLineageId(s)
+        val link = if (revision != null && lineage != null && s.taskTitle != null)
+            AgentActivityJournal.TaskLink(revision, lineage) else null
+        recordAgentEvent(s, if (s.userClosed) AgentActivityJournal.Type.CLOSED else AgentActivityJournal.Type.EXITED,
+            exitCode, link)
         synchronized(completedSessionsLock) {
             completedSessions[s.id] = CompletedSession(s.startedAtMs, exitCode)
             while (completedSessions.size > 100) completedSessions.remove(completedSessions.keys.first())

@@ -235,9 +235,13 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: isolated checkpoint review drill
 
-- Branch feature/checkpoint-recovery-drill follows #401. Claim: CheckpointRecoveryDrill.kt, MainActivity.kt, focused tests, roadmap and handoff.
+- PR #402, branch feature/checkpoint-recovery-drill follows #401; head 001c8afb26b8ec3bfed6ff3b317f7dbf760aa261. Claim: CheckpointRecoveryDrill.kt, MainActivity.kt, focused tests, roadmap and handoff.
 - Agent operations now offers an isolated in-memory review session from an explicitly selected retained checkpoint. Exact checkpoint equality is checked before creating the preview; separates valid/expired/clock-unknown age and exact live/saved/no matching revision. Shows reconstructed redacted notes and retained Git fingerprint (not current Git state). Closing discards the preview.
 - No terminal process, shell execution, checkout, project write, checkpoint mutation, task claim, prompt replay or provider invocation. Tests cover exact selection, missing/replaced checkpoint, expiry/clock rollback, binding and nonmutation. Diff check passed; Android CI required. This is a metadata recovery drill only, not filesystem or process restoration.
+
+## Roadmap implementation: task time summary
+- Branch feature/task-time-summary follows corrected stack #403. Local linked exit events now retain task lineage. The summary reports recorded ended-session runtime, missing runtime and profile count from the bounded activity journal. Whole-session time may overlap and is not task execution time. Provider usage remains unavailable.
+- Focused tests cover linked observations, missing duration and invalid lineage. Exact Android CI and device verification remain required.
 
 ## Handoff procedure
 
