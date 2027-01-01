@@ -39,8 +39,8 @@ class WorkflowExecutionEvidenceTest {
         val second = run(2, "test")
         val first = run(1, "build")
         assertNull(WorkflowExecutionEvidence.graph(listOf(first, second), 0))
-        assertNull(WorkflowExecutionEvidence.graph(listOf(second, first.copy(status = "failed", exitCode = 1)), 0))
         assertNull(WorkflowExecutionEvidence.graph(listOf(second, first.copy(exitCode = null)), 0))
+        assertNull(WorkflowExecutionEvidence.graph(listOf(second.copy(exitCode = 1), first), 0))
         assertNull(WorkflowExecutionEvidence.graph(listOf(second, first.copy(id = second.id)), 0))
         assertNull(WorkflowExecutionEvidence.graph(listOf(second, first.copy(link = second.link)), 0))
         assertNull(WorkflowExecutionEvidence.graph(listOf(second, run(1, "build", total = 2)), 0))
@@ -61,6 +61,30 @@ class WorkflowExecutionEvidenceTest {
         assertEquals(0, WorkflowExecutionEvidence.strictInt(item, "exitCode"))
         item.put("exitCode", 1L shl 40)
         assertNull(WorkflowExecutionEvidence.strictInt(item, "exitCode"))
+    }
+
+    @Test fun failedEarlierStepStillYieldsGraphWithoutSuccessfulEdgeFromIt() {
+        val second = run(2, "test")
+        val first = run(1, "build", status = "failed", exit = 1)
+        val graph = WorkflowExecutionEvidence.graph(listOf(second, first), 0)!!
+        assertTrue(graph.edges.isEmpty())
+        assertEquals(listOf("build", "test"), graph.steps.map { it.run.task })
+        val text = graph.render()
+        assertTrue(text.contains("failed · exit 1"))
+        assertTrue(text.contains("Later step(s) were retained after a non-success predecessor."))
+        assertTrue(text.contains("not proof of dependency"))
+        assertTrue(text.contains("or causality"))
+    }
+
+    @Test fun laterRetainedStepAfterStoppedPredecessorIsObservedNotCausal() {
+        val third = run(3, "bundle")
+        val second = run(2, "test", status = "stopped", exit = null)
+        val first = run(1, "build")
+        val graph = WorkflowExecutionEvidence.graph(listOf(third, second, first), 0)!!
+        assertEquals(listOf(1 to 2), graph.edges)
+        assertFalse(graph.render().contains("Step 2 → Step 3"))
+        assertTrue(graph.render().contains("Later step(s) were retained after a non-success predecessor."))
+        assertTrue(graph.render().contains("or causality"))
     }
 
     @Test fun diagnosisIncludesBoundedObservedWorkflowContext() {

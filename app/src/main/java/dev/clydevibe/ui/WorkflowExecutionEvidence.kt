@@ -8,6 +8,8 @@ internal object WorkflowExecutionEvidence {
     data class Link(val runId: String, val recipeId: String, val step: Int, val total: Int)
     data class Run(val id: String, val task: String, val status: String, val exitCode: Int?, val link: Link?)
     data class Step(val index: Int, val run: Run)
+    private fun successfulPredecessor(run: Run) = run.status == "success" && run.exitCode == 0
+
     data class Graph(val total: Int, val steps: List<Step>, val edges: List<Pair<Int, Int>>) {
         fun render(): String = buildString {
             appendLine("Retained workflow execution evidence")
@@ -17,10 +19,17 @@ internal object WorkflowExecutionEvidence {
                 appendLine(if (run == null) "$step. Not retained or not run" else
                     "$step. ${WorkflowRecipe.label(run.task)} · ${run.status} · exit ${run.exitCode ?: "unknown"}")
             }
+            val retainedAfterNonSuccess = steps.any { step ->
+                val stepNum = step.run.link!!.step
+                !successfulPredecessor(step.run) && steps.any { it.run.link!!.step > stepNum }
+            }
+            if (retainedAfterNonSuccess) {
+                appendLine("Later step(s) were retained after a non-success predecessor.")
+            }
             appendLine("Observed progression (successful predecessor → next step):")
             if (edges.isEmpty()) appendLine("None established")
             else edges.forEach { (from, to) -> appendLine("Step $from → Step $to") }
-            append("This is observed workflow sequencing, not proof of dependency, root cause or repair success.")
+            append("This is observed workflow sequencing, not proof of dependency, root cause, repair success, or causality.")
         }
     }
 
@@ -61,15 +70,14 @@ internal object WorkflowExecutionEvidence {
                     step.run.task !in WorkflowRecipe.allowed || step.run.status !in setOf("success", "failed", "stopped", "cancelled")
             }) return null
         if (steps.map { it.run.link!!.step }.distinct().size != steps.size) return null
+        if (steps.any { it.run.status == "success" && it.run.exitCode != 0 }) return null
         val ordered = steps.sortedBy { it.run.link!!.step }
-        // Even nonadjacent retained steps must be in chronological order and earlier completed steps must have passed.
-        if (ordered.zipWithNext().any { (from, to) ->
-                from.index <= to.index || from.run.status != "success" || from.run.exitCode != 0
-            }) return null
+        // Even nonadjacent retained steps must appear in chronological history order.
+        if (ordered.zipWithNext().any { (from, to) -> from.index <= to.index }) return null
         val edges = ordered.zipWithNext().mapNotNull { (from, to) ->
             val a = from.run.link!!.step
             val b = to.run.link!!.step
-            if (b == a + 1) a to b else null
+            if (b == a + 1 && successfulPredecessor(from.run)) a to b else null
         }
         return Graph(anchor.total, ordered, edges)
     }
