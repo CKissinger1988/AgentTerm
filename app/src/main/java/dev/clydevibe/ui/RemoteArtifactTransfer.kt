@@ -33,6 +33,7 @@ internal object RemoteArtifactTransfer {
     private const val BEGIN = "CV_REMOTE_ARTIFACT_BEGIN"
     private const val END = "CV_REMOTE_ARTIFACT_END"
     private val hashPattern = Regex("[0-9a-f]{64}")
+    private const val MAX_IGNORE_BYTES = 4096
     private val namePattern = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
     data class Preview(val sha256: String, val size: Int)
@@ -241,6 +242,25 @@ finally:
             "}\n"
     }
 
+    /** Keep artifacts and advisory records ignored; preserve custom files without overwriting. */
+    private fun protectsArtifacts(ignore: File): Boolean = runCatching {
+        if (!Files.isRegularFile(ignore.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+            ignore.canonicalFile != ignore.absoluteFile || ignore.length() !in 1L..MAX_IGNORE_BYTES.toLong()) return@runCatching false
+        val bytes = java.io.ByteArrayOutputStream()
+        Files.newInputStream(ignore.toPath(), LinkOption.NOFOLLOW_LINKS).use { input ->
+            val buffer = ByteArray(1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                if (read == 0 || bytes.size() + read > MAX_IGNORE_BYTES) return@runCatching false
+                bytes.write(buffer, 0, read)
+            }
+        }
+        val rules = bytes.toString("UTF-8").lineSequence()
+            .filter { it.isNotBlank() && !it.startsWith("#") }.toList()
+        "*" in rules && rules.all { it == "*" || it == "!.gitignore" }
+    }.getOrDefault(false)
+
     fun save(root: File, requestedName: String, transfer: Transfer, provenance: Provenance? = null): Result<File> = runCatching {
         require(validName(requestedName)) { "Enter a simple file name of at most 128 letters, digits, dots, underscores or hyphens." }
         require(transfer.bytes.size == transfer.size && transfer.bytes.size <= MAX_BYTES) { "Transfer is larger than the limit." }
@@ -264,8 +284,8 @@ finally:
             Files.write(ignore.toPath(), "*\n!.gitignore\n".toByteArray(Charsets.UTF_8),
                 StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
         }
-        require(Files.isRegularFile(ignore.toPath(), LinkOption.NOFOLLOW_LINKS) && ignore.length() > 0L) {
-            "The remote-artifacts .gitignore must be a nonempty regular file. Review its ignore rules first."
+        require(protectsArtifacts(ignore)) {
+            "The remote-artifacts .gitignore must ignore all retrieved files. Review its rules; the file was not changed."
         }
         val destination = File(directory, requestedName)
         val path = destination.toPath()

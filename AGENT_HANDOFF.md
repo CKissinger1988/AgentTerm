@@ -27,10 +27,10 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Repair and preview evidence audit
 
-- PR #370, branch fix/repair-preview-evidence follows #369; exact remote head 761a7ccc8efe2dc6414fa75daff3e8bf328e643c, CI 53101478928 in progress. Claim: ReviewedRepairPatch.kt and tests, PreviewPointInspection.kt and tests, ProjectIdeActivity.kt, roadmap and this handoff.
+- PR #370, branch fix/repair-preview-evidence follows #369; exact remote head 761a7ccc8efe2dc6414fa75daff3e8bf328e643c, CI 53101478928 passed. Merged as 373ba927288514369932504066271b900ed91b75 after local merge-tree matched exact tested tree 5bf54c5bcfa972ab1f757e4bc7f6a176f8b5720d. Released claim: ReviewedRepairPatch.kt and tests, PreviewPointInspection.kt and tests, ProjectIdeActivity.kt, roadmap and this handoff.
 - Found copy verification compared current source and destination only, allowing both to be changed together after the reviewed patch. Rebind source type, mode and bytes to reviewed HEAD, reject symlink parents again during verification, use literal Git pathspecs for tracked-file queries and explicit relative paths for ignore checks. Test tampering with both copies and literal wildcard file names.
 - Preview source point mapping previously ignored the rendered tag and clipped long IDs before lookup, allowing a false local-source mapping. Require the full bounded ID and matching tag, retain duplicate-ID rejection, bound bridge JSON, and accept only numeric rectangle values. Added focused regressions.
-- Local git diff check, literal Git pathspec/check-ignore fixture and Git apply --check passed. Exact Android CI required; keep merges in parent order. Continue independent audit of lockfile consistency, remote transport, workflow and update/runtime surfaces.
+- Local git diff check, literal Git pathspec/check-ignore fixture, Git apply --check and exact Android CI passed. Continue independent audit of lockfile consistency, remote transport, workflow and update/runtime surfaces.
 
 ## Profile instruction file audit
 
@@ -40,9 +40,16 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Provider task lineage audit
 
-- Branch fix/provider-task-lineage follows #371. Claim: MainActivity.kt, TerminalService.kt, TerminalSession.kt, AgentTaskIdentity.kt and focused tests, this handoff and roadmap.
+- PR #372, branch fix/provider-task-lineage follows #371; exact head 0e854e3a255d5745b4efc01f0c8167001d6a4cdb, CI 53102142717 in progress. Claim: MainActivity.kt, TerminalService.kt, TerminalSession.kt, AgentTaskIdentity.kt and focused tests, this handoff and roadmap.
 - The attempted-provider history was keyed to the source session revision. An explicitly handed-off task or a same-title state/notes edit received a new revision and could revisit already-attempted providers. Persist a separate bounded lineage ID through explicit handoff and recovery, keep preview receipts bound to the exact source revision and state, and retain attempts across same-title updates. Clearing the task or assigning a different title starts new lineage. Existing records fall back to their original profile/revision identity.
 - Added deterministic lineage, malformed-value, attempt-cycle and unrelated-task tests. Diff check passed; exact Android CI required. This does not automatically run, halt, or dispatch agents; source and target PTYs and owner review remain unchanged.
+
+## Remote review and artifact audit
+
+- Branch fix/remote-review-binding follows #372. Claim: RemoteEditPeerReview.kt, EnvironmentWorkbenchActivity.kt, RemoteArtifactTransfer.kt, both focused tests, roadmap and this handoff.
+- Found an advisory remote replacement receipt could be reused for identical paths/content on another SSH endpoint. Bind receipts, prompt identity and storage keys to the existing nonsecret profile digest; old unbound receipts require new review. Support a legitimate root-directory SSH profile, recheck current profile/project before saving, and reject changed identity. No host/user credentials added to receipts.
+- Artifact retrieval previously accepted any nonempty ignore file, including a rule exposing retrieved payloads or provenance. Require bounded, no-follow ignore rules that cover all retrieved files. Preserve custom files intact and refuse unsafe rules. Tests cover different endpoint identity, root path, malformed binding, incomplete ignore rules and explicit unignore.
+- Diff check passed; exact Android CI required. Live authorized SSH and Android device acceptance remain unverified.
 
 ## Handoff procedure
 
