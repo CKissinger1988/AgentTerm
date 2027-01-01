@@ -399,3 +399,8 @@ Before editing, inspect git status, worktrees, remote state, active claims and t
 ## Python readiness alignment — 2027-01-01
 - Luna review found the PATH check expected python3 while the IDE fallback invoked python. The test fallback now uses python3, consistent with the managed test helper and readiness probe. Added Python-only PATH fixture and Kotlin fallback test.
 - Python helper suite passed 5 tests, git diff --check passed. Android CI required. Primary model handles implementation and Luna handles review, fetching and integration verification.
+
+## Cross-device remote recipe portability — 2027-01-01
+- Branch feature/encrypted-remote-recipe-portability follows #437. Saved SSH recipes can be transferred as password-protected text with AES-256-GCM and PBKDF2-HMAC-SHA256 (600,000 iterations, random salt and IV). Export shares only encrypted name/commands through the Android chooser. Import accepts pasted encrypted text, validates against the chosen destination profile, and requires exact plaintext review before saving under the local Android Keystore.
+- SSH profile, binding and credentials are excluded as separate fields; commands themselves may contain sensitive data, so the review explicitly warns the owner. No remote operation runs. Secret passphrase fields are not saved, derivation runs off the UI thread and arrays are cleared after processing. Cancellation discards the result.
+- Added cross-profile round trip, wrong passphrase, tamper and invalid-input tests. git diff --check passed. Android CI and cross-device acceptance pending.

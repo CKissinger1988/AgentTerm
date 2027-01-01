@@ -456,7 +456,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Display-only 1-based line numbers beside an already loaded remote UTF-8 text preview. Line numbering uses the same preview line-count rule as search and line jump (a trailing newline does not add a line or a blank numbered row; empty preview has no lines). Long lines scroll horizontally so the numbers stay aligned. The `[Preview truncated]` notice is shown separately and is not numbered. Truncated previews note that line numbers cover only the shown prefix. **Find…** and **Line…** continue to use the raw preview text. Selection and copy use the preview body without rewriting searchable content. This does not SSH, fetch more bytes, edit, retrieve, or save the remote file, and does not navigate the whole remote file.
 
-**Remaining:** cross-device recipe export, further portability/reconnect workflows beyond on-device rebind/copy, stronger artifact provenance beyond advisory retrieval records, and broader remote editor capabilities; live-network acceptance requires an authorized SSH host.
+- Cross-device recipe export/import now uses explicitly reviewed, passphrase-protected text envelopes shared through the Android chooser and pasted on the destination. Only encrypted name and commands are transferred; destination project and SSH profile are independently reviewed and rebound with the local Keystore. No remote commands run. Android cross-device acceptance remains pending.
+
+**Remaining:** cross-device recipe transfer acceptance, further portability/reconnect workflows beyond on-device rebind/copy, stronger artifact provenance beyond advisory retrieval records, and broader remote editor capabilities; live-network acceptance requires an authorized SSH host.
 
 ### Phase 10 — Voice coding and “Hey Clyde”
 **Implemented foundation**
