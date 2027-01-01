@@ -75,8 +75,9 @@ internal object RemoteReadBrowser {
     /** Rejects blank, non-digit, zero, leading-zero, or out-of-range line jump input. */
     fun previewLineJumpInputError(input: String, preview: Preview): String? = when {
         input.isEmpty() -> "Enter a line number."
-        !input.all { it.isDigit() } -> "Line number must contain only digits."
-        input.length > 1 && input.startsWith('0') -> "Line number must contain only digits."
+        !input.all { it in '0'..'9' } -> "Line number must contain only digits."
+        input.length > 1 && input.startsWith('0') -> "Line number cannot start with zero."
+        input.length > 5 -> "Line number is beyond the displayed preview."
         else -> {
             val line = input.toInt()
             if (line < 1) "Line number must be at least 1."

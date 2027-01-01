@@ -128,6 +128,8 @@ class RemoteReadBrowserTest {
         assertNotNull(RemoteReadBrowser.previewLineJumpInputError(" 2", preview))
         assertNotNull(RemoteReadBrowser.previewLineJumpInputError("2x", preview))
         assertNotNull(RemoteReadBrowser.previewLineJumpInputError("01", preview))
+        assertNotNull(RemoteReadBrowser.previewLineJumpInputError("999999", preview))
+        assertNotNull(RemoteReadBrowser.previewLineJumpInputError("١", preview))
         assertNotNull(RemoteReadBrowser.previewLineJumpInputError("9", preview))
         assertNotNull(RemoteReadBrowser.previewLineJumpInputError("1", RemoteReadBrowser.Preview("", false)))
         assertTrue(RemoteReadBrowser.jumpToPreviewLine(preview, "").isFailure)
