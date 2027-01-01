@@ -34,4 +34,10 @@ class RunEnvironmentObservationTest {
         assertEquals(sample, RunEnvironmentObservation.decode(RunEnvironmentObservation.encode(sample)))
         assertTrue(RunEnvironmentObservation.describe(sample).contains("android_debug"))
     }
+
+    @Test fun missingRequiredToolsRemainUnknown() {
+        val sample = RunEnvironmentObservation.parse(output, 100)!!
+        assertEquals(setOf("node"), RunEnvironmentObservation.missingRequired(setOf("git", "node"), sample))
+        assertEquals(setOf("git", "node"), RunEnvironmentObservation.missingRequired(setOf("git", "node"), null))
+    }
 }

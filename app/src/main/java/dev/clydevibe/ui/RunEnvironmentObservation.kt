@@ -8,6 +8,8 @@ internal object RunEnvironmentObservation {
     val tools = listOf("python", "git", "node", "go", "cargo", "rustc", "java")
     private val version = Regex("[0-9]{1,5}\\.[0-9]{1,5}(?:\\.[0-9]{1,5})?")
     data class Sample(val at: Long, val versions: Map<String, String?>, val target: Target? = null)
+    fun missingRequired(required: Set<String>, sample: Sample?): Set<String> =
+        tools.filter { it in required && sample?.versions?.get(it) == null }.toSet()
 
     private fun valid(sample: Sample): Boolean = sample.at > 0 && sample.versions.keys == tools.toSet() &&
         sample.versions.values.all { it == null || version.matches(it) }
