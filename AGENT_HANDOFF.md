@@ -46,7 +46,7 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Remote review and artifact audit
 
-- PR #373, branch fix/remote-review-binding follows #372; exact head 13923f81c68e1caa7768c34c141184ed8df22f55, CI 53102391522 in progress. Claim: RemoteEditPeerReview.kt, EnvironmentWorkbenchActivity.kt, RemoteArtifactTransfer.kt, both focused tests, roadmap and this handoff.
+- PR #373, branch fix/remote-review-binding follows #372; exact head 13923f81c68e1caa7768c34c141184ed8df22f55, CI 53102391522 passed, merged ff6a02df06dbb4dd2873e04293b1ebdd8149dd23 with exact tree 892cd6112d4bc4afe5b3a347e46781674b183d17 verified on main. Released claim: RemoteEditPeerReview.kt, EnvironmentWorkbenchActivity.kt, RemoteArtifactTransfer.kt, both focused tests, roadmap and this handoff.
 - Found an advisory remote replacement receipt could be reused for identical paths/content on another SSH endpoint. Bind receipts, prompt identity and storage keys to the existing nonsecret profile digest; old unbound receipts require new review. Support a legitimate root-directory SSH profile, recheck current profile/project before saving, and reject changed identity. No host/user credentials added to receipts.
 - Artifact retrieval previously accepted any nonempty ignore file, including a rule exposing retrieved payloads or provenance. Require bounded, no-follow ignore rules that cover all retrieved files. Preserve custom files intact and refuse unsafe rules. Tests cover different endpoint identity, root path, malformed binding, incomplete ignore rules and explicit unignore.
 - Diff check passed; exact Android CI required. Live authorized SSH and Android device acceptance remain unverified.
@@ -71,9 +71,15 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: task health and shared task board
 
-- Branch feature/task-health-board follows #376. Claim: MainActivity.kt, TerminalService.kt, AgentTaskHealth.kt and focused tests, roadmap and this handoff.
+- PR #377, branch feature/task-health-board follows #376; exact head 784b8b7b868edeb46f3498a053d3ac943114171d, CI 53103088621 in progress. Claim: MainActivity.kt, TerminalService.kt, AgentTaskHealth.kt and focused tests, roadmap and this handoff.
 - Agent Operations Center gains a task board spanning current and pending saved agent sessions, filters by owner-declared state/needs attention, navigates to existing running PTYs or the explicit recovery list, and displays assigned session, provider, workspace, task metadata age, exact-revision checkpoint age and retained attempted providers. It does not claim exclusive ownership or a complete handoff timeline.
 - Health classification distinguishes owner-declared states, unavailable processes, invalid timestamps and an old metadata update (30-minute review reminder), without treating terminal volume as progress or inferring quota/stalls from silence. Deterministic tests cover thresholds and clock rollback. Diff check passed; exact CI and hardware acceptance required. Actual progress evidence, explicit ownership claims, chronological handoff trail and automatic stall detection remain required.
+
+## Roadmap implementation: explicit tracked-task ownership
+
+- Branch feature/task-ownership follows #377. Claim: TerminalService.kt, MainActivity.kt, AgentTaskOwnership.kt and focused tests, roadmap and this handoff.
+- Active tracked ownership uses stable lineage and persisted task IN_PROGRESS metadata only when the session process is available. Explicit Claim/Release actions and Save & claim enforce one active owner per lineage; a release returns metadata to Needs review without stopping or writing to native CLI. Existing conflicts are surfaced and new claims rejected until resolved. Restored fresh PTYs already transition in-progress to Needs review. Independent tasks and multiple independently tracked agent dispatch remain available; a conflicting claim cannot trigger the dispatch prompt.
+- Task board shows the active claim/conflict and filters conflicts into Needs attention. Tests cover competing owner, release, unrelated tasks, unavailable processes, invalid identity and legacy conflict. Exact CI required. This is not OS-level enforcement against manually typed commands. Git diff/active-state preflight and owner-run testing remain open.
 
 ## Handoff procedure
 

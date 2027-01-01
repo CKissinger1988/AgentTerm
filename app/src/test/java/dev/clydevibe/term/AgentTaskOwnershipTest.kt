@@ -1,0 +1,37 @@
+package dev.clydevibe.term
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class AgentTaskOwnershipTest {
+    private val lineage = AgentTaskIdentity.create("first", 100)!!
+    private fun assignment(id: String, state: AgentTaskState, available: Boolean = true, task: String = lineage) =
+        AgentTaskOwnership.Assignment(id, task, state, available)
+
+    @Test fun blocksSecondOwnerUntilFirstReleasesClaim() {
+        val owner = assignment("first", AgentTaskState.IN_PROGRESS)
+        val reviewer = assignment("second", AgentTaskState.NEEDS_REVIEW)
+        assertEquals(setOf("first"), AgentTaskOwnership.owners(listOf(owner, reviewer), lineage))
+        assertTrue(AgentTaskOwnership.canClaim(listOf(owner, reviewer), "first", lineage, true))
+        assertFalse(AgentTaskOwnership.canClaim(listOf(owner, reviewer), "second", lineage, true))
+        assertTrue(AgentTaskOwnership.canClaim(listOf(owner.copy(state = AgentTaskState.NEEDS_REVIEW), reviewer),
+            "second", lineage, true))
+    }
+
+    @Test fun unavailableOrUnrelatedAssignmentsDoNotClaimTask() {
+        val unavailable = assignment("first", AgentTaskState.IN_PROGRESS, false)
+        val other = assignment("other", AgentTaskState.IN_PROGRESS, task = AgentTaskIdentity.create("other", 100)!!)
+        assertTrue(AgentTaskOwnership.canClaim(listOf(unavailable, other), "second", lineage, true))
+        assertFalse(AgentTaskOwnership.canClaim(emptyList(), "second", lineage, false))
+        assertFalse(AgentTaskOwnership.canClaim(emptyList(), "second", "invalid", true))
+        assertFalse(AgentTaskOwnership.canClaim(emptyList(), null, lineage, true))
+    }
+
+    @Test fun ambiguousLegacyOwnersRequireReleaseBeforeAnotherClaim() {
+        val a = assignment("first", AgentTaskState.IN_PROGRESS)
+        val b = assignment("second", AgentTaskState.IN_PROGRESS)
+        assertEquals(setOf("first", "second"), AgentTaskOwnership.owners(listOf(a,b), lineage))
+        assertFalse(AgentTaskOwnership.canClaim(listOf(a,b), "first", lineage, true))
+        assertFalse(AgentTaskOwnership.canClaim(listOf(a,b), "second", lineage, true))
+    }
+}
