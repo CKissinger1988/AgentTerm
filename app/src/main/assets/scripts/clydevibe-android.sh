@@ -22,6 +22,7 @@ Android device bridge (ADB over USB or Android Wireless Debugging):
   clydevibe-android device devices
   clydevibe-android device pair HOST:PORT PAIRING_CODE
   clydevibe-android device connect HOST:PORT
+  clydevibe-android device app-status SERIAL PACKAGE  Read package and primary-process presence
   clydevibe-android device select SERIAL
   clydevibe-android device current
   clydevibe-android device info       Show selected device model, Android version, ABI, display and build metadata
@@ -600,6 +601,12 @@ device_bridge() {
       printf '%s\n' "$package" | grep -Eq '^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$' || { echo "Usage: device launch com.example.application" >&2; return 2; }
       serial="$(selected_device)" || return $?
       adb_call -s "$serial" shell monkey -p "$package" -c android.intent.category.LAUNCHER 1
+      ;;
+    app-status)
+      [ "$#" -eq 2 ] || { echo "Usage: device app-status SERIAL PACKAGE" >&2; return 2; }
+      valid_serial "$1" || { echo "Invalid device serial." >&2; return 2; }
+      adb_path="$(find_adb)" || { echo "ADB is unavailable." >&2; return 127; }
+      /usr/bin/python3 -I /usr/local/bin/clydevibe-android-app-status "$adb_path" "$1" "$2"
       ;;
     install-reviewed) device_install_reviewed "$@" ;;
     smoke) device_smoke "$@" ;;

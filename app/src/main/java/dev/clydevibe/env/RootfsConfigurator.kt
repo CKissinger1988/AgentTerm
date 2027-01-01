@@ -46,6 +46,7 @@ object RootfsConfigurator {
         writeAsset(env, "usr/local/bin/clydevibe-skill", "scripts/clydevibe-skill.sh")
         writeAsset(env, "usr/local/bin/clydevibe-test", "scripts/clydevibe-test.sh")
         writeAsset(env, "usr/local/bin/clydevibe-android", "scripts/clydevibe-android.sh")
+        writeAsset(env, "usr/local/bin/clydevibe-android-app-status", "scripts/clydevibe-android-app-status.py")
         writeAsset(env, "usr/local/bin/clydevibe-usb", "scripts/clydevibe-usb.sh")
         writeAsset(env, "usr/local/share/clydevibe/android-build.yml", "scripts/android-build.yml")
         writeAsset(env, "usr/local/bin/clydevibe-plugin", "scripts/clydevibe-plugin.sh")
