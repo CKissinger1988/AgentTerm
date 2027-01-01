@@ -18,6 +18,14 @@ internal object AgentActivityJournal {
         COOLDOWN_RECORDED("Owner-reviewed quota cooldown recorded")
     }
 
+    /** Local review-tab creation and cooldown outcomes; not proof of authentication, execution or recovery. */
+    val HANDOFF_OUTCOMES = setOf(
+        Type.HANDOFF_APPROVED, Type.HANDOFF_OPENED, Type.HANDOFF_FAILED,
+        Type.HANDOFF_RECEIVED, Type.COOLDOWN_RECORDED,
+    )
+
+    fun handoffOutcomes(history: List<Event>): List<Event> = history.filter { it.type in HANDOFF_OUTCOMES }
+
     data class TaskLink(
         val revisionId: String,
         val lineageId: String,
