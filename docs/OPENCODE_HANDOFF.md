@@ -27,6 +27,14 @@ Start with [Phase 14 and Phase 15](DEVELOPMENT_EXPANSION_ROADMAP.md#phase-14--un
 
 Today the user can open a new tab with a reviewed title and note marked **Needs review**. The original process stays open. The app does not yet transfer a full conversation, enforce single task ownership, or automatically resume work. Preserve every remaining roadmap item, including Phases 16–20. Record progress, tests, blockers and exact next action before returning control.
 
+## OpenCode temporary lead update (2027-01-01 02:20 UTC)
+
+- Reviewed GitHub CI run 53072162142 for 56c4614 on `codex/provider-handoff-alpha`: **passed** (5m25s). No CI fix required.
+- Added `ProviderFailoverState` (persisted redacted task-bound checkpoint, attempted providers, quota cooldown timestamps) + unit tests. Manual handoff now restores saved checkpoint for same task (5m age), accepts optional failure text, classifies by `ProviderFailoverPolicy`, applies cooldown only for explicit QUOTA, excludes already-attempted providers for that task, and never auto-sends prompts/commands.
+- Focused tests passed (lab-build offline): `ProviderFailover*`, `ProviderOrderTest`, `SessionKindTest`.
+- npm registry metadata verified reachable: `@xai-official/grok@1.0.122` (bin `grok`) and `freebuff@0.2.40` (bin `freebuff`) tarballs HTTP 200. Actual Ubuntu ARM64 CLI execution/sign-in/MCP inside ClydeVibe remains **unverified** (no owner device/provider auth here).
+- Next: wire reliable quota-signal detection from provider session exit/output events into a **visible opt-in** review prompt (no auto-submit); add automatic-retry toggle with pause/cooldown/attempt history; pre-resume workspace-state check (git diff/sessions/checkpoint age); single-owner task claim; then owner-run Galaxy/DeX acceptance.
+
 ## Verified baseline
 
 Source commit `03f64e895ac07324a257e5ceb99dff94f2d3afe9` on `a635105`. The later handoff update changes documentation only. Local JVM results were 522 passed, zero failures, two skipped (Go preview and remote text writer). The shell helpers passed with the Termux compatibility libraries. The local debug Alpha APK passed v2 signature, ZIP, ARM64 ELF, PRoot and resize asset checks. Its SHA-256 is `8f404621a1a1edcd74e8c31f0c8ea69a9e1bf8e6e1479d982de2896864ee3e11`. Build output stays local. Signing continuity, real provider login, live failover, SSH, device and vehicle acceptance are unverified.

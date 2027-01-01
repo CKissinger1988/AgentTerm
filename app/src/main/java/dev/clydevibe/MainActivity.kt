@@ -55,6 +55,8 @@ import dev.clydevibe.service.TerminalService
 import dev.clydevibe.term.AgentTaskState
 import dev.clydevibe.term.ProviderOrder
 import dev.clydevibe.term.ProviderFailoverCheckpoint
+import dev.clydevibe.term.ProviderFailoverPolicy
+import dev.clydevibe.term.ProviderFailoverState
 import dev.clydevibe.term.TerminalBookmarkRules
 import dev.clydevibe.term.TerminalSession
 import dev.clydevibe.term.SessionActivityFormatter
@@ -3694,15 +3696,43 @@ jobs:
         dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
     }
 
-    private val handoffPreferences by lazy { getSharedPreferences("agent_handoffs", MODE_PRIVATE) }
+    private val handoffPreferences by lazy { getSharedPreferences(ProviderFailoverState.PREFS, MODE_PRIVATE) }
 
-    private fun handoffTargets(kind: SessionKind): List<SessionKind> {
-        if (handoffPreferences.getBoolean("paused", false)) return emptyList()
-        return ProviderOrder.targets(ProviderOrder.decode(handoffPreferences.getString("order", null)), kind)
+    private fun handoffTargets(kind: SessionKind, taskId: String? = null, nowMs: Long = System.currentTimeMillis()): List<SessionKind> {
+        if (handoffPreferences.getBoolean(ProviderFailoverState.KEY_PAUSED, false)) return emptyList()
+        val order = ProviderOrder.decode(handoffPreferences.getString(ProviderFailoverState.KEY_ORDER, null))
+        val cooldowns = ProviderFailoverState.activeCooldowns(
+            ProviderFailoverState.decodeCooldowns(handoffPreferences.getString(ProviderFailoverState.KEY_COOLDOWNS, null)), nowMs)
+        val attempted = taskId?.let {
+            ProviderFailoverState.decodeAttempted(handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null), it)
+        } ?: emptySet()
+        val providers = order.map { ProviderFailoverPolicy.Provider(it, cooldownUntilMs = cooldowns.firstOrNull { c -> c.kind == it }?.untilMs ?: 0L) }
+        val result = linkedSetOf<SessionKind>()
+        while (true) {
+            val next = ProviderFailoverPolicy.next(providers, kind, nowMs, attempted + result) ?: break
+            result += next
+        }
+        return result.toList()
+    }
+
+    private fun saveHandoffCheckpoint(taskId: String, sourceKind: SessionKind, checkpoint: ProviderFailoverCheckpoint, attempted: Set<SessionKind> = emptySet()) {
+        handoffPreferences.edit()
+            .putString(ProviderFailoverState.KEY_CHECKPOINT, ProviderFailoverState.encodeCheckpoint(checkpoint, taskId, System.currentTimeMillis(), sourceKind))
+            .putString(ProviderFailoverState.KEY_ATTEMPTED, ProviderFailoverState.encodeAttempted(taskId, attempted.toList()))
+            .apply()
+    }
+
+    private fun recordHandoffCooldown(kind: SessionKind) {
+        val now = System.currentTimeMillis()
+        val current = ProviderFailoverState.decodeCooldowns(handoffPreferences.getString(ProviderFailoverState.KEY_COOLDOWNS, null))
+        handoffPreferences.edit().putString(
+            ProviderFailoverState.KEY_COOLDOWNS,
+            ProviderFailoverState.encodeCooldowns(ProviderFailoverState.recordCooldown(current, kind, now)),
+        ).apply()
     }
 
     private fun editHandoffOrder() {
-        val enabled = ProviderOrder.decode(handoffPreferences.getString("order", null)).toMutableSet()
+        val enabled = ProviderOrder.decode(handoffPreferences.getString(ProviderFailoverState.KEY_ORDER, null)).toMutableSet()
         val order = (enabled + ProviderOrder.defaults).toMutableList()
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -3710,7 +3740,7 @@ jobs:
         }
         val pause = android.widget.CheckBox(this).apply {
             text = "Pause handoffs"
-            isChecked = handoffPreferences.getBoolean("paused", false)
+            isChecked = handoffPreferences.getBoolean(ProviderFailoverState.KEY_PAUSED, false)
         }
         panel.addView(pause)
         panel.addView(TextView(this).apply {
@@ -3756,8 +3786,8 @@ jobs:
             .setNeutralButton("Reset", null)
             .setPositiveButton("Save") { _, _ ->
                 handoffPreferences.edit()
-                    .putString("order", ProviderOrder.encode(order.filter { it in enabled }))
-                    .putBoolean("paused", pause.isChecked).apply()
+                    .putString(ProviderFailoverState.KEY_ORDER, ProviderOrder.encode(order.filter { it in enabled }))
+                    .putBoolean(ProviderFailoverState.KEY_PAUSED, pause.isChecked).apply()
             }
             .setOnDismissListener { if (!isFinishing && !isDestroyed) showAgentOperationsCenter() }
             .show().getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
@@ -3765,6 +3795,11 @@ jobs:
                 order.addAll(ProviderOrder.defaults)
                 enabled.addAll(order)
                 pause.isChecked = false
+                handoffPreferences.edit()
+                    .remove(ProviderFailoverState.KEY_COOLDOWNS)
+                    .remove(ProviderFailoverState.KEY_ATTEMPTED)
+                    .remove(ProviderFailoverState.KEY_CHECKPOINT)
+                    .apply()
                 render()
             }
     }
@@ -3776,11 +3811,14 @@ jobs:
         val workspace = source.workspaceName
         val directory = source.workingDirectory
         val taskId = "${source.id}:$revision"
-        val targets = handoffTargets(source.kind)
+        val now = System.currentTimeMillis()
+        val targets = handoffTargets(source.kind, taskId, now)
         if (targets.isEmpty()) {
             editHandoffOrder()
             return
         }
+        val stored = ProviderFailoverState.decodeCheckpoint(handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null))
+            ?.restore(taskId, now, 300_000L)
         AlertDialog.Builder(this)
             .setTitle("Review task with another agent")
             .setItems(targets.map { it.displayName }.toTypedArray()) { _, index ->
@@ -3799,8 +3837,10 @@ jobs:
                     isSaveEnabled = false
                     form.addView(this)
                 }
-                val goal = field("Task", title)
-                val summary = field("Completed work, blockers and next step", notes)
+                val storedFields = stored?.preview().orEmpty()
+                val goal = field("Task", storedFields[ProviderFailoverCheckpoint.Field.GOAL] ?: title)
+                val summary = field("Completed work, blockers and next step", storedFields[ProviderFailoverCheckpoint.Field.NEXT] ?: notes)
+                val failure = field("Failure/quota signal (optional)", storedFields[ProviderFailoverCheckpoint.Field.FAILURE] ?: "")
                 val editor = AlertDialog.Builder(this)
                     .setTitle("Edit handoff")
                     .setView(ScrollView(this).apply { addView(form) })
@@ -3808,32 +3848,45 @@ jobs:
                     .setPositiveButton("Preview", null)
                     .show()
                 editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val failureText = failure.text.toString().trim()
+                    val failureClass = ProviderFailoverPolicy.classify(failureText)
                     val checkpoint = runCatching {
-                        ProviderFailoverCheckpoint.create(taskId, System.currentTimeMillis(), mapOf(
-                            ProviderFailoverCheckpoint.Field.GOAL to goal.text.toString(),
-                            ProviderFailoverCheckpoint.Field.NEXT to summary.text.toString(),
-                        ))
+                        ProviderFailoverCheckpoint.create(taskId, System.currentTimeMillis(), buildMap {
+                            put(ProviderFailoverCheckpoint.Field.GOAL, goal.text.toString())
+                            put(ProviderFailoverCheckpoint.Field.NEXT, summary.text.toString())
+                            if (failureText.isNotEmpty()) put(ProviderFailoverCheckpoint.Field.FAILURE, failureText)
+                        })
                     }.getOrNull()
                     val fields = checkpoint?.preview().orEmpty()
                     val task = fields[ProviderFailoverCheckpoint.Field.GOAL].orEmpty()
                     val note = fields[ProviderFailoverCheckpoint.Field.NEXT].orEmpty()
+                    val failureNote = fields[ProviderFailoverCheckpoint.Field.FAILURE].orEmpty()
                     if (checkpoint == null || task.length !in 1..160 || note.length > 500) {
                         Toast.makeText(this, "Enter a task up to 160 characters and notes up to 500.", Toast.LENGTH_LONG).show()
                         return@setOnClickListener
                     }
+                    // Persist redacted checkpoint for this task so review survives interruption.
+                    saveHandoffCheckpoint(taskId, source.kind, checkpoint,
+                        ProviderFailoverState.decodeAttempted(handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null), taskId))
+                    val failureLine = if (failureNote.isNotEmpty()) "Failure (${failureClass.name.lowercase()}): $failureNote\n\n" else ""
                     AlertDialog.Builder(this)
                         .setTitle("Open ${kind.displayName} for review?")
-                        .setMessage("$task\n\n$note\n\nThe original session stays unchanged. The new task will be marked Needs review.")
+                        .setMessage("$task\n\n$failureLine$note\n\nThe original session stays unchanged. The new task will be marked Needs review. No prompt or command is sent automatically.")
                         .setNegativeButton("Edit", null)
                         .setPositiveButton("Open tab") { _, _ ->
                             val svc = service
-                            if (svc == null || source !in svc.sessions || source.userClosed || kind !in handoffTargets(source.kind) ||
+                            val currentTaskId = "${source.id}:${source.taskUpdatedAtMs}"
+                            if (svc == null || source !in svc.sessions || source.userClosed || kind !in handoffTargets(source.kind, currentTaskId) ||
                                 source.taskTitle != title || source.taskNotes.orEmpty() != notes ||
                                 source.workspaceName != workspace || source.workingDirectory != directory ||
-                                !checkpoint.isCurrent("${source.id}:${source.taskUpdatedAtMs}", System.currentTimeMillis(), 300_000L)) {
+                                !checkpoint.isCurrent(currentTaskId, System.currentTimeMillis(), 300_000L)) {
                                 editor.dismiss()
-                                Toast.makeText(this, "Task changed or preview expired. Review again.", Toast.LENGTH_LONG).show()
+                                Toast.makeText(this, "Task changed, cooldown/attempt blocked, or preview expired. Review again.", Toast.LENGTH_LONG).show()
                             } else {
+                                val attempted = ProviderFailoverState.decodeAttempted(
+                                    handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null), currentTaskId) + source.kind
+                                saveHandoffCheckpoint(currentTaskId, source.kind, checkpoint, attempted)
+                                if (failureClass == ProviderFailoverPolicy.FailureClass.QUOTA) recordHandoffCooldown(source.kind)
                                 val target = svc.createSession(kind, termView.gridCols, termView.gridRows,
                                     directory, restoredWorkspaceName = workspace)
                                 if (target == null) {
@@ -3934,11 +3987,15 @@ jobs:
         }
         panel.addView(dispatch)
         panel.addView(TextView(this).apply {
-            val enabled = ProviderOrder.decode(handoffPreferences.getString("order", null))
+            val now = System.currentTimeMillis()
+            val enabled = ProviderOrder.decode(handoffPreferences.getString(ProviderFailoverState.KEY_ORDER, null))
+            val cooldowns = ProviderFailoverState.activeCooldowns(
+                ProviderFailoverState.decodeCooldowns(handoffPreferences.getString(ProviderFailoverState.KEY_COOLDOWNS, null)), now)
+            val cdText = if (cooldowns.isEmpty()) "" else " · cooldown " + cooldowns.joinToString { "${it.kind.displayName} ${((it.untilMs - now) / 60000).coerceAtLeast(1)}m" }
             text = when {
-                handoffPreferences.getBoolean("paused", false) -> "Handoffs paused · Edit order"
-                enabled.isEmpty() -> "No handoff agents · Edit order"
-                else -> "Handoff order · " + enabled.joinToString(" → ") { it.displayName }
+                handoffPreferences.getBoolean(ProviderFailoverState.KEY_PAUSED, false) -> "Handoffs paused · Edit order$cdText"
+                enabled.isEmpty() -> "No handoff agents · Edit order$cdText"
+                else -> "Handoff order · " + enabled.joinToString(" → ") { it.displayName } + cdText
             }
             textSize = 13f
             minHeight = (48 * dp).toInt()
