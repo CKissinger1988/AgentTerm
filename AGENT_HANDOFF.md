@@ -83,7 +83,7 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: full owner-reviewed checkpoint fields
 
-- PR #379, branch feature/checkpoint-continuity follows #378; exact head c38fb5c1af678ba42b26f64ba5d86e74eea48177, CI 53103541301 in progress. Claim: MainActivity.kt, ProviderFailoverState.kt and focused tests, roadmap and this handoff.
+- PR #379, branch feature/checkpoint-continuity follows #378; exact head c38fb5c1af678ba42b26f64ba5d86e74eea48177, CI 53103541301 passed; merged a7851818b3065ef8803dda53cd61e19aed39d0ef after exact merge-tree c7b38eaeeda29f685f03df8897f8a1cced82e6f2 check. Released claim: MainActivity.kt, ProviderFailoverState.kt and focused tests, roadmap and this handoff.
 - Handoff editor exposes all six checkpoint fields (goal, owner directions, completed steps, changed-file notes, failure, next step). Empty optional fields are excluded, secret redaction and byte limits retained, and preview displays the exact retained fields before launch. On successful reviewed target creation, the checkpoint is privately copied to the recipient revision without refreshing its original age or submitting a prompt. View or clear a retained checkpoint via session menu.
 - Replace overwritten global checkpoint record with bounded 32-revision history; migrate prior format, reject duplicate identities, keep exact revision and age constraints. Task board reads matching checkpoints across all retained tasks. Tests cover migration, field retention, explicit deletion, expiration, bounded record history and malformed identity. Diff check passed; exact CI required. Changed-file notes remain owner-authored, not Git evidence; preflight and restore snapshots remain required.
 
@@ -96,9 +96,15 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: local provider setup/status inventory
 
-- Branch feature/provider-local-status follows #380. Claim: MainActivity.kt, ProviderLocalStatus.kt, AppEnv.kt, RootfsConfigurator.kt, bundled provider-inventory Python helper, host and Kotlin tests, README, roadmap and this handoff.
+- PR #381, branch feature/provider-local-status follows #380; exact head 3df4d705152d105cf2eb4973be86938390bc3098, CI 53104140516 in progress. Claim: MainActivity.kt, ProviderLocalStatus.kt, AppEnv.kt, RootfsConfigurator.kt, bundled provider-inventory Python helper, host and Kotlin tests, README, roadmap and this handoff.
 - Provider status panel in Agent Operations Center performs owner-requested refresh of Ubuntu architecture, command presence, exact expected package metadata version where available, and launcher/ELF-header architecture compatibility. No CLI is executed, auth files read, credentials collected or network contacted by inventory. Unknown sign-in, quota, connectivity, model and actual execution explicitly remain unknown. Provider-native sign-in guidance and explicit open-CLI action available. Runtime revision 15 refreshes helper.
 - Two local fixture tests passed (exact package binding, malformed version, launcher, ELF compatibility, nonregular refusal); added to host helper suite without bytecode artifacts. Kotlin parser tests reject duplicate/missing/malformed evidence. Diff check passed; exact CI and Galaxy runtime acceptance required. Live provider-specific checks, installation provenance, model catalog and online quota remain unfinished.
+
+## Roadmap implementation: private offline task inbox
+
+- Branch feature/task-inbox follows #381. Claim: MainActivity.kt, TaskInbox.kt and focused tests, roadmap and this handoff.
+- A bounded 64-request local inbox supports owner creation, editing, manual priority, review and discard. Displays Android network validation while visible, queued age, and preparation state; never auto-dispatches upon network change. User chooses a running agent, reviews exact one-line request, then explicitly pastes without Enter or changing clipboard. Provider connectivity remains unknown. Local PTY transport receipt distinguishes prepared, unconfirmed and interrupted; persist preparation state before writing, never auto-replay, require explicit warning/requeue. No task assigned or claimed until user acts.
+- Reject recognized credentials/control characters and oversized requests; preserve malformed stored queue rather than silently overwrite. Private device preferences only; no sync or provider calls. Unit tests cover exact attempt transition, interruption, retry, malformed data and bounded validation. Diff check passed; exact CI required. Deadline scheduling, background connectivity notification, actual submitted-task receipts and cross-device intake remain required.
 
 ## Handoff procedure
 
