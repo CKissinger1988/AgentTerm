@@ -1,8 +1,9 @@
 # ClydeVibe — Agent Recovery Handoff
-Updated: 2026-12-31 (#344 documentation follow-up pushed; current-head CI pending)
+Updated: 2026-12-31 (roadmap continuation started; documentation kept current)
 
 ## Current lead checkpoint — 2026-12-31
 
+- Roadmap continuation, 2026-12-31: continue toward roadmap completion and keep documentation updated. Unimplemented features and other agents' roadmap items stay listed. Next independent slice is process-level agent activity evidence in the metadata-only journal. Main is still `a635105`. #344 and #251 are not merged. Hardware acceptance, stable signing, and the other remaining items stay open.
 - Documentation review, 2026-12-31: Grok and Freebuff product docs were rechecked. Corrections for update behavior, MCP and skill notes, voice session commands, and launcher shortcuts are on #344 head `2f6981e921dc52a0f258234540eabcb7b76009b3`. CI `53062808273` on `7baf6d5` is superseded. Current-head CI `53064115149` was still in progress. #344 is not merged. Galaxy/DeX acceptance remains open.
 - Confirmed current-head CI, not merged: the lockfile and mutation stack heads from #269 through #343 that were still unconfirmed, plus the earlier confirmed voice and repair heads. Parents remain open. The full run list is in `docs/CODEX_HANDOFF.md`. This does not authorize merge.
 - Grok and Freebuff sessions: PR #344 is open and not merged. Local `sh tools/test-scripts.sh` passed after the documentation follow-up. Earlier local `testDebugUnitTest` passed: 93 classes, 501 tests, 0 failures. Freebuff profile launch omits `--model`. Main is still `a635105`. Handoff head `816f619` CI `53063701865` was still in progress; #251 stays unmerged until the handoff matches main and current-head CI passes.
