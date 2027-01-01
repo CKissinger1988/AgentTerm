@@ -457,6 +457,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         when (action) {
             "open_ide" -> openProjectIde()
             "agent_center" -> showAgentOperationsCenter()
+            "task_board" -> showTaskBoard()
+            "task_inbox" -> showTaskInbox()
+            "provider_status" -> showProviderLocalStatus(refreshOnOpen = false)
+            "failover_simulation" -> showFailoverSimulation()
             "linux_desktop" -> {
                 startActivity(Intent(this, LinuxDesktopActivity::class.java))
             }
@@ -732,12 +736,15 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     /** Route only explicit allow-listed IDE actions. Everything else remains editable dictation. */
     private fun handleVoiceText(spoken: String): Boolean {
         val action = VoiceCommandRouter.parse(spoken)
+        VoiceCommandRouter.agentNavigationRoute(action)?.let {
+            dispatchMainVoiceAction(it)
+            return false
+        }
         VoiceCommandRouter.ideRoute(action)?.let { route ->
             openProjectIde(voiceAction = route, voiceText = spoken)
             return false
         }
         return when (action) {
-            VoiceCommandRouter.Action.OPEN_AGENT_CENTER -> { VoiceFeedback.speak(this, "Opening the agent operations center."); showAgentOperationsCenter(); false }
             VoiceCommandRouter.Action.OPEN_API_WORKBENCH -> { val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"; startActivity(Intent(this, ApiWorkbenchActivity::class.java).putExtra(ApiWorkbenchActivity.EXTRA_PROJECT, project)); false }
             VoiceCommandRouter.Action.OPEN_DATABASE_WORKBENCH -> { VoiceFeedback.speak(this, "Opening the read-only database browser."); val project = agentProfiles.active()?.projectPath?.takeIf { it.isNotBlank() } ?: "/root"; startActivity(Intent(this, DatabaseWorkbenchActivity::class.java).putExtra(DatabaseWorkbenchActivity.EXTRA_PROJECT, project)); false }
             VoiceCommandRouter.Action.OPEN_LINUX_DESKTOP -> { VoiceFeedback.speak(this, "Opening the LXQt Linux desktop."); startActivity(Intent(this, LinuxDesktopActivity::class.java)); false }
@@ -4646,7 +4653,7 @@ jobs:
         runCatching { cm.registerDefaultNetworkCallback(callback) }
     }
 
-    private fun showProviderLocalStatus() {
+    private fun showProviderLocalStatus(refreshOnOpen: Boolean = true) {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
@@ -4727,7 +4734,8 @@ jobs:
                 providerStatusRunner?.close()
                 providerStatusRunner = null
             }.show()
-        refreshInventory()
+        if (refreshOnOpen) refreshInventory()
+        else status.text = "Local provider inventory not checked. Select Refresh local status to inspect installed metadata."
     }
 
     private fun showFailoverSimulation() {

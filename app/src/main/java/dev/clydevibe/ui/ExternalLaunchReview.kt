@@ -18,7 +18,7 @@ internal object ExternalLaunchReview {
 
     // Only presently supported MainActivity voice routes may be reviewed or internally dispatched.
     val voiceActions = setOf(
-        "open_ide", "agent_center", "linux_desktop", "split_terminal", "database_workbench",
+        "open_ide", "agent_center", "task_board", "task_inbox", "provider_status", "failover_simulation", "linux_desktop", "split_terminal", "database_workbench",
         "open_obd", "external_devices", "settings", "shortcuts", "new_opencode", "new_codex",
         "new_claude", "new_grok", "new_freebuff", "new_shell", "obd_live", "obd_vin", "obd_readiness", "obd_stored",
         "obd_pending", "obd_permanent", "obd_clear", "obd_log", "obd_stoplog", "obd_pids",

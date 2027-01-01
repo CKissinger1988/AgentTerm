@@ -464,6 +464,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Opt-in foreground wake listener for “Hey Clyde”, with visible ongoing microphone notification and stop action.
 - Uses Android on-device speech recognition when available, otherwise the configured speech-recognition provider with offline preference; this is an app-local listener, not a replacement for Google Assistant's system hotword.
 - Allow-listed voice routing for IDE navigation, OBD workbench, external devices, settings, shortcuts, and new OpenCode/Codex/Claude/Grok/Freebuff/Shell sessions.
+- Explicit voice navigation opens the task board, inbox, provider status and synthetic failover review surfaces across terminal, editor, OBD and supported secondary workbenches. These routes do not prepare or submit tasks, launch a provider or start a status check; existing exact-operation tokens and external review remain required.
 - Build/test speech routes open the reviewable project workbench; they do not execute a build without user interaction.
 - Unrecognized speech remains editable dictation; it is never silently executed as a shell command.
 - Wake listener can pause while the user dictates a full command and resume afterward.

@@ -127,10 +127,16 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: owner-reviewed one-shot work windows and deadlines
 
-- Branch feature/task-work-windows follows #385. Claim: TaskWorkWindow.kt, TaskInbox.kt, MainActivity.kt, focused tests, roadmap and this handoff.
+- PR #386, branch feature/task-work-windows follows #385; exact head 08359dffb6dcb5d9dc7b0f83f27f062a2a631a02, CI 53163153554 in progress. Claim: TaskWorkWindow.kt, TaskInbox.kt, MainActivity.kt, focused tests, roadmap and this handoff.
 - Queued tasks support optional inclusive earliest and exclusive latest preparation times, and a separate deadline. Input uses explicit ISO date/time and offset, persists epoch instants, and displays current timezone offset. Queue shows next eligible time, closed windows, conservative deadline risk and stale metadata (24 hours). No deadlines or priorities inferred.
 - Preparation and retry gates check the exact reviewed timing, dependency set, task, destination and current clock before any PTY paste. Outside-window preparation requires a bounded nonsecret owner reason, retained against the exact attempt and prior condition. Changed status or clock rollback refuses preparation; stale metadata must be explicitly reviewed. No automatic execution, interruption or background schedule is claimed.
 - Deterministic tests cover timezone changes, inclusive/exclusive boundaries, invalid input, clock rollback, stale review, deadline risk, exact override, migration and retry. Diff check passed; exact Android CI required. Recurring windows, automatic pause of active agents, notifications and device verification remain required.
+
+## Roadmap implementation: task and provider voice navigation
+
+- Branch feature/voice-task-navigation follows #386. Claim: MainActivity.kt, ProjectIdeActivity.kt, ObdWorkbenchActivity.kt, VoiceCommandRouter.kt, WorkbenchWakeNavigation.kt, ExternalLaunchReview.kt, focused router tests, README, roadmap and this handoff.
+- Explicit read-only phrases open the task board, task inbox, local provider status or synthetic failover rehearsal from the terminal, project editor, OBD and supported secondary workbenches. Internal handoffs use existing one-time exact-operation tokens; external requests retain foreground review. Provider status via speech waits for the Refresh button rather than starting a helper. No task edits, submission, CLI launch, failover or vehicle operations added to these routes.
+- Router tests cover exact phrases, recognized navigation vs dictation, token expiration/replay domain (new routes), and refusal to route mutation commands. Diff check passed; Android CI required. System Google Assistant integration and Galaxy speech/DeX acceptance remain open.
 
 ## Handoff procedure
 

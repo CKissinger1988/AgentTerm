@@ -358,7 +358,12 @@ class ObdWorkbenchActivity : Activity() {
     }
 
     private fun handleVoiceCommand(spoken: String) {
-        when (val action = VoiceCommandRouter.parse(spoken)) {
+        val action = VoiceCommandRouter.parse(spoken)
+        VoiceCommandRouter.agentNavigationRoute(action)?.let {
+            dispatchMainVoiceAction(it)
+            return
+        }
+        when (action) {
             VoiceCommandRouter.Action.OPEN_IDE -> { VoiceFeedback.speak(this, "Returning to the project IDE."); dispatchMainVoiceAction("open_ide") }
             VoiceCommandRouter.Action.OPEN_OBD -> { VoiceFeedback.speak(this, "Vehicle workbench is already open."); status.text = "Vehicle workbench is already open." }
             VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> dispatchMainVoiceAction("external_devices")

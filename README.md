@@ -282,7 +282,7 @@ App updates refresh the Android PRoot runtime while preserving the Ubuntu userla
 
 Update the agents later with `clydevibe-update`.
 
-Voice commands that open a new session include `new grok`, `new grok session`, `open grok`, `new freebuff`, `new freebuff session`, and `open freebuff`, alongside the existing OpenCode, Codex, Claude, and shell phrases.
+Voice commands that open a new session include `new grok`, `new grok session`, `open grok`, `new freebuff`, `new freebuff session`, and `open freebuff`, alongside the existing OpenCode, Codex, Claude, and shell phrases. Navigation-only phrases include `open task board`, `open task inbox`, `show provider status`, and `open failover rehearsal`. They open the corresponding review panels without launching providers, submitting tasks, or running checks; refresh and preparation require user interaction.
 
 ## Using it
 
