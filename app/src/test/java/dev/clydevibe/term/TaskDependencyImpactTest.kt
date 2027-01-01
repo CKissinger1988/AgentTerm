@@ -29,4 +29,17 @@ class TaskDependencyImpactTest {
         assertNull(TaskDependencyImpact.inspect(listOf(b), b))
         assertNull(TaskDependencyImpact.inspect(listOf(a), a.copy(text = "Changed")))
     }
+
+    @Test fun rootBlockersFollowOnlyIncompletePrerequisites() {
+        val a = task("A")
+        val b = task("B").copy(prerequisites = setOf(a.id))
+        val c = task("C").copy(prerequisites = setOf(b.id))
+        val report = TaskDependencyImpact.inspect(listOf(a, b, c), c)!!
+        assertEquals(listOf(TaskDependencyImpact.Link(b.id, 1)), report.directBlockers)
+        assertEquals(listOf(TaskDependencyImpact.Link(a.id, 2)), report.rootBlockers)
+        val completed = b.copy(state = TaskInbox.State.COMPLETE)
+        val after = TaskDependencyImpact.inspect(listOf(a, completed, c), c)!!
+        assertTrue(after.directBlockers.isEmpty())
+        assertTrue(after.rootBlockers.isEmpty())
+    }
 }
