@@ -333,6 +333,9 @@ One agent at a time. Preserve all existing functionality and complete every mand
 - Delegated compatibility checks preview runtime, setup, CLI presence and remote reconnect requirements before importing. Recheck before applying. Agent tests included.
 - Task templates and compatibility are batched for Android CI. PR #422 contains the earlier template-only change and will be superseded by the combined build.
 
+## Portable task templates
+- Branch feature/portable-task-templates follows the combined #423 integration. Reviewed exports include template identity and imports reset approvals. Legacy files remain readable. Added round-trip test; Android CI required.
+
 ## Handoff procedure
 
 Before editing, inspect git status, worktrees, remote state, active claims and this document. Record exact branch/commit, PR and CI states, changes, checks, limitations and next action at each milestone. Never store credentials, private screen content or raw transcripts. Quota hints cannot authorize automatic prompt submission or retries. Verify optional provider package provenance and ARM64 compatibility before expanding provisioning.
