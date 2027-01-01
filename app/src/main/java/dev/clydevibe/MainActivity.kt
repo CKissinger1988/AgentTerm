@@ -5085,13 +5085,27 @@ jobs:
                 }
             }
         }
+        panel.addView(TextView(this).apply { text = "Select artifact receipts (optional, fingerprints only)" })
+        val artifactChoices = entries.filter { it.id in ids }.flatMap { entry ->
+            entry.artifacts.map { receipt ->
+                TaskRecoveryBundle.ArtifactSelection(entry.id, receipt.digest) to CheckBox(this).apply {
+                    text = "${entry.text.take(60)} · ${receipt.kind} · ${receipt.digest.take(12)}"
+                    panel.addView(this)
+                }
+            }
+        }
+        val reviews = CheckBox(this).apply {
+            text = "Include owner-reported independent reviews for selected tasks"
+            panel.addView(this)
+        }
         AlertDialog.Builder(this).setTitle("Recovery bundle scope")
             .setView(ScrollView(this).apply { addView(panel) })
             .setNegativeButton("Back") { _, _ -> showTaskInbox() }
             .setPositiveButton("Preview exact file") { _, _ ->
                 val selected = checkpoints.filterKeys { key -> checkpointChoices.any { it.first == key && it.second.isChecked } }
                 val evidence = evidenceChoices.filter { it.second.isChecked }.map { it.first }.toSet()
-                val payload = TaskRecoveryBundle.encode(entries, ids, notes.isChecked, selected, evidence)
+                val artifacts = artifactChoices.filter { it.second.isChecked }.map { it.first }.toSet()
+                val payload = TaskRecoveryBundle.encode(entries, ids, notes.isChecked, selected, evidence, artifacts, reviews.isChecked)
                 val reviewed = payload?.let { TaskExport(entries, it, selected) }
                 if (reviewed == null || !taskExportCurrent(reviewed)) {
                     Toast.makeText(this, "Selection exceeds limits, is invalid, or changed. Review again.", Toast.LENGTH_LONG).show()

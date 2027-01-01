@@ -46,4 +46,15 @@ class TaskRecoveryBundleTest {
         assertFalse(raw.contains("private-token"))
         assertTrue(raw.contains("[REDACTED]"))
     }
+    @Test fun artifactExportRequiresExplicitSelection() {
+        val entry = TaskInbox.create("Inspect output", TaskInbox.Priority.NORMAL, 100)!!
+        val receipt = TaskArtifactReceipt.Receipt(TaskArtifactReceipt.Kind.PATCH, "session 1", "a".repeat(64), 12, 101)
+        val linked = TaskInbox.addArtifact(entry, receipt)!!
+        val plain = TaskRecoveryBundle.encode(listOf(linked), setOf(linked.id), false, emptyMap(), emptySet())!!
+        assertFalse(plain.contains(receipt.digest))
+        val selected = setOf(TaskRecoveryBundle.ArtifactSelection(linked.id, receipt.digest))
+        val exported = TaskRecoveryBundle.encode(listOf(linked), setOf(linked.id), false, emptyMap(), emptySet(), selected)!!
+        assertTrue(exported.contains(receipt.digest))
+        assertNull(TaskRecoveryBundle.encode(listOf(entry), setOf(entry.id), false, emptyMap(), emptySet(), selected))
+    }
 }
