@@ -2,6 +2,7 @@
 """Read-only bounded Git metadata and tracked-diff fingerprints; never output paths or diffs."""
 import hashlib
 import os
+import re
 import selectors
 import subprocess
 import sys
@@ -15,13 +16,11 @@ ENV = {"PATH": "/usr/bin:/bin", "HOME": os.environ.get("HOME", "/root"),
        "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
 
 
-def git(*args, limit=LIMIT):
-    cmd = [GIT, "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
-           "-c", "core.hooksPath=/dev/null", *args]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            env=ENV, start_new_session=True)
+def bounded_output(cmd, limit=LIMIT, env=ENV, cwd=None, timeout=TIMEOUT, stderr=subprocess.DEVNULL):
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=stderr,
+                            env=env, cwd=cwd, start_new_session=True)
     try:
-        deadline = time.monotonic() + TIMEOUT
+        deadline = time.monotonic() + timeout
         data = bytearray()
         with selectors.DefaultSelector() as sel:
             sel.register(proc.stdout, selectors.EVENT_READ)
@@ -36,7 +35,7 @@ def git(*args, limit=LIMIT):
                     raise ValueError("snapshot size limit")
                 data.extend(chunk)
         if proc.wait(timeout=max(0.01, deadline - time.monotonic())) != 0:
-            raise ValueError("git command failed")
+            raise ValueError("command failed")
         return bytes(data)
     finally:
         if proc.poll() is None:
@@ -48,6 +47,38 @@ def git(*args, limit=LIMIT):
                 pass
             proc.wait()
         proc.stdout.close()
+
+
+def git(*args, limit=LIMIT):
+    return bounded_output([GIT, "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
+                           "-c", "core.hooksPath=/dev/null", *args], limit=limit)
+
+
+def tool_versions():
+    # Fixed system locations, isolated working directory and environment. Never return raw output.
+    import json
+    probes = {"git": ("git", "--version"), "node": ("node", "--version"),
+              "go": ("go", "version"), "cargo": ("cargo", "--version"),
+              "rustc": ("rustc", "--version"), "java": ("java", "-version")}
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/nonexistent",
+           "LC_ALL": "C", "GOTOOLCHAIN": "local", "RUSTUP_HOME": "/nonexistent"}
+    versions = {"python": ".".join(str(x) for x in sys.version_info[:3])}
+    for name, args in probes.items():
+        versions[name] = None
+        for directory in ("/usr/local/bin", "/usr/bin", "/bin"):
+            executable = os.path.join(directory, args[0])
+            if not os.path.isfile(executable) or not os.access(executable, os.X_OK):
+                continue
+            try:
+                output = bounded_output([executable, *args[1:]], limit=4096, env=env, cwd="/", timeout=2,
+                                        stderr=subprocess.STDOUT)
+                match = re.search(rb"(?<![0-9A-Za-z])(?:go|v)?([0-9]{1,5}[.][0-9]{1,5}(?:[.][0-9]{1,5})?)(?![0-9A-Za-z])", output)
+                if match:
+                    versions[name] = match.group(1).decode("ascii")
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
+            break
+    print("CV_TOOL_VERSIONS_1", json.dumps(versions, separators=(",", ":")))
 
 
 def digest(data):
@@ -134,9 +165,12 @@ def change_budget(areas):
 if __name__ == "__main__":
     try:
         if len(sys.argv) > 1:
-            if sys.argv[1] != "--change-budget":
+            if sys.argv[1:] == ["--tool-versions"]:
+                tool_versions()
+            elif sys.argv[1] == "--change-budget":
+                change_budget(sys.argv[2:])
+            else:
                 raise ValueError("invalid operation")
-            change_budget(sys.argv[2:])
         else:
             snapshot()
     except (OSError, ValueError, subprocess.SubprocessError):

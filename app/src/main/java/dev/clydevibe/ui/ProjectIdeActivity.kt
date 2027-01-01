@@ -139,6 +139,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var activeTaskResources: WorkspaceResourceContext.Sample? = null
     private var activeTaskCommandDigest: String? = null
     private var budgetRunner: ProjectCommandRunner? = null
+    private var environmentRunner: ProjectCommandRunner? = null
     private var activeTaskReproductionOf: String? = null
     private var activeTaskRepair: TaskReproductionPolicy.RepairIdentity? = null
     private var activeRecipe: WorkflowRecipe.Cursor? = null
@@ -191,6 +192,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val resourcesBefore: WorkspaceResourceContext.Sample? = null,
         val resourcesAfter: WorkspaceResourceContext.Sample? = null,
         val commandDigest: String? = null,
+        val environment: RunEnvironmentObservation.Sample? = null,
     )
 
     private val terminalConnection = object : ServiceConnection {
@@ -5535,6 +5537,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     resourcesBefore = WorkspaceResourceContext.decode(item.optJSONObject("resourcesBefore")),
                     resourcesAfter = WorkspaceResourceContext.decode(item.optJSONObject("resourcesAfter")),
                     commandDigest = (item.opt("commandDigest") as? String)?.takeIf { it.matches(Regex("[0-9a-f]{64}")) },
+                    environment = RunEnvironmentObservation.decode(item.optJSONObject("environment")),
                 )
             }
         }
@@ -5553,6 +5556,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 entry.resourcesBefore?.let { put("resourcesBefore", WorkspaceResourceContext.encode(it)) }
                 entry.resourcesAfter?.let { put("resourcesAfter", WorkspaceResourceContext.encode(it)) }
                 entry.commandDigest?.let { put("commandDigest", it) }
+                entry.environment?.let { put("environment", RunEnvironmentObservation.encode(it)) }
                 put("startedAt", entry.startedAt)
                 put("durationMs", entry.durationMs)
                 if (entry.exitCode == null) put("exitCode", JSONObject.NULL) else put("exitCode", entry.exitCode)
@@ -5722,6 +5726,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                         .setPositiveButton("Close", null).show()
                 })
             }
+            row.addView(actionItem("Tools") { reviewRunEnvironment(entry) })
             if (entry.status == "failed") {
                 row.addView(actionItem("Triage") { showTaskLogTriage(entry) })
                 row.addView(actionItem("Diagnose") { copyTaskDiagnosis(entry) })
@@ -5744,6 +5749,66 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         WorkflowExecutionEvidence.graph(taskHistory.map {
             WorkflowExecutionEvidence.Run(it.id, it.task, it.status, it.exitCode, it.workflowLink)
         }, taskHistory.indexOf(entry))
+
+    private fun reviewRunEnvironment(entry: TaskHistoryEntry) {
+        val dialog = AlertDialog.Builder(this).setTitle("Run tool observations")
+            .setMessage((entry.environment?.let(RunEnvironmentObservation::describe) ?: "No tool observation attached.") +
+                "\n\nCapture current system versions for Python, Git, Node, Go, Cargo, Rust and Java? " +
+                "This runs fixed version commands outside the project and may take several seconds. " +
+                "The observation is made now and does not verify the environment of the earlier run.")
+            .setNegativeButton("Close", null).setPositiveButton("Capture now") { _, _ ->
+                captureRunEnvironment(entry)
+            }.show()
+    }
+
+    private fun captureRunEnvironment(entry: TaskHistoryEntry) {
+        environmentRunner?.close()
+        val root = projectRoot.absolutePath
+        val runner = ProjectCommandRunner(env, projectRoot)
+        environmentRunner = runner
+        val progress = AlertDialog.Builder(this).setTitle("Checking system tool versions")
+            .setMessage("Running the reviewed version checks.")
+            .setNegativeButton("Cancel", null).create()
+        progress.setOnDismissListener {
+            if (environmentRunner === runner) {
+                environmentRunner = null
+                runner.close()
+            }
+        }
+        progress.show()
+        val output = StringBuilder()
+        var overflow = false
+        runner.run("/usr/bin/python3 -I /usr/local/bin/clydevibe-handoff-snapshot --tool-versions",
+            object : ProjectCommandRunner.Listener {
+                override fun onOutput(text: String) {
+                    if (output.length + text.length > 1024) overflow = true else if (!overflow) output.append(text)
+                }
+                override fun onFinished(exitCode: Int?, error: String?) {
+                    if (environmentRunner !== runner) return
+                    environmentRunner = null
+                    runner.close()
+                    progress.dismiss()
+                    if (isFinishing || isDestroyed || projectRoot.absolutePath != root) return
+                    val sample = if (exitCode == 0 && error == null && !overflow)
+                        RunEnvironmentObservation.parse(output.toString(), System.currentTimeMillis()) else null
+                    val index = taskHistory.indexOf(entry)
+                    if (sample == null || index < 0) {
+                        Toast.makeText(this@ProjectIdeActivity, "Tool observation unavailable or run changed.", Toast.LENGTH_LONG).show()
+                        return
+                    }
+                    AlertDialog.Builder(this@ProjectIdeActivity).setTitle("Review current tool observation")
+                        .setMessage(RunEnvironmentObservation.describe(sample))
+                        .setNegativeButton("Discard", null).setPositiveButton("Attach to run") { _, _ ->
+                            val current = taskHistory.indexOf(entry)
+                            if (current >= 0 && projectRoot.absolutePath == root) {
+                                taskHistory[current] = entry.copy(environment = sample)
+                                saveTaskHistory()
+                                renderTaskHistory()
+                            }
+                        }.show()
+                }
+            })
+    }
 
     private fun showWorkflowEvidence(entry: TaskHistoryEntry) {
         val graph = workflowEvidence(entry)
@@ -7572,6 +7637,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         budgetRunner?.close()
         budgetRunner = null
+        environmentRunner?.close()
+        environmentRunner = null
         if (::taskRunner.isInitialized) taskRunner.close()
         if (::gitRunner.isInitialized) gitRunner.close()
         if (::repairRunner.isInitialized) repairRunner.close()
