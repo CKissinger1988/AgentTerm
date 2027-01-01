@@ -30,11 +30,13 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Explicit peer review handoff for checked repair patches to a separate running agent selected by the user, with review receipt bound to HEAD and patch digest; advisory user-reported outcomes, no automatic submission or approval.
 
+- Advisory peer-review handoff for a checked remote text replacement from the remote workbench: binds remote path segments and before/after SHA-256 digests, requires two distinct running OpenCode, Codex, or Claude Code sessions, inserts a single-line read-only review prompt without Enter, records local PTY transport metadata only, and does not save the remote file, start SSH, or claim reviewer origin.
+
 - Agent Operations Center refreshes visible session rows every two seconds while open, showing recent PTY output, successful PTY write age and output byte volume. These in-memory transport observations do not establish agent processing, token usage or completion. Lists that change while open show a refresh action; polling stops on dismissal.
 
 - Peer-review handoff records whether the exact paste reached the local PTY write stream, with queued/confirmed/unconfirmed/legacy states. Transport evidence is independent of the user-reported review outcome, and stale callbacks cannot overwrite newer requests or outcomes. A successful local write does not demonstrate agent submission, response, or independent approval.
 
-**Remaining:** independent review across other agent workflows, richer process-level activity evidence, and review evidence that proves reviewer origin rather than only captured terminal text.
+**Remaining:** richer process-level activity evidence, review evidence that proves reviewer origin rather than only captured terminal text, and independent advisory review across other agent workflows beyond checked repair patches and checked remote text replacement.
 
 ### Phase 2 — Persistent terminal workspaces
 **Partially implemented**

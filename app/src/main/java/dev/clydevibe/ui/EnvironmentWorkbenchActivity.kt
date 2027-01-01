@@ -9,7 +9,9 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Bundle
 import android.os.IBinder
+import android.graphics.Typeface
 import android.view.Gravity
+import android.view.ViewGroup
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -20,7 +22,10 @@ import dev.clydevibe.MainActivity
 import dev.clydevibe.env.AppEnv
 import dev.clydevibe.env.SessionKind
 import dev.clydevibe.service.TerminalService
+import dev.clydevibe.term.TerminalSession
 import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** In-app view of the Ubuntu toolchain with explicit, user-triggered installs. */
 class EnvironmentWorkbenchActivity : Activity() {
@@ -568,9 +573,14 @@ class EnvironmentWorkbenchActivity : Activity() {
         dialog.show()
     }
 
-    private fun editRemoteText(profile: RemoteSshProfile, segments: List<String>, preview: RemoteReadBrowser.Preview) {
+    private fun editRemoteText(
+        profile: RemoteSshProfile,
+        segments: List<String>,
+        preview: RemoteReadBrowser.Preview,
+        draft: String? = null,
+    ) {
         val editor = EditText(this).apply {
-            setText(preview.text)
+            setText(draft ?: preview.text)
             typeface = android.graphics.Typeface.MONOSPACE
             textSize = 12f
             gravity = Gravity.TOP or Gravity.START
@@ -591,28 +601,225 @@ class EnvironmentWorkbenchActivity : Activity() {
                     Toast.makeText(this, it.message ?: "Invalid edit.", Toast.LENGTH_LONG).show()
                     return@setOnClickListener
                 }
-                val beforeHash = RemoteTextEdit.digest(preview.text)
-                val afterHash = RemoteTextEdit.digest(replacement)
-                val report = TextView(this).apply {
-                    textSize = 12f
-                    typeface = android.graphics.Typeface.MONOSPACE
-                    setTextIsSelectable(true)
-                    setPadding(dp(10), dp(10), dp(10), dp(10))
-                    text = "Host: ${profile.displayName}\nPath: ${profile.remotePath.trimEnd('/')}/${segments.joinToString("/")}\n" +
-                        "Original SHA-256: $beforeHash\nReplacement SHA-256: $afterHash\n\n" +
-                        "BEFORE\n${preview.text}\n\nAFTER\n$replacement"
-                }
-                AlertDialog.Builder(this).setTitle("Review remote replacement")
-                    .setMessage("Requires Python 3 on the SSH host. The original digest and file identity are checked again before atomic replacement. Avoid concurrent edits; saving replaces the entire file.")
-                    .setView(ScrollView(this).apply { addView(report) })
-                    .setNegativeButton("Back", null)
-                    .setPositiveButton("Save remote file") { _, _ ->
-                        dialog.dismiss()
-                        saveRemoteText(profile, segments, command, afterHash)
-                    }.show()
+                dialog.dismiss()
+                showRemoteReplacementReview(profile, segments, preview, replacement, command)
             }
         }
         dialog.show()
+    }
+
+    private fun showRemoteReplacementReview(
+        profile: RemoteSshProfile,
+        segments: List<String>,
+        preview: RemoteReadBrowser.Preview,
+        after: String,
+        command: String,
+    ) {
+        val before = preview.text
+        val editIdentity = RemoteEditPeerReview.identity(profile.remotePath, segments, before, after)
+        if (editIdentity == null) {
+            Toast.makeText(this, "Invalid replacement review.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val receipt = readRemoteEditPeerReview(editIdentity)
+        val reviewNote = receipt?.let {
+            "${it.outcome.label} · ${it.reviewer.kind} session #${it.reviewer.id} · ${it.transport.label} (advisory; does not save or prove reviewer origin)"
+        } ?: "No peer review recorded"
+        val report = TextView(this).apply {
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            text = "Host: ${profile.displayName}\nPath: ${editIdentity.remotePath}\n" +
+                "Original SHA-256: ${editIdentity.beforeDigest}\nReplacement SHA-256: ${editIdentity.afterDigest}\n" +
+                "$reviewNote\n\nBEFORE\n$before\n\nAFTER\n$after"
+        }
+        AlertDialog.Builder(this).setTitle("Review remote replacement")
+            .setMessage("Requires Python 3 on the SSH host. The original digest and file identity are checked again before atomic replacement. Avoid concurrent edits; saving replaces the entire file. Peer review is advisory and does not save the remote file.")
+            .setView(ScrollView(this).apply { addView(report) })
+            .setNegativeButton("Back") { _, _ -> editRemoteText(profile, segments, preview, after) }
+            .setNeutralButton("Peer review") { _, _ ->
+                if (receipt == null) requestRemoteEditPeerReview(profile, segments, preview, after, command)
+                else showRemoteEditReviewOutcome(profile, segments, preview, after, command, receipt)
+            }
+            .setPositiveButton("Save remote file") { _, _ -> saveRemoteText(profile, segments, command, editIdentity.afterDigest) }
+            .show()
+    }
+
+    private fun reviewAgent(session: TerminalSession) =
+        RepairPeerReview.Agent(session.id, session.startedAtMs, session.kind.label)
+
+    private fun diagnosisAgentSessions(): List<TerminalSession> =
+        terminalService?.sessions.orEmpty()
+            .filter { it.kind != SessionKind.SHELL && it.isRunning && !it.userClosed }
+            .sortedByDescending { it.lastOutputAtMs }
+
+    private fun requestRemoteEditPeerReview(
+        profile: RemoteSshProfile,
+        segments: List<String>,
+        preview: RemoteReadBrowser.Preview,
+        after: String,
+        command: String,
+    ) {
+        val before = preview.text
+        val editIdentity = RemoteEditPeerReview.identity(profile.remotePath, segments, before, after) ?: return
+        val prompt = RemoteEditPeerReview.prompt(before, after, editIdentity)
+        if (prompt == null) {
+            AlertDialog.Builder(this).setTitle("Peer handoff unavailable")
+                .setMessage("The before or after text may contain credential-like content, unsupported characters, or excessive encoded length. Review manually; nothing was sent.")
+                .setPositiveButton("Back") { _, _ -> showRemoteReplacementReview(profile, segments, preview, after, command) }.show()
+            return
+        }
+        val agents = diagnosisAgentSessions()
+        if (agents.size < 2) {
+            AlertDialog.Builder(this).setTitle("Two running agents required")
+                .setMessage("Start a separate agent session and return to the reviewed replacement. ClydeVibe will not label a self-review as independent.")
+                .setPositiveButton("Back") { _, _ -> showRemoteReplacementReview(profile, segments, preview, after, command) }.show()
+            return
+        }
+        fun labelAgent(agent: TerminalSession) = "${agent.kind.label} #${agent.id} · ${agent.displayTitle}"
+        AlertDialog.Builder(this).setTitle("Select the agent context for this edit")
+            .setItems(agents.map(::labelAgent).toTypedArray()) { _, index ->
+                val author = agents.getOrNull(index) ?: return@setItems
+                val reviewers = diagnosisAgentSessions().filter { RepairPeerReview.distinct(reviewAgent(author), reviewAgent(it)) }
+                    .sortedBy { it.kind == author.kind }
+                if (reviewers.isEmpty()) {
+                    showRemoteReplacementReview(profile, segments, preview, after, command)
+                    return@setItems
+                }
+                AlertDialog.Builder(this).setTitle("Select a separate reviewer")
+                    .setItems(reviewers.map(::labelAgent).toTypedArray()) { _, which ->
+                        val reviewer = reviewers.getOrNull(which) ?: return@setItems
+                        val promptView = TextView(this).apply {
+                            text = prompt
+                            textSize = 12f
+                            typeface = Typeface.MONOSPACE
+                            setTextIsSelectable(true)
+                            setPadding(dp(12), dp(10), dp(12), dp(10))
+                        }
+                        AlertDialog.Builder(this).setTitle("Review handoff · ${labelAgent(reviewer)}")
+                            .setMessage("The before and after text are included as single-line escaped strings. Review before inserting into an empty agent prompt. No Enter is sent, nothing is saved on the host, and no agent output is read. The review is advisory and does not prove reviewer origin.")
+                            .setView(ScrollView(this).apply { addView(promptView, ViewGroup.LayoutParams(-1, -2)) })
+                            .setNegativeButton("Cancel") { _, _ -> showRemoteReplacementReview(profile, segments, preview, after, command) }
+                            .setPositiveButton("Insert for review") { _, _ ->
+                                val stillRunning = terminalService?.sessions?.any { it === reviewer && it.isRunning && !it.userClosed } == true
+                                val authorRunning = terminalService?.sessions?.any { it === author && it.isRunning && !it.userClosed } == true
+                                if (!stillRunning || !authorRunning ||
+                                    !RepairPeerReview.distinct(reviewAgent(author), reviewAgent(reviewer))) {
+                                    Toast.makeText(this, "Agent sessions changed; select them again.", Toast.LENGTH_LONG).show()
+                                    return@setPositiveButton
+                                }
+                                val requested = RemoteEditPeerReview.Receipt(
+                                    editIdentity, reviewAgent(author), reviewAgent(reviewer),
+                                    System.currentTimeMillis(), RepairPeerReview.Outcome.REQUESTED, RepairPeerReview.Transport.QUEUED,
+                                )
+                                if (!writeRemoteEditPeerReview(requested)) {
+                                    Toast.makeText(this, "Review receipt could not be saved. Nothing was sent.", Toast.LENGTH_LONG).show()
+                                    return@setPositiveButton
+                                }
+                                terminalService?.setActiveSession(reviewer)
+                                reviewer.pasteWithTransportReceipt(prompt) { success ->
+                                    RemoteEditPeerReview.updateTransport(readRemoteEditPeerReview(editIdentity), requested, success)?.let { updated ->
+                                        if (!writeRemoteEditPeerReview(updated)) {
+                                            if (!isDestroyed && !isFinishing) Toast.makeText(
+                                                this, "PTY delivery was observed, but the review receipt could not be saved.", Toast.LENGTH_LONG,
+                                            ).show()
+                                            return@let
+                                        }
+                                        if (!isDestroyed && !isFinishing) Toast.makeText(
+                                            this,
+                                            if (success) "Local PTY write confirmed. Check the prompt and press Enter yourself. Saving still requires your explicit confirmation."
+                                            else "PTY delivery is unconfirmed. Check the agent prompt before retrying.",
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    }
+                                }
+                                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                                Toast.makeText(this, "Advisory review prompt queued; it does not save the remote file.", Toast.LENGTH_LONG).show()
+                                showRemoteReplacementReview(profile, segments, preview, after, command)
+                            }.show()
+                    }.setNegativeButton("Cancel") { _, _ -> showRemoteReplacementReview(profile, segments, preview, after, command) }.show()
+            }.setNegativeButton("Cancel") { _, _ -> showRemoteReplacementReview(profile, segments, preview, after, command) }.show()
+    }
+
+    private fun showRemoteEditReviewOutcome(
+        profile: RemoteSshProfile,
+        segments: List<String>,
+        preview: RemoteReadBrowser.Preview,
+        after: String,
+        command: String,
+        receipt: RemoteEditPeerReview.Receipt,
+    ) {
+        val outcomes = listOf(RepairPeerReview.Outcome.APPROVED, RepairPeerReview.Outcome.CHANGES, RepairPeerReview.Outcome.INCONCLUSIVE)
+        val actions = outcomes.map { it.label } + listOf("Request new peer review")
+        AlertDialog.Builder(this).setTitle("Record personally reviewed outcome (advisory)")
+            .setMessage("This records what you observed. It does not save the remote file, prove reviewer origin, or replace your save confirmation.")
+            .setItems(actions.toTypedArray()) { _, index ->
+                when {
+                    index < outcomes.size -> {
+                        val updated = RemoteEditPeerReview.updateOutcome(readRemoteEditPeerReview(receipt.identity), receipt, outcomes[index])
+                        if (updated == null || !writeRemoteEditPeerReview(updated)) {
+                            Toast.makeText(this, "Review request changed or the outcome could not be saved.", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    else -> requestRemoteEditPeerReview(profile, segments, preview, after, command)
+                }
+                showRemoteReplacementReview(profile, segments, preview, after, command)
+            }.setNegativeButton("Back") { _, _ -> showRemoteReplacementReview(profile, segments, preview, after, command) }.show()
+    }
+
+    private fun readRemoteEditPeerReview(identity: RemoteEditPeerReview.Identity): RemoteEditPeerReview.Receipt? = runCatching {
+        val projectPath = runCatching { projectRoot.canonicalPath }.getOrNull() ?: return@runCatching null
+        val item = JSONObject(getSharedPreferences("remote_edit_peer_review", MODE_PRIVATE)
+            .getString(RemoteEditPeerReview.receiptKey(projectPath, identity), null) ?: return@runCatching null)
+        val remoteRoot = item.optString("remoteRoot")
+        val array = item.optJSONArray("segments") ?: return@runCatching null
+        val segments = ArrayList<String>(array.length())
+        for (i in 0 until array.length()) {
+            val part = array.optString(i)
+            if (part.isBlank()) return@runCatching null
+            segments.add(part)
+        }
+        if (segments.isEmpty()) return@runCatching null
+        val stored = RemoteEditPeerReview.Identity(
+            remoteRoot, segments,
+            item.optString("beforeDigest"), item.optString("afterDigest"),
+        )
+        if (!RemoteEditPeerReview.sameIdentity(stored, identity) ||
+            !stored.beforeDigest.matches(Regex("[0-9a-f]{64}")) ||
+            !stored.afterDigest.matches(Regex("[0-9a-f]{64}"))) return@runCatching null
+        fun agent(prefix: String) = RepairPeerReview.Agent(item.getInt(prefix + "Id"), item.getLong(prefix + "Start"), item.getString(prefix + "Kind"))
+        val author = agent("author")
+        val reviewer = agent("reviewer")
+        if (!RepairPeerReview.distinct(author, reviewer)) return@runCatching null
+        val requestedAt = item.getLong("requestedAt")
+        if (requestedAt <= 0L) return@runCatching null
+        val outcome = runCatching { RepairPeerReview.Outcome.valueOf(item.getString("outcome")) }.getOrNull()
+            ?: return@runCatching null
+        val transport = runCatching { RepairPeerReview.Transport.valueOf(item.optString("transport")) }
+            .getOrDefault(RepairPeerReview.Transport.LEGACY)
+        RemoteEditPeerReview.Receipt(stored, author, reviewer, requestedAt, outcome, transport)
+    }.getOrNull()
+
+    private fun writeRemoteEditPeerReview(receipt: RemoteEditPeerReview.Receipt): Boolean {
+        val projectPath = runCatching { projectRoot.canonicalPath }.getOrNull() ?: return false
+        val item = JSONObject().apply {
+            put("remoteRoot", receipt.identity.remoteRoot)
+            put("segments", JSONArray(receipt.identity.segments))
+            put("beforeDigest", receipt.identity.beforeDigest)
+            put("afterDigest", receipt.identity.afterDigest)
+            put("requestedAt", receipt.requestedAt)
+            put("outcome", receipt.outcome.name)
+            put("transport", receipt.transport.name)
+            put("authorId", receipt.author.id)
+            put("authorStart", receipt.author.startedAt)
+            put("authorKind", receipt.author.kind)
+            put("reviewerId", receipt.reviewer.id)
+            put("reviewerStart", receipt.reviewer.startedAt)
+            put("reviewerKind", receipt.reviewer.kind)
+        }
+        return getSharedPreferences("remote_edit_peer_review", MODE_PRIVATE)
+            .edit().putString(RemoteEditPeerReview.receiptKey(projectPath, receipt.identity), item.toString()).commit()
     }
 
     private fun saveRemoteText(profile: RemoteSshProfile, segments: List<String>, command: String, expected: String) {
