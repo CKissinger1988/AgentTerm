@@ -27,5 +27,9 @@ class ProcStatStartTicksTest {
         ))
         assertNull(ProcStatStartTicks.readForPid(0))
         assertNull(ProcStatStartTicks.readForPid(-1))
+        assertNull(ProcStatStartTicks.parseStatContent(statLine(99, "bash", 12L), expectedPid = 100))
+        assertNull(ProcStatStartTicks.parseStatContent("x".repeat(4097)))
+        assertNull(ProcStatStartTicks.parseStatContent("0 (a) S 1 0 0 0 -1 4194560 0 0 0 0 0 0 0 20 0 1 0 0 12 0"))
+        assertNull(ProcStatStartTicks.parseStatContent("(a) S 1 1 1 0 -1 4194560 0 0 0 0 0 0 0 20 0 1 0 0 12 0"))
     }
 }

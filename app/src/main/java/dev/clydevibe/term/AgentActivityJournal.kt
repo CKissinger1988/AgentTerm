@@ -63,7 +63,7 @@ internal object AgentActivityJournal {
             event.runtimeMs?.toString() ?: "-",
             event.processId?.takeIf { it > 0 }?.toString() ?: "-",
             when (event.processRunning) { true -> "1"; false -> "0"; null -> "-" },
-            event.processStartTicks?.takeIf { it > 0L }?.toString() ?: "-",
+            event.processStartTicks?.takeIf { it > 0L && (event.processId ?: 0) > 0 }?.toString() ?: "-",
         ).joinToString("\t")
     }
 

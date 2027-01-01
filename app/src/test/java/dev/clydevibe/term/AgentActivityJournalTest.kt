@@ -76,5 +76,12 @@ class AgentActivityJournalTest {
             emptyList(), event(4).copy(processId = null, processStartTicks = 99L),
         )
         assertNull(noPidTicks.first().processStartTicks)
+        val ticksWithoutPid = AgentActivityJournal.encode(
+            listOf(event(12).copy(processStartTicks = 99L)),
+        )
+        assertTrue(ticksWithoutPid.endsWith("-\t-\t-"))
+        assertNull(AgentActivityJournal.decode(ticksWithoutPid).first().processStartTicks)
+        val dashTicks = "13\tCODEX\tSTARTED\t1\tprofile-1\t-\t-\t-\t77\t1\t-"
+        assertNull(AgentActivityJournal.decode(dashTicks).first().processStartTicks)
     }
 }

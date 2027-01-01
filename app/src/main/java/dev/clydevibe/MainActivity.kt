@@ -3647,7 +3647,7 @@ jobs:
                 events, kinds.getOrNull(kindFilter.selectedItemPosition - 1),
                 types.getOrNull(typeFilter.selectedItemPosition - 1), identity.text.toString(),
             )
-            count.text = "${filtered.size} of ${events.size} events · live · PID and running state are local PTY observations, not agent progress"
+            count.text = "${filtered.size} of ${events.size} events · live · PID, running state, and start ticks are local PTY observations, not agent progress"
             view.text = buildString {
                 if (events.isEmpty()) appendLine("No agent activity recorded yet.")
                 else if (filtered.isEmpty()) appendLine("No events match these filters.")
