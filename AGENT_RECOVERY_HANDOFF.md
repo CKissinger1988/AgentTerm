@@ -1,8 +1,9 @@
 # ClydeVibe — Agent Recovery Handoff
-Updated: 2026-12-31 (match jump and crash clue context opened; documentation kept current)
+Updated: 2026-12-31 (match navigation checkpoint; documentation kept current)
 
 ## Current lead checkpoint — 2026-12-31
 
+- Preview search match navigation checkpoint: the next slice steps through listed matches from an already loaded remote preview search. Next and Previous stay inside those listed matches, reuse the existing line-jump view, and do not fetch more remote bytes or edit the remote file. Broader remote editor capabilities and live SSH acceptance stay listed. This does not claim roadmap completion.
 - Usage checkpoint: current implementation branches and handoff docs are on GitHub. #362 and #363 are open and not merged. #360 head `aed0caa` current-head CI `53072263289` passed. #362 head `128e7bd` current-head CI `53072688121` passed. #363 head `12659cc` current-head CI `53072737810` passed. The current handoff head still needs its own current-head CI. Broader remote editor capabilities, instrumentation, further process-level evidence, hardware acceptance, and stable signing stay listed. This does not claim roadmap completion.
 - Preview search match jump: PR #362 head `128e7bdc04a8ce8e4fa2486689beae9c4a592ba7` on `cursor/remote-preview-match-jump-dbee` is stacked on #357 and is not merged. A listed search match opens the same local line-jump view as **Line…**. Lead shell helper tests passed. Lead unit tests passed: 93 classes, 516 tests, 0 failures. Current-head CI `53072688121` passed. Broader remote editor capabilities stay listed. No live SSH preview was exercised.
 - Crash clue context: PR #363 head `12659cc2159cfe70bcad029bcc997807d15d7140` on `cursor/crash-clue-line-dbee` is stacked on #351 and is not merged. One listed clue can open a bounded, secret-redacted window of the same saved capture. The window fails closed if the clue is no longer present. Lead shell helper tests passed. Lead unit tests passed: 94 classes, 516 tests, 0 failures. Current-head CI `53072737810` passed. Instrumentation stays listed. No physical-device logcat was exercised.
