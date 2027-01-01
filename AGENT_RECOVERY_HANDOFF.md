@@ -1,8 +1,9 @@
 # ClydeVibe — Agent Recovery Handoff
-Updated: 2026-12-31 (remote preview search opened; documentation kept current)
+Updated: 2026-12-31 (smoke logcat capture started; documentation kept current)
 
 ## Current lead checkpoint — 2026-12-31
 
+- Next slice: bounded logcat capture after a successful reviewed smoke command. Not implemented yet. Smoke transport success stays install, launch, and screenshot. A saved logcat snapshot is not diagnosis or acceptance. Richer smoke capture stays listed.
 - Remote preview search: PR #353 head `4e06bb9c99edf084b98a56f38298007eefea0350` on `cursor/remote-preview-search-dbee` is open and not merged. Search stays inside the already loaded preview, is literal and case-sensitive, and says when the preview was truncated. Lead review required long-line excerpts to include the match. Local shell helper tests passed. Local unit tests passed: 93 classes, 504 tests, 0 failures. Current-head CI still needs confirmation. Broader remote editor capabilities and live SSH acceptance stay listed. No live SSH search was exercised.
 - Preview point inspection: PR #352 head `8a65cced79c8d1c8a10dcba533f42e86ad2a2f57` on `cursor/preview-point-inspection-dbee` is open and not merged. A tap reports the rendered element. Source opens only for one local HTML file with exactly one matching id, and the mapping is checked again before the editor opens. Local shell helper tests passed. Local unit tests passed: 94 classes, 508 tests, 0 failures. Current-head CI `53068756953` passed. Rendered preview pixel coordinates and dynamic routes stay listed. No device tap was exercised.
 - Android crash clues: PR #351 head `a9472eb215eceae1a627b9f4f1001cdf17e0d732` on `cursor/android-crash-clues-dbee` is open and not merged. Saved logcat captures can show bounded crash and ANR clues. A filled application ID filters to that exact package. Matches are clues only. Lead review filtered before the cap and rechecked the capture file. Local shell helper tests passed. Local unit tests passed: 94 classes, 511 tests, 0 failures. Current-head CI `53068150816` passed. Instrumentation and physical-device validation stay listed.
