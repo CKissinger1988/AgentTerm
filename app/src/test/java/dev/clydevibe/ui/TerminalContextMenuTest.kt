@@ -18,6 +18,7 @@ class TerminalContextMenuTest {
             TerminalContextMenu.State(false, false, canSplit = true)
         ))
         assertFalse(bare.contains(TerminalContextMenu.Action.COPY))
+        assertFalse(bare.contains(TerminalContextMenu.Action.CAPTURE_TASK))
         assertFalse(bare.contains(TerminalContextMenu.Action.PASTE))
         assertFalse(bare.contains(TerminalContextMenu.Action.OPEN_LINK))
 
@@ -29,6 +30,7 @@ class TerminalContextMenuTest {
             TerminalContextMenu.Action.PASTE,
             TerminalContextMenu.Action.SELECT_ALL,
             TerminalContextMenu.Action.SHARE,
+            TerminalContextMenu.Action.CAPTURE_TASK,
             TerminalContextMenu.Action.OPEN_LINK,
             TerminalContextMenu.Action.FIND_OUTPUT,
             TerminalContextMenu.Action.BOOKMARK,

@@ -189,10 +189,16 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: reviewed task metadata portability
 
-- Branch feature/portable-task-metadata follows #394. Claim: PortableTaskMetadata.kt, TaskInboxStore.kt, MainActivity.kt, focused tests, roadmap and this handoff.
+- PR #395, branch feature/portable-task-metadata follows #394; exact head fa7f5d10bce4cda2776bc2a565daf5bd9a9cd2fc, CI 53169656854 in progress. Claim: PortableTaskMetadata.kt, TaskInboxStore.kt, MainActivity.kt, focused tests, roadmap and this handoff.
 - Select up to sixteen tasks including all prerequisite tasks. Export only text, priority, work-window/deadline, internal prerequisite indices, criterion descriptions and separately opt-in owner notes. Does not carry original IDs, project binding, credentials, provider attempts, completion, review results, evidence or override history. Exact unencrypted JSON preview, owner filesystem picker and second destination confirmation before writing; expired review or changed queue refuses write. A document may be created by the picker before writing; failed/partial writes are disclosed.
 - Bounded strict UTF-8 import with schema/graph checks and full preview creates new queued identities and remaps internal dependencies in one exact-queue transaction. No execution, provider session or prior authority restored. Rotation interrupts unsaved export review intentionally. Re-import explicitly creates another copy. User-chosen document providers may sync; no automatic cloud sync is claimed.
 - Focused tests cover dependency closure, fresh identities, review reset, notes opt-in, schema and size refusal, malformed UTF-8, cycles and recognized secrets. Diff check passed; exact Android CI required. Explicitly selected checkpoint/evidence recovery export, service-based sync and Galaxy acceptance remain required.
+
+## Roadmap implementation: explicit terminal and shared-note task intake
+
+- Branch feature/task-intake follows #395. Claim: TaskIntake.kt, MainActivity.kt, ProjectIdeActivity.kt, TerminalView.kt, TerminalContextMenu.kt, focused tests, roadmap and this handoff.
+- Owner-selected text in terminal mouse/touch selection menus (main terminal and IDE dock), or incoming Android shared-text review, may open an editable private queued-task draft. Existing copy, paste, share and raw-send actions remain. Exact safe one-line text may prefill the draft; multiline, oversized, control or recognized sensitive input requires manually writing a new request rather than flattening or retaining raw source.
+- Explicit owner save with priority and bounded task validation only; no clipboard mutation, automatic command submission or agent launch from intake. Tests cover exact safe draft, rejected multiline/sensitive/control input, contextual availability and labels. Diff check passed; exact Android CI required. Galaxy keyboard/mouse and Android share lifecycle acceptance remain open.
 
 ## Handoff procedure
 

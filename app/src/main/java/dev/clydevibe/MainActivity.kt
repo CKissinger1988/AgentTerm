@@ -67,6 +67,7 @@ import dev.clydevibe.term.TaskWorkWindow
 import dev.clydevibe.term.TaskOverrideHistory
 import dev.clydevibe.term.TaskDecisionLog
 import dev.clydevibe.term.PortableTaskMetadata
+import dev.clydevibe.term.TaskIntake
 import dev.clydevibe.term.TaskInboxStore
 import dev.clydevibe.term.TaskAcceptance
 import dev.clydevibe.term.TerminalBookmarkRules
@@ -1161,10 +1162,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             typeface = Typeface.MONOSPACE
             setPadding((16 * dp).toInt(), (12 * dp).toInt(), (16 * dp).toInt(), (12 * dp).toInt())
         }
-        AlertDialog.Builder(this)
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(preview) }
+        val review = AlertDialog.Builder(this)
             .setTitle("Review shared terminal text")
             .setMessage("Review the complete incoming text. Multiline or raw input can execute commands in the active terminal.")
-            .setView(ScrollView(this).apply { addView(preview) })
+            .setView(ScrollView(this).apply { addView(panel) })
             .setPositiveButton("Paste") { _, _ ->
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("shared", text))
@@ -1172,7 +1174,12 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             }
             .setNeutralButton("Send as text") { _, _ -> termView.sendRaw(text.replace("\r\n", "\r").replace("\n", "\r")) }
             .setNegativeButton("Cancel", null)
-            .show()
+            .create()
+        panel.addView(Button(this).apply {
+            text = "Capture as queued task"
+            setOnClickListener { review.dismiss(); onCaptureTask(text) }
+        }, 0)
+        review.show()
     }
 
     override fun onDestroy() {
@@ -4263,7 +4270,7 @@ jobs:
     private fun updateInbox(expected: TaskInbox.Entry?, replacement: TaskInbox.Entry?): Boolean =
         TaskInboxStore.replace(this, expected, replacement)
 
-    private fun editInboxEntry(entry: TaskInbox.Entry?) {
+    private fun editInboxEntry(entry: TaskInbox.Entry?, intakeDraft: String? = null, fromIntake: Boolean = false) {
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
@@ -4272,7 +4279,7 @@ jobs:
             hint = "One-line task request (no credentials)"
             setSingleLine(true)
             isSaveEnabled = false
-            setText(entry?.text.orEmpty())
+            setText(entry?.text ?: intakeDraft.orEmpty())
         }
         val priorities = TaskInbox.Priority.entries
         val priority = Spinner(this).apply {
@@ -4281,6 +4288,11 @@ jobs:
                 priorities.map { it.name.lowercase() })
             setSelection(priorities.indexOf(entry?.priority ?: TaskInbox.Priority.NORMAL))
         }
+        if (fromIntake) form.addView(TextView(this).apply {
+            text = if (intakeDraft == null)
+                "Selected source is multiline, oversized or contains recognized sensitive/control text. Write a new nonsecret one-line task; source text is not retained."
+            else "Review or edit this selected text before saving. It will only enter the private queue; nothing is sent to a terminal."
+        })
         form.addView(task)
         form.addView(priority)
         if (entry?.criteria?.isNotEmpty() == true) form.addView(TextView(this).apply {
@@ -6518,7 +6530,12 @@ jobs:
         splitTerminalView?.fontSizeSp = sp
     }
 
+    override fun onCaptureTask(text: String) {
+        editInboxEntry(null, TaskIntake.initialDraft(text), fromIntake = true)
+    }
+
     override fun contextActions(view: TerminalView): Set<TerminalContextMenu.Action> = buildSet {
+        add(TerminalContextMenu.Action.CAPTURE_TASK)
         add(TerminalContextMenu.Action.FIND_OUTPUT)
         add(TerminalContextMenu.Action.EXPORT_TRANSCRIPT)
         if (service != null) {
