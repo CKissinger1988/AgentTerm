@@ -13,7 +13,7 @@ OpenCode is the temporary sole agent. Use one agent at a time; do not delegate o
 
 ## PR / CI status (refreshed 2027-01-01)
 
-- PR #366 https://github.com/CKissinger1988/ClydeVibe/pull/366 (open, base `main`, head `6fdb3f48ee448616b660a301c2e38a88e78d6205`): Android CI `build-and-test` **IN_PROGRESS** (https://github.com/CKissinger1988/ClydeVibe/actions/runs/53092189571/job/164406025455), CodeRabbit in progress. Merge state UNSTABLE while checks run. Previous PR head `b9d97224` had Android CI SUCCESS (https://github.com/CKissinger1988/ClydeVibe/actions/runs/53087264950/job/164390513765). **Do not merge #366 until required CI passes for `6fdb3f48`.**
+- PR #366 https://github.com/CKissinger1988/ClydeVibe/pull/366 (open, base `main`, head `35efb4108637139b5a110c2a617b92d01032d0be`): Android CI `build-and-test` **SUCCESS** (https://github.com/CKissinger1988/ClydeVibe/actions/runs/53092875354/job/164408237300), CodeRabbit neutral. Merge state CLEAN. Earlier heads also green: `6fdb3f48` CI https://github.com/CKissinger1988/ClydeVibe/actions/runs/53092189571/job/164406025455, `b9d97224` CI https://github.com/CKissinger1988/ClydeVibe/actions/runs/53087264950/job/164390513765. Ready to merge after final confirmation of required checks.
 - Open PR inventory: **103** open PRs (all CLEAN, none draft). 102 show latest `build-and-test` SUCCESS; #332 has a cancelled build-and-test run plus a SUCCESS run (https://github.com/CKissinger1988/ClydeVibe/actions/runs/53059993756/job/164302409566) — confirm required-check policy before merge.
 
 ## Dependency / merge order (required before merging stacks)
@@ -31,7 +31,7 @@ Stacked chains (merge root first, then retarget next to `main`, confirm CI, repe
 
 ## Blockers / next safe step
 
-- **Blocked (external/CI):** PR #366 head `6fdb3f48` CI is still running; cannot merge #366 until required checks pass.
+- **PR #366 ready (CI green):** head `35efb410` build-and-test SUCCESS (run 53092875354). Not merged in this pass because the user asked to continue consolidation/record blockers; merge can proceed once confirmed.
 - **Blocked (operational/volume):** 103 open PRs require dependency-ordered merges/retargets and per-PR required-check confirmation. No merges were executed in this pass to avoid bypassing required checks or force-pushing; perform merges only after confirming required CI and resolving any conflicts.
 - **#332:** cancelled build-and-test run exists alongside a successful run; verify required check before merging.
 - Next safe step: once #366 CI is green, merge #366; then merge main-based ready PRs, then process each stack in order (merge/retarget/confirm CI). After each merge batch, refresh open PR list and record merged PRs + final `main` SHA here.
