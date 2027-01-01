@@ -468,6 +468,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Explicit local verification of a builder-signed artifact statement now checks a SHA-256 digest and size observed from a bounded saved file, plus the signed remote-relative path and build reference. RSA SHA-256 detached signatures are checked against a separately supplied trusted public-key fingerprint; an untrusted supplied key is insufficient. Verification is read-only and reports a point-in-time signer assertion, not independently verified build execution, executable safety or durable attestation. Compatible host-side statement format is documented in the handoff.
 
+- Successfully verified signed statements can optionally retain the detached signature, public key, observed digest/size and path/build metadata in a bounded project-specific local proof list. The retained fingerprint is displayed for reference only and is not prefilled on re-verification. Each recheck observes current artifact bytes and requires a newly supplied independently trusted fingerprint. Invalid or full proof storage is not silently overwritten, and removing a proof leaves the artifact unchanged.
+
 **Remaining:** cross-device recipe transfer acceptance, further portability/reconnect workflows beyond on-device rebind/copy, stronger artifact provenance beyond advisory retrieval records, and broader remote editor capabilities; live-network acceptance requires an authorized SSH host.
 
 ### Phase 10 — Voice coding and “Hey Clyde”
