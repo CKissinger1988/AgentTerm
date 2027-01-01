@@ -24,6 +24,7 @@ internal object TaskInbox {
         val overrideHistory: List<TaskOverrideHistory.Event> = emptyList(),
         val repeat: TaskRepeat.Interval? = null,
         val independentReviews: List<IndependentReview.Record> = emptyList(),
+        val artifacts: List<TaskArtifactReceipt.Receipt> = emptyList(),
     )
 
     private fun validId(value: String?) = value != null && runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
@@ -34,7 +35,9 @@ internal object TaskInbox {
 
     private fun valid(entry: Entry): Boolean = validId(entry.id) && entry.createdAt > 0 &&
         entry.updatedAt >= entry.createdAt &&
-        entry.independentReviews.size <= 8 && entry.independentReviews.all { review ->
+        entry.artifacts.size <= 8 && entry.artifacts.all {
+            TaskArtifactReceipt.valid(it) && it.at in entry.createdAt..entry.updatedAt
+        } && entry.independentReviews.size <= 8 && entry.independentReviews.all { review ->
             IndependentReview.valid(review) && review.at in entry.createdAt..entry.updatedAt &&
                 entry.criteria.any { it.evidence?.digest == review.fingerprint }
         } && (entry.repeat == null || entry.schedule.earliest != null) && validText(entry.text) &&
@@ -159,12 +162,19 @@ internal object TaskInbox {
             updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid)
     }
 
+    fun addArtifact(entry: Entry, receipt: TaskArtifactReceipt.Receipt): Entry? {
+        if (entry.state == State.PREPARING || entry.artifacts.size >= 8 || !TaskArtifactReceipt.valid(receipt) ||
+            receipt.at < entry.updatedAt || entry.artifacts.any { it.digest == receipt.digest }) return null
+        return entry.copy(artifacts = entry.artifacts + receipt, updatedAt = receipt.at).takeIf(::valid)
+    }
+
     fun create(text: String, priority: Priority, now: Long): Entry? =
         Entry(UUID.randomUUID().toString(), now, now, text, priority).takeIf(::valid)
 
     fun edit(entry: Entry, text: String, priority: Priority, now: Long): Entry? =
         if (entry.state == State.QUEUED) entry.copy(text = text, priority = priority,
             independentReviews = if (text == entry.text) entry.independentReviews else emptyList(),
+            artifacts = if (text == entry.text) entry.artifacts else emptyList(),
             criteria = if (text == entry.text) entry.criteria else entry.criteria.map {
                 it.copy(verdict = TaskAcceptance.Verdict.PENDING, note = null, reviewedAt = null, evidence = null)
             }, evidenceProject = entry.evidenceProject.takeIf { text == entry.text },
@@ -219,6 +229,7 @@ internal object TaskInbox {
                 .put("decisions", TaskDecisionLog.encode(it.decisions))
                 .put("overrideHistory", TaskOverrideHistory.encode(it.overrideHistory))
                 .put("independentReviews", JSONArray(it.independentReviews.map(IndependentReview::encode)))
+                .put("artifacts", JSONArray(it.artifacts.map(TaskArtifactReceipt::encode)))
                 .also { row -> it.repeat?.let { interval -> row.put("repeat", interval.name) } }
                 .also { row -> it.lastWindowOverride?.let { decision ->
                     row.put("lastWindowOverride", JSONObject().put("at", decision.atMs).put("attempt", decision.attempt)
@@ -276,6 +287,10 @@ internal object TaskInbox {
                     if (row.has("independentReviews")) row.getJSONArray("independentReviews").let { reviews ->
                         require(reviews.length() <= 8)
                         (0 until reviews.length()).map { IndependentReview.decode(reviews.getJSONObject(it)) }
+                    } else emptyList(),
+                    if (row.has("artifacts")) row.getJSONArray("artifacts").let { artifacts ->
+                        require(artifacts.length() <= 8)
+                        (0 until artifacts.length()).map { TaskArtifactReceipt.decode(artifacts.getJSONObject(it)) }
                     } else emptyList())
             }
             require(validGraph(entries))

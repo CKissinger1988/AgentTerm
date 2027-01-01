@@ -284,6 +284,11 @@ One agent at a time. Preserve all existing functionality and complete every mand
 - PR #412 passed CI 53181772971 and merged as dfb848842577d5657f9e3acfc16d831fb4f09c78.
 - Branch feature/review-removal adds exact-record removal with confirmation and preserves linked evidence. Completing a recurring task advances its next occurrence immediately in the foreground, including when the terminal service is stopped. Tests added. Android CI required.
 
+## Artifact receipts
+- PR #413 passed CI 53182991420 and merged as ba876270424f5492a7901a99cc983731d0eab6b2.
+- Branch feature/artifact-receipts adds owner-selected screenshot, patch and report fingerprints bound to the task, with owner-supplied source session identifiers. File contents are not retained. Review before saving; duplicate and oversized files are rejected. Source identity is owner-reported and is not authenticated.
+- Focused tests added. Android CI required.
+
 ## Handoff procedure
 
 Before editing, inspect git status, worktrees, remote state, active claims and this document. Record exact branch/commit, PR and CI states, changes, checks, limitations and next action at each milestone. Never store credentials, private screen content or raw transcripts. Quota hints cannot authorize automatic prompt submission or retries. Verify optional provider package provenance and ARM64 compatibility before expanding provisioning.

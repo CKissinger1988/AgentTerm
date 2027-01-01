@@ -68,6 +68,7 @@ import dev.clydevibe.term.TaskInbox
 import dev.clydevibe.term.TaskWorkWindow
 import dev.clydevibe.term.TaskRepeat
 import dev.clydevibe.term.IndependentReview
+import dev.clydevibe.term.TaskArtifactReceipt
 import dev.clydevibe.term.TaskOverrideHistory
 import dev.clydevibe.term.TaskDecisionLog
 import dev.clydevibe.term.PortableTaskMetadata
@@ -118,6 +119,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         const val REQUEST_IMPORT_WORKSPACE = 11
         const val REQUEST_EXPORT_TASKS = 12
         const val REQUEST_IMPORT_TASKS = 13
+        const val REQUEST_TASK_ARTIFACT = 14
     }
 
     private val localDictation = OnDeviceDictation(this)
@@ -527,8 +529,62 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     @Deprecated("Uses the system package installer permission activity")
+    private data class ArtifactSelection(val entry: TaskInbox.Entry, val kind: TaskArtifactReceipt.Kind, val source: String)
+    private var pendingArtifact: ArtifactSelection? = null
+
+    private fun selectTaskArtifact(entry: TaskInbox.Entry) {
+        AlertDialog.Builder(this).setTitle("Select artifact type")
+            .setItems(TaskArtifactReceipt.Kind.entries.map { it.name }.toTypedArray()) { _, index ->
+                val source = EditText(this).apply {
+                    hint = "Source session identifier"
+                    setSingleLine(true)
+                }
+                AlertDialog.Builder(this).setTitle("Identify source session").setView(source)
+                    .setNegativeButton("Cancel", null).setPositiveButton("Choose file") { _, _ ->
+                        val name = source.text.toString().trim()
+                        if (name.length > 100 || !TaskInbox.validText(name)) {
+                            Toast.makeText(this, "Enter a nonsecret session identifier.", Toast.LENGTH_LONG).show()
+                        } else {
+                            pendingArtifact = ArtifactSelection(entry, TaskArtifactReceipt.Kind.entries[index], name)
+                            runCatching { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "*/*"
+                            }, REQUEST_TASK_ARTIFACT) }.onFailure {
+                                pendingArtifact = null
+                                Toast.makeText(this, "Document picker unavailable.", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_TASK_ARTIFACT) {
+            val selection = pendingArtifact
+            pendingArtifact = null
+            val uri = data?.data
+            if (resultCode == RESULT_OK && selection != null && uri != null) Thread {
+                val fingerprint = runCatching { contentResolver.openInputStream(uri)?.use(TaskArtifactReceipt::fingerprint) }.getOrNull()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (fingerprint == null) Toast.makeText(this, "File unavailable, empty or larger than 8 MiB.", Toast.LENGTH_LONG).show()
+                    else {
+                        val receipt = TaskArtifactReceipt.Receipt(selection.kind, selection.source, fingerprint.first,
+                            fingerprint.second, System.currentTimeMillis())
+                        val updated = TaskInbox.addArtifact(selection.entry, receipt)
+                        AlertDialog.Builder(this).setTitle("Review artifact receipt")
+                            .setMessage("${receipt.kind} · ${receipt.bytes} bytes\nSource: ${receipt.sourceSession} (owner supplied)\nSHA-256: ${receipt.digest}\nOnly the fingerprint is saved.")
+                            .setNegativeButton("Cancel", null).setPositiveButton("Save") { _, _ ->
+                                if (updated == null || !updateInbox(selection.entry, updated))
+                                    Toast.makeText(this, "Task changed or receipt invalid.", Toast.LENGTH_LONG).show()
+                                showTaskInbox()
+                            }.show()
+                    }
+                }
+            }.start()
+            return
+        }
         if (requestCode == REQUEST_VOICE_INPUT) {
             if (resultCode == RESULT_OK) {
                 val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
@@ -5212,6 +5268,14 @@ jobs:
                     panel.addView(Button(this).apply { text = label; setOnClickListener { dialog.dismiss(); handler() } })
                 }
                 action("Acceptance criteria") { showInboxCriteria(entry) }
+                if (entry.artifacts.size < 8 && entry.state != TaskInbox.State.PREPARING)
+                    action("Attach artifact fingerprint") { selectTaskArtifact(entry) }
+                if (entry.artifacts.isNotEmpty()) action("View artifact receipts") {
+                    AlertDialog.Builder(this).setTitle("Artifact receipts").setMessage(
+                        entry.artifacts.joinToString("\n\n") {
+                            "${it.kind} · ${it.bytes} bytes\nSource: ${it.sourceSession}\nSHA-256: ${it.digest}"
+                        }).setPositiveButton("Back") { _, _ -> showTaskInbox() }.show()
+                }
                 if (entry.criteria.any { it.evidence != null }) action("Record independent review") { recordIndependentReview(entry) }
                 if (entry.independentReviews.isNotEmpty()) action("View independent reviews") {
                     val reviews = entry.independentReviews
