@@ -280,6 +280,10 @@ One agent at a time. Preserve all existing functionality and complete every mand
 - Branch feature/independent-review-records records owner-reported distinct-provider findings and comparison against an exact linked evidence fingerprint. No provider invocation or patch application occurs. Review records are cleared when their evidence is removed or task text changes. Automated independent provider execution remains required.
 - Focused tests added. Android CI required.
 
+## Review removal and immediate recurrence
+- PR #412 passed CI 53181772971 and merged as dfb848842577d5657f9e3acfc16d831fb4f09c78.
+- Branch feature/review-removal adds exact-record removal with confirmation and preserves linked evidence. Completing a recurring task advances its next occurrence immediately in the foreground, including when the terminal service is stopped. Tests added. Android CI required.
+
 ## Handoff procedure
 
 Before editing, inspect git status, worktrees, remote state, active claims and this document. Record exact branch/commit, PR and CI states, changes, checks, limitations and next action at each milestone. Never store credentials, private screen content or raw transcripts. Quota hints cannot authorize automatic prompt submission or retries. Verify optional provider package provenance and ARM64 compatibility before expanding provisioning.
