@@ -8,7 +8,7 @@ You own the source: branding, signing and distribution are yours.
 * Runs an unprivileged **Ubuntu 24.04 LTS ARM64/AMD64** userland inside the app using **PRoot** (no Android root needed). First launch downloads
   the official Ubuntu Base archive (about 30 MB, SHA-256 verified), then provisions a mobile developer toolchain and the OpenCode, Codex, Claude Code, Grok, and Freebuff coding agents.
 * Tabs, a foreground service so agents keep working with the screen off, an extra-keys row (Esc/Ctrl/Alt/arrows/Fn/...),
-  pinch-to-zoom, text selection, tap-to-open links with confirmation, launcher shortcuts for Codex, OpenCode, Grok, and Freebuff.
+  pinch-to-zoom, text selection, tap-to-open links with confirmation, launcher shortcuts for Codex, OpenCode, Grok, and Freebuff. Claude Code and a plain shell are started from the in-app new-session menu.
 * Mouse-over tooltips for terminal controls, extra keys, IDE actions, and desktop controls in DeX.
 * OpenCode is the default first agent; Codex, Claude Code, Grok, Freebuff, and a plain shell remain available as other tabs.
 * USB CDC-ACM and paired Bluetooth SPP serial devices can be exposed to the Linux environment through `clydevibe-device`.
@@ -80,7 +80,7 @@ Open **Settings → Developer workspace → On-device project testing** from a s
 
 This is local execution inside the app's Ubuntu/PRoot Linux environment, not an Android emulator or a full hardware-device farm. Android app builds may need an Android SDK/NDK and remote build host; Docker/Podman daemons, privileged containers and kernel-dependent integration tests are not assumed to work inside PRoot. Native compilation and test feasibility depend on the installed toolchain, device architecture, memory and available storage.
 
-**Update everything now** upgrades Ubuntu packages and advances Codex, Claude Code, OpenCode, Grok, and Freebuff when newer releases are available. Grok and Freebuff are installed during the update if an earlier workspace does not already have them. ClydeVibe checks the latest published GitHub release and only downloads an APK with a higher version; Android still asks you to confirm installation. Alpha APK versions include their Android version code. The Alpha updater only selects newer Alpha prereleases and never falls back to stable releases; stable builds use the stable channel. A different signer still requires a separately approved installation migration.
+**Update everything now** upgrades Ubuntu packages, updates Codex only when npm reports a newer version, and refreshes Claude Code, OpenCode, Grok, and Freebuff to their current releases. Grok and Freebuff are installed during the update if an earlier workspace does not already have them. ClydeVibe checks the latest published GitHub release and only downloads an APK with a higher version; Android still asks you to confirm installation. Alpha APK versions include their Android version code. The Alpha updater only selects newer Alpha prereleases and never falls back to stable releases; stable builds use the stable channel. A different signer still requires a separately approved installation migration.
 
 ### Reusable project tool profiles
 
@@ -100,7 +100,7 @@ Supported packs are the same as `clydevibe-tools install`: `core`, `lazygit`, `w
 
 ClydeVibe provides an opt-in local shell-extension manager. Create an extension with `clydevibe-plugin create NAME`, or install a local extension directory containing `plugin.sh` with `clydevibe-plugin install /path/to/extension`. Review the source before enabling it. Extensions install disabled, do not run at startup, and execute only when explicitly invoked with `clydevibe-plugin run NAME [ARGS...]`. They can be disabled or removed from the manager. Custom extension code runs with the Linux environment user's privileges (root inside PRoot) and can access files available to that environment; this is not a security sandbox. Do not install untrusted extensions or store secrets in extension code.
 
-For richer integrations, ClydeVibe's existing MCP and agent-skill support remains available: MCP servers expose tools to compatible agents, while Codex/OpenCode skills provide reusable workflows and instructions. These are distinct from ClydeVibe shell extensions.
+For richer integrations, ClydeVibe's existing MCP and agent-skill support remains available: MCP servers expose tools to compatible agents, while skill files provide reusable workflows and instructions. These are distinct from ClydeVibe shell extensions.
 
 ## Local and remote LLMs
 
@@ -118,7 +118,7 @@ clydevibe-llm serve /sdcard/Download/model.gguf 8080
 
 LM Studio is a desktop application; ClydeVibe connects to its server over a reachable network and does not claim the desktop app itself runs on Android. The llama.cpp profile builds a generic ARM64 CPU server with native CPU tuning disabled. Model size, context length, speed and feasibility depend on each phone's RAM, thermals and storage. GPU acceleration is not assumed. Local inference listens on 127.0.0.1 by default.
 
-Use `clydevibe-llm` for help and endpoint status. Configure the resulting OpenAI-compatible base URL and key in OpenCode or Codex model-provider settings; never commit API keys into project configuration.
+Use `clydevibe-llm` for help and endpoint status. Configure the resulting OpenAI-compatible base URL and key in the model-provider settings of the agent you are running. The example below is for OpenCode. Never commit API keys into project configuration.
 
 Example OpenCode provider entry (merge it into your existing `opencode.json`, replacing the model ID and URL):
 
@@ -241,12 +241,13 @@ clydevibe-tools install mcp
 clydevibe-mcp init
 clydevibe-mcp list
 codex mcp add my-server -- npx -y @modelcontextprotocol/server-filesystem /path/to/workspace
+grok mcp add my-server -- npx -y @modelcontextprotocol/server-filesystem /path/to/workspace
 
 clydevibe-skill create release-checklist
 clydevibe-skill list
 ```
 
-MCP servers are user-selected processes, not blindly enabled by ClydeVibe. Review server source and requested filesystem/network permissions before connecting them. Keep secrets in environment variables and out of Git. Skills are scaffolded into both project-local `.agents/skills/NAME/SKILL.md` and `.opencode/skills/NAME/SKILL.md` directories.
+MCP servers are user-selected processes, not blindly enabled by ClydeVibe. Review server source and requested filesystem/network permissions before connecting them. Keep secrets in environment variables and out of Git. Codex uses `codex mcp` or `~/.codex/config.toml`. Grok uses `grok mcp` and stores user MCP configuration in `/root/.grok/config.toml`. OpenCode uses `opencode.json`. Freebuff can load repository `mcp.json` and `.agents` files; `freebuff --trust-agents` skips that prompt. ClydeVibe does not enable any MCP server automatically. Skills are scaffolded into both project-local `.agents/skills/NAME/SKILL.md` and `.opencode/skills/NAME/SKILL.md` directories. The `.agents` copy is the shared skill location; the `.opencode` copy is for OpenCode.
 
 App updates refresh the Android PRoot runtime while preserving the Ubuntu userland, projects, home files, agent credentials, and workspace settings. Required developer workspace upgrades run inside the existing Ubuntu environment; project-built binaries may need to be rebuilt. If a workspace upgrade is interrupted, run `clydevibe-migrate` again.
 

@@ -22,7 +22,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Named workspace groups, custom workspace catalog persistence, and per-project panel/split layout restoration.
 - Command palette entry points for common project and agent actions.
 
-**Implemented next slice:** Grok and Freebuff are native session kinds alongside OpenCode, Codex, Claude Code, and shell. Setup, workspace migration, and update install their official CLIs. New-session menus, defaults, profiles, shortcuts, voice routes, worktree launch, multi-agent dispatch, compaction, and peer review include both agents. Freebuff profile launch does not pass `--model`, because that CLI selects models itself. Galaxy/DeX acceptance of these sessions remains open.
+**Implemented next slice:** Grok and Freebuff are native session kinds alongside OpenCode, Codex, Claude Code, and shell. Setup, workspace migration, and update install their official CLIs. New-session menus, defaults, profiles, shortcuts, voice routes, worktree launch, multi-agent dispatch, compaction, and peer review include both agents. Freebuff profile launch does not pass `--model`, because that CLI selects models itself. README and helper notes describe Grok MCP through `grok mcp`, Freebuff loading of repository `mcp.json` and `.agents` files, and the four launcher shortcuts. Galaxy/DeX acceptance of these sessions remains open.
 
 **Implemented next slice:** persistent per-agent task title, queued/in-progress/blocked/needs-review/complete state, notes, update time, and multi-agent dispatch tracking. Task metadata survives app-process recreation without touching the agent PTY.
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Create skills for both Codex and OpenCode without overwriting existing content.
+# Create shared .agents skills and an OpenCode copy without overwriting existing content.
 set -e
 cmd="$1"; [ -n "$cmd" ] || cmd=help
 case "$cmd" in
@@ -25,7 +25,7 @@ SKILL
       sed -i "s/SKILL_NAME/$name/g" "$dir/SKILL.md"
     fi
     if [ ! -f "$opencode_dir/SKILL.md" ]; then cp "$dir/SKILL.md" "$opencode_dir/SKILL.md"; fi
-    echo "Created Codex and OpenCode skill files: $dir/SKILL.md"
+    echo "Created skill files: $dir/SKILL.md and $opencode_dir/SKILL.md"
     ;;
   list) find .agents/skills .opencode/skills -name SKILL.md -print 2>/dev/null || true ;;
   help|-h|--help) echo "Usage: clydevibe-skill create NAME | list" ;;
