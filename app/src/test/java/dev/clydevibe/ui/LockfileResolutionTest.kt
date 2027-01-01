@@ -69,4 +69,38 @@ class LockfileResolutionTest {
         assertTrue(LockfileResolution.describe(LockfileResolution.inspect(root, LockfileResolution.Ecosystem.UV, root)!!)
             .contains("build backends may still execute code"))
     }
+
+    @Test fun additionalManagersUseReviewedRootAndVersionGuards() {
+        val root = folder.root.canonicalFile
+        File(root, "pyproject.toml").writeText("[project]")
+        val poetry = LockfileResolution.inspect(root, LockfileResolution.Ecosystem.POETRY, root)!!
+        assertTrue(poetry.ecosystem.command.contains("--no-update"))
+        assertTrue(poetry.ecosystem.command.contains("--no-plugins"))
+        val pdm = LockfileResolution.inspect(root, LockfileResolution.Ecosystem.PDM, root)!!
+        assertTrue(pdm.ecosystem.command.contains("--skip=:all"))
+        assertTrue(pdm.ecosystem.command.contains("pdm.lock"))
+        File(root, "poetry.lock").writeText("lock")
+        assertNull(LockfileResolution.inspect(root, LockfileResolution.Ecosystem.PDM, root))
+        File(root, "Pipfile").writeText("[packages]")
+        val pipenv = LockfileResolution.inspect(root, LockfileResolution.Ecosystem.PIPENV, root)!!
+        assertTrue(pipenv.ecosystem.command.contains("PIPENV_DONT_LOAD_ENV=1"))
+        File(root, "package.json").writeText("{}")
+        val yarn = LockfileResolution.inspect(root, LockfileResolution.Ecosystem.YARN, root)!!
+        assertTrue(yarn.ecosystem.command.contains("case"))
+        assertTrue(yarn.ecosystem.command.contains("--mode=update-lockfile"))
+        val bun = LockfileResolution.inspect(root, LockfileResolution.Ecosystem.BUN, root)!!
+        assertTrue(bun.ecosystem.command.contains("case"))
+        assertTrue(bun.ecosystem.command.contains("--lockfile-only --ignore-scripts"))
+        File(root, "bun.lockb").writeText("legacy")
+        assertNull(LockfileResolution.inspect(root, LockfileResolution.Ecosystem.BUN, root))
+        assertNull(LockfileResolution.inspect(root, LockfileResolution.Ecosystem.YARN, root))
+    }
+
+    @Test fun rejectsEnclosingYarnLockWithoutManifest() {
+        val boundary = folder.root.canonicalFile
+        File(boundary, "yarn.lock").writeText("lock")
+        val nested = File(boundary, "nested").apply { mkdir() }
+        File(nested, "package.json").writeText("{}")
+        assertNull(LockfileResolution.inspect(nested, LockfileResolution.Ecosystem.YARN, boundary))
+    }
 }
