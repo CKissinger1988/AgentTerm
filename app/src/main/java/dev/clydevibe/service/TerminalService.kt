@@ -24,6 +24,7 @@ import dev.clydevibe.term.WorkspaceNamePolicy
 import dev.clydevibe.term.PendingProfileTransfer
 import dev.clydevibe.term.PortableWorkspaceProfiles
 import dev.clydevibe.term.AgentActivityJournal
+import dev.clydevibe.term.AgentTaskIdentity
 import dev.clydevibe.term.SessionRecoveryPolicy
 import dev.clydevibe.term.TerminalBookmark
 import dev.clydevibe.term.TerminalBookmarkRules
@@ -162,6 +163,7 @@ class TerminalService : Service(), TerminalSession.Listener {
                 .put("taskState", session.taskState.name)
                 .put("taskNotes", session.taskNotes ?: "")
                 .put("taskUpdatedAtMs", session.taskUpdatedAtMs)
+                .put("taskLineageId", session.taskLineageId ?: "")
                 .put("bookmarks", bookmarkArray)
                 .toString(),
         )
@@ -178,6 +180,12 @@ class TerminalService : Service(), TerminalSession.Listener {
     /** Stable persisted profile identity for task/checkpoint binding across fresh PTYs. */
     fun stableSessionProfileId(session: TerminalSession): String? =
         if (session in sessions && !session.userClosed) sessionProfileIds[session] else null
+
+    /** Local task lineage stays stable across explicit handoffs and state edits. */
+    fun taskLineageId(session: TerminalSession): String? =
+        if (session.taskTitle != null && session.taskState != AgentTaskState.IDLE)
+            stableSessionProfileId(session)?.let { AgentTaskIdentity.lineage(session.taskLineageId, it, session.taskUpdatedAtMs) }
+        else null
 
     /** Add a metadata-only bookmark at the currently visible terminal position. */
     fun addTerminalBookmark(session: TerminalSession, label: String, absoluteLine: Int, lineSerial: Long): Boolean {
@@ -210,10 +218,19 @@ class TerminalService : Service(), TerminalSession.Listener {
         title: String?,
         state: AgentTaskState,
         notes: String? = null,
+        inheritedLineageId: String? = null,
     ) {
         if (session !in sessions || !AgentActivityJournal.isAgent(session.kind)) return
         val normalizedTitle = title?.trim()?.take(160)?.takeIf { it.isNotEmpty() }
-        if (normalizedTitle == null || state == AgentTaskState.IDLE) {
+            ?.takeUnless { state == AgentTaskState.IDLE }
+        val oldRevision = session.taskUpdatedAtMs
+        val now = System.currentTimeMillis().coerceAtLeast(0L)
+        val revision = if (oldRevision in now until Long.MAX_VALUE) oldRevision + 1 else now
+        val lineage = AgentTaskIdentity.forUpdate(
+            taskLineageId(session), session.taskTitle, normalizedTitle,
+            stableSessionProfileId(session), revision, inheritedLineageId,
+        )
+        if (normalizedTitle == null) {
             session.taskTitle = null
             session.taskState = AgentTaskState.IDLE
             session.taskNotes = null
@@ -222,7 +239,8 @@ class TerminalService : Service(), TerminalSession.Listener {
             session.taskState = state
             session.taskNotes = notes?.trim()?.take(500)?.takeIf { it.isNotEmpty() }
         }
-        session.taskUpdatedAtMs = System.currentTimeMillis()
+        session.taskUpdatedAtMs = revision
+        session.taskLineageId = lineage
         saveSessionProfile(session)
         recordAgentEvent(session, AgentActivityJournal.Type.TASK_UPDATED)
         notifySessionsChanged()
@@ -380,7 +398,10 @@ class TerminalService : Service(), TerminalSession.Listener {
             session.taskTitle = profile.optString("taskTitle").take(160).takeIf { it.isNotBlank() }
             session.taskState = AgentTaskState.fromStored(profile.optString("taskState")).afterProcessRecovery()
             session.taskNotes = profile.optString("taskNotes").take(500).takeIf { it.isNotBlank() }
-            session.taskUpdatedAtMs = profile.optLong("taskUpdatedAtMs", 0L)
+            session.taskUpdatedAtMs = profile.optLong("taskUpdatedAtMs", 0L).coerceAtLeast(0L)
+            session.taskLineageId = if (session.taskTitle != null && session.taskState != AgentTaskState.IDLE)
+                AgentTaskIdentity.lineage(profile.optString("taskLineageId"), summary.id, session.taskUpdatedAtMs)
+            else null
             session.bookmarks.clear()
             profile.optJSONArray("bookmarks")?.let { savedBookmarks ->
                 for (index in 0 until minOf(savedBookmarks.length(), TerminalBookmarkRules.MAX_BOOKMARKS)) {

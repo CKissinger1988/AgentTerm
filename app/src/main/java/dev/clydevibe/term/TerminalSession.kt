@@ -57,6 +57,7 @@ class TerminalSession(
     @Volatile var taskState: AgentTaskState = AgentTaskState.IDLE
     @Volatile var taskNotes: String? = null
     @Volatile var taskUpdatedAtMs: Long = 0L
+    @Volatile var taskLineageId: String? = null
     /** Named line references only; terminal output is never included in bookmark metadata. */
     val bookmarks: MutableList<TerminalBookmark> = mutableListOf()
     /** Linux-side working directory used to start this session; helps guard worktree cleanup. */

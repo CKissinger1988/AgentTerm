@@ -3727,11 +3727,11 @@ jobs:
         return result.toList()
     }
 
-    private fun saveHandoffCheckpoint(taskId: String, sourceKind: SessionKind, checkpoint: ProviderFailoverCheckpoint, attempted: Set<SessionKind> = emptySet()) {
+    private fun saveHandoffCheckpoint(lineageId: String, sourceKind: SessionKind, checkpoint: ProviderFailoverCheckpoint, attempted: Set<SessionKind> = emptySet()) {
         handoffPreferences.edit()
             .putString(ProviderFailoverState.KEY_CHECKPOINT, ProviderFailoverState.encodeCheckpoint(checkpoint, sourceKind))
             .putString(ProviderFailoverState.KEY_ATTEMPTED, ProviderFailoverState.recordAttempts(
-                handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null), taskId, attempted))
+                handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null), lineageId, attempted))
             .apply()
     }
 
@@ -3824,7 +3824,9 @@ jobs:
     private fun handoffSourceIsCurrent(
         source: TerminalSession,
         taskId: String,
+        lineageId: String,
         title: String,
+        state: AgentTaskState,
         notes: String,
         workspace: String,
         directory: String,
@@ -3832,6 +3834,7 @@ jobs:
         val svc = service ?: return false
         val stableId = AgentTaskIdentity.create(svc.stableSessionProfileId(source), source.taskUpdatedAtMs)
         return source in svc.sessions && !source.userClosed && stableId == taskId &&
+            svc.taskLineageId(source) == lineageId && source.taskState == state &&
             source.taskTitle == title && source.taskNotes.orEmpty() == notes &&
             source.workspaceName == workspace && source.workingDirectory == directory
     }
@@ -3839,12 +3842,14 @@ jobs:
     private fun reviewAgentHandoff(source: TerminalSession) {
         val title = source.taskTitle ?: return
         val revision = source.taskUpdatedAtMs
+        val state = source.taskState
+        val lineageId = service?.taskLineageId(source) ?: return
         val notes = source.taskNotes.orEmpty()
         val workspace = source.workspaceName
         val directory = source.workingDirectory
         val taskId = AgentTaskIdentity.create(service?.stableSessionProfileId(source), revision) ?: return
         val now = System.currentTimeMillis()
-        val targets = handoffTargets(source.kind, taskId, now)
+        val targets = handoffTargets(source.kind, lineageId, now)
         if (targets.isEmpty()) {
             editHandoffOrder()
             return
@@ -3854,8 +3859,8 @@ jobs:
             .setItems(targets.map { it.displayName }.toTypedArray()) { _, index ->
                 val kind = targets[index]
                 val selectedAtMs = System.currentTimeMillis()
-                if (!handoffSourceIsCurrent(source, taskId, title, notes, workspace, directory) ||
-                    kind !in handoffTargets(source.kind, taskId, selectedAtMs)) {
+                if (!handoffSourceIsCurrent(source, taskId, lineageId, title, state, notes, workspace, directory) ||
+                    kind !in handoffTargets(source.kind, lineageId, selectedAtMs)) {
                     Toast.makeText(this, "Task changed or handoff is no longer available. Review again.", Toast.LENGTH_LONG).show()
                     return@setItems
                 }
@@ -3891,8 +3896,8 @@ jobs:
                     .show()
                 editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                     val previewNowMs = System.currentTimeMillis()
-                    if (!handoffSourceIsCurrent(source, taskId, title, notes, workspace, directory) ||
-                        kind !in handoffTargets(source.kind, taskId, previewNowMs)) {
+                    if (!handoffSourceIsCurrent(source, taskId, lineageId, title, state, notes, workspace, directory) ||
+                        kind !in handoffTargets(source.kind, lineageId, previewNowMs)) {
                         editor.dismiss()
                         Toast.makeText(this, "Task changed or handoff is no longer available. Review again.", Toast.LENGTH_LONG).show()
                         return@setOnClickListener
@@ -3920,8 +3925,8 @@ jobs:
                         return@setOnClickListener
                     }
                     // Persist redacted checkpoint for this task so review survives interruption.
-                    saveHandoffCheckpoint(taskId, source.kind, checkpoint,
-                        ProviderFailoverState.decodeAttempted(handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null), taskId))
+                    saveHandoffCheckpoint(lineageId, source.kind, checkpoint,
+                        ProviderFailoverState.decodeAttempted(handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null), lineageId))
                     val failureLine = if (failureNote.isNotEmpty()) "Failure (${failureClass.name.lowercase()}): $failureNote\n\n" else ""
                     AlertDialog.Builder(this)
                         .setTitle("Open ${kind.displayName} for review?")
@@ -3933,15 +3938,15 @@ jobs:
                                 AgentTaskIdentity.create(it, source.taskUpdatedAtMs)
                             }
                             if (svc == null || currentTaskId == null ||
-                                !handoffSourceIsCurrent(source, currentTaskId, title, notes, workspace, directory) ||
-                                kind !in handoffTargets(source.kind, currentTaskId) ||
+                                !handoffSourceIsCurrent(source, taskId, lineageId, title, state, notes, workspace, directory) ||
+                                kind !in handoffTargets(source.kind, lineageId) ||
                                 !checkpoint.isCurrent(currentTaskId, System.currentTimeMillis(), 300_000L)) {
                                 editor.dismiss()
                                 Toast.makeText(this, "Task changed, cooldown/attempt blocked, or preview expired. Review again.", Toast.LENGTH_LONG).show()
                             } else {
                                 val attempted = ProviderFailoverState.decodeAttempted(
-                                    handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null), currentTaskId) + source.kind
-                                saveHandoffCheckpoint(currentTaskId, source.kind, checkpoint, attempted)
+                                    handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null), lineageId) + source.kind
+                                saveHandoffCheckpoint(lineageId, source.kind, checkpoint, attempted)
                                 if (failureClass == ProviderFailoverPolicy.FailureClass.QUOTA) recordHandoffCooldown(source.kind)
                                 val target = svc.createSession(kind, termView.gridCols, termView.gridRows,
                                     directory, restoredWorkspaceName = workspace)
@@ -3949,8 +3954,8 @@ jobs:
                                     Toast.makeText(this, "Could not start the new session.", Toast.LENGTH_LONG).show()
                                 } else {
                                     // Only a successfully created target tab is counted as an attempted provider.
-                                    saveHandoffCheckpoint(currentTaskId, source.kind, checkpoint, attempted + kind)
-                                    svc.updateAgentTask(target, task, AgentTaskState.NEEDS_REVIEW, note)
+                                    saveHandoffCheckpoint(lineageId, source.kind, checkpoint, attempted + kind)
+                                    svc.updateAgentTask(target, task, AgentTaskState.NEEDS_REVIEW, note, inheritedLineageId = lineageId)
                                     editor.dismiss()
                                     current = target
                                     attachCurrent()
@@ -4169,7 +4174,8 @@ jobs:
                         menu.menu.add("Speak recent output").isEnabled = target.lastOutputAtMs > 0L
                         menu.menu.add("Set / edit task")
                         menu.menu.add("Review with another agent").isEnabled = target.taskTitle != null &&
-                            !target.userClosed && target.taskState != AgentTaskState.COMPLETE && handoffTargets(target.kind).isNotEmpty()
+                            !target.userClosed && target.taskState != AgentTaskState.COMPLETE &&
+                            service?.taskLineageId(target)?.let { handoffTargets(target.kind, it).isNotEmpty() } == true
                         menu.menu.add("Update task state").isEnabled = target.taskTitle != null
                         menu.menu.add("Clear task").isEnabled = target.taskTitle != null
                         menu.menu.add("Move to workspace")
