@@ -247,6 +247,16 @@ One agent at a time. Preserve all existing functionality and complete every mand
 - Branch feature/provider-inventory-history follows #404. Manual inventory refresh records changes to installed command, package version and architecture in a bounded private history with explicit clear. No authentication, quota, provider connectivity or model health is verified.
 - Focused tests cover change detection and encoding. Android CI required.
 
+## Integration verified
+- PR #399 merged as 4b403b12e3db8d6bf9d93946bad8c9cd23a6ccd4 after CI 53170675784 passed.
+- PR #400 merged as e3ade0b5d3c2cf8313918a8e469c0c8c6a57cb85 after CI 53170827501 passed.
+- PR #406 merged as 77dc281e3126c43d87d64d44f5401ec45ea272bb after CI 53172123704 passed. Main tree ec7ef98e8ce966590e87fd6ce18226d6312b003e verified. Includes recovery bundle, checkpoint drill, local session time summary and inventory history. Failed intermediate builds were superseded by the passing full stack.
+- Next: continue remaining roadmap requirements including live provider health, recurring scheduling, richer artifact provenance and independent review. Physical DeX acceptance remains owner-run.
+
+## Roadmap implementation: task board history navigation
+- Each task board row can open its linked handoff activity history directly. Shows retained local events and peer provider without changing sessions.
+- Android CI required.
+
 ## Handoff procedure
 
 Before editing, inspect git status, worktrees, remote state, active claims and this document. Record exact branch/commit, PR and CI states, changes, checks, limitations and next action at each milestone. Never store credentials, private screen content or raw transcripts. Quota hints cannot authorize automatic prompt submission or retries. Verify optional provider package provenance and ARM64 compatibility before expanding provisioning.
