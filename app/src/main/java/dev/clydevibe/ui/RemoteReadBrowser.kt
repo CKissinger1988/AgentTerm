@@ -19,6 +19,209 @@ internal object RemoteReadBrowser {
     data class Entry(val name: String, val directory: Boolean)
     data class Listing(val entries: List<Entry>, val truncated: Boolean, val skipped: Int)
     data class Preview(val text: String, val truncated: Boolean)
+    data class PreviewSearchMatch(val line: Int, val excerpt: String)
+    data class PreviewSearchResult(val matches: List<PreviewSearchMatch>, val previewTruncated: Boolean, val moreMatches: Boolean)
+    data class PreviewLineJumpResult(val line: Int, val excerpt: String, val previewTruncated: Boolean)
+
+    const val MAX_PREVIEW_SEARCH_MATCHES = 40
+    const val MAX_PREVIEW_SEARCH_EXCERPT = 120
+
+    /** Rejects blank, overlong, whitespace-only, or control-character preview search queries. */
+    fun previewSearchQueryError(query: String): String? = when {
+        query.isEmpty() -> "Enter search text."
+        query.isBlank() -> "Search text cannot be only blank characters."
+        query.length > MAX_QUERY_CHARS -> "Search text is limited to $MAX_QUERY_CHARS characters."
+        query.any { it.isISOControl() || it == '\uFFFD' || Character.getType(it) == Character.FORMAT.toInt() } ->
+            "Search text cannot include control characters."
+        else -> null
+    }
+
+    /** Literal case-sensitive search in an already parsed preview; no remote I/O. */
+    fun searchPreview(preview: Preview, query: String): Result<PreviewSearchResult> = runCatching {
+        previewSearchQueryError(query)?.let { error(it) }
+        val needle = query
+        val text = preview.text
+        val matches = mutableListOf<PreviewSearchMatch>()
+        var index = 0
+        var total = 0
+        while (index <= text.length - needle.length) {
+            val found = text.indexOf(needle, index)
+            if (found < 0) break
+            total++
+            if (matches.size < MAX_PREVIEW_SEARCH_MATCHES) {
+                matches += PreviewSearchMatch(lineNumberAt(text, found), matchExcerpt(text, found, needle.length))
+            }
+            index = found + needle.length
+        }
+        PreviewSearchResult(matches, preview.truncated, total > MAX_PREVIEW_SEARCH_MATCHES)
+    }
+
+    fun formatPreviewSearchResult(result: PreviewSearchResult): String = buildString {
+        append("Literal, case-sensitive matches in the displayed preview only.\n\n")
+        if (result.previewTruncated) append("Search covered only the shown preview prefix, not the whole remote file.\n\n")
+        if (result.matches.isEmpty()) append("No matches.")
+        else {
+            result.matches.forEach { append("Line ${it.line}: ${it.excerpt}\n") }
+            if (result.moreMatches) {
+                append("\nShowing $MAX_PREVIEW_SEARCH_MATCHES matches. More matches exist.")
+                previewSearchNavigationScopeNotice(result)?.let { append("\n").append(it) }
+            }
+        }
+    }
+
+    fun previewSearchResultHasJumpTargets(result: PreviewSearchResult): Boolean = result.matches.isNotEmpty()
+
+    fun previewSearchResultHasNavigationTargets(result: PreviewSearchResult): Boolean = result.matches.isNotEmpty()
+
+    enum class PreviewSearchNavigationDirection { NEXT, PREVIOUS }
+
+    /**
+     * Index of the listed match to open for Next or Previous.
+     * [listedMatchIndex] is null on the search-results list (before a line jump); Next opens the first
+     * listed match and Previous opens the last. From a line jump opened from search, indices wrap within
+     * [matchCount] only.
+     */
+    fun resolvePreviewSearchMatchIndex(
+        matchCount: Int,
+        listedMatchIndex: Int?,
+        direction: PreviewSearchNavigationDirection,
+    ): Int? {
+        if (matchCount <= 0) return null
+        if (listedMatchIndex != null && listedMatchIndex !in 0 until matchCount) return null
+        return when (listedMatchIndex) {
+            null -> when (direction) {
+                PreviewSearchNavigationDirection.NEXT -> 0
+                PreviewSearchNavigationDirection.PREVIOUS -> matchCount - 1
+            }
+            else -> when (direction) {
+                PreviewSearchNavigationDirection.NEXT -> (listedMatchIndex + 1) % matchCount
+                PreviewSearchNavigationDirection.PREVIOUS ->
+                    (listedMatchIndex - 1 + matchCount) % matchCount
+            }
+        }
+    }
+
+    /** When more matches exist than are listed, navigation must not imply whole-file or uncapped coverage. */
+    fun previewSearchNavigationScopeNotice(result: PreviewSearchResult): String? =
+        if (result.moreMatches && result.matches.isNotEmpty()) {
+            "Next and Previous move only through the listed matches, not additional matches beyond the cap or outside the shown preview prefix."
+        } else null
+
+    fun formatPreviewSearchMatchOption(match: PreviewSearchMatch): String = "Line ${match.line}: ${match.excerpt}"
+
+    /** Reuses line-jump validation for a search-listed 1-based line; no remote I/O. */
+    fun previewSearchMatchJumpError(preview: Preview, match: PreviewSearchMatch): String? =
+        previewLineJumpInputError(match.line.toString(), preview)
+
+    fun jumpToPreviewLineFromSearchMatch(preview: Preview, match: PreviewSearchMatch): Result<PreviewLineJumpResult> =
+        jumpToPreviewLine(preview, match.line.toString())
+
+    const val PREVIEW_TRUNCATED_LABEL = "[Preview truncated]"
+
+    /** Line count for preview text; a trailing newline does not add an extra line. */
+    fun previewLineCount(text: String): Int = when {
+        text.isEmpty() -> 0
+        else -> text.count { it == '\n' } + 1 - if (text.endsWith('\n')) 1 else 0
+    }
+
+    /** 1-based line labels for display beside preview text only; empty when the preview has no lines. */
+    fun formatPreviewLineNumbers(text: String): String {
+        val count = previewLineCount(text)
+        return if (count == 0) "" else (1..count).joinToString("\n")
+    }
+
+    /** Display text with one row per counted line. A trailing newline does not add a blank row. */
+    fun previewDisplayText(text: String): String {
+        val count = previewLineCount(text)
+        if (count == 0) return ""
+        return (1..count).joinToString("\n") { lineTextAt(text, it) }
+    }
+
+    /** Notice when displayed line numbers do not cover the whole remote file. */
+    fun previewLineNumbersNotice(truncated: Boolean): String? =
+        if (truncated) "Line numbers cover only the shown preview prefix, not the whole remote file." else null
+
+    /** Rejects blank, non-digit, zero, leading-zero, or out-of-range line jump input. */
+    fun previewLineJumpInputError(input: String, preview: Preview): String? = when {
+        input.isEmpty() -> "Enter a line number."
+        !input.all { it in '0'..'9' } -> "Line number must contain only digits."
+        input.length > 1 && input.startsWith('0') -> "Line number cannot start with zero."
+        input.length > 5 -> "Line number is beyond the displayed preview."
+        else -> {
+            val line = input.toInt()
+            if (line < 1) "Line number must be at least 1."
+            else {
+                val count = previewLineCount(preview.text)
+                when {
+                    count == 0 -> "The preview has no lines."
+                    line > count -> "Line number is beyond the displayed preview."
+                    else -> null
+                }
+            }
+        }
+    }
+
+    /** Jump to one 1-based line in an already parsed preview; no remote I/O. */
+    fun jumpToPreviewLine(preview: Preview, lineInput: String): Result<PreviewLineJumpResult> = runCatching {
+        previewLineJumpInputError(lineInput, preview)?.let { error(it) }
+        val line = lineInput.toInt()
+        val excerpt = lineExcerpt(lineTextAt(preview.text, line))
+        PreviewLineJumpResult(line, excerpt, preview.truncated)
+    }
+
+    fun formatPreviewLineJumpResult(result: PreviewLineJumpResult): String = buildString {
+        append("Line jump in the displayed preview only.\n\n")
+        if (result.previewTruncated) append("Jump covered only the shown preview prefix, not the whole remote file.\n\n")
+        append("Line ${result.line}: ${result.excerpt}")
+    }
+
+    private fun lineTextAt(text: String, lineNumber: Int): String {
+        require(lineNumber >= 1 && lineNumber <= previewLineCount(text))
+        var current = 1
+        var start = 0
+        for (index in text.indices) {
+            if (text[index] == '\n') {
+                if (current == lineNumber) return text.substring(start, index)
+                current++
+                start = index + 1
+            }
+        }
+        return text.substring(start)
+    }
+
+    private fun lineExcerpt(line: String): String {
+        val normalized = line.trimEnd('\r')
+        if (normalized.length <= MAX_PREVIEW_SEARCH_EXCERPT) return normalized
+        return normalized.take(MAX_PREVIEW_SEARCH_EXCERPT - 1) + '…'
+    }
+
+    private fun lineNumberAt(text: String, index: Int): Int = text.take(index).count { it == '\n' } + 1
+
+    private fun matchExcerpt(text: String, start: Int, length: Int): String {
+        val lineStart = text.lastIndexOf('\n', startIndex = start - 1).let { if (it < 0) 0 else it + 1 }
+        val lineEnd = text.indexOf('\n', start).let { if (it < 0) text.length else it }
+        val line = text.substring(lineStart, lineEnd).trimEnd('\r')
+        if (line.length <= MAX_PREVIEW_SEARCH_EXCERPT) return line
+        val matchStart = (start - lineStart).coerceIn(0, line.length)
+        val matchEnd = (matchStart + length).coerceAtMost(line.length)
+        val lead = if (matchStart > 0) 1 else 0
+        val trail = if (matchEnd < line.length) 1 else 0
+        val budget = (MAX_PREVIEW_SEARCH_EXCERPT - lead - trail).coerceAtLeast(matchEnd - matchStart)
+        var from = matchStart
+        var to = matchEnd
+        var spare = budget - (to - from)
+        val left = minOf(spare / 2, from)
+        from -= left
+        spare -= left
+        to = (to + spare).coerceAtMost(line.length)
+        spare = budget - (to - from)
+        if (spare > 0) from = (from - spare).coerceAtLeast(0)
+        return buildString {
+            if (from > 0) append('…')
+            append(line.substring(from, to))
+            if (to < line.length) append('…')
+        }
+    }
 
     /** Manifest hints only; the user reviews the command and explicitly runs it. */
     fun suggestedTasks(entries: List<Entry>): List<String> = buildList {
