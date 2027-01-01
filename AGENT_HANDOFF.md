@@ -31,12 +31,12 @@ Stacked chains (merge root first, then retarget next to `main`, confirm CI, repe
 
 ## Blockers / next safe step
 
-- **PR #366 ready (CI green):** head `35efb410` build-and-test SUCCESS (run 53092875354). Not merged in this pass because the user asked to continue consolidation/record blockers; merge can proceed once confirmed.
-- **#366 merged:** merge commit `4eb7a60725938566018ebc272507991267fc9b99` on `origin/main` (2027-01-01T05:27:39Z). CI evidence: `35efb410` SUCCESS https://github.com/CKissinger1988/ClydeVibe/actions/runs/53092875354/job/164408237300; `e2739ecb` SUCCESS https://github.com/CKissinger1988/ClydeVibe/actions/runs/53093640460/job/164410645223.
-- **Remaining open PRs (refreshed after merge): 102.** Dirty after #366 merge: #251, #344, #345. All others CLEAN, all latest build-and-test SUCCESS. Main roots: #251,#258,#260,#261,#267,#280,#344,#345,#346,#347,#348,#349,#350,#351,#352,#353,#354.
-- **Blocker:** dependency-ordered bulk merge still required (102 PRs, long stacks). Conflicts must be resolved for #251/#344/#345 before/while merging those chains; #345->#360 and #351/#352/#353 chains depend on root merge state.
-- **#332:** cancelled build-and-test run exists alongside SUCCESS https://github.com/CKissinger1988/ClydeVibe/actions/runs/53059993756/job/164302409566; confirm required-check policy before merge.
-- **In progress:** spawning worker agents to merge main-root PRs and resolve DIRTY PRs in isolated worktrees, then continue stacks in dependency order. No force-push.
+- **PR #366 merged:** merge commit `4eb7a60725938566018ebc272507991267fc9b99` on `origin/main` (2027-01-01T05:27:39Z). CI evidence: `35efb410` SUCCESS https://github.com/CKissinger1988/ClydeVibe/actions/runs/53092875354/job/164408237300; `e2739ecb` SUCCESS https://github.com/CKissinger1988/ClydeVibe/actions/runs/53093640460/job/164410645223.
+- **Merged (confirmed):** #366 `4eb7a607` (CI 53092875354 / 53093640460 SUCCESS), #267 `16246200`, #280 `c1ca48cd`, #346 `7ce26096`, #348 `79798d1a`, #349 `675e0704` (merged to `main`; `origin/main`=`675e0704`).
+- **Remaining open PRs (refreshed): 97.** Dirty/conflicting main roots now: #251,#258,#344,#345,#347,#350,#352,#353,#354. CLEAN main roots: #260,#261,#351. All latest build-and-test SUCCESS; #332 has cancelled+SUCCESS build-and-test (SUCCESS https://github.com/CKissinger1988/ClydeVibe/actions/runs/53059993756/job/164302409566) — required-check policy must be confirmed.
+- **Blocked (stacked PR merge tooling):** stacked PR chains (#258/#260/#261 and dependent chains) cannot be merged via normal/REST synchronous merge in this environment (`gh pr merge`/REST return stack/async constraint; GraphQL merge also rejected as stack-requiring-async). Bulk merge needs supported async stack-merge flow or careful per-PR retarget+merge sequencing with CI waits.
+- **Blocked (conflicts):** dirty main-root PRs need conflict resolution/rebase on clean worktrees against current `origin/main` before merge (#350 and others listed above).
+- **No force-push / no destructive actions.** Next safe step: resolve conflicts for dirty main-root PRs (starting #350/#347/#354/#345/#344/#251/#258/#352/#353), merge non-stacked CLEAN roots, then process stacks in dependency order with required CI green per exact head; update this handoff after each batch.
 
 ## Work and verification
 
