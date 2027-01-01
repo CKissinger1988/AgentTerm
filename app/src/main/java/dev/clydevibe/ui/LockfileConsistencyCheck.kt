@@ -88,9 +88,16 @@ internal object LockfileConsistencyCheck {
         } else if (present(File(project, "package.json")) && present(File(project, "bun.lockb"))) {
             notes += "bun: binary bun.lockb is not compared with package.json; no rows were produced."
         }
+        if (present(File(project, "pyproject.toml")) && present(File(project, "uv.lock"))) {
+            val outcome = runCatching { checkUv(project) }.getOrElse {
+                Outcome(emptyList(), "uv: comparison unavailable (invalid, linked, unreadable, oversized, or unsupported manifest or lockfile).")
+            }
+            notes += outcome.note
+            outcomes += outcome
+        }
         if (outcomes.isEmpty()) {
             val fallback = "No supported root manifest was found (composer.json, Cargo.toml, Pipfile, Gemfile, pyproject.toml, " +
-                "or package.json with pnpm-lock.yaml, yarn.lock, or bun.lock)."
+                "pyproject.toml with poetry.lock or uv.lock, or package.json with pnpm-lock.yaml, yarn.lock, or bun.lock)."
             return Report(if (notes.isEmpty()) listOf(fallback) else notes.toList(), emptyList())
         }
         return Report(notes, outcomes.flatMap { it.rows })
@@ -470,7 +477,7 @@ internal object LockfileConsistencyCheck {
             "Only supported exact pins with one source-free Poetry lock record are compared. Ranges, markers, extras, path/git/source dependencies and ambiguous or unsupported version forms are unchecked. No Poetry, pip or resolver command was executed.")
     }
 
-    private fun parsePyprojectDependencies(text: String): List<PythonDecl> {
+    private fun parsePyprojectDependencies(text: String, projectOnly: Boolean = false): List<PythonDecl> {
         require(!text.contains("\"\"\"") && !text.contains("'''"))
         val tableHeader = Regex("""^\s*\[([^\[\]]+)\]\s*(?:#.*)?$""")
         val assignment = Regex("""^\s*([A-Za-z0-9][A-Za-z0-9._-]{0,211})\s*=\s*(.*?)\s*(?:#.*)?$""")
@@ -532,7 +539,7 @@ internal object LockfileConsistencyCheck {
                 }
                 continue
             }
-            if (table != "tool.poetry.dependencies") continue
+            if (projectOnly || table != "tool.poetry.dependencies") continue
             val hit = assignment.matchEntire(raw) ?: error("Unsupported Poetry dependency entry")
             val name = hit.groupValues[1]
             if (name.equals("python", true)) continue
@@ -659,6 +666,399 @@ internal object LockfileConsistencyCheck {
             }
         }
         flush()
+        return result
+    }
+
+    private data class UvRootLock(
+        val requiresDist: Map<String, String>?,
+        val ambiguousRequiresDist: Set<String>,
+        val dependencyNames: Set<String>,
+    )
+
+    /** Compares only `[project] dependencies` with root virtual/editable package metadata in uv.lock. */
+    private fun checkUv(project: File): Outcome {
+        val manifestFile = File(project, "pyproject.toml")
+        val lockFile = File(project, "uv.lock")
+        val declared = parsePyprojectDependencies(readText(manifestFile, MANIFEST_BYTES), projectOnly = true)
+            .filter { it.section == "project.dependencies" }
+        val root = parseUvLock(readText(lockFile, LOCK_BYTES))
+        val rows = declared.map { dep ->
+            val status = uvCompare(dep, root)
+            Row("uv", dep.section, dep.name, status)
+        }.sortedBy { it.name }
+        return summary(
+            "uv",
+            rows,
+            "Only `[project] dependencies` compare with root package `[package.metadata] requires-dist` specifier " +
+                "strings when present; otherwise root `dependencies` name presence is checked without specifier " +
+                "comparison. Specifier comparison ignores whitespace and clause order. `tool.poetry` sections, " +
+                "markers, direct references, extras, lock-only packages, resolved versions, transitive dependencies " +
+                "and full resolution are not compared. No uv, pip or resolver command was executed.",
+        )
+    }
+
+    private fun uvDeclarationUnchecked(requirement: String?): Boolean {
+        if (requirement == null) return false
+        val trimmed = requirement.trim()
+        if (trimmed.isEmpty()) return false
+        if (';' in trimmed) return true
+        if ('[' in trimmed) return true
+        if ('@' in trimmed) return true
+        return false
+    }
+
+    private fun normalizeUvSpecifier(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        if ('@' in trimmed || ';' in trimmed || '[' in trimmed) return null
+        val clauses = trimmed.split(',').map { clause -> clause.filterNot { it.isWhitespace() } }
+        if (clauses.any { it.isEmpty() }) return null
+        if (clauses.any { clause -> clause.none { it.isDigit() } && !clause.startsWith("==") && !clause.startsWith("!=") }) return null
+        return clauses.sorted().joinToString(",")
+    }
+
+    private fun uvCompare(dep: PythonDecl, root: UvRootLock): Status {
+        if (uvDeclarationUnchecked(dep.requirement)) return Status.UNCHECKED
+        val specifier = dep.requirement?.trim() ?: ""
+        val norm = pepNormalize.replace(dep.name, "-").lowercase()
+        val requiresDist = root.requiresDist
+        if (requiresDist != null) {
+            if (norm in root.ambiguousRequiresDist) return Status.UNCHECKED
+            if (norm !in requiresDist) return Status.MISSING_FROM_LOCK
+            val declaredSpec = normalizeUvSpecifier(specifier) ?: return Status.UNCHECKED
+            val lockSpec = normalizeUvSpecifier(requiresDist.getValue(norm)) ?: return Status.UNCHECKED
+            return if (declaredSpec == lockSpec) Status.MATCH else Status.DIFFERENT
+        }
+        return if (norm in root.dependencyNames) Status.UNCHECKED else Status.MISSING_FROM_LOCK
+    }
+
+    private fun parseUvLock(text: String): UvRootLock {
+        var versionLines = 0
+        var inPackage = false
+        var packageBody = false
+        var inPackageTable = false
+        var inMetadata = false
+        var sawRequiresDist = false
+        var sawDependencies = false
+        var isRoot = false
+        var name: String? = null
+        var rootPackages = 0
+        var currentRequiresDist: Map<String, String>? = null
+        var currentAmbiguous: Set<String> = emptySet()
+        var currentDependencyNames: Set<String>? = null
+        var savedRequiresDist: Map<String, String>? = null
+        var savedAmbiguous: Set<String> = emptySet()
+        var savedDependencyNames: Set<String> = emptySet()
+        val lines = text.lineSequence().toList()
+        var index = 0
+        fun flushPackage() {
+            if (!inPackage) return
+            if (isRoot) {
+                rootPackages++
+                savedRequiresDist = currentRequiresDist
+                savedAmbiguous = currentAmbiguous
+                savedDependencyNames = currentDependencyNames ?: emptySet()
+            }
+            inPackage = false
+            packageBody = false
+            inPackageTable = false
+            inMetadata = false
+            sawRequiresDist = false
+            sawDependencies = false
+            isRoot = false
+            name = null
+            currentRequiresDist = null
+            currentAmbiguous = emptySet()
+            currentDependencyNames = null
+        }
+        while (index < lines.size) {
+            val raw = lines[index]
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                index++
+                continue
+            }
+            val indent = raw.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) 0 else it }
+            if (indent == 0 && !inPackage && trimmed.startsWith("version")) {
+                val hit = Regex("""^version\s*=\s*(\d+)\s*(?:#.*)?$""").matchEntire(trimmed)
+                    ?: error("Unsupported uv.lock version line")
+                require(hit.groupValues[1] == "1") { "Unsupported uv lock version" }
+                versionLines++
+                index++
+                continue
+            }
+            if (indent == 0 && trimmed == "[[package]]") {
+                flushPackage()
+                inPackage = true
+                packageBody = true
+                inPackageTable = true
+                isRoot = false
+                sawRequiresDist = false
+                sawDependencies = false
+                name = null
+                currentRequiresDist = null
+                currentAmbiguous = emptySet()
+                currentDependencyNames = null
+                index++
+                continue
+            }
+            if (indent == 0 && trimmed.startsWith("[[")) error("Unsupported uv lock package table")
+            if (!inPackage) {
+                index++
+                continue
+            }
+            if (trimmed.startsWith("[") && !trimmed.startsWith("[[")) {
+                // Optional, dev, and group tables can appear before [package.metadata].
+                inMetadata = Regex("""^\[\s*package\.metadata\s*]\s*(?:#.*)?$""").matches(trimmed)
+                packageBody = !inMetadata
+                inPackageTable = false
+                index++
+                continue
+            }
+            if (!packageBody && !inMetadata) {
+                index++
+                continue
+            }
+            val virtualRoot = Regex("""^source\s*=\s*\{\s*virtual\s*=\s*"\."\s*}\s*(?:#.*)?$""").matches(trimmed)
+            val editableRoot = Regex("""^source\s*=\s*\{\s*editable\s*=\s*"\."\s*}\s*(?:#.*)?$""").matches(trimmed)
+            if (virtualRoot || editableRoot) {
+                require(!isRoot) { "Duplicate root source in uv lock package" }
+                isRoot = true
+                index++
+                continue
+            }
+            if (Regex("""^source\s*=""").containsMatchIn(trimmed)) {
+                isRoot = false
+                index++
+                continue
+            }
+            val pkgName = Regex("""^name\s*=\s*"([^"]+)"\s*(?:#.*)?$""").matchEntire(trimmed)
+            if (pkgName != null) {
+                require(name == null)
+                name = pkgName.groupValues[1]
+                require(pepName.matches(name!!))
+                index++
+                continue
+            }
+            if (inMetadata && Regex("""^requires-dist\s*=""").containsMatchIn(trimmed)) {
+                if (!isRoot) {
+                    index = parseUvLockInlineArray(lines, index, raw, "requires-dist").nextIndex
+                    continue
+                }
+                require(!sawRequiresDist) { "Duplicate uv requires-dist assignment" }
+                sawRequiresDist = true
+                val parsed = parseUvLockInlineArray(lines, index, raw, "requires-dist")
+                index = parsed.nextIndex
+                currentRequiresDist = parsed.requiresDist
+                currentAmbiguous = parsed.ambiguousRequiresDist
+                continue
+            }
+            if (inPackageTable && isRoot && Regex("""^dependencies\s*=""").containsMatchIn(trimmed)) {
+                require(!sawDependencies) { "Duplicate uv dependencies assignment" }
+                sawDependencies = true
+                val parsed = parseUvLockInlineArray(lines, index, raw, "dependencies")
+                index = parsed.nextIndex
+                currentDependencyNames = parsed.dependencyNames
+                continue
+            }
+            index++
+        }
+        flushPackage()
+        require(versionLines == 1) { "Unsupported uv lock version" }
+        require(rootPackages == 1) { "Root uv lock package missing or ambiguous" }
+        return UvRootLock(savedRequiresDist, savedAmbiguous, savedDependencyNames)
+    }
+
+    private data class UvLockArrayParse(
+        val requiresDist: Map<String, String>? = null,
+        val ambiguousRequiresDist: Set<String> = emptySet(),
+        val dependencyNames: Set<String>? = null,
+        val nextIndex: Int,
+    )
+
+    private fun parseUvLockInlineArray(
+        lines: List<String>,
+        start: Int,
+        startRaw: String,
+        field: String,
+    ): UvLockArrayParse {
+        val arrayCollected = collectTomlArrayRhs(lines, start, startRaw, field)
+        val tables = extractUvInlineTables(arrayCollected.text)
+        if (field == "requires-dist") {
+            val result = linkedMapOf<String, String>()
+            val ambiguous = linkedSetOf<String>()
+            for (table in tables) {
+                val fields = parseUvInlineTable(table)
+                val pkg = fields["name"] ?: error("Missing uv requires-dist name")
+                require(pepName.matches(pkg))
+                val norm = pepNormalize.replace(pkg, "-").lowercase()
+                if (!fields["marker"].isNullOrBlank()) {
+                    if (norm !in result) ambiguous += norm
+                    require(result.size + ambiguous.size <= MAX_LOCK_ENTRIES)
+                    continue
+                }
+                ambiguous -= norm
+                val specifier = fields["specifier"] ?: ""
+                val previous = result.putIfAbsent(norm, specifier)
+                if (previous != null && previous != specifier) ambiguous += norm
+                require(result.size <= MAX_LOCK_ENTRIES)
+            }
+            return UvLockArrayParse(
+                requiresDist = result,
+                ambiguousRequiresDist = ambiguous,
+                nextIndex = start + arrayCollected.lineCount,
+            )
+        }
+        val names = linkedSetOf<String>()
+        for (table in tables) {
+            val fields = parseUvInlineTable(table)
+            val pkg = fields["name"] ?: error("Missing uv dependency name")
+            require(pepName.matches(pkg))
+            val norm = pepNormalize.replace(pkg, "-").lowercase()
+            names += norm
+            require(names.size <= MAX_LOCK_ENTRIES)
+        }
+        return UvLockArrayParse(dependencyNames = names, nextIndex = start + arrayCollected.lineCount)
+    }
+
+    private data class CollectedArray(val text: String, val lineCount: Int)
+
+    private fun collectTomlArrayRhs(lines: List<String>, start: Int, startRaw: String, field: String): CollectedArray {
+        val equal = startRaw.indexOf('=')
+        require(equal > 0 && startRaw.substring(0, equal).trim() == field)
+        val builder = StringBuilder(startRaw.substring(equal + 1))
+        var lineCount = 1
+        var depth = 0
+        var inString = false
+        fun scan(fragment: String) {
+            for (char in fragment) {
+                if (inString) {
+                    if (char == '"') inString = false
+                    continue
+                }
+                when (char) {
+                    '"' -> inString = true
+                    '[' -> depth++
+                    ']' -> {
+                        depth--
+                        require(depth >= 0)
+                    }
+                }
+            }
+        }
+        scan(builder.toString())
+        var index = start + 1
+        while (depth > 0 && index < lines.size) {
+            val next = lines[index++]
+            lineCount++
+            require(builder.length + 1 + next.length <= LOCK_BYTES)
+            builder.append('\n').append(next)
+            scan("\n$next")
+        }
+        require(depth == 0 && !inString)
+        return CollectedArray(builder.toString(), lineCount)
+    }
+
+    private fun extractUvInlineTables(arrayText: String): List<String> {
+        val opening = arrayText.indexOfFirst { !it.isWhitespace() }
+        require(opening >= 0 && arrayText[opening] == '[')
+        val tables = mutableListOf<String>()
+        var index = opening + 1
+        while (index < arrayText.length) {
+            while (index < arrayText.length && (arrayText[index].isWhitespace() || arrayText[index] == ',')) index++
+            if (index < arrayText.length && arrayText[index] == ']') break
+            require(index < arrayText.length && arrayText[index] == '{')
+            val start = index + 1
+            var depth = 1
+            index++
+            var inString = false
+            while (index < arrayText.length && depth > 0) {
+                val char = arrayText[index]
+                if (inString) {
+                    if (char == '"') inString = false
+                } else when (char) {
+                    '"' -> inString = true
+                    '{' -> depth++
+                    '}' -> depth--
+                }
+                index++
+            }
+            require(depth == 0 && !inString)
+            tables += arrayText.substring(start, index - 1)
+        }
+        return tables
+    }
+
+    private fun parseUvInlineTable(body: String): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        var index = 0
+        while (index < body.length) {
+            while (index < body.length && (body[index].isWhitespace() || body[index] == ',')) index++
+            if (index >= body.length) break
+            val keyStart = index
+            while (index < body.length && body[index] != '=') index++
+            require(index < body.length)
+            val key = body.substring(keyStart, index).trim()
+            require(key.matches(Regex("""[A-Za-z0-9_-]+""")))
+            index++
+            while (index < body.length && body[index].isWhitespace()) index++
+            if (index < body.length && body[index] == '"') {
+                index++
+                val valueStart = index
+                while (index < body.length && body[index] != '"') {
+                    require(body[index] != '\n' && body[index] != '\r')
+                    index++
+                }
+                require(index < body.length)
+                val value = body.substring(valueStart, index)
+                index++
+                require(result.put(key, value) == null) { "Duplicate uv inline table key" }
+            } else if (index < body.length && body[index] == '{') {
+                var depth = 0
+                var inString = false
+                while (index < body.length) {
+                    val char = body[index]
+                    if (inString) {
+                        if (char == '"') inString = false
+                    } else when (char) {
+                        '"' -> inString = true
+                        '{' -> depth++
+                        '}' -> {
+                            depth--
+                            if (depth == 0) {
+                                index++
+                                break
+                            }
+                        }
+                    }
+                    index++
+                }
+                require(depth == 0 && !inString) { "Unterminated uv inline table value" }
+            } else {
+                // Real uv entries can include array fields such as extras or hashes.
+                require(index < body.length && body[index] == '[') { "Unsupported uv inline table value" }
+                var depth = 0
+                var inString = false
+                while (index < body.length) {
+                    val char = body[index]
+                    if (inString) {
+                        if (char == '"') inString = false
+                    } else when (char) {
+                        '"' -> inString = true
+                        '[' -> depth++
+                        ']' -> {
+                            depth--
+                            if (depth == 0) {
+                                index++
+                                break
+                            }
+                        }
+                    }
+                    index++
+                }
+                require(depth == 0 && !inString) { "Unterminated uv inline table array" }
+            }
+        }
         return result
     }
 
