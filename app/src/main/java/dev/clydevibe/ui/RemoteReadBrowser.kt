@@ -62,11 +62,49 @@ internal object RemoteReadBrowser {
         if (result.matches.isEmpty()) append("No matches.")
         else {
             result.matches.forEach { append("Line ${it.line}: ${it.excerpt}\n") }
-            if (result.moreMatches) append("\nShowing $MAX_PREVIEW_SEARCH_MATCHES matches. More matches exist.")
+            if (result.moreMatches) {
+                append("\nShowing $MAX_PREVIEW_SEARCH_MATCHES matches. More matches exist.")
+                previewSearchNavigationScopeNotice(result)?.let { append("\n").append(it) }
+            }
         }
     }
 
     fun previewSearchResultHasJumpTargets(result: PreviewSearchResult): Boolean = result.matches.isNotEmpty()
+
+    fun previewSearchResultHasNavigationTargets(result: PreviewSearchResult): Boolean = result.matches.isNotEmpty()
+
+    enum class PreviewSearchNavigationDirection { NEXT, PREVIOUS }
+
+    /**
+     * Index of the listed match to open for Next or Previous.
+     * [listedMatchIndex] is null on the search-results list (before a line jump); Next opens the first
+     * listed match and Previous opens the last. From a line jump opened from search, indices wrap within
+     * [matchCount] only.
+     */
+    fun resolvePreviewSearchMatchIndex(
+        matchCount: Int,
+        listedMatchIndex: Int?,
+        direction: PreviewSearchNavigationDirection,
+    ): Int? {
+        if (matchCount <= 0) return null
+        return when (listedMatchIndex) {
+            null -> when (direction) {
+                PreviewSearchNavigationDirection.NEXT -> 0
+                PreviewSearchNavigationDirection.PREVIOUS -> matchCount - 1
+            }
+            else -> when (direction) {
+                PreviewSearchNavigationDirection.NEXT -> (listedMatchIndex + 1) % matchCount
+                PreviewSearchNavigationDirection.PREVIOUS ->
+                    (listedMatchIndex - 1 + matchCount) % matchCount
+            }
+        }
+    }
+
+    /** When more matches exist than are listed, navigation must not imply whole-file or uncapped coverage. */
+    fun previewSearchNavigationScopeNotice(result: PreviewSearchResult): String? =
+        if (result.moreMatches && result.matches.isNotEmpty()) {
+            "Next and Previous move only through the listed matches, not additional matches beyond the cap or outside the shown preview prefix."
+        } else null
 
     fun formatPreviewSearchMatchOption(match: PreviewSearchMatch): String = "Line ${match.line}: ${match.excerpt}"
 
