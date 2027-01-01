@@ -523,3 +523,6 @@ Added a reviewed fixed SSH probe for directory and tool presence, bounded respon
 - Equivalent shell transaction passed temporary Git integration checks for attached worktree rejection, dirty checkout rejection and successful cleanup. Added focused Kotlin tests. Android CI required.
 ### SSH check history
 Retain bounded successful presence observations per exact profile, compare adjacent entries and allow explicit per-profile clearing. Added codec, retention and isolation tests. Diff check passed; Android CI and live authorized-host validation remain required.
+
+### Remote Git revision comparison
+Added reviewed local/remote HEAD comparison with bounded output parsing and tests. Unknown results remain explicit. No live SSH host was contacted. Diff check passed; Android CI and authorized-host acceptance remain required.
