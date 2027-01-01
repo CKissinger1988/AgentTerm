@@ -759,3 +759,6 @@ The Android panel can query an explicitly entered authorized ADB serial and appl
 Task preparation now includes local required-tool PATH observations for the resolved destination directory, when configured. Missing, present and unknown values are distinguished; the configured tool set is rechecked before paste. No tool resolution or active PTY/remote readiness is asserted, and dispatch remains explicitly owner-controlled.
 ### Progress — recent provider failure hints
 Handoff review can show a category inferred from a bounded individual terminal output line within the last two minutes. Control sequences that move the cursor and oversized lines are excluded. Raw output is not persisted. A hint cannot trigger cooldown, dispatch or retry and requires explicit owner review.
+### Progress — task provider version observations
+
+The task inbox can link retained local provider inventory changes to an exact task request text. The owner selects each observation and can compare package version, command presence and architecture results chronologically for the same provider. Links are bounded and remain separate from provider authentication, model availability and execution evidence. Editing request text separates earlier links. Owners can clear task links and review removal of orphaned records after task discard. Android CI and device acceptance remain required.
