@@ -168,6 +168,12 @@ internal object TaskInbox {
         return entry.copy(artifacts = entry.artifacts + receipt, updatedAt = receipt.at).takeIf(::valid)
     }
 
+    fun removeArtifact(entry: Entry, expected: TaskArtifactReceipt.Receipt, now: Long): Entry? {
+        if (entry.state == State.PREPARING || entry.artifacts.count { it == expected } != 1) return null
+        return entry.copy(artifacts = entry.artifacts.filterNot { it == expected },
+            updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid)
+    }
+
     fun create(text: String, priority: Priority, now: Long): Entry? =
         Entry(UUID.randomUUID().toString(), now, now, text, priority).takeIf(::valid)
 

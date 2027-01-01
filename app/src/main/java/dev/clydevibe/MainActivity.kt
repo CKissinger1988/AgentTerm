@@ -5271,12 +5271,25 @@ jobs:
                 if (entry.artifacts.size < 8 && entry.state != TaskInbox.State.PREPARING)
                     action("Attach artifact fingerprint") { selectTaskArtifact(entry) }
                 if (entry.artifacts.isNotEmpty()) action("View artifact receipts") {
-                    AlertDialog.Builder(this).setTitle("Artifact receipts").setMessage(
-                        entry.artifacts.joinToString("\n\n") {
-                            "${it.kind} · ${it.bytes} bytes\nSource: ${it.sourceSession}\nSHA-256: ${it.digest}"
-                        }).setPositiveButton("Back") { _, _ -> showTaskInbox() }.show()
+                    val receipts = entry.artifacts
+                    AlertDialog.Builder(this).setTitle("Artifact receipts")
+                        .setItems(receipts.map { "${it.kind} · ${it.digest.take(12)}" }.toTypedArray()) { _, index ->
+                            val receipt = receipts[index]
+                            AlertDialog.Builder(this).setTitle("Artifact receipt")
+                                .setMessage("${receipt.kind} · ${receipt.bytes} bytes\nSource: ${receipt.sourceSession}\nSHA-256: ${receipt.digest}")
+                                .setNegativeButton("Back") { _, _ -> showTaskInbox() }
+                                .setNeutralButton("Remove") { _, _ ->
+                                    AlertDialog.Builder(this).setTitle("Remove receipt?")
+                                        .setMessage("Only the local fingerprint record is removed.")
+                                        .setNegativeButton("Cancel", null).setPositiveButton("Remove") { _, _ ->
+                                            val updated = TaskInbox.removeArtifact(entry, receipt, System.currentTimeMillis())
+                                            if (updated == null || !updateInbox(entry, updated))
+                                                Toast.makeText(this, "Task changed; review again.", Toast.LENGTH_LONG).show()
+                                            showTaskInbox()
+                                        }.show()
+                                }.setPositiveButton("Close") { _, _ -> showTaskInbox() }.show()
+                        }.setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
                 }
-                if (entry.criteria.any { it.evidence != null }) action("Record independent review") { recordIndependentReview(entry) }
                 if (entry.independentReviews.isNotEmpty()) action("View independent reviews") {
                     val reviews = entry.independentReviews
                     AlertDialog.Builder(this).setTitle("Independent review records")
