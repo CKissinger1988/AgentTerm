@@ -5214,10 +5214,24 @@ jobs:
                 action("Acceptance criteria") { showInboxCriteria(entry) }
                 if (entry.criteria.any { it.evidence != null }) action("Record independent review") { recordIndependentReview(entry) }
                 if (entry.independentReviews.isNotEmpty()) action("View independent reviews") {
+                    val reviews = entry.independentReviews
                     AlertDialog.Builder(this).setTitle("Independent review records")
-                        .setMessage(entry.independentReviews.joinToString("\n\n") {
-                            "${it.author.displayName} → ${it.reviewer.displayName} · ${it.verdict}\n${it.findings}\n${it.comparison}"
-                        }).setPositiveButton("Back") { _, _ -> showTaskInbox() }.show()
+                        .setItems(reviews.map { "${it.author.displayName} → ${it.reviewer.displayName} · ${it.verdict}" }.toTypedArray()) { _, index ->
+                            val review = reviews[index]
+                            AlertDialog.Builder(this).setTitle("Review · ${review.fingerprint.take(12)}")
+                                .setMessage("Findings\n${review.findings}\n\nComparison\n${review.comparison}")
+                                .setNegativeButton("Back") { _, _ -> showTaskInbox() }
+                                .setNeutralButton("Remove") { _, _ ->
+                                    AlertDialog.Builder(this).setTitle("Remove review record?")
+                                        .setMessage("The linked evidence and task remain unchanged.")
+                                        .setNegativeButton("Cancel", null).setPositiveButton("Remove") { _, _ ->
+                                            val updated = TaskInbox.removeIndependentReview(entry, review, System.currentTimeMillis())
+                                            if (updated == null || !updateInbox(entry, updated))
+                                                Toast.makeText(this, "Task changed; review again.", Toast.LENGTH_LONG).show()
+                                            showTaskInbox()
+                                        }.show()
+                                }.setPositiveButton("Close") { _, _ -> showTaskInbox() }.show()
+                        }.setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
                 }
                 action("Owner decision log") { showInboxDecisionLog(entry) }
                 action("Override history") { showInboxOverrideHistory(entry) }
@@ -5256,6 +5270,8 @@ jobs:
                             val complete = TaskInbox.complete(entry, System.currentTimeMillis())
                             if (complete == null || !updateInbox(entry, complete)) {
                                 Toast.makeText(this, "Completion blocked. Review every defined acceptance criterion first.", Toast.LENGTH_LONG).show()
+                            } else if (complete.repeat != null) {
+                                dev.clydevibe.term.TaskInboxStore.advanceRepeats(this, System.currentTimeMillis(), java.time.ZoneId.systemDefault())
                             }
                             showTaskInbox()
                         }.show()

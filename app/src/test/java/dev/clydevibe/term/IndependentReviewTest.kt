@@ -14,4 +14,18 @@ class IndependentReviewTest {
         val task = TaskInbox.create("Review change", TaskInbox.Priority.NORMAL, 100)!!
         assertNull(TaskInbox.addIndependentReview(task, record))
     }
+    @Test fun removalRequiresExactRecord() {
+        val task = TaskInbox.create("Review change", TaskInbox.Priority.NORMAL, 100)!!
+        val criterion = TaskInbox.addCriterion(task, "Check result", 101)!!
+        val evidence = TaskAcceptance.Evidence("b".repeat(64), "00000000-0000-0000-0000-000000000001",
+            "test", 102, 10, "success", 0, "a".repeat(64))
+        val linked = TaskInbox.linkEvidence(criterion, criterion.criteria.single().id, evidence, 103)!!
+        val record = IndependentReview.Record(SessionKind.CODEX, SessionKind.CLAUDE, evidence.digest,
+            IndependentReview.Verdict.AGREES, "Checked result", "Matches summary", 104)
+        val reviewed = TaskInbox.addIndependentReview(linked, record)!!
+        assertNull(TaskInbox.removeIndependentReview(reviewed, record.copy(at = 105), 106))
+        val removed = TaskInbox.removeIndependentReview(reviewed, record, 106)!!
+        assertTrue(removed.independentReviews.isEmpty())
+        assertEquals(linked.criteria, removed.criteria)
+    }
 }

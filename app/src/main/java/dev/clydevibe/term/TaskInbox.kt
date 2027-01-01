@@ -153,6 +153,12 @@ internal object TaskInbox {
         return entry.copy(independentReviews = entry.independentReviews + review, updatedAt = review.at).takeIf(::valid)
     }
 
+    fun removeIndependentReview(entry: Entry, expected: IndependentReview.Record, now: Long): Entry? {
+        if (entry.state == State.PREPARING || entry.independentReviews.count { it == expected } != 1) return null
+        return entry.copy(independentReviews = entry.independentReviews.filterNot { it == expected },
+            updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid)
+    }
+
     fun create(text: String, priority: Priority, now: Long): Entry? =
         Entry(UUID.randomUUID().toString(), now, now, text, priority).takeIf(::valid)
 
