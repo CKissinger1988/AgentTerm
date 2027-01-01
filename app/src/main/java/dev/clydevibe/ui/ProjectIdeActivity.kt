@@ -1608,8 +1608,79 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     setTextIsSelectable(true)
                     setPadding(dp(12), dp(10), dp(12), dp(10))
                 }
-                AlertDialog.Builder(this)
+                val dialog = AlertDialog.Builder(this)
                     .setTitle("Crash clues")
+                    .setView(ScrollView(this).apply { addView(text) })
+                    .setPositiveButton("Close", null)
+                if (result.available && result.clues.isNotEmpty()) {
+                    dialog.setNeutralButton("Clue context") { _, _ ->
+                        chooseDeviceLogcatCrashClueContext(file, result.clues, packageFilter)
+                    }
+                }
+                dialog.show()
+            }
+        }.start()
+    }
+
+    private fun chooseDeviceLogcatCrashClueContext(
+        file: File,
+        clues: List<AndroidLogcatClues.Clue>,
+        packageFilter: String?,
+    ) {
+        if (isFinishing || isDestroyed) return
+        val labels = clues.map { clue ->
+            "L${clue.lineNumber} · ${clue.kind.label} · ${clue.excerpt}"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Choose crash clue")
+            .setItems(labels.toTypedArray()) { _, which ->
+                val selected = clues[which]
+                showDeviceLogcatCrashClueContext(file, selected.lineNumber, selected.kind, packageFilter)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showDeviceLogcatCrashClueContext(
+        file: File,
+        lineNumber: Int,
+        kind: AndroidLogcatClues.Kind,
+        packageFilter: String?,
+    ) {
+        if (isFinishing || isDestroyed) return
+        if (!DeviceTestHistory.isSafeCaptureFile(env.rootfs, projectRoot, file, DeviceTestHistory.MAX_CAPTURE_LOG_BYTES)) {
+            Toast.makeText(this, "Logcat file is invalid or outside device history.", Toast.LENGTH_LONG).show()
+            return
+        }
+        Toast.makeText(this, "Loading clue context…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val content = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+            val stillSafe = DeviceTestHistory.isSafeCaptureFile(env.rootfs, projectRoot, file, DeviceTestHistory.MAX_CAPTURE_LOG_BYTES)
+            val window = when {
+                !stillSafe -> AndroidLogcatClues.WindowResult(false, detail = "Logcat file is invalid or outside device history.")
+                content == null -> AndroidLogcatClues.WindowResult(false, detail = "Could not read the selected logcat capture.")
+                else -> AndroidLogcatClues.lineWindow(content, lineNumber, kind, packageFilter)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (!window.available) {
+                    Toast.makeText(
+                        this,
+                        window.detail ?: "Crash clue context is unavailable.",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    return@runOnUiThread
+                }
+                val text = TextView(this).apply {
+                    text = window.text.orEmpty()
+                    textSize = 11f
+                    setTextColor(0xffdce6f2.toInt())
+                    typeface = android.graphics.Typeface.MONOSPACE
+                    setTextIsSelectable(true)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                }
+                AlertDialog.Builder(this)
+                    .setTitle("Crash clue context")
                     .setView(ScrollView(this).apply { addView(text) })
                     .setPositiveButton("Close", null)
                     .show()
