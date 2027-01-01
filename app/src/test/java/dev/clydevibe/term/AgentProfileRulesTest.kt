@@ -24,8 +24,8 @@ class AgentProfileRulesTest {
     }
 
     @Test fun everySessionKindIsCoveredBySupportsModelFlag() {
-        assertEquals(SessionKind.entries.filter { it.supportsModelFlag },
-            listOf(SessionKind.OPENCODE, SessionKind.CODEX, SessionKind.CLAUDE))
+        assertEquals(setOf(SessionKind.OPENCODE, SessionKind.CODEX, SessionKind.CLAUDE),
+            SessionKind.entries.filter { it.supportsModelFlag }.toSet())
         SessionKind.entries.filterNot { it.supportsModelFlag }.forEach { kind ->
             assertEquals("kind=$kind", "Leave the model blank for ${kind.displayName}. Choose it inside the CLI.",
                 AgentProfileRules.modelError(kind, "x"))
