@@ -70,7 +70,7 @@ object VoiceCommandRouter {
         else -> null
     }
 
-    /** Secondary panels may navigate to IDE views without implicitly running tasks or mutating data. */
+    /** Secondary panels may navigate or open foreground action reviews without implicit execution. */
     internal fun secondaryWorkbenchRoute(action: Action?): String? = when (action) {
         Action.OPEN_COMMAND_PALETTE, Action.OPEN_PROJECT_FILES, Action.QUICK_OPEN_FILE,
         Action.SEARCH_PROJECT, Action.SEARCH_PROJECT_FOR, Action.OPEN_FILE_BY_NAME,
@@ -91,6 +91,14 @@ object VoiceCommandRouter {
         Action.SHOW_NPM_DEPENDENCY_AUDIT -> "npm_audit"
         // Open the existing Go checksum inventory. Opening go.mod still requires the dialog button.
         Action.SHOW_GO_CHECKSUM_INVENTORY -> "go_checksums"
+        // Show preview controls only; no URL is loaded by the secondary route.
+        Action.SHOW_PREVIEW -> "preview_panel"
+        // Actions with side effects have separate confirmation-only entry points.
+        Action.SHOW_TERMINAL -> "review_terminal"
+        Action.TOGGLE_SPLIT_WORKSPACE -> "review_split"
+        Action.CLOSE_EDITOR_TAB -> "review_close_tab"
+        Action.BUILD_PROJECT -> "build"
+        Action.RUN_PROJECT_TESTS -> "test"
         else -> null
     }
 
@@ -177,7 +185,7 @@ object VoiceCommandRouter {
             text in setOf("test project", "run tests", "run project tests") -> Action.RUN_PROJECT_TESTS
             text in setOf("show git changes", "review git changes", "open git changes") -> Action.SHOW_GIT_CHANGES
             text in setOf("show tasks", "open task panel", "show build output") -> Action.SHOW_TASKS
-            text in setOf("open preview", "show project preview", "open browser preview") -> Action.SHOW_PREVIEW
+            text in setOf("open preview", "show preview", "show project preview", "open browser preview") -> Action.SHOW_PREVIEW
             text in setOf("show terminal", "open terminal dock", "show integrated terminal") -> Action.SHOW_TERMINAL
             text in setOf("toggle split", "toggle split workspace", "split editor") -> Action.TOGGLE_SPLIT_WORKSPACE
             text in setOf("refresh git", "refresh git changes", "refresh source control") -> Action.REFRESH_GIT
