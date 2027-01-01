@@ -14,10 +14,16 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Audit in progress and active file claim
 
-- Branch fix/consolidation-audit based on d77780c0. Claim: TerminalSession.kt, TerminalService.kt, README.md, clydevibe-mcp.sh, DEVELOPMENT_EXPANSION_ROADMAP.md and this handoff.
+- PR #368, branch fix/consolidation-audit, based on d77780c0; exact remote head 7c5300f365b554932a1a9b35ded5f10917b595c1, CI 53101035783 in progress. Claim: TerminalSession.kt, TerminalService.kt, README.md, clydevibe-mcp.sh, DEVELOPMENT_EXPANSION_ROADMAP.md and this handoff.
 - Found journal start ticks were read again from /proc after the original child could have exited and its PID been reused. Capture once at spawn before the reader/reaper starts, and reuse the original optional ticks for journal events. Correct misleading MCP guidance about skipping Freebuff trust prompts, retain explicit trust review, and consolidate stale duplicate roadmap remaining paragraphs without dropping outstanding work.
 - Focused checks: bash syntax on MCP script, Python probe suite 11 passed, git diff --check passed. Audit branch Android CI still required. No audit or roadmap completion claim.
-- Next: verify fresh open inventory, publish audit fix PR and wait for exact CI, then review every feature stack against baseline and requirements (repair patch safety, lock consistency correctness, provider session lifecycle and trust, workflow evidence, remote editor, UI and update flow). Continue unfinished roadmap; current remaining scope includes broader task causality, independent review evidence, package resolution and mutations, remote recipe portability and provenance, preview source mapping, voice workflow, OBD validated capabilities, release and device acceptance requirements. Do not treat any remaining item as optional.
+- Latest fresh open inventory contained only audit PR #368. Next: wait for exact CI and merge #368, then review every feature stack against baseline and requirements (repair patch safety, lock consistency correctness, provider session lifecycle and trust, workflow evidence, remote editor, UI and update flow). Continue unfinished roadmap; current remaining scope includes broader task causality, independent review evidence, package resolution and mutations, remote recipe portability and provenance, preview source mapping, voice workflow, OBD validated capabilities, release and device acceptance requirements. Do not treat any remaining item as optional.
+
+## Provider audit follow-up
+
+- Branch fix/provider-attempt-history (based on the exact contents of PR #368). Claim: MainActivity.kt, ProviderFailoverState.kt, ProviderFailoverStateTest.kt, roadmap and this handoff.
+- Found handoff eligibility failed to record the selected target after provider launch, permitting repeated launches for the same source task. Switching between tasks also replaced the single persisted attempt record. Record successful target creation, preserve the source attempt, migrate legacy single-task state into a bounded 32-task history, and test separate task isolation, migration and bounded retention. Failed target creation remains eligible for an explicit retry. Cross-session task lineage and live quota acceptance remain unfinished.
+- Local diff check passed; run exact CI before integration; merge parent #368 first. Continue the broader audit afterwards.
 
 ## Handoff procedure
 
