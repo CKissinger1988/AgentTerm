@@ -70,6 +70,8 @@ class TerminalSession(
         private set
     @Volatile var outputBytes: Long = 0L
         private set
+    /** Bounded recent tail for explicit owner-reviewed failure classification only. Not persisted. */
+    @Volatile private var recentOutputTail: String = ""
     @Volatile var exitCode: Int? = null
         private set
     @Volatile var userClosed: Boolean = false
@@ -117,6 +119,7 @@ class TerminalSession(
         lastOutputAtMs = 0L
         lastPtyWriteAtMs = 0L
         outputBytes = 0L
+        recentOutputTail = ""
         try {
             val descriptor = ParcelFileDescriptor.adoptFd(master)
             pfd = descriptor
@@ -158,6 +161,7 @@ class TerminalSession(
                 emulator.process(buf, 0, n)
                 lastOutputAtMs = System.currentTimeMillis()
                 outputBytes = outputBytes.coerceAtMost(Long.MAX_VALUE - n.toLong()) + n.toLong()
+                appendRecentOutput(buf, n)
             }
         } catch (_: IOException) {
             // EIO when the slave side closes - normal end of session.
@@ -188,6 +192,24 @@ class TerminalSession(
                 listener.onSessionFinished(this, code)
             }
         }
+    }
+
+    private fun appendRecentOutput(buf: ByteArray, n: Int) {
+        if (n <= 0) return
+        val chunk = runCatching { String(buf, 0, n, Charsets.UTF_8) }.getOrElse { String(buf, 0, n, Charsets.ISO_8859_1) }
+        val combined = (recentOutputTail + chunk)
+        recentOutputTail = if (combined.length <= 4096) combined else combined.takeLast(4096)
+    }
+
+    /** Return only a failure category from the bounded, in-memory tail; never expose raw output. */
+    fun recentFailureClassForReview(): ProviderFailoverPolicy.FailureClass? {
+        val text = recentOutputTail
+        if (text.isEmpty()) return null
+        val cleaned = text.replace(Regex("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]"), " ")
+            .replace(Regex("\\s+"), " ").trim()
+        if (cleaned.isEmpty()) return null
+        return ProviderFailoverPolicy.classify(cleaned)
+            .takeUnless { it == ProviderFailoverPolicy.FailureClass.UNKNOWN }
     }
 
     fun write(text: String) = write(text.toByteArray(Charsets.UTF_8))

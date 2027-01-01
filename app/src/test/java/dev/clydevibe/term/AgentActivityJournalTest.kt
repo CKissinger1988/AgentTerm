@@ -42,4 +42,20 @@ class AgentActivityJournalTest {
         val valid = AgentActivityJournal.encode(listOf(event(5)))
         assertEquals(listOf(event(5)), AgentActivityJournal.decode("bad\n$valid"))
     }
+
+    @Test fun grokAndFreebuffEventsAreRetainedEncodedAndFilterable() {
+        val grok = event(7, SessionKind.GROK).copy(sessionId = 7, profileId = "grok-main")
+        val freebuff = event(6, SessionKind.FREEBUFF).copy(
+            sessionId = 6,
+            profileId = "freebuff-main",
+            type = AgentActivityJournal.Type.STARTED,
+        )
+        val history = listOf(grok, freebuff)
+
+        assertTrue(AgentActivityJournal.isAgent(SessionKind.GROK))
+        assertTrue(AgentActivityJournal.isAgent(SessionKind.FREEBUFF))
+        assertEquals(history, AgentActivityJournal.decode(AgentActivityJournal.encode(history)))
+        assertEquals(listOf(grok), AgentActivityJournal.filter(history, SessionKind.GROK, null, ""))
+        assertEquals(listOf(freebuff), AgentActivityJournal.filter(history, null, null, "freebuff"))
+    }
 }

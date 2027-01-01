@@ -22,3 +22,7 @@ Bookmarks and other safe session metadata can be restored after Android process 
 ## Workspace manager
 
 Open Terminal workspaces in Settings or Agent Operations. Groups show attached terminal and pending recovery counts. Create a group, rename a custom group (including pending launch metadata), switch to an attached terminal, move selected attached sessions, or remove an empty custom group. Default and Remote cannot be renamed or removed. Moving or renaming groups does not restart PTYs, erase bookmarks, or replay remote commands.
+
+## Reviewed agent handoffs
+
+[Agent Operations](../README.md#agent-handoffs-in-alpha) can start a new CLI in the source workspace and launch directory with a reviewed task title and note. It leaves the source process open. No terminal transcript, shell history or command is sent. Review workspace changes and stop conflicting work before continuing.

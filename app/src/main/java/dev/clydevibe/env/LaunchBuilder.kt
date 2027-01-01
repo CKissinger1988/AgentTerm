@@ -7,10 +7,15 @@ import java.util.TimeZone
 data class LaunchSpec(val cmd: String, val args: List<String>, val env: List<String>, val cwd: String)
 
 object LaunchBuilder {
+    internal fun loginCommand(kind: SessionKind, profileCommand: String?): String? {
+        val command = profileCommand ?: kind.initCmd?.let { "exec $it" } ?: return null
+        return "[ -f /root/.clydevibe/setup.done ] || { echo 'Ubuntu setup incomplete. Open a shell to retry.'; exit 1; }; $command"
+    }
+
     private const val PATH = "/root/.opencode/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
     /** Builds the proot command line that drops the user into a login shell inside the Ubuntu rootfs. */
-    fun build(env: AppEnv, kind: SessionKind, workingDirectory: String = "/root"): LaunchSpec {
+    fun build(env: AppEnv, kind: SessionKind, workingDirectory: String = "/root", profileCommand: String? = null): LaunchSpec {
         RootfsConfigurator.refreshDynamic(env)
 
         val shell = if (env.hasBash()) "/bin/bash" else "/bin/sh"
@@ -32,13 +37,18 @@ object LaunchBuilder {
             "TERM=xterm-256color", "COLORTERM=truecolor", "LANG=C.UTF-8", "TMPDIR=/tmp",
             "BROWSER=/usr/local/bin/xdg-open", "TZ=${TimeZone.getDefault().id}", "CLYDEVIBE=1",
         )
-        kind.initCmd?.let { inner += "CLYDEVIBE_INIT_CMD=$it" }
 
+
+        // First-run provisioning must return to this login command after installing bash.
+        val command = loginCommand(kind, profileCommand)
+        if (command != null) inner += "CLYDEVIBE_DIRECT_LAUNCH=1"
         a += "/usr/bin/env"
         a += "-i"
         a += inner
         a += shell
         a += "-l"
+        // Start exactly one CLI. A missing or exited agent must never receive tasks in a shell.
+        command?.let { a += listOf("-c", it) }
 
         val e = ArrayList<String>()
         e += "PROOT_TMP_DIR=${env.tmpDir.absolutePath}"

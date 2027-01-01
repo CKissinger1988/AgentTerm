@@ -77,15 +77,17 @@ try:
     if not parts or len(parts) > 32 or any(p in ('', '.', '..') or '/' in p for p in parts):
         raise ValueError('path')
     if not root.startswith('/'): raise ValueError('root')
-    directory = os.open('/', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    # Linux permits traversal without directory listing permission (including Termux).
+    dir_flags = getattr(os, 'O_PATH', os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
+    directory = os.open('/', dir_flags)
     for part in root.split('/'):
         if part in ('', '.'): continue
         if part == '..': raise ValueError('root')
-        child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+        child = os.open(part, dir_flags, dir_fd=directory)
         os.close(directory)
         directory = child
     for part in parts[:-1]:
-        child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+        child = os.open(part, dir_flags, dir_fd=directory)
         os.close(directory)
         directory = child
     name = parts[-1]
