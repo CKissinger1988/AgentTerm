@@ -1,6 +1,5 @@
 package dev.clydevibe.ui
 
-import dev.clydevibe.env.FileUtil
 import java.io.File
 
 /** Parser and policy for bounded logcat output from a reviewed smoke command. */
@@ -37,16 +36,13 @@ internal object SmokeLogcatEvidence {
         val digests = parseLogcatDigests(commandOutput)
         if (paths.isEmpty() && digests.isEmpty()) return null
         if (paths.size != 1 || digests.size != 1) return Evaluation(verified = false)
-        val relative = projectRelativeLogcatPath?.takeIf { isConfinedRelative(it) }
+        projectRelativeLogcatPath?.takeIf { isConfinedRelative(it) }
             ?: return Evaluation(verified = false)
         val file = logcatFile ?: return Evaluation(verified = false)
-        if (!isConfinedRegularFile(file)) return Evaluation(verified = false)
         val digest = digests.single()
         if (!digest.matches(sha)) return Evaluation(verified = false)
         val fileDigest = runCatching {
-            val size = file.length()
-            if (size !in 1..MAX_LOGCAT_BYTES) return Evaluation(verified = false)
-            FileUtil.sha256(file)
+            BoundedCaptureEvidence.digest(file, MAX_LOGCAT_BYTES)
         }.getOrNull() ?: return Evaluation(verified = false)
         if (fileDigest != digest) return Evaluation(verified = false)
         val lines = commandOutput.lineSequence().map { it.removeSuffix("\r") }.toList()
@@ -58,6 +54,4 @@ internal object SmokeLogcatEvidence {
         return Evaluation(verified = true)
     }
 
-    private fun isConfinedRegularFile(file: File): Boolean =
-        file.isFile && runCatching { file.canonicalFile }.getOrNull()?.let { it == file } == true
 }

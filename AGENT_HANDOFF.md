@@ -46,10 +46,16 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Remote review and artifact audit
 
-- Branch fix/remote-review-binding follows #372. Claim: RemoteEditPeerReview.kt, EnvironmentWorkbenchActivity.kt, RemoteArtifactTransfer.kt, both focused tests, roadmap and this handoff.
+- PR #373, branch fix/remote-review-binding follows #372; exact head 13923f81c68e1caa7768c34c141184ed8df22f55, CI 53102391522 in progress. Claim: RemoteEditPeerReview.kt, EnvironmentWorkbenchActivity.kt, RemoteArtifactTransfer.kt, both focused tests, roadmap and this handoff.
 - Found an advisory remote replacement receipt could be reused for identical paths/content on another SSH endpoint. Bind receipts, prompt identity and storage keys to the existing nonsecret profile digest; old unbound receipts require new review. Support a legitimate root-directory SSH profile, recheck current profile/project before saving, and reject changed identity. No host/user credentials added to receipts.
 - Artifact retrieval previously accepted any nonempty ignore file, including a rule exposing retrieved payloads or provenance. Require bounded, no-follow ignore rules that cover all retrieved files. Preserve custom files intact and refuse unsafe rules. Tests cover different endpoint identity, root path, malformed binding, incomplete ignore rules and explicit unignore.
 - Diff check passed; exact Android CI required. Live authorized SSH and Android device acceptance remain unverified.
+
+## Release evidence reliability audit
+
+- Branch fix/release-evidence-validation follows #373. Claim: SmokeReportEvidence.kt, SmokeLogcatEvidence.kt, BoundedCaptureEvidence.kt, ReleaseLabHistory.kt and focused tests, roadmap and this handoff.
+- Report parser counted only affirmative status lines, allowing contradictory failure lines to be ignored. Count all status fields, reject duplicates, and preserve failed statuses. Bound report reads and screenshot/log snapshot hashing throughout the read, reject linked/changed/nonregular captures and require stable size and modification metadata. Unknown evidence source cannot be silently converted to manual owner attestation; older records lacking a source remain readable.
+- No new device or log capture actions; only previously implemented offline evidence validation. Local diff check passed; exact Android CI required.
 
 ## Handoff procedure
 
