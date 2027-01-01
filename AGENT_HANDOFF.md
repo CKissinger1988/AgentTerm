@@ -387,3 +387,7 @@ Before editing, inspect git status, worktrees, remote state, active claims and t
 ## Preserve run observations — 2027-01-01
 - Read-only review found manual capture could overwrite a pre-run observation. Branch fix/preserve-run-environment-evidence stores later observations separately and makes replacement of the later slot explicit. Comparison can include both observations from the same run.
 - Legacy run-associated observations remain readable. git diff --check passed. Android CI required.
+
+## Refresh managed runtime helper — 2027-01-01
+- Existing installations only apply managed rootfs assets through Installer, which is gated by the runtime marker. Bumped runtime install revision 16 to 17 so an app update refreshes the helper containing the new tool-version operation. The installer preserves the existing Ubuntu rootfs and user data while refreshing PRoot and managed glue.
+- Android upgrade and physical device validation remain required. git diff --check passed.
