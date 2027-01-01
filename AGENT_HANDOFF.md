@@ -521,3 +521,5 @@ Added a reviewed fixed SSH probe for directory and tool presence, bounded respon
 ## Merged managed branch cleanup — 2027-01-01
 - Git branch dialog offers explicit cleanup of merged ClydeVibe-managed branch refs. Reviewed target and source IDs, clean checkout, ancestry, no attached Git worktree and branch identity are rechecked. The Git ref transaction verifies target and deletes only the expected source ref without dereferencing it. Other Git clients must remain idle; worktree registration itself is not transaction-locked. Branch config remains.
 - Equivalent shell transaction passed temporary Git integration checks for attached worktree rejection, dirty checkout rejection and successful cleanup. Added focused Kotlin tests. Android CI required.
+### SSH check history
+Retain bounded successful presence observations per exact profile, compare adjacent entries and allow explicit per-profile clearing. Added codec, retention and isolation tests. Diff check passed; Android CI and live authorized-host validation remain required.
