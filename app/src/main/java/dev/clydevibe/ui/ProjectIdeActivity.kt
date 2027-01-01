@@ -34,6 +34,7 @@ import android.widget.TextView
 import android.widget.Toast
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.view.MotionEvent
 import androidx.core.content.FileProvider
 import dev.clydevibe.WorkspaceSidebar
 import dev.clydevibe.MainActivity
@@ -50,6 +51,7 @@ import dev.clydevibe.service.TerminalService
 import dev.clydevibe.term.TerminalSession
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.File
 import java.nio.charset.StandardCharsets
 
@@ -154,6 +156,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var previewCommandField: EditText? = null
     private var previewLog: TextView? = null
     private var previewWebView: WebView? = null
+    private var previewPointInspectActive = false
     private val panelViews = mutableMapOf<WorkspacePanel, View>()
     private val density get() = resources.displayMetrics.density
     private val voiceRequestCode = 91
@@ -331,6 +334,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             VoiceCommandRouter.Action.NEW_OPENCODE -> dispatchMainVoiceAction("new_opencode")
             VoiceCommandRouter.Action.NEW_CODEX -> dispatchMainVoiceAction("new_codex")
             VoiceCommandRouter.Action.NEW_CLAUDE -> dispatchMainVoiceAction("new_claude")
+            VoiceCommandRouter.Action.NEW_GROK -> dispatchMainVoiceAction("new_grok")
+            VoiceCommandRouter.Action.NEW_FREEBUFF -> dispatchMainVoiceAction("new_freebuff")
             VoiceCommandRouter.Action.NEW_SHELL -> dispatchMainVoiceAction("new_shell")
             VoiceCommandRouter.Action.DISCOVER_SUPPORTED_PIDS -> openObdFromVoice("pids")
             VoiceCommandRouter.Action.READ_FREEZE_FRAME -> openObdFromVoice("freeze")
@@ -494,6 +499,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "quick_open" -> runEditorAction { showQuickOpen() }
             "search" -> runEditorAction { showProjectSearch() }
             "find" -> runEditorAction { showFind() }
+            "find_prefill" -> runEditorAction {
+                val query = VoiceCommandRouter.argument(spoken, VoiceCommandRouter.Action.FIND_TEXT_IN_FILE).orEmpty()
+                showFind(query)
+            }
             "save" -> runEditorAction { saveCurrent() }
             "build" -> reviewVoiceTask("build")
             "test" -> reviewVoiceTask("test")
@@ -521,6 +530,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "commit" -> { showPanel(WorkspacePanel.CHANGES); showCommitDialog() }
             "create_pr" -> { showPanel(WorkspacePanel.CHANGES); showCreatePullRequestDialog() }
             "diagnosis" -> { showPanel(WorkspacePanel.TASKS); copyLatestFailureDiagnosis() }
+            "lockfile" -> showLockfileConsistencyCheck()
+            "npm_audit" -> showNpmDependencyAudit()
+            "go_checksums" -> showGoChecksumInventory()
             "close_tab" -> runEditorAction { closeActiveTab() }
             "next_tab" -> runEditorAction { cycleOpenTab(1) }
             "previous_tab" -> runEditorAction { cycleOpenTab(-1) }
@@ -825,7 +837,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         ) { showPanel(WorkspacePanel.PREVIEW) })
         workspaceSidebar.addSection("Agents", "✧", "AI coding agents", sidebarActionPanel(
             "AI coding agents",
-            "Return to the persistent OpenCode, Codex, Claude Code, and shell sessions.",
+            "Return to the persistent OpenCode, Codex, Claude Code, Grok, Freebuff, and shell sessions.",
             "Open agent workspace",
         ) {
             startActivity(Intent().setClassName(this, "dev.clydevibe.MainActivity")
@@ -1203,7 +1215,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     .setMessage("Device: $selectedSerial\nAPK: ${item.relativePath}\nPackage: $pkg\n" +
                         "SHA-256: ${item.fingerprint.sha256}\n\n" +
                         "Installs the exact reviewed APK on the selected device, requests its launcher, and captures the screen. " +
-                        "Existing app installation may be updated. No logcat is collected. Review the screenshot manually; this is not a release approval.")
+                        "Existing app installation may be updated. After success, a bounded logcat snapshot is saved separately; it is not diagnosis, UI acceptance, or release approval. " +
+                        "Review the screenshot manually; this is not a release approval.")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Run smoke test") { _, _ ->
                         runAndroidDeviceCommand("smoke", item.relativePath, pkg, selectedSerial, item.fingerprint.sha256,
@@ -1343,6 +1356,20 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             if (reportResult != null) runOnUiThread {
                 if (saveReleaseHistory(reportResult) && actionEpoch == deviceActionEpoch && !isFinishing && !isDestroyed) {
                     deviceOutput?.append("\n[Release Lab: recorded smoke report file: ${reportResult.outcome?.label}]")
+                }
+            }
+            val logcatCapture = resolveDeviceTestsCapture(lines, "Smoke logcat: ", SmokeLogcatEvidence.MAX_LOGCAT_BYTES)
+            val logcatEvaluation = SmokeLogcatEvidence.evaluate(
+                commandOutput, logcatCapture?.file, logcatCapture?.relativeProjectPath,
+            )
+            if (logcatEvaluation != null) runOnUiThread {
+                if (actionEpoch == deviceActionEpoch && !isFinishing && !isDestroyed) {
+                    deviceOutput?.append(
+                        if (logcatEvaluation.verified)
+                            "\n[Smoke: bounded logcat snapshot verified; not diagnosis or hardware acceptance]"
+                        else
+                            "\n[Smoke: bounded logcat snapshot was not verified; not diagnosis or hardware acceptance]",
+                    )
                 }
             }
         }.start()
@@ -1882,20 +1909,26 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun showAgentWorktreeActions(worktree: GitWorktree) {
-        val actions = arrayOf("Start OpenCode", "Start Codex", "Start Claude Code",
+        val actions = arrayOf("Start OpenCode", "Start Codex", "Start Claude Code", "Start Grok", "Start Freebuff",
             "Review branch diff", "Merge into current branch", "Remove clean worktree")
         AlertDialog.Builder(this).setTitle(worktree.branch).setItems(actions) { _, which ->
             when (which) {
-                0, 1, 2 -> {
-                    val kind = when (which) { 1 -> SessionKind.CODEX; 2 -> SessionKind.CLAUDE; else -> SessionKind.OPENCODE }
+                0, 1, 2, 3, 4 -> {
+                    val kind = when (which) {
+                        1 -> SessionKind.CODEX
+                        2 -> SessionKind.CLAUDE
+                        3 -> SessionKind.GROK
+                        4 -> SessionKind.FREEBUFF
+                        else -> SessionKind.OPENCODE
+                    }
                     startActivity(SessionLaunchAuthority.authorize(
                         Intent().setClassName(this, "dev.clydevibe.MainActivity"), kind, worktree.path)
                         .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
                     )
                 }
-                3 -> reviewAgentWorktree(worktree)
-                4 -> confirmAgentWorktreeMerge(worktree)
-                5 -> removeAgentWorktree(worktree)
+                5 -> reviewAgentWorktree(worktree)
+                6 -> confirmAgentWorktreeMerge(worktree)
+                7 -> removeAgentWorktree(worktree)
             }
         }.setNegativeButton("Close", null).show()
     }
@@ -2082,13 +2115,15 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                                 .show()
                             return
                         }
-                        val kinds = arrayOf("OpenCode", "Codex", "Claude Code")
+                        val kinds = arrayOf("OpenCode", "Codex", "Claude Code", "Grok", "Freebuff")
                         AlertDialog.Builder(this@ProjectIdeActivity)
                             .setTitle("Start an agent in this worktree")
                             .setItems(kinds) { _, which ->
                                 val kind = when (which) {
                                     1 -> SessionKind.CODEX
                                     2 -> SessionKind.CLAUDE
+                                    3 -> SessionKind.GROK
+                                    4 -> SessionKind.FREEBUFF
                                     else -> SessionKind.OPENCODE
                                 }
                                 startActivity(SessionLaunchAuthority.authorize(
@@ -2497,6 +2532,245 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun previewRubygemMutation(request: RubyGemfileMutation.Request) =
         previewDependencyManifestPatch("Gemfile", RubyGemfileMutation.previewCommand(request), "Python and Git")
 
+    private fun showPubspecDependencyMutation() {
+        if (!repairReady()) return
+        val sections = PubspecDependencyMutation.sections
+        AlertDialog.Builder(this).setTitle("Review pubspec.yaml dependency change")
+            .setItems(arrayOf("Add or change exact version", "Remove dependency declaration")) { _, index ->
+                val action = if (index == 0) PubspecDependencyMutation.Action.SET else PubspecDependencyMutation.Action.REMOVE
+                val section = android.widget.Spinner(this).apply {
+                    adapter = android.widget.ArrayAdapter(this@ProjectIdeActivity, android.R.layout.simple_spinner_dropdown_item, sections)
+                }
+                val name = EditText(this).apply {
+                    hint = "Package name (e.g. http)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact version (e.g. 1.2.2)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(section); addView(name)
+                    if (action == PubspecDependencyMutation.Action.SET) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare pubspec.yaml change")
+                    .setMessage("Prepare a diff on a private pubspec.yaml copy. Only exact hosted versions in dependencies or dev_dependencies can be changed. Caret ranges, SDK, path, and git declarations are refused. No pub, dart, or flutter command runs, and pubspec.lock is not changed.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = PubspecDependencyMutation.validate(sections[section.selectedItemPosition], name.text.toString().trim(), action,
+                            if (action == PubspecDependencyMutation.Action.SET) version.text.toString().trim() else null)
+                        if (request == null) name.error = "Enter a lowercase package name and, for changes, an exact version."
+                        else if (repairReady()) {
+                            dialog.dismiss()
+                            previewPubspecDependencyMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewPubspecDependencyMutation(request: PubspecDependencyMutation.Request) =
+        previewDependencyManifestPatch("pubspec.yaml", PubspecDependencyMutation.previewCommand(request), "Python and Git")
+
+    private fun showNuGetDependencyMutation() {
+        if (!repairReady()) return
+        AlertDialog.Builder(this).setTitle("Review NuGet PackageReference change")
+            .setItems(arrayOf("Add or change exact version", "Remove PackageReference")) { _, index ->
+                val action = if (index == 0) NuGetDependencyMutation.Action.SET else NuGetDependencyMutation.Action.REMOVE
+                val name = EditText(this).apply {
+                    hint = "Package id (e.g. Newtonsoft.Json)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(128))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact version (e.g. 13.0.3)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(name)
+                    if (action == NuGetDependencyMutation.Action.SET) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare csproj change")
+                    .setMessage("Edit one PackageReference in the single root csproj on a private snapshot. Exact literal versions only. Ranges, MSBuild properties, conditioned references, duplicate package ids, and Directory.Packages.props are refused. No dotnet or NuGet command runs, and packages.lock.json is not changed.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = NuGetDependencyMutation.validate(name.text.toString().trim(), action,
+                            if (action == NuGetDependencyMutation.Action.SET) version.text.toString().trim() else null)
+                        if (request == null) name.error = "Enter a package id and, for changes, an exact version."
+                        else if (repairReady()) {
+                            dialog.dismiss()
+                            previewNuGetDependencyMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewNuGetDependencyMutation(request: NuGetDependencyMutation.Request) =
+        previewDependencyManifestPatch(NuGetDependencyMutation.MANIFEST, NuGetDependencyMutation.previewCommand(request), "Python and Git")
+
+    private fun showDenoDependencyMutation() {
+        if (!repairReady()) return
+        AlertDialog.Builder(this).setTitle("Review deno.json import change")
+            .setItems(arrayOf("Change exact import version", "Add exact import", "Remove import")) { _, index ->
+                val action = when (index) {
+                    0 -> DenoDependencyMutation.Action.SET
+                    1 -> DenoDependencyMutation.Action.ADD
+                    else -> DenoDependencyMutation.Action.REMOVE
+                }
+                val alias = EditText(this).apply {
+                    hint = "Import alias (e.g. fast-check)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(214))
+                }
+                val registry = android.widget.Spinner(this).apply {
+                    adapter = android.widget.ArrayAdapter(this@ProjectIdeActivity, android.R.layout.simple_spinner_dropdown_item, DenoDependencyMutation.registries)
+                }
+                val packageName = EditText(this).apply {
+                    hint = "Package name (e.g. typescript)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(128))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact version (e.g. 5.8.3)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(alias)
+                    if (action == DenoDependencyMutation.Action.ADD) {
+                        addView(registry)
+                        addView(packageName)
+                    }
+                    if (action != DenoDependencyMutation.Action.REMOVE) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare deno.json change")
+                    .setMessage("Edit one imports entry on a private deno.json copy. Only exact npm: and jsr: versions can be changed or removed. Ranges, URLs, path maps, deno.jsonc, workspaces, and external import maps are refused. No deno command runs, and deno.lock is not changed.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = DenoDependencyMutation.validate(
+                            alias.text.toString().trim(),
+                            action,
+                            if (action == DenoDependencyMutation.Action.ADD) DenoDependencyMutation.registries[registry.selectedItemPosition] else null,
+                            if (action == DenoDependencyMutation.Action.ADD) packageName.text.toString().trim() else null,
+                            if (action == DenoDependencyMutation.Action.REMOVE) null else version.text.toString().trim(),
+                        )
+                        if (request == null) alias.error = "Enter a valid import alias and, when required, an exact version."
+                        else if (repairReady()) {
+                            dialog.dismiss()
+                            previewDenoDependencyMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewDenoDependencyMutation(request: DenoDependencyMutation.Request) =
+        previewDependencyManifestPatch("deno.json", DenoDependencyMutation.previewCommand(request), "Python and Git")
+
+    private fun showMixDependencyMutation() {
+        if (!repairReady()) return
+        AlertDialog.Builder(this).setTitle("Review mix.exs dependency change")
+            .setItems(arrayOf("Add or change exact version", "Remove dependency declaration")) { _, index ->
+                val action = if (index == 0) MixDependencyMutation.Action.SET else MixDependencyMutation.Action.REMOVE
+                val name = EditText(this).apply {
+                    hint = "Dependency name (e.g. jason)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact version (e.g. 1.4.4)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(name)
+                    if (action == MixDependencyMutation.Action.SET) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare mix.exs change")
+                    .setMessage("Edit one exact Mix dependency tuple on a private mix.exs copy. Supported forms are {:name, \"1.2.3\"} and {:name, \"== 1.2.3\"}. Ranges, options, git, and path dependencies are refused. No mix command runs, and mix.lock is not changed.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = MixDependencyMutation.validate(name.text.toString().trim(), action,
+                            if (action == MixDependencyMutation.Action.SET) version.text.toString().trim() else null)
+                        if (request == null) name.error = "Enter a lowercase dependency name and, for changes, an exact version."
+                        else if (repairReady()) {
+                            dialog.dismiss()
+                            previewMixDependencyMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewMixDependencyMutation(request: MixDependencyMutation.Request) =
+        previewDependencyManifestPatch("mix.exs", MixDependencyMutation.previewCommand(request), "Python and Git")
+
+    private fun showCrystalDependencyMutation() {
+        if (!repairReady()) return
+        val sections = CrystalDependencyMutation.sections
+        AlertDialog.Builder(this).setTitle("Review shard.yml dependency change")
+            .setItems(arrayOf("Change exact version", "Remove shard declaration")) { _, index ->
+                val action = if (index == 0) CrystalDependencyMutation.Action.SET else CrystalDependencyMutation.Action.REMOVE
+                val section = android.widget.Spinner(this).apply {
+                    adapter = android.widget.ArrayAdapter(this@ProjectIdeActivity, android.R.layout.simple_spinner_dropdown_item, sections)
+                }
+                val name = EditText(this).apply {
+                    hint = "Shard name (e.g. radix)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact version (e.g. 0.4.1)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(section); addView(name)
+                    if (action == CrystalDependencyMutation.Action.SET) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare shard.yml change")
+                    .setMessage("Change or remove one existing shard with an exact version on a private shard.yml copy. Range versions are refused. Adding a shard requires a source and is not prepared here. No shards command runs, and shard.lock is not changed.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = CrystalDependencyMutation.validate(sections[section.selectedItemPosition], name.text.toString().trim(), action,
+                            if (action == CrystalDependencyMutation.Action.SET) version.text.toString().trim() else null)
+                        if (request == null) name.error = "Enter a shard name and, for changes, an exact version."
+                        else if (repairReady()) {
+                            dialog.dismiss()
+                            previewCrystalDependencyMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewCrystalDependencyMutation(request: CrystalDependencyMutation.Request) =
+        previewDependencyManifestPatch("shard.yml", CrystalDependencyMutation.previewCommand(request), "Python and Git")
+
     private fun showPipfileDependencyMutation() {
         if (!repairReady()) return
         AlertDialog.Builder(this).setTitle("Review Pipfile declaration change")
@@ -2587,7 +2861,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     /** Dependency flows pass the same single-file, bounded Git patch and explicit review gate. */
     private fun previewDependencyManifestPatch(manifest: String, command: String, toolLabel: String) {
-        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Pipfile", "pyproject.toml", "Gemfile", "Cargo.toml", "composer.json", "pom.xml", GradleVersionCatalogMutation.PATH))
+        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Pipfile", "pyproject.toml", "Gemfile", "Cargo.toml", "composer.json", "pom.xml", "pubspec.yaml", "deno.json", "mix.exs", "shard.yml", NuGetDependencyMutation.MANIFEST, GradleVersionCatalogMutation.PATH))
         val dialog = AlertDialog.Builder(this).setTitle("Preparing private manifest diff")
             .setMessage("Preparing a private $manifest snapshot. No packages are installed or downloaded.")
             .setCancelable(false).show()
@@ -2601,7 +2875,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 if (isFinishing || isDestroyed) return
                 dialog.dismiss()
                 val patch = if (exitCode == 0 && error == null) ReviewedRepairPatch.parse(output.toString()).getOrNull() else null
-                if (patch == null || patch.paths != listOf(manifest) ||
+                val pathAccepted = if (manifest == NuGetDependencyMutation.MANIFEST) {
+                    patch?.paths?.singleOrNull()?.let(NuGetDependencyMutation::acceptsPatchPath) == true
+                } else patch?.paths == listOf(manifest)
+                if (patch == null || !pathAccepted ||
                     patch.changes.singleOrNull()?.operation != ReviewedRepairPatch.Operation.MODIFY) {
                     Toast.makeText(this@ProjectIdeActivity,
                         "No bounded $manifest diff was prepared. Check $toolLabel and Git availability and the declaration.", Toast.LENGTH_LONG).show()
@@ -3324,7 +3601,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         AlertDialog.Builder(this)
             .setTitle("Review agent repair")
-            .setMessage("Paste a standard Git unified diff for tracked text edits, new text files, text deletions, exact renames, exact copies, or renames with text edits. Creating an executable new file, or copying a file, requires an extra confirmation before apply. Use a clean repository and pause other agents that are editing it. No changes are made by checking the patch." +
+            .setMessage("Paste a standard Git unified diff for tracked text edits, new text files, text deletions, exact renames, exact copies, renames with text edits, copies with text edits, existing-file mode changes between 100644 and 100755, symlink create, retarget, delete, exact rename, and exact copy, a file and symlink type change emitted as a delete plus a create of the same path, Git binary patches for create, modify, delete, rename-and-edit, and copy-and-edit, exact binary renames, or a mode change combined with a binary edit. Creating an executable new file, copying a file, changing a file mode, changing a symlink, changing a path between a file and a symlink, or applying a binary patch requires an extra confirmation before apply. Use a clean repository and pause other agents that are editing it. No changes are made by checking the patch." +
                 (failure?.let { "\n\nLinked failure: ${it.task} · ${android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", it.startedAt)}" } ?: ""))
             .setView(input)
             .setNegativeButton("Cancel", null)
@@ -3429,11 +3706,20 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val executableNote = if (patch.changes.any { it.operation == ReviewedRepairPatch.Operation.CREATE_EXECUTABLE }) {
             "\n\nThe new file will be executable in the working tree. ClydeVibe does not run it."
         } else ""
-        val copyNote = if (patch.changes.any { it.operation == ReviewedRepairPatch.Operation.COPY }) {
+        val copyNote = if (patch.changes.any { it.operation == ReviewedRepairPatch.Operation.COPY || it.operation == ReviewedRepairPatch.Operation.COPY_EDIT }) {
             "\n\nA copied file keeps the source file mode. The source file stays in place. ClydeVibe does not run copied files."
         } else ""
-        AlertDialog.Builder(this).setTitle("Confirm deletions, renames, copies, or executable creation")
-            .setMessage(ops.joinToString("\n") { it.description } + executableNote + copyNote +
+        val modeNote = if (patch.changes.any { it.operation == ReviewedRepairPatch.Operation.MODE || it.operation == ReviewedRepairPatch.Operation.MODE_EDIT }) {
+            "\n\nA mode change updates the working-tree executable bit. ClydeVibe does not run the file."
+        } else ""
+        val binaryNote = if (patch.changes.any { it.binary }) {
+            "\n\nA binary patch changes file bytes that are not shown as a text diff. ClydeVibe does not run the file."
+        } else ""
+        val symlinkNote = if (patch.changes.any { it.symlink || it.operation == ReviewedRepairPatch.Operation.RENAME || it.operation == ReviewedRepairPatch.Operation.COPY || it.operation == ReviewedRepairPatch.Operation.TYPECHANGE }) {
+            "\n\nA symlink change creates, retargets, deletes, renames, or copies a relative link. An exact rename or copy keeps the source link target. A type change replaces a file with a symlink, or a symlink with a file, at the same path. Absolute targets and parent-directory targets are rejected."
+        } else ""
+        AlertDialog.Builder(this).setTitle("Confirm deletions, renames, copies, mode changes, symlink changes, binary patches, or executable creation")
+            .setMessage(ops.joinToString("\n") { it.description } + executableNote + copyNote + modeNote + binaryNote + symlinkNote +
                 "\n\nThe working tree will change. Git HEAD remains unchanged; nothing is committed or staged.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Confirm operations") { _, _ -> if (repairReady()) runRepairPatch(patch, head, failure) }.show()
@@ -3718,6 +4004,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             addView(button("Back") { if (previewWebView?.canGoBack() == true) previewWebView?.goBack() })
             addView(button("Reload") { loadPreview() })
             addView(button("Source") { showPreviewSourceCandidates() })
+            addView(button("Inspect") { beginPreviewPointInspection() })
         }
         root.addView(titleRow, LinearLayout.LayoutParams(-1, dp(44)))
         previewUrlField = EditText(this).apply {
@@ -3770,11 +4057,157 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
             settings.allowContentAccess = false
-            webViewClient = object : WebViewClient() {}
+            webViewClient = object : WebViewClient() {
+                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                    previewPointInspectActive = false
+                }
+            }
             setBackgroundColor(0xfff4f5f7.toInt())
+            setOnTouchListener { view, event ->
+                if (!previewPointInspectActive) return@setOnTouchListener false
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> true
+                    MotionEvent.ACTION_UP -> {
+                        previewPointInspectActive = false
+                        val webView = view as WebView
+                        val urlAtTap = webView.url.orEmpty()
+                        // elementFromPoint uses viewport CSS pixels. Do not add scroll offsets.
+                        val scale = webView.scale.takeIf { it > 0f } ?: 1f
+                        val cssX = (event.x / scale).toInt()
+                        val cssY = (event.y / scale).toInt()
+                        inspectPreviewPoint(webView, urlAtTap, cssX, cssY, event.x, event.y)
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        previewPointInspectActive = false
+                        true
+                    }
+                    else -> true
+                }
+            }
         }
         root.addView(previewWebView, LinearLayout.LayoutParams(-1, 0, 1f))
         return root
+    }
+
+    private fun parsePreviewPointJson(raw: String?): JSONObject? = runCatching {
+        if (raw.isNullOrBlank() || raw == "null") return null
+        when (val decoded = JSONTokener(raw).nextValue()) {
+            is String -> JSONObject(decoded)
+            is JSONObject -> decoded
+            else -> null
+        }
+    }.getOrNull()
+
+    private fun beginPreviewPointInspection() {
+        val webView = previewWebView
+        if (webView == null) {
+            Toast.makeText(this, "Preview is not ready.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        previewPointInspectActive = true
+        Toast.makeText(
+            this,
+            "Tap the preview once. The tap will not navigate.",
+            Toast.LENGTH_LONG,
+        ).show()
+    }
+
+    private fun inspectPreviewPoint(
+        webView: WebView,
+        urlAtTap: String,
+        cssX: Int,
+        cssY: Int,
+        viewX: Float,
+        viewY: Float,
+    ) {
+        val script = """
+            (function(x, y) {
+              var el = document.elementFromPoint(x, y);
+              if (!el) return JSON.stringify({tag:'',id:'',text:''});
+              var id = el.id || '';
+              var text = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+              if (text.length > 80) text = text.substring(0, 80);
+              var payload = {tag: String(el.tagName || '').toLowerCase(), id: id, text: text};
+              var rect = el.getBoundingClientRect();
+              function finiteNumber(value) {
+                return (typeof value === 'number' && isFinite(value)) ? value : null;
+              }
+              var left = finiteNumber(rect.left);
+              var top = finiteNumber(rect.top);
+              var width = finiteNumber(rect.width);
+              var height = finiteNumber(rect.height);
+              if (left !== null && top !== null && width !== null && height !== null) {
+                payload.bounds = {left: left, top: top, width: width, height: height};
+              }
+              return JSON.stringify(payload);
+            })($cssX, $cssY)
+        """.trimIndent()
+        webView.evaluateJavascript(script) { raw ->
+            if (webView.url.orEmpty() != urlAtTap) {
+                return@evaluateJavascript
+            }
+            runOnUiThread { showPreviewPointInspectionResult(urlAtTap, raw, cssX, cssY, viewX, viewY) }
+        }
+    }
+
+    private fun showPreviewPointInspectionResult(
+        previewUrl: String,
+        rawJson: String?,
+        cssX: Int,
+        cssY: Int,
+        viewX: Float,
+        viewY: Float,
+    ) {
+        val parsed = parsePreviewPointJson(rawJson)
+        val tag = parsed?.optString("tag").orEmpty().take(32).ifBlank { "(none)" }
+        val elementId = parsed?.optString("id").orEmpty().take(128)
+        val text = parsed?.optString("text").orEmpty().take(80).ifBlank { "(none)" }
+        val mapping = elementId.takeIf { it.isNotEmpty() }?.let { id ->
+            PreviewPointInspection.mapElementId(projectRoot, previewUrl, id, tag)
+        }
+        val coordText = "Tap CSS $cssX,$cssY (view ${viewX.toInt()},${viewY.toInt()})"
+        val viewportBounds = PreviewPointInspection.parseHitElementViewportBounds(parsed)
+        val boundsText = viewportBounds?.let { bounds ->
+            "Element bounds (viewport CSS px): left=${bounds.left}, top=${bounds.top}, " +
+                "width=${bounds.width}, height=${bounds.height}"
+        } ?: "Element bounds were unavailable."
+        val limitation =
+            "This does not map every rendered pixel, dynamic route, or generated page."
+        val boundsLimitation =
+            "Bounds are viewport CSS pixels and are not a source mapping."
+        val body = buildString {
+            appendLine("Tag: $tag")
+            appendLine("Id: ${elementId.ifBlank { "(none)" }}")
+            appendLine("Text: $text")
+            appendLine(coordText)
+            appendLine(boundsText)
+            appendLine()
+            if (mapping != null) {
+                append("Mapped to ${mapping.sourceRelative} line ${mapping.line}.")
+            } else {
+                append("This rendered point is not mapped to a unique local source id.")
+            }
+            appendLine()
+            appendLine(limitation)
+            append(boundsLimitation)
+        }
+        val builder = AlertDialog.Builder(this)
+            .setTitle("Preview point")
+            .setMessage(body)
+            .setNegativeButton("Close", null)
+        if (mapping != null) {
+            val file = PreviewSourceNavigation.resolve(projectRoot, mapping.sourceRelative)
+            builder.setPositiveButton("Open source") { _, _ ->
+                val current = PreviewPointInspection.mapElementId(projectRoot, previewUrl, elementId, tag)
+                if (file == null || current != mapping) {
+                    Toast.makeText(this, "Mapped source changed or is unavailable.", Toast.LENGTH_SHORT).show()
+                } else {
+                    runEditorAction { openFile(file, mapping.line) }
+                }
+            }
+        }
+        builder.show()
     }
 
     private fun showPreviewSourceCandidates() {
@@ -4596,14 +5029,31 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             Toast.makeText(this, "The selected run did not contain a failure.", Toast.LENGTH_SHORT).show()
             return
         }
-        showTaskDiagnosisPrompt(prompt)
+        showTaskDiagnosisPrompt(failed, prompt)
     }
 
     /** Let the user inspect the redacted prompt before copying or inserting it into an agent. */
-    private fun showTaskDiagnosisPrompt(prompt: String) {
+    private fun showTaskDiagnosisPrompt(failed: TaskHistoryEntry, prompt: String) {
+        val identity = DiagnosisPeerReview.identity(
+            failed.task, failed.startedAt, failed.exitCode ?: -1, prompt,
+        )
+        val receipt = identity?.let(::readDiagnosisReview)
         val agents = diagnosisAgentSessions()
+        val header = buildString {
+            if (identity != null) {
+                append("Task: ${failed.task}\nRun startedAt: ${failed.startedAt}\nExit code: ${failed.exitCode ?: -1}\n")
+                append("Diagnosis prompt SHA-256: ${identity.digest}\n")
+                receipt?.let {
+                    val captured = it.response?.let { evidence ->
+                        " · captured response ${evidence.verdict?.label ?: "without a single verdict"} · excerpt SHA-256 ${evidence.digest}"
+                    }.orEmpty()
+                    append("${it.outcome.label} · ${it.reviewer.kind} session #${it.reviewer.id} · ${it.transport.label}$captured (advisory)\n\n")
+                } ?: append("No peer review recorded (advisory)\n\n")
+            }
+            append(prompt)
+        }
         val preview = TextView(this).apply {
-            text = prompt
+            text = header
             textSize = 12f
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
@@ -4612,9 +5062,21 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val scroll = ScrollView(this).apply {
             addView(preview, ViewGroup.LayoutParams(-1, -2))
         }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(scroll)
+            if (identity != null) {
+                addView(actionItem(
+                    if (receipt == null) "Peer review" else "Peer review outcome",
+                ) {
+                    if (receipt == null) requestDiagnosisPeerReview(failed, prompt, identity)
+                    else showDiagnosisReviewOutcome(failed, prompt, identity, receipt)
+                })
+            }
+        }
         val builder = AlertDialog.Builder(this)
             .setTitle("Review secret-redacted diagnosis")
-            .setView(scroll)
+            .setView(content)
             .setNegativeButton("Close", null)
             .setNeutralButton("Copy prompt") { _, _ ->
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -4627,6 +5089,193 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             builder.setPositiveButton("Close", null)
         }
         builder.show()
+    }
+
+    private fun diagnosisReviewAgent(session: TerminalSession) =
+        DiagnosisPeerReview.Agent(session.id, session.startedAtMs, session.kind.label)
+
+    private fun diagnosisReviewStorageKey(identity: DiagnosisPeerReview.Identity): String =
+        "${projectRoot.absolutePath}|${identity.task}|${identity.startedAt}|${identity.digest}"
+
+    private fun requestDiagnosisPeerReview(failed: TaskHistoryEntry, diagnosisPrompt: String, identity: DiagnosisPeerReview.Identity) {
+        val prompt = DiagnosisPeerReview.prompt(diagnosisPrompt, identity)
+        if (prompt == null) {
+            AlertDialog.Builder(this).setTitle("Peer handoff unavailable")
+                .setMessage("The checked diagnosis prompt may contain credential-like content, unsupported characters, or excessive length. Review it manually; no review prompt was sent.")
+                .setPositiveButton("Back") { _, _ -> showTaskDiagnosisPrompt(failed, diagnosisPrompt) }.show()
+            return
+        }
+        val agents = diagnosisAgentSessions()
+        if (agents.size < 2) {
+            AlertDialog.Builder(this).setTitle("Two running agents required")
+                .setMessage("Start a separate agent session and return to the diagnosis prompt. ClydeVibe will not label a self-review as independent.")
+                .setPositiveButton("Back") { _, _ -> showTaskDiagnosisPrompt(failed, diagnosisPrompt) }.show()
+            return
+        }
+        fun labelAgent(agent: TerminalSession) = "${agent.kind.label} #${agent.id} · ${agent.displayTitle}"
+        AlertDialog.Builder(this).setTitle("Select the agent that supplied or received the diagnosis")
+            .setItems(agents.map(::labelAgent).toTypedArray()) { _, index ->
+                val author = agents.getOrNull(index) ?: return@setItems
+                val reviewers = diagnosisAgentSessions()
+                    .filter { DiagnosisPeerReview.distinct(diagnosisReviewAgent(author), diagnosisReviewAgent(it)) }
+                    .sortedBy { it.kind == author.kind }
+                if (reviewers.isEmpty()) {
+                    showTaskDiagnosisPrompt(failed, diagnosisPrompt)
+                    return@setItems
+                }
+                AlertDialog.Builder(this).setTitle("Select a separate reviewer")
+                    .setItems(reviewers.map(::labelAgent).toTypedArray()) { _, which ->
+                        val reviewer = reviewers.getOrNull(which) ?: return@setItems
+                        val report = TextView(this).apply {
+                            text = prompt
+                            textSize = 12f
+                            typeface = Typeface.MONOSPACE
+                            setTextIsSelectable(true)
+                            setPadding(dp(12), dp(10), dp(12), dp(10))
+                        }
+                        AlertDialog.Builder(this).setTitle("Diagnosis review handoff · ${labelAgent(reviewer)}")
+                            .setMessage("Review this single-line prompt before inserting it into an empty agent prompt. No Enter is sent and no agent output is read. The review is advisory and does not apply a patch or prove reviewer origin.")
+                            .setView(ScrollView(this).apply { addView(report) })
+                            .setNegativeButton("Cancel") { _, _ -> showTaskDiagnosisPrompt(failed, diagnosisPrompt) }
+                            .setPositiveButton("Insert for review") { _, _ ->
+                                val stillRunning = terminalService?.sessions?.any { it === reviewer && it.isRunning && !it.userClosed } == true
+                                val authorRunning = terminalService?.sessions?.any { it === author && it.isRunning && !it.userClosed } == true
+                                val currentPrompt = DebugAssist.createPrompt(
+                                    projectName = projectRoot.name,
+                                    task = failed.task,
+                                    exitCode = failed.exitCode ?: -1,
+                                    error = null,
+                                    output = failed.output,
+                                    workflowEvidence = workflowEvidence(failed)?.render(),
+                                )
+                                val currentIdentity = currentPrompt?.let {
+                                    DiagnosisPeerReview.identity(failed.task, failed.startedAt, failed.exitCode ?: -1, it)
+                                }
+                                if (!stillRunning || !authorRunning ||
+                                    !DiagnosisPeerReview.distinct(diagnosisReviewAgent(author), diagnosisReviewAgent(reviewer)) ||
+                                    currentIdentity != identity || currentPrompt != diagnosisPrompt ||
+                                    DiagnosisPeerReview.prompt(diagnosisPrompt, identity) != prompt) {
+                                    Toast.makeText(this, "The diagnosis or agent sessions changed; review them again.", Toast.LENGTH_LONG).show()
+                                    return@setPositiveButton
+                                }
+                                val requested = DiagnosisPeerReview.Receipt(
+                                    identity, diagnosisReviewAgent(author), diagnosisReviewAgent(reviewer),
+                                    System.currentTimeMillis(), DiagnosisPeerReview.Outcome.REQUESTED, DiagnosisPeerReview.Transport.QUEUED,
+                                )
+                                writeDiagnosisReview(requested)
+                                terminalService?.setActiveSession(reviewer)
+                                reviewer.pasteWithTransportReceipt(prompt) { success ->
+                                    DiagnosisPeerReview.updateTransport(readDiagnosisReview(identity), requested, success)?.let { updated ->
+                                        writeDiagnosisReview(updated)
+                                        if (!isDestroyed && !isFinishing) Toast.makeText(this,
+                                            if (success) "Local PTY write confirmed. Check the prompt before submitting it yourself." else
+                                                "PTY delivery is unconfirmed. Check the agent prompt before retrying or submitting.",
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    }
+                                }
+                                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                                Toast.makeText(this, "Review prompt queued; check delivery in the agent terminal before submitting.", Toast.LENGTH_LONG).show()
+                            }.show()
+                    }.setNegativeButton("Cancel") { _, _ -> showTaskDiagnosisPrompt(failed, diagnosisPrompt) }.show()
+            }.setNegativeButton("Cancel") { _, _ -> showTaskDiagnosisPrompt(failed, diagnosisPrompt) }.show()
+    }
+
+    private fun readDiagnosisReview(identity: DiagnosisPeerReview.Identity): DiagnosisPeerReview.Receipt? = runCatching {
+        val key = diagnosisReviewStorageKey(identity)
+        val item = JSONObject(getSharedPreferences("diagnosis_peer_review", MODE_PRIVATE).getString(key, null) ?: return@runCatching null)
+        if (item.optString("task") != identity.task || item.optLong("startedAt") != identity.startedAt ||
+            item.optInt("exitCode") != identity.exitCode || item.optString("digest") != identity.digest) return@runCatching null
+        fun agent(prefix: String) = DiagnosisPeerReview.Agent(item.getInt(prefix + "Id"), item.getLong(prefix + "Start"), item.getString(prefix + "Kind"))
+        val author = agent("author")
+        val reviewer = agent("reviewer")
+        if (!DiagnosisPeerReview.distinct(author, reviewer)) return@runCatching null
+        val response = DiagnosisPeerReview.restoreResponse(
+            item.optString("responseDigest"), item.optString("responseExcerpt"),
+            item.optString("responseVerdict"), item.optLong("responseCapturedAt"), identity,
+        )
+        DiagnosisPeerReview.Receipt(identity, author, reviewer, item.getLong("requestedAt"), DiagnosisPeerReview.Outcome.valueOf(item.getString("outcome")),
+            runCatching { DiagnosisPeerReview.Transport.valueOf(item.optString("transport")) }.getOrDefault(DiagnosisPeerReview.Transport.LEGACY),
+            response)
+    }.getOrNull()
+
+    private fun writeDiagnosisReview(receipt: DiagnosisPeerReview.Receipt) {
+        val item = JSONObject().apply {
+            put("task", receipt.identity.task); put("startedAt", receipt.identity.startedAt)
+            put("exitCode", receipt.identity.exitCode); put("digest", receipt.identity.digest)
+            put("requestedAt", receipt.requestedAt); put("outcome", receipt.outcome.name); put("transport", receipt.transport.name)
+            put("authorId", receipt.author.id); put("authorStart", receipt.author.startedAt); put("authorKind", receipt.author.kind)
+            put("reviewerId", receipt.reviewer.id); put("reviewerStart", receipt.reviewer.startedAt); put("reviewerKind", receipt.reviewer.kind)
+            receipt.response?.let { evidence ->
+                put("responseDigest", evidence.digest)
+                put("responseExcerpt", evidence.excerpt)
+                put("responseCapturedAt", evidence.capturedAt)
+                evidence.verdict?.let { put("responseVerdict", it.name) }
+            }
+        }
+        getSharedPreferences("diagnosis_peer_review", MODE_PRIVATE).edit()
+            .putString(diagnosisReviewStorageKey(receipt.identity), item.toString())
+            .commit()
+    }
+
+    private fun showDiagnosisReviewOutcome(
+        failed: TaskHistoryEntry,
+        diagnosisPrompt: String,
+        identity: DiagnosisPeerReview.Identity,
+        receipt: DiagnosisPeerReview.Receipt,
+    ) {
+        val outcomes = listOf(DiagnosisPeerReview.Outcome.APPROVED, DiagnosisPeerReview.Outcome.CHANGES, DiagnosisPeerReview.Outcome.INCONCLUSIVE)
+        val actions = outcomes.map { it.label } + listOf("Capture reviewer response", "Request new peer review")
+        AlertDialog.Builder(this).setTitle("Record personally reviewed outcome (advisory)")
+            .setItems(actions.toTypedArray()) { _, index ->
+                when {
+                    index == outcomes.size -> captureDiagnosisReviewResponse(failed, diagnosisPrompt, identity, receipt)
+                    index == outcomes.size + 1 -> requestDiagnosisPeerReview(failed, diagnosisPrompt, identity)
+                    else -> {
+                        outcomes.getOrNull(index)?.let { outcome ->
+                            val updated = DiagnosisPeerReview.updateOutcome(readDiagnosisReview(identity), receipt, outcome)
+                            if (updated != null) writeDiagnosisReview(updated)
+                            else Toast.makeText(this, "Review request changed. Reopen the current receipt before recording an outcome.", Toast.LENGTH_LONG).show()
+                        }
+                        showTaskDiagnosisPrompt(failed, diagnosisPrompt)
+                    }
+                }
+            }.setNegativeButton("Back") { _, _ -> showTaskDiagnosisPrompt(failed, diagnosisPrompt) }.show()
+    }
+
+    private fun captureDiagnosisReviewResponse(
+        failed: TaskHistoryEntry,
+        diagnosisPrompt: String,
+        identity: DiagnosisPeerReview.Identity,
+        receipt: DiagnosisPeerReview.Receipt,
+    ) {
+        val reviewer = terminalService?.sessions?.firstOrNull {
+            it.id == receipt.reviewer.id && it.startedAtMs == receipt.reviewer.startedAt &&
+                it.kind.label == receipt.reviewer.kind && it.isRunning && !it.userClosed
+        }
+        if (reviewer == null) {
+            Toast.makeText(this, "The reviewer session is no longer available. Captured response was not recorded.", Toast.LENGTH_LONG).show()
+            showDiagnosisReviewOutcome(failed, diagnosisPrompt, identity, receipt)
+            return
+        }
+        val transcript = synchronized(reviewer.emulator.lock) {
+            val end = (reviewer.emulator.totalLines() - 1).coerceAtLeast(0)
+            val start = (reviewer.emulator.totalLines() - TerminalService.SCROLLBACK_LINES).coerceAtLeast(0)
+            reviewer.emulator.getText(start, 0, end, (reviewer.emulator.cols - 1).coerceAtLeast(0))
+        }
+        val handoff = DiagnosisPeerReview.prompt(diagnosisPrompt, identity)
+        val evidence = handoff?.let { DiagnosisPeerReview.captureResponse(transcript, identity, System.currentTimeMillis(), it) }
+        val updated = evidence?.let { DiagnosisPeerReview.attachResponse(readDiagnosisReview(identity), receipt, it) }
+        if (updated == null) {
+            Toast.makeText(this, "Reviewer output did not cite the checked task, startedAt, and diagnosis prompt digest outside the handoff prompt. Nothing was recorded.", Toast.LENGTH_LONG).show()
+            showDiagnosisReviewOutcome(failed, diagnosisPrompt, identity, receipt)
+            return
+        }
+        writeDiagnosisReview(updated)
+        AlertDialog.Builder(this).setTitle("Captured reviewer response (advisory)")
+            .setMessage("This excerpt is bound to the checked diagnosis identity. It does not prove the reviewer is independent, and it does not approve any patch.\n\n${updated.response?.verdict?.label ?: "No single verdict line was found."}\nExcerpt SHA-256: ${updated.response?.digest}")
+            .setPositiveButton("Back") { _, _ -> showTaskDiagnosisPrompt(failed, diagnosisPrompt) }
+            .show()
     }
 
     private fun diagnosisAgentSessions(): List<TerminalSession> =
@@ -5570,6 +6219,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Review Maven dependency change" to { showMavenDependencyMutation() },
             "Review Composer dependency change" to { showComposerDependencyMutation() },
             "Review Gemfile gem change" to { showRubygemMutation() },
+            "Review pubspec.yaml dependency change" to { showPubspecDependencyMutation() },
+            "Review NuGet PackageReference change" to { showNuGetDependencyMutation() },
+            "Review deno.json import change" to { showDenoDependencyMutation() },
+            "Review mix.exs dependency change" to { showMixDependencyMutation() },
+            "Review shard.yml dependency change" to { showCrystalDependencyMutation() },
             "Review Pipfile dependency change" to { showPipfileDependencyMutation() },
             "Review pyproject.toml dependency change" to { showPyprojectDependencyMutation() },
             "Inspect Go dependency checksum records" to { showGoChecksumInventory() },
@@ -5828,8 +6482,12 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             }.show()
     }
 
-    private fun showFind() {
-        val input = EditText(this).apply { hint = "Find text"; setSingleLine() }
+    private fun showFind(prefill: String = "") {
+        val input = EditText(this).apply {
+            hint = "Find text"
+            setSingleLine()
+            if (prefill.isNotEmpty()) setText(prefill)
+        }
         AlertDialog.Builder(this).setTitle("Find in current file").setView(input)
             .setNegativeButton("Cancel", null).setPositiveButton("Find") { _, _ ->
                 val query = input.text.toString()

@@ -88,6 +88,8 @@ class TerminalSession(
     @Volatile private var output: FileOutputStream? = null
 
     val isRunning: Boolean get() = exitCode == null && pid > 0
+    /** Local PTY child id. Zero means no child was started. This is not a command or output record. */
+    val observedProcessId: Int get() = pid
 
     /** Spawns the process. Returns false if the PTY or native runtime is unavailable. */
     fun start(): Boolean {

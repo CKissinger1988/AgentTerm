@@ -29,7 +29,7 @@ Android device bridge (ADB over USB or Android Wireless Debugging):
   clydevibe-android device install APK
   clydevibe-android device install-reviewed APK SERIAL SHA256  Install exact reviewed APK; no launch or capture
   clydevibe-android device launch APPLICATION_ID
-  clydevibe-android device smoke APK APPLICATION_ID SERIAL SHA256  Install, launch, screenshot; no logcat
+  clydevibe-android device smoke APK APPLICATION_ID SERIAL SHA256  Install, launch, screenshot; bounded logcat after success
   clydevibe-android device logcat [TAG:PRIORITY]
   clydevibe-android device live-logcat [SECONDS 5-120] [TAG:PRIORITY]
   clydevibe-android device stream-logcat [TAG:PRIORITY]  Stream logcat until the caller stops the process
@@ -448,18 +448,53 @@ device_smoke() (
   safe_serial="$(printf '%s' "$approved" | tr -c 'A-Za-z0-9._-' '_')"
   report="$directory/${stamp}_${safe_serial}_smoke.log"
   shot="$directory/${stamp}_${safe_serial}_smoke.png"
+  logcat_out="$directory/${stamp}_${safe_serial}_smoke_logcat.log"
+  logcat_limit=2097152
   # noclobber ensures an existing capture cannot be overwritten.
   (set -C; cat "$tmp/screen.png" > "$shot") || exit 4
   screenshot_sha="$(sha256sum < "$tmp/screen.png")"; screenshot_sha="${screenshot_sha%% *}"
   saved_sha="$(sha256sum < "$shot")"; saved_sha="${saved_sha%% *}"
   [ "$screenshot_sha" = "$saved_sha" ] || { echo "Saved screenshot changed during capture." >&2; exit 4; }
-  (set -C; printf 'Reviewed APK SHA-256: %s\nScreenshot SHA-256: %s\nPackage: %s\nDevice: %s\nInstall: accepted\nLaunch: accepted\nScreenshot: captured\nNo logcat was collected. This is transport evidence, not UI or hardware acceptance.\n' "$actual" "$screenshot_sha" "$package" "$approved" > "$report") || exit 4
+  logcat_saved=false
+  logcat_sha=""
+  if [ "$(selected_device)" = "$approved" ]; then
+    rm -f "$tmp/logcat.status"
+    if (
+      set +e
+      timeout 45 "$adb_path" -s "$approved" logcat -d -t 5000 -v threadtime 2>"$tmp/logcat.err"
+      printf '%s\n' "$?" > "$tmp/logcat.status"
+    ) | head -c "$((logcat_limit + 1))" > "$tmp/logcat.log"; then
+      logcat_status="$(cat "$tmp/logcat.status" 2>/dev/null || printf '1')"
+      logcat_size="$(wc -c < "$tmp/logcat.log")"
+      if [ "$logcat_status" = 0 ] && [ "$logcat_size" -ge 1 ] && [ "$logcat_size" -le "$logcat_limit" ]; then
+        if (set -C; cat "$tmp/logcat.log" > "$logcat_out"); then
+          logcat_sha="$(sha256sum < "$logcat_out")"; logcat_sha="${logcat_sha%% *}"
+          logcat_saved=true
+        fi
+      fi
+    fi
+    rm -f "$tmp/logcat.log"
+  fi
+  logcat_failure=""
+  if [ "$logcat_saved" = false ]; then
+    rm -f "$logcat_out"
+    logcat_failure='Bounded logcat snapshot was not saved.'
+  fi
+  if [ "$logcat_saved" = true ]; then logcat_line='Logcat snapshot: saved'
+  else logcat_line='Logcat snapshot: not saved'; fi
+  (set -C; printf 'Reviewed APK SHA-256: %s\nScreenshot SHA-256: %s\nPackage: %s\nDevice: %s\nInstall: accepted\nLaunch: accepted\nScreenshot: captured\n%s\nThis is transport evidence, not UI or hardware acceptance.\n' "$actual" "$screenshot_sha" "$package" "$approved" "$logcat_line" > "$report") || exit 4
   printf '%s\t%s\t%s\t%s\n' "$stamp" "$approved" "$report" "$shot" >> "$directory/history.tsv"
   echo "Install, launch and screenshot observed. Review device screenshot; no release acceptance is implied."
   echo "Smoke report: $report"
   echo "Smoke evidence reviewed APK SHA-256: $actual"
   echo "Smoke evidence screenshot SHA-256: $screenshot_sha"
   echo "Screenshot saved: $shot"
+  if [ "$logcat_saved" = true ]; then
+    echo "Smoke logcat: $logcat_out"
+    echo "Smoke evidence logcat SHA-256: $logcat_sha"
+  elif [ -n "$logcat_failure" ]; then
+    echo "$logcat_failure" >&2
+  fi
 )
 
 # Install one explicitly reviewed APK on one pinned device. Transport success is not app/hardware acceptance.

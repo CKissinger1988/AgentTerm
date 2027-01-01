@@ -15,6 +15,7 @@ import android.view.ViewGroup
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -424,16 +425,77 @@ class EnvironmentWorkbenchActivity : Activity() {
                     val result = RemoteReadBrowser.preview(captured.toString())
                     val preview = result.getOrNull()
                     if (preview != null) {
+                        val panel = LinearLayout(this@EnvironmentWorkbenchActivity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(dp(8), dp(4), dp(8), dp(4))
+                        }
+                        val findRow = LinearLayout(this@EnvironmentWorkbenchActivity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                        }
+                        val findHint = TextView(this@EnvironmentWorkbenchActivity).apply {
+                            text = "Preview search is literal and case-sensitive."
+                            textSize = 11f
+                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                        }
+                        findRow.addView(findHint)
+                        findRow.addView(action("Find…") {
+                            if (isFinishing || isDestroyed) return@action
+                            showRemotePreviewSearch(preview)
+                        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                        findRow.addView(action("Line…") {
+                            if (isFinishing || isDestroyed) return@action
+                            showRemotePreviewLineJump(preview)
+                        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                        panel.addView(findRow)
+                        RemoteReadBrowser.previewLineNumbersNotice(preview.truncated)?.let { notice ->
+                            panel.addView(TextView(this@EnvironmentWorkbenchActivity).apply {
+                                text = notice
+                                textSize = 11f
+                            })
+                        }
+                        val gutter = TextView(this@EnvironmentWorkbenchActivity).apply {
+                            text = RemoteReadBrowser.formatPreviewLineNumbers(preview.text)
+                            typeface = android.graphics.Typeface.MONOSPACE
+                            textSize = 12f
+                            gravity = Gravity.TOP or Gravity.END
+                            setTextColor(0xff66788c.toInt())
+                            setHorizontallyScrolling(true)
+                            setPadding(dp(6), dp(10), dp(4), dp(10))
+                        }
                         val viewer = TextView(this@EnvironmentWorkbenchActivity).apply {
-                            text = preview.text + if (preview.truncated) "\n\n[Preview truncated]" else ""
+                            text = RemoteReadBrowser.previewDisplayText(preview.text)
                             typeface = android.graphics.Typeface.MONOSPACE
                             textSize = 12f
                             setTextIsSelectable(true)
-                            setPadding(dp(10), dp(10), dp(10), dp(10))
+                            setHorizontallyScrolling(true)
+                            setPadding(dp(4), dp(10), dp(10), dp(10))
                         }
+                        val bodyRow = LinearLayout(this@EnvironmentWorkbenchActivity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            addView(gutter, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                            addView(viewer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                        }
+                        val horizontalBody = HorizontalScrollView(this@EnvironmentWorkbenchActivity).apply {
+                            addView(bodyRow)
+                        }
+                        val scrollBody = LinearLayout(this@EnvironmentWorkbenchActivity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            addView(horizontalBody)
+                            if (preview.truncated) {
+                                addView(TextView(this@EnvironmentWorkbenchActivity).apply {
+                                    text = RemoteReadBrowser.PREVIEW_TRUNCATED_LABEL
+                                    typeface = android.graphics.Typeface.MONOSPACE
+                                    textSize = 12f
+                                    setPadding(dp(10), dp(8), dp(10), dp(10))
+                                })
+                            }
+                        }
+                        panel.addView(ScrollView(this@EnvironmentWorkbenchActivity).apply { addView(scrollBody) },
+                            LinearLayout.LayoutParams(-1, minOf(dp(480), (resources.displayMetrics.heightPixels * 0.55f).toInt()).coerceAtLeast(dp(120))))
                         val builder = AlertDialog.Builder(this@EnvironmentWorkbenchActivity)
                             .setTitle(segments.last())
-                            .setView(ScrollView(this@EnvironmentWorkbenchActivity).apply { addView(viewer) })
+                            .setView(panel)
                             .setNegativeButton("Close", null)
                             .setPositiveButton("Back to folder") { _, _ -> browseRemote(profile, returnSegments ?: segments.dropLast(1), query = query, page = page, recursive = recursive) }
                         val tasks = RemoteReadBrowser.declaredTasks(segments.last(), preview)
@@ -568,6 +630,227 @@ class EnvironmentWorkbenchActivity : Activity() {
                 AlertDialog.Builder(this).setTitle("Remote browser")
                     .setItems(options.map { it.first }.toTypedArray()) { _, index -> options.getOrNull(index)?.second?.invoke() }
                     .setNegativeButton("Back", null).show()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showRemotePreviewSearch(preview: RemoteReadBrowser.Preview) {
+        if (isFinishing || isDestroyed) return
+        val input = EditText(this).apply {
+            hint = "Find text"
+            setSingleLine()
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Find in preview")
+            .setMessage("Literal, case-sensitive search in the already loaded preview. This does not read or change the remote file.")
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Find", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val query = input.text.toString()
+                RemoteReadBrowser.previewSearchQueryError(query)?.let { message ->
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                val result = RemoteReadBrowser.searchPreview(preview, query).getOrElse {
+                    Toast.makeText(this, it.message ?: "Preview search failed.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                if (isFinishing || isDestroyed) return@setOnClickListener
+                dialog.dismiss()
+                showRemotePreviewSearchResults(preview, result)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showRemotePreviewSearchResults(
+        preview: RemoteReadBrowser.Preview,
+        result: RemoteReadBrowser.PreviewSearchResult,
+    ) {
+        if (isFinishing || isDestroyed) return
+        val summaryText = RemoteReadBrowser.formatPreviewSearchResult(result)
+        if (!RemoteReadBrowser.previewSearchResultHasJumpTargets(result)) {
+            val viewer = TextView(this).apply {
+                text = summaryText
+                typeface = android.graphics.Typeface.MONOSPACE
+                textSize = 12f
+                setTextIsSelectable(true)
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Preview search")
+                .setView(ScrollView(this).apply { addView(viewer) })
+                .setPositiveButton("Close", null)
+                .show()
+            return
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+        }
+        val summary = TextView(this).apply {
+            text = summaryText
+            typeface = android.graphics.Typeface.MONOSPACE
+            textSize = 12f
+            setTextIsSelectable(true)
+        }
+        val list = android.widget.ListView(this)
+        val options = result.matches.map { RemoteReadBrowser.formatPreviewSearchMatchOption(it) }
+        list.adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_list_item_1, options)
+        panel.addView(summary)
+        panel.addView(list, LinearLayout.LayoutParams(-1,
+            minOf(dp(400), (resources.displayMetrics.heightPixels * 0.45f).toInt()).coerceAtLeast(dp(96))))
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Preview search")
+            .setMessage("Tap a match, or use Next and Previous, to open that line in the preview.")
+            .setView(panel)
+            .setNegativeButton("Close", null)
+            .create()
+        dialog.setOnShowListener {
+            if (!RemoteReadBrowser.previewSearchResultHasNavigationTargets(result)) return@setOnShowListener
+            dialog.setButton(AlertDialog.BUTTON_NEUTRAL, "Previous") { _, _ ->
+                navigatePreviewSearchMatch(preview, result, null, RemoteReadBrowser.PreviewSearchNavigationDirection.PREVIOUS)
+                dialog.dismiss()
+            }
+            dialog.setButton(AlertDialog.BUTTON_POSITIVE, "Next") { _, _ ->
+                navigatePreviewSearchMatch(preview, result, null, RemoteReadBrowser.PreviewSearchNavigationDirection.NEXT)
+                dialog.dismiss()
+            }
+        }
+        list.setOnItemClickListener { _, _, index, _ ->
+            if (isFinishing || isDestroyed) return@setOnItemClickListener
+            if (openPreviewSearchListedMatch(preview, result, index)) dialog.dismiss()
+        }
+        dialog.show()
+    }
+
+    private fun navigatePreviewSearchMatch(
+        preview: RemoteReadBrowser.Preview,
+        searchResult: RemoteReadBrowser.PreviewSearchResult,
+        listedMatchIndex: Int?,
+        direction: RemoteReadBrowser.PreviewSearchNavigationDirection,
+    ) {
+        if (isFinishing || isDestroyed) return
+        val nextIndex = RemoteReadBrowser.resolvePreviewSearchMatchIndex(
+            searchResult.matches.size,
+            listedMatchIndex,
+            direction,
+        ) ?: run {
+            Toast.makeText(this, "That search match is no longer listed.", Toast.LENGTH_LONG).show()
+            return
+        }
+        openPreviewSearchListedMatch(preview, searchResult, nextIndex)
+    }
+
+    private fun openPreviewSearchListedMatch(
+        preview: RemoteReadBrowser.Preview,
+        searchResult: RemoteReadBrowser.PreviewSearchResult,
+        matchIndex: Int,
+    ): Boolean {
+        if (isFinishing || isDestroyed) return false
+        val match = searchResult.matches.getOrNull(matchIndex) ?: return false
+        RemoteReadBrowser.previewSearchMatchJumpError(preview, match)?.let { message ->
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            return false
+        }
+        val jump = RemoteReadBrowser.jumpToPreviewLineFromSearchMatch(preview, match).getOrElse {
+            Toast.makeText(this, it.message ?: "Line jump failed.", Toast.LENGTH_LONG).show()
+            return false
+        }
+        if (isFinishing || isDestroyed) return false
+        showRemotePreviewLineJumpFromSearch(preview, searchResult, matchIndex, jump)
+        return true
+    }
+
+    private fun showRemotePreviewLineJump(preview: RemoteReadBrowser.Preview) {
+        if (isFinishing || isDestroyed) return
+        val input = EditText(this).apply {
+            hint = "Line number"
+            setSingleLine()
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Go to line in preview")
+            .setMessage("Jump to one 1-based line in the already loaded preview. This does not read or change the remote file.")
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Go", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val lineInput = input.text.toString()
+                RemoteReadBrowser.previewLineJumpInputError(lineInput, preview)?.let { message ->
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                val result = RemoteReadBrowser.jumpToPreviewLine(preview, lineInput).getOrElse {
+                    Toast.makeText(this, it.message ?: "Line jump failed.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                if (isFinishing || isDestroyed) return@setOnClickListener
+                dialog.dismiss()
+                showRemotePreviewLineJumpResult(result)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showRemotePreviewLineJumpResult(result: RemoteReadBrowser.PreviewLineJumpResult) {
+        showRemotePreviewLineJumpFromSearch(null, null, -1, result)
+    }
+
+    private fun showRemotePreviewLineJumpFromSearch(
+        preview: RemoteReadBrowser.Preview?,
+        searchResult: RemoteReadBrowser.PreviewSearchResult?,
+        listedMatchIndex: Int,
+        result: RemoteReadBrowser.PreviewLineJumpResult,
+    ) {
+        if (isFinishing || isDestroyed) return
+        val viewer = TextView(this).apply {
+            text = buildString {
+                append(RemoteReadBrowser.formatPreviewLineJumpResult(result))
+                if (preview != null && searchResult != null) {
+                    RemoteReadBrowser.previewSearchNavigationScopeNotice(searchResult)?.let {
+                        append("\n\n").append(it)
+                    }
+                }
+            }
+            typeface = android.graphics.Typeface.MONOSPACE
+            textSize = 12f
+            setTextIsSelectable(true)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Preview line")
+            .setView(ScrollView(this).apply { addView(viewer) })
+            .setNegativeButton("Close", null)
+            .create()
+        val fromSearch = preview != null && searchResult != null &&
+            RemoteReadBrowser.previewSearchResultHasNavigationTargets(searchResult) &&
+            listedMatchIndex in searchResult.matches.indices
+        dialog.setOnShowListener {
+            if (!fromSearch) return@setOnShowListener
+            dialog.setButton(AlertDialog.BUTTON_NEUTRAL, "Previous") { _, _ ->
+                dialog.dismiss()
+                navigatePreviewSearchMatch(
+                    preview!!,
+                    searchResult!!,
+                    listedMatchIndex,
+                    RemoteReadBrowser.PreviewSearchNavigationDirection.PREVIOUS,
+                )
+            }
+            dialog.setButton(AlertDialog.BUTTON_POSITIVE, "Next") { _, _ ->
+                dialog.dismiss()
+                navigatePreviewSearchMatch(
+                    preview!!,
+                    searchResult!!,
+                    listedMatchIndex,
+                    RemoteReadBrowser.PreviewSearchNavigationDirection.NEXT,
+                )
             }
         }
         dialog.show()
@@ -1188,37 +1471,258 @@ class EnvironmentWorkbenchActivity : Activity() {
                 val profile = readRemoteProfile()
                 if (profile == null || recipe.profileBinding != RemoteTaskRecipePolicy.profileBinding(profile)) {
                     AlertDialog.Builder(this).setTitle("SSH profile identity changed")
-                        .setMessage("This recipe is bound to a different nonsecret SSH profile identity. Restore the exact host, user, port and remote path to load it, or delete the stale recipe.")
+                        .setMessage("This recipe is bound to a different nonsecret SSH profile identity. Restore the exact host, user, port and remote path to load it, review and rebind it to the current SSH profile for this project, or delete the stale recipe.")
                         .setNegativeButton("Close", null)
+                        .setNeutralButton("Review and rebind") { _, _ -> beginRecipeRebind(recipe) }
                         .setPositiveButton("Delete recipe") { _, _ -> deleteRemoteRecipe(recipe) }
                         .show()
                     return@setItems
                 }
                 AlertDialog.Builder(this).setTitle(recipe.name)
-                    .setMessage("Host: ${profile.displayName}\nProject: ${profile.remotePath}\n\nLoading decrypts the command list for review. Only step 1 can be approved now; each following step needs fresh approval after a successful result.")
-                    .setNegativeButton("Close", null)
-                    .setNeutralButton("Delete recipe") { _, _ -> deleteRemoteRecipe(recipe) }
-                    .setPositiveButton("Load and review") { _, _ ->
-                        val latestProfile = readRemoteProfile()
-                        val projectBinding = runCatching {
-                            RemoteTaskRecipePolicy.projectBinding(projectRoot.canonicalPath)
-                        }.getOrNull()
-                        if (projectBinding == null || latestProfile == null || recipe.profileBinding != RemoteTaskRecipePolicy.profileBinding(latestProfile) ||
-                            recipe.projectBinding != projectBinding) {
-                            Toast.makeText(this, "Project or SSH profile changed. No command was loaded.", Toast.LENGTH_LONG).show()
-                            return@setPositiveButton
+                    .setItems(arrayOf("Load and review", "Copy to another project", "Delete recipe")) { _, action ->
+                        when (action) {
+                            0 -> loadSavedRemoteRecipe(recipe)
+                            1 -> promptRecipeCopyDestination(recipe)
+                            2 -> deleteRemoteRecipe(recipe)
                         }
-                        val commands = runCatching { RemoteTaskRecipePolicy.decrypt(recipe, projectBinding,
-                            latestProfile, RemoteTaskRecipeKey.get()) }.getOrNull()
-                        val sequence = commands?.let { RemoteTaskSequence.review(latestProfile, it.joinToString("\n")) }
-                            ?.bindTo(projectBinding, recipe.profileBinding)
-                        if (sequence == null) {
-                            Toast.makeText(this, "Recipe authentication failed or stored commands are invalid. No command was run.", Toast.LENGTH_LONG).show()
-                        } else reviewRemoteSequenceStep(sequence, first = true)
                     }.show()
             }
             .setNegativeButton("Close", null)
             .show()
+    }
+
+    private fun loadSavedRemoteRecipe(recipe: RemoteTaskRecipePolicy.Record) {
+        val latestProfile = readRemoteProfile()
+        val projectBinding = currentRecipeProjectBinding()
+        if (projectBinding == null || latestProfile == null || recipe.profileBinding != RemoteTaskRecipePolicy.profileBinding(latestProfile) ||
+            recipe.projectBinding != projectBinding) {
+            Toast.makeText(this, "Project or SSH profile changed. No command was loaded.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val commands = runCatching {
+            RemoteTaskRecipePolicy.decrypt(recipe, projectBinding, latestProfile, RemoteTaskRecipeKey.get())
+        }.getOrNull()
+        val sequence = commands?.let { RemoteTaskSequence.review(latestProfile, it.joinToString("\n")) }
+            ?.bindTo(projectBinding, recipe.profileBinding)
+        if (sequence == null) {
+            Toast.makeText(this, "Recipe authentication failed or stored commands are invalid. No command was run.", Toast.LENGTH_LONG).show()
+        } else reviewRemoteSequenceStep(sequence, first = true)
+    }
+
+    private fun beginRecipeRebind(recipe: RemoteTaskRecipePolicy.Record) {
+        val profile = readRemoteProfile() ?: run {
+            Toast.makeText(this, "Enter a valid SSH profile before rebinding a recipe.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val projectBinding = currentRecipeProjectBinding() ?: run {
+            Toast.makeText(this, "Local project identity changed. Nothing was decrypted.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (recipe.projectBinding != projectBinding) {
+            Toast.makeText(this, "Local project binding no longer matches this recipe.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val commands = runCatching {
+            RemoteTaskRecipePolicy.decryptForRebind(recipe, projectBinding, profile, RemoteTaskRecipeKey.get())
+        }.getOrNull()
+        if (commands == null) {
+            Toast.makeText(this, "Recipe authentication failed or commands are invalid for the current SSH profile.", Toast.LENGTH_LONG).show()
+            return
+        }
+        reviewRecipePortability(
+            title = "Rebind encrypted recipe",
+            confirmation = "Write a new encrypted recipe for this project and the current SSH profile, then remove the stale binding? No remote command will run.",
+            source = recipe, commands = commands, destinationProject = projectRoot.canonicalFile,
+            destinationProfile = profile, replaceSourceInSameStore = true,
+        )
+    }
+
+    private fun promptRecipeCopyDestination(recipe: RemoteTaskRecipePolicy.Record) {
+        val input = EditText(this).apply {
+            hint = "Absolute local project path"
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this).setTitle("Copy recipe to another project")
+            .setMessage("Enter the absolute canonical path of an existing local project under the Ubuntu rootfs. ClydeVibe will not create directories.")
+            .setView(input).setNegativeButton("Cancel", null)
+            .setPositiveButton("Continue") { _, _ ->
+                val destination = resolveRecipeCopyDestination(input.text.toString().trim())
+                if (destination == null) {
+                    Toast.makeText(this, "Enter an existing canonical project directory under the Ubuntu rootfs that is not this project.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val profile = readRemoteProfile() ?: run {
+                    Toast.makeText(this, "Enter a valid SSH profile before copying a recipe.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val projectBinding = currentRecipeProjectBinding() ?: run {
+                    Toast.makeText(this, "Local project identity changed. Nothing was decrypted.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                if (recipe.projectBinding != projectBinding || recipe.profileBinding != RemoteTaskRecipePolicy.profileBinding(profile)) {
+                    Toast.makeText(this, "Project or SSH profile changed before copy could continue.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val commands = runCatching {
+                    RemoteTaskRecipePolicy.decrypt(recipe, projectBinding, profile, RemoteTaskRecipeKey.get())
+                }.getOrNull()
+                if (commands == null) {
+                    Toast.makeText(this, "Recipe authentication failed or stored commands are invalid.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                reviewRecipePortability(
+                    title = "Copy encrypted recipe",
+                    confirmation = "Write a new encrypted recipe to the destination project and keep the source recipe unchanged? No remote command will run.",
+                    source = recipe, commands = commands, destinationProject = destination,
+                    destinationProfile = profile, replaceSourceInSameStore = false,
+                )
+            }.show()
+    }
+
+    private fun reviewRecipePortability(
+        title: String, confirmation: String, source: RemoteTaskRecipePolicy.Record, commands: List<String>,
+        destinationProject: File, destinationProfile: RemoteSshProfile, replaceSourceInSameStore: Boolean,
+    ) {
+        val body = buildRecipePortabilitySummary(destinationProject.canonicalPath, destinationProfile, commands) +
+            "\n\nThis review does not run commands, start SSH, or store credentials."
+        AlertDialog.Builder(this).setTitle(title).setMessage(body).setNegativeButton("Cancel", null)
+            .setPositiveButton("Continue") { _, _ ->
+                AlertDialog.Builder(this).setTitle("Confirm encrypted recipe write")
+                    .setMessage("$confirmation\n\n${buildRecipePortabilitySummary(destinationProject.canonicalPath, destinationProfile, commands)}")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Write recipe") { _, _ ->
+                        commitRecipePortability(source, commands, destinationProject, destinationProfile, replaceSourceInSameStore)
+                    }.show()
+            }.show()
+    }
+
+    private fun buildRecipePortabilitySummary(
+        destinationProjectPath: String, profile: RemoteSshProfile, commands: List<String>,
+    ) = buildString {
+        appendLine("Destination local project: $destinationProjectPath")
+        appendLine("SSH profile: ${profile.displayName}")
+        appendLine("Host: ${profile.host}")
+        appendLine("User: ${profile.username}")
+        appendLine("Port: ${profile.port}")
+        appendLine("Remote path: ${profile.remotePath}")
+        appendLine("\nCommands:")
+        commands.forEachIndexed { index, command -> appendLine("${index + 1}. $command") }
+    }
+
+    private fun commitRecipePortability(
+        source: RemoteTaskRecipePolicy.Record, commands: List<String>, destinationProject: File,
+        destinationProfile: RemoteSshProfile, replaceSourceInSameStore: Boolean,
+    ) {
+        val currentBinding = currentRecipeProjectBinding()
+        if (currentBinding == null || source.projectBinding != currentBinding) {
+            Toast.makeText(this, "Local project binding changed. No recipe was written.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val latestProfile = readRemoteProfile()
+        if (latestProfile == null || RemoteTaskRecipePolicy.profileBinding(latestProfile) != RemoteTaskRecipePolicy.profileBinding(destinationProfile) ||
+            latestProfile.host != destinationProfile.host || latestProfile.username != destinationProfile.username ||
+            latestProfile.port != destinationProfile.port || latestProfile.remotePath != destinationProfile.remotePath) {
+            Toast.makeText(this, "SSH profile identity changed. No recipe was written.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val validated = RemoteTaskRecipePolicy.parseCommands(latestProfile, commands.joinToString("\n"))
+        if (validated == null) {
+            Toast.makeText(this, "Stored commands are invalid for the destination SSH profile. No recipe was written.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val destinationCanonical = runCatching { destinationProject.canonicalFile }.getOrNull()
+        val resolvedDestination = destinationCanonical?.takeIf { it.isDirectory && it == destinationProject.absoluteFile }
+        if (resolvedDestination == null || !recipeDestinationAllowed(resolvedDestination)) {
+            Toast.makeText(this, "Destination project path is missing, not canonical, or outside the Ubuntu rootfs.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val destinationBinding = RemoteTaskRecipePolicy.projectBinding(resolvedDestination.canonicalPath)
+        val sameStore = replaceSourceInSameStore && resolvedDestination.canonicalPath == projectRoot.canonicalPath
+        if (replaceSourceInSameStore && !sameStore) {
+            Toast.makeText(this, "Rebind must stay on the current project store.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val destinationRecords = readRemoteRecipesFor(resolvedDestination.canonicalPath)
+        if (destinationRecords == null) {
+            Toast.makeText(this, "Destination recipe store is malformed or unreadable. Nothing was written.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!replaceSourceInSameStore && destinationRecords.size >= RemoteTaskRecipePolicy.MAX_RECIPES) {
+            Toast.makeText(this, "The destination project already has the maximum number of saved recipes.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val key = RemoteTaskRecipeKey.get()
+        val currentRecords = readRemoteRecipes()
+        val liveSource = currentRecords?.singleOrNull { it.id == source.id }
+        if (currentRecords == null || liveSource == null || liveSource != source) {
+            Toast.makeText(this, "Saved recipe data changed or could not be read safely. Nothing was written.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val liveCommands = runCatching {
+            if (replaceSourceInSameStore) RemoteTaskRecipePolicy.decryptForRebind(liveSource, currentBinding, latestProfile, key)
+            else RemoteTaskRecipePolicy.decrypt(liveSource, currentBinding, latestProfile, key)
+        }.getOrNull()
+        if (liveCommands == null || liveCommands != validated) {
+            Toast.makeText(this, "Recipe authentication failed or the reviewed commands changed. Nothing was written.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val updated = if (replaceSourceInSameStore) {
+            RemoteTaskRecipePolicy.rebind(
+                currentRecords, source.id, source.name, destinationBinding, latestProfile, validated,
+                System.currentTimeMillis(), key,
+            )
+        } else {
+            RemoteTaskRecipePolicy.save(
+                destinationRecords, source.name, destinationBinding, latestProfile, validated,
+                System.currentTimeMillis(), key,
+            )
+        }
+        if (updated == null) {
+            Toast.makeText(this, "The recipe could not be encrypted for the destination binding.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val written = if (sameStore) writeRemoteRecipes(updated)
+        else writeRemoteRecipesFor(resolvedDestination.canonicalPath, updated)
+        if (!written) {
+            Toast.makeText(this, "Recipe write failed. The source recipe was left unchanged.", Toast.LENGTH_LONG).show()
+            return
+        }
+        Toast.makeText(this,
+            if (replaceSourceInSameStore) "Recipe rebound to the current SSH profile. No remote command was run."
+            else "Recipe copied to the destination project. No remote command was run.",
+            Toast.LENGTH_LONG).show()
+    }
+
+    private fun currentRecipeProjectBinding(): String? = runCatching {
+        RemoteTaskRecipePolicy.projectBinding(projectRoot.canonicalPath)
+    }.getOrNull()
+
+    private fun recipeDestinationAllowed(destination: File): Boolean {
+        val root = env.rootfs.canonicalFile
+        val current = projectRoot.canonicalFile
+        return destination != current && (destination == root || destination.path.startsWith(root.path + File.separator))
+    }
+
+    private fun resolveRecipeCopyDestination(rawPath: String): File? = runCatching {
+        if (rawPath.isEmpty()) return null
+        val requested = File(rawPath)
+        val canonical = requested.canonicalFile
+        if (!canonical.isDirectory || canonical != requested.absoluteFile) return null
+        canonical.takeIf(::recipeDestinationAllowed)
+    }.getOrNull()
+
+    private fun readRemoteRecipesFor(canonicalProjectPath: String): List<RemoteTaskRecipePolicy.Record>? = runCatching {
+        RemoteTaskRecipePolicy.decodeStrict(getSharedPreferences("remote_task_recipes", MODE_PRIVATE)
+            .getString(canonicalProjectPath, "").orEmpty())
+    }.getOrNull()
+
+    private fun writeRemoteRecipesFor(canonicalProjectPath: String, records: List<RemoteTaskRecipePolicy.Record>): Boolean {
+        val encoded = RemoteTaskRecipePolicy.encode(records)
+        if (records.isNotEmpty() && encoded.isEmpty()) return false
+        return runCatching {
+            getSharedPreferences("remote_task_recipes", MODE_PRIVATE).edit()
+                .putString(canonicalProjectPath, encoded).commit()
+        }.getOrDefault(false)
     }
 
     private fun deleteRemoteRecipe(recipe: RemoteTaskRecipePolicy.Record) {

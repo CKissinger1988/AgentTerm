@@ -49,6 +49,41 @@ class RemoteTaskRecipePolicyTest {
         assertNull(RemoteTaskRecipePolicy.decodeStrict("broken\tstore"))
     }
 
+    @Test fun decryptForRebindUsesStoredProfileBindingWhileAcceptingDestinationProfile() {
+        val record = save()
+        val destination = profile.copy(host = "ci.example.org", remotePath = "/srv/projects/mobile")
+        assertNull(RemoteTaskRecipePolicy.decrypt(record, project, destination, key))
+        assertEquals(commands, RemoteTaskRecipePolicy.decryptForRebind(record, project, destination, key))
+        assertNull(RemoteTaskRecipePolicy.decryptForRebind(record, RemoteTaskRecipePolicy.projectBinding("/other/project"), destination, key))
+        val tampered = record.copy(encryptedCommands = record.encryptedCommands.reversed())
+        assertNull(RemoteTaskRecipePolicy.decryptForRebind(tampered, project, destination, key))
+        assertNull(RemoteTaskRecipePolicy.decryptForRebind(record.copy(iv = record.iv.reversed()), project, destination, key))
+        assertNull(RemoteTaskRecipePolicy.decryptForRebind(record, project, profile.copy(port = 0), key))
+    }
+
+    @Test fun rebindWritesFreshBindingsAndRetiresOldAuthentication() {
+        val record = save()
+        val destinationProfile = profile.copy(port = 22, remotePath = "/srv/projects/android")
+        val commands = RemoteTaskRecipePolicy.decryptForRebind(record, project, destinationProfile, key)!!
+        val rebound = RemoteTaskRecipePolicy.rebind(
+            listOf(record), record.id, record.name, project, destinationProfile, commands, 2, key)!!.single()
+        assertEquals(commands, RemoteTaskRecipePolicy.decrypt(rebound, project, destinationProfile, key))
+        assertNull(RemoteTaskRecipePolicy.decrypt(rebound, project, profile, key))
+        assertEquals(commands, RemoteTaskRecipePolicy.decrypt(record, project, profile, key))
+    }
+
+    @Test fun copiedRecordAuthenticatesOnlyWithNewProjectAndProfileBindings() {
+        val record = save("Portable checks")
+        val otherProject = RemoteTaskRecipePolicy.projectBinding("/data/user/0/dev.clydevibe/rootfs/root/other-project")
+        val destinationProfile = profile.copy(host = "deploy.example.org")
+        val commands = RemoteTaskRecipePolicy.decrypt(record, project, profile, key)!!
+        val copied = RemoteTaskRecipePolicy.save(emptyList(), record.name, otherProject, destinationProfile, commands, 3, key)!!.single()
+        assertEquals(commands, RemoteTaskRecipePolicy.decrypt(copied, otherProject, destinationProfile, key))
+        assertNull(RemoteTaskRecipePolicy.decrypt(copied, project, destinationProfile, key))
+        assertNull(RemoteTaskRecipePolicy.decrypt(copied, otherProject, profile, key))
+        assertEquals(commands, RemoteTaskRecipePolicy.decrypt(record, project, profile, key))
+    }
+
     @Test fun enforcesUniqueNamesAndProjectRecipeLimit() {
         var records = emptyList<RemoteTaskRecipePolicy.Record>()
         repeat(RemoteTaskRecipePolicy.MAX_RECIPES) { index ->

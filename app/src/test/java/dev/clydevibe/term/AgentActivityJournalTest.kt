@@ -58,4 +58,46 @@ class AgentActivityJournalTest {
         assertEquals(listOf(grok), AgentActivityJournal.filter(history, SessionKind.GROK, null, ""))
         assertEquals(listOf(freebuff), AgentActivityJournal.filter(history, null, null, "freebuff"))
     }
+
+    @Test fun recordsProcessObservationAndStillReadsLegacyRows() {
+        val observed = event(9).copy(processId = 4321, processRunning = true)
+        val ended = event(8).copy(type = AgentActivityJournal.Type.EXITED, exitCode = 0, processId = 4321, processRunning = false)
+        val encoded = AgentActivityJournal.encode(listOf(observed, ended))
+        assertEquals(listOf(observed, ended), AgentActivityJournal.decode(encoded))
+        assertTrue(encoded.contains("4321"))
+        val legacy = "7\tCODEX\tSTARTED\t1\tprofile-1\t-\t-\t-"
+        val loaded = AgentActivityJournal.decode(legacy)
+        assertEquals(1, loaded.size)
+        assertNull(loaded.first().processId)
+        assertNull(loaded.first().processRunning)
+        val dropped = AgentActivityJournal.append(emptyList(), event(3).copy(processId = 0, processRunning = true))
+        assertNull(dropped.first().processId)
+        assertNull(dropped.first().processRunning)
+        assertTrue(AgentActivityJournal.decode("7\tCODEX\tSTARTED\t1\tprofile-1\t-\t-\t-\t-\t1").isEmpty())
+        assertTrue(AgentActivityJournal.decode("7\tCODEX\tSTARTED\t1\tprofile-1\t-\t-\t-\t12\tmaybe").isEmpty())
+    }
+
+    @Test fun encodesDecodesStartTicksAndDropsMalformedEleventhField() {
+        val withTicks = event(10).copy(processId = 77, processRunning = true, processStartTicks = 4242L)
+        val encoded = AgentActivityJournal.encode(listOf(withTicks))
+        assertEquals(listOf(withTicks), AgentActivityJournal.decode(encoded))
+        assertTrue(encoded.endsWith("4242"))
+        val tenField = "8\tCODEX\tEXITED\t1\tprofile-1\t-\t0\t1000\t77\t0"
+        assertNull(AgentActivityJournal.decode(tenField).first().processStartTicks)
+        val validNeighbor = event(11)
+        val badTicks = "9\tCODEX\tSTARTED\t1\tprofile-1\t-\t-\t-\t77\t1\t0"
+        val good = AgentActivityJournal.encode(listOf(validNeighbor))
+        assertEquals(listOf(validNeighbor), AgentActivityJournal.decode("$badTicks\n$good"))
+        val noPidTicks = AgentActivityJournal.append(
+            emptyList(), event(4).copy(processId = null, processStartTicks = 99L),
+        )
+        assertNull(noPidTicks.first().processStartTicks)
+        val ticksWithoutPid = AgentActivityJournal.encode(
+            listOf(event(12).copy(processStartTicks = 99L)),
+        )
+        assertTrue(ticksWithoutPid.endsWith("-\t-\t-"))
+        assertNull(AgentActivityJournal.decode(ticksWithoutPid).first().processStartTicks)
+        val dashTicks = "13\tCODEX\tSTARTED\t1\tprofile-1\t-\t-\t-\t77\t1\t-"
+        assertNull(AgentActivityJournal.decode(dashTicks).first().processStartTicks)
+    }
 }

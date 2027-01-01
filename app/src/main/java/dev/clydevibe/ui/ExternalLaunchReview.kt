@@ -20,7 +20,7 @@ internal object ExternalLaunchReview {
     val voiceActions = setOf(
         "open_ide", "agent_center", "linux_desktop", "split_terminal", "database_workbench",
         "open_obd", "external_devices", "settings", "shortcuts", "new_opencode", "new_codex",
-        "new_claude", "new_shell", "obd_live", "obd_vin", "obd_readiness", "obd_stored",
+        "new_claude", "new_grok", "new_freebuff", "new_shell", "obd_live", "obd_vin", "obd_readiness", "obd_stored",
         "obd_pending", "obd_permanent", "obd_clear", "obd_log", "obd_stoplog", "obd_pids",
         "obd_freeze", "obd_monitor", "obd_stopmonitor", "calibration"
     )
