@@ -736,3 +736,6 @@ Tool observations can also include a per-project owner-declared target label for
 Project owners can select required system tools for IDE preflight. Missing system versions trigger an explicit continue-or-stop decision. This check does not establish project PATH resolution, provider sign-in or remote service availability.
 
 Required-tool preflight now checks executable name presence on the IDE command PATH without executing those resolved files or retaining paths. Presence does not verify tool behavior. Historical observations without PATH data remain unknown.
+
+### Progress — observed Gradle declarations
+Opt-in run environment observations can retain and compare bounded, typed declarations from the root gradle.properties file. Only AndroidX, non-transitive R, Gradle parallel/configuration-cache/worker-count and Kotlin style settings are included. Missing or unreadable files remain explicit. Effective settings, overrides and other build systems are not verified by this observation.
