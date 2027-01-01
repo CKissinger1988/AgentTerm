@@ -17,5 +17,6 @@ internal object ToolchainPacks {
         Pack("cloud", "Cloud tools", "rclone; configure providers separately"),
         Pack("remote", "Remote SSH", "OpenSSH client and rsync; host approval remains interactive"),
     )
+    fun checkCommand(id: String): String? = all.firstOrNull { it.id == id }?.let { "check ${it.id}" }
     fun installCommand(id: String): String? = all.firstOrNull { it.id == id }?.let { "clydevibe-tools install ${it.id}" }
 }
