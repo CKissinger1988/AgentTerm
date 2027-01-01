@@ -251,9 +251,12 @@ class EnvironmentWorkbenchActivity : Activity() {
             .setItems(packs.map { "${it.label} — ${it.description}" }.toTypedArray()) { _, index ->
                 val pack = packs.getOrNull(index) ?: return@setItems
                 AlertDialog.Builder(this)
-                    .setTitle("Install ${pack.label}?")
+                    .setTitle("${pack.label} toolchain")
                     .setMessage("${pack.description}\n\nDownloads and package changes happen inside the shared Ubuntu PRoot environment, not Android. A separate Linux terminal shows progress and remains available when this workbench closes. Avoid running concurrent package installers.")
                     .setNegativeButton("Cancel", null)
+                    .setNeutralButton("Check presence") { _, _ ->
+                        ToolchainPacks.checkCommand(pack.id)?.let(::runTool)
+                    }
                     .setPositiveButton("Install") { _, _ -> startToolchainInstall(pack.id) }
                     .show()
             }

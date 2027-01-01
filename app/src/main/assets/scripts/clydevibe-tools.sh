@@ -1,7 +1,7 @@
 #!/bin/sh
 # Ubuntu developer toolchain packs. Select the profiles required by each workspace.
 set -e
-usage() { echo "clydevibe-tools doctor | list | install core|lazygit|web|python|native|go|rust|java|database|mcp|llama|cloud|remote|all | update"; }
+usage() { echo "clydevibe-tools doctor | list | check PROFILE | install core|lazygit|web|python|native|go|rust|java|database|mcp|llama|cloud|remote|all | update"; }
 pkg() { clydevibe-pkg install "$@"; }
 install_lazygit() {
   command -v lazygit >/dev/null 2>&1 && return 0
@@ -23,6 +23,50 @@ install_lazygit() {
   tar -xzf "$tmp/$archive" -C "$tmp" lazygit
   install -m 755 "$tmp/lazygit" /usr/local/bin/lazygit
   rm -rf "$tmp"
+}
+check_profile() {
+  if [ "$1" = all ]; then
+    failed=0
+    for p in core web python native go rust java database mcp cloud remote; do
+      if (check_profile "$p"); then :; else failed=1; fi
+    done
+    [ "$failed" -eq 0 ]
+    return
+  fi
+  case "$1" in
+    core) tools="git git-lfs ssh gh micro nvim tmux fzf fdfind rg jq yq batcat tree htop lazygit" ;;
+    lazygit) tools="lazygit" ;;
+    web) tools="node npm pnpm tsc vite" ;;
+    python) tools="python3 pip3";;
+    native) tools="gcc g++ clang cmake ninja make pkg-config gdb" ;;
+    go) tools="go" ;;
+    rust) tools="rustc cargo" ;;
+    java) tools="java javac gradle mvn" ;;
+    database) tools="sqlite3 psql mariadb redis-cli" ;;
+    mcp) tools="python3 node" ;;
+    llama) tools="gcc g++ cmake ninja git llama-server llama-cli" ;;
+    cloud) tools="rclone" ;;
+    remote) tools="ssh ssh-keygen rsync" ;;
+    *) usage >&2; return 2 ;;
+  esac
+  printf 'Command presence for %s (versions and package health unverified):\n' "$1"
+  missing=0
+  for tool in $tools; do
+    if command -v "$tool" >/dev/null 2>&1; then printf '[present] %s\n' "$tool"
+    else printf '[missing] %s\n' "$tool"; missing=1; fi
+  done
+  case "$1" in
+    python|mcp)
+      if [ "$1" = python ]; then managed=/opt/clydevibe/python/bin/uv
+      else managed=/opt/clydevibe/mcp/bin/mcp; fi
+      if [ -x "$managed" ]; then printf '[present] managed %s\n' "${managed##*/}"
+      else printf '[missing] managed %s\n' "${managed##*/}"; missing=1; fi
+      if [ "$1" = mcp ]; then
+        if [ -x /opt/clydevibe/mcp/bin/uv ]; then printf '[present] managed uv\n'
+        else printf '[missing] managed uv\n'; missing=1; fi
+      fi ;;
+  esac
+  [ "$missing" -eq 0 ]
 }
 install_profile() {
   case "$1" in
@@ -81,6 +125,7 @@ case "$cmd" in
     done
     echo "Toolchain profiles: core web python native go rust java database mcp llama cloud remote"
     ;;
+  check) [ "$#" -eq 2 ] || { usage; exit 2; }; check_profile "$2" ;;
   install) [ "$#" -eq 2 ] || { usage; exit 2; }; if [ "$2" = lazygit ]; then install_lazygit; else install_profile "$2"; fi ;;
   update) clydevibe-update ;;
   help|-h|--help) usage ;;

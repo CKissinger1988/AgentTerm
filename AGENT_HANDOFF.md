@@ -533,3 +533,6 @@ Added reviewed local/remote HEAD comparison with bounded output parsing and test
 - Exact-head Android CI passed and PRs #437–461 merged sequentially as of this checkpoint; #456 initial NDK archive download failed, rerun succeeded. Latest verified merge #461 d18956a. PRs #462–466 published with exact verified trees and queued for CI/merge. Continue independent slices while tests run. No hardware or stable release acceptance claimed.
 ### Remote Git status summary
 Added reviewed aggregate remote Git status counts and bounded parsing tests. A local temporary Git fixture verified staged/unstaged/untracked aggregation. No remote host was contacted. Diff check passed; Android CI and authorized-host validation remain required.
+
+### Linux toolchain pack checks
+Added read-only per-pack command presence checks in the Linux helper and workbench. Runtime revision 19 refreshes the managed helper. Shell syntax and two host fixture tests passed, including proof that the checked executable is not run. Android CI and runtime acceptance remain required.
