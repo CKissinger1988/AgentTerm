@@ -71,6 +71,21 @@ class PreviewSourceNavigationMappingTest {
         )
     }
 
+    @Test fun preservesOriginalColumnAtMappedSegment() {
+        write("app.ts")
+        File(temporary.root, "app.js").writeText("//# sourceMappingURL=app.js.map\n")
+        val first = "AAAA"
+        val second = encodeVLQ(5) + encodeVLQ(0) + encodeVLQ(2) + encodeVLQ(7)
+        File(temporary.root, "app.js.map").writeText(
+            """{"version":3,"sources":["app.ts"],"mappings":"$first,$second"}"""
+        )
+        val content = File(temporary.root, "app.js").readText()
+        assertEquals(PreviewSourceNavigation.MappedOriginalPosition("app.ts", 1, 1),
+            PreviewSourceNavigation.mapGeneratedPosition(temporary.root, "app.js", content, 1, 5))
+        assertEquals(PreviewSourceNavigation.MappedOriginalPosition("app.ts", 3, 8),
+            PreviewSourceNavigation.mapGeneratedPosition(temporary.root, "app.js", content, 1, 6))
+    }
+
     @Test fun selectsGreatestGeneratedColumnNotExceedingRequest() {
         write("app.ts")
         val second = encodeVLQ(5) + encodeVLQ(0) + encodeVLQ(0) + encodeVLQ(0)

@@ -351,3 +351,8 @@ Before editing, inspect git status, worktrees, remote state, active claims and t
 - Branch feature/task-dependency-impact follows PR #425 head 745817f8caa67afdee64af73b66f8b5f46456cef. Adds a read-only task dependency preview with transitive prerequisites and dependents, shortest link depth, and task states. Direct incomplete prerequisites remain the dispatch blockers.
 - Tests cover diamond graphs, cycles, missing tasks and stale entries. Local diff check pending final commit. Android CI required. No device acceptance claimed.
 - Next: verify #425 CI and merge, then verify and merge the dependency preview. Continue the remaining mandatory roadmap. Luna handles read-only review and fetching.
+
+## Source map columns — 2027-01-01
+- Branch fix/source-map-original-column follows PR #426. Preserve the original UTF-16 column from version-3 mappings and navigate the editor to that column, clamped to the actual line. Both regular and index maps use the same mapping result.
+- Added a mapping test for nonzero original line and column. git diff --check passed. Android CI required. This maps generated positions only, with no claim of rendered pixel or dynamic route mapping.
+- Next: merge #425 and #426 after exact-head CI, then verify this branch. Continue roadmap implementation.

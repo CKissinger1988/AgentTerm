@@ -7,7 +7,7 @@ import java.io.File
 internal object SourceMapV3Mapping {
     private const val BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
-    data class MappedOriginal(val sourceRelative: String, val lineOneBased: Int)
+    data class MappedOriginal(val sourceRelative: String, val lineOneBased: Int, val columnOneBased: Int)
 
     fun decodeVLQ(mappings: String, startIndex: IntArray): Int? {
         var result = 0L
@@ -44,10 +44,10 @@ internal object SourceMapV3Mapping {
         if (map.has("names") && names == null) return null
         val match = findMapping(mappings, generatedLine, generatedColumn, sources.length(), names?.length() ?: 0) ?: return null
         val relative = resolveSource(map, mapRelative, match.sourceIndex, root) ?: return null
-        return MappedOriginal(relative, match.originalLine + 1)
+        return MappedOriginal(relative, match.originalLine + 1, match.originalColumn + 1)
     }
 
-    private data class MappingMatch(val sourceIndex: Int, val originalLine: Int)
+    private data class MappingMatch(val sourceIndex: Int, val originalLine: Int, val originalColumn: Int)
 
     private fun segmentDelimiter(mappings: String, index: Int): Boolean =
         index >= mappings.length || mappings[index] == ',' || mappings[index] == ';'
@@ -87,12 +87,12 @@ internal object SourceMapV3Mapping {
             if (!segmentDelimiter(mappings, cursor[0])) {
                 source = addWithin(source, decodeVLQ(mappings, cursor) ?: return null, sourceCount - 1) ?: return null
                 originalLine = addWithin(originalLine, decodeVLQ(mappings, cursor) ?: return null, 1_000_000) ?: return null
-                originalColumn = addWithin(originalColumn, decodeVLQ(mappings, cursor) ?: return null, Int.MAX_VALUE) ?: return null
+                originalColumn = addWithin(originalColumn, decodeVLQ(mappings, cursor) ?: return null, 1_000_000) ?: return null
                 if (!segmentDelimiter(mappings, cursor[0])) {
                     name = addWithin(name, decodeVLQ(mappings, cursor) ?: return null, nameCount - 1) ?: return null
                     if (!segmentDelimiter(mappings, cursor[0])) return null
                 }
-                mapped = MappingMatch(source, originalLine)
+                mapped = MappingMatch(source, originalLine, originalColumn)
             }
             if (line == generatedLine && generated <= generatedColumn) best = mapped
             if (cursor[0] < mappings.length && mappings[cursor[0]] == ',') {

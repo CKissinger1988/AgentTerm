@@ -516,7 +516,7 @@ internal object PreviewSourceNavigation {
         }
     }
 
-    data class MappedOriginalPosition(val sourceRelative: String, val line: Int)
+    data class MappedOriginalPosition(val sourceRelative: String, val line: Int, val column: Int = 1)
 
     /**
      * Maps a 1-based generated line/column through a trailing local version-3 source map.
@@ -621,7 +621,7 @@ internal object PreviewSourceNavigation {
                 sectionCoords.second,
                 ::resolveMappedSource,
             ) ?: return null
-            return MappedOriginalPosition(mapped.sourceRelative, mapped.lineOneBased)
+            return MappedOriginalPosition(mapped.sourceRelative, mapped.lineOneBased, mapped.columnOneBased)
         }
         val mapped = SourceMapV3Mapping.lookupInRegularMap(
             map,
@@ -631,7 +631,7 @@ internal object PreviewSourceNavigation {
             generatedColumn,
             ::resolveMappedSource,
         ) ?: return null
-        return MappedOriginalPosition(mapped.sourceRelative, mapped.lineOneBased)
+        return MappedOriginalPosition(mapped.sourceRelative, mapped.lineOneBased, mapped.columnOneBased)
     }
 
     private fun jsonWholeInt(json: JSONObject, key: String): Int? {
