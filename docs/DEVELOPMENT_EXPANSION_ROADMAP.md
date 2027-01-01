@@ -757,3 +757,5 @@ The Android panel can query an explicitly entered authorized ADB serial and appl
 
 ### Progress — configured tool readiness in task inbox
 Task preparation now includes local required-tool PATH observations for the resolved destination directory, when configured. Missing, present and unknown values are distinguished; the configured tool set is rechecked before paste. No tool resolution or active PTY/remote readiness is asserted, and dispatch remains explicitly owner-controlled.
+### Progress — recent provider failure hints
+Handoff review can show a category inferred from a bounded individual terminal output line within the last two minutes. Control sequences that move the cursor and oversized lines are excluded. Raw output is not persisted. A hint cannot trigger cooldown, dispatch or retry and requires explicit owner review.

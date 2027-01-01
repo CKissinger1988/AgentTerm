@@ -12,19 +12,20 @@ object ProviderFailoverPolicy {
         val cooldownUntilMs: Long = 0L,
     )
 
+    private val quota = listOf(
+        Regex("\\b(?:usage|rate|request|message|token) limit\\b.*\\b(?:reached|exceeded)\\b"),
+        Regex("\\bexceeded (?:the |your )?(?:usage|rate|request|message|token) limit\\b"),
+        Regex("\\b(?:quota|credits?) (?:has been |was )?(?:exceeded|exhausted)\\b"),
+        Regex("\\binsufficient[_ ]quota\\b"),
+        Regex("\\b429\\b.*\\b(?:quota|rate|usage|limit)\\b"),
+        Regex("\\btoo many requests\\b.*\\b(?:quota|limit|try again later)\\b"),
+        Regex("\\b(?:plan|billing) limit(?: has been| was)?\\s+(?:reached|exceeded|exhausted)\\b"),
+        Regex("\\b(?:reached|exceeded|exhausted)\\s+(?:the |your )?(?:plan|billing) limit\\b"),
+    )
+
     fun classify(message: String): FailureClass {
         val value = message.trim().lowercase()
         if (value.isEmpty()) return FailureClass.UNKNOWN
-        val quota = listOf(
-            Regex("\\b(?:usage|rate|request|message|token) limit\\b.*\\b(?:reached|exceeded)\\b"),
-            Regex("\\bexceeded (?:the |your )?(?:usage|rate|request|message|token) limit\\b"),
-            Regex("\\b(?:quota|credits?) (?:has been |was )?(?:exceeded|exhausted)\\b"),
-            Regex("\\binsufficient[_ ]quota\\b"),
-            Regex("\\b429\\b.*\\b(?:quota|rate|usage|limit)\\b"),
-            Regex("\\btoo many requests\\b.*\\b(?:quota|limit|try again later)\\b"),
-            Regex("\\b(?:plan|billing) limit(?: has been| was)?\\s+(?:reached|exceeded|exhausted)\\b"),
-            Regex("\\b(?:reached|exceeded|exhausted)\\s+(?:the |your )?(?:plan|billing) limit\\b"),
-        )
         if (quota.any { it.containsMatchIn(value) }) return FailureClass.QUOTA
         if (listOf("unauthorized", "authentication required", "login required", "invalid api key").any(value::contains))
             return FailureClass.AUTHENTICATION
