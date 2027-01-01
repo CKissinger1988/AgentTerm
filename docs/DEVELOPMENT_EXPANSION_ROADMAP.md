@@ -767,3 +767,6 @@ The workspace dashboard offers one next action based on local Linux installation
 
 ### Progress — workspace session stop controls
 Terminal workspaces now support selecting running sessions within a group and reviewing an explicit stop request. The request checks the persisted profile identity, process start timestamp and workspace again before stopping each session. Changed or exited sessions are skipped. This interrupts selected PTYs and may lose unsaved work. It does not restore process state or stop sessions in other groups. Android CI and physical acceptance remain required.
+
+### Progress — pinned reviewed worktree merges
+Managed-worktree merge confirmation now binds source and target commit IDs and target branch, renders an exact commit-pair diff summary, and checks these identities and clean status again before merging the pinned source. This is a point-in-time guard, not a cross-process Git lock. The source worktree and branch remain available.
