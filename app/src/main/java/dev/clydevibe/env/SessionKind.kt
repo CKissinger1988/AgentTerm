@@ -6,4 +6,6 @@ enum class SessionKind(val label: String, val initCmd: String?) {
     CODEX("codex", "codex"),
     CLAUDE("claude", "claude"),
     OPENCODE("opencode", "opencode"),
+    GROK("grok", "grok"),
+    FREEBUFF("freebuff", "freebuff"),
 }

@@ -5,7 +5,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 ## Non-negotiable product constraints
 
 - Keep the interactive Linux CLI terminal first-class and persistent.
-- Keep OpenCode, Codex, Claude Code CLI, and ordinary shell sessions available as native sessions.
+- Keep OpenCode, Codex, Claude Code CLI, Grok, Freebuff, and ordinary shell sessions available as native sessions.
 - Native project tools complement the CLI; they must not silently replace, terminate, or hide an agent's terminal.
 - Keep the phone experience usable while exposing richer resizable, keyboard-and-mouse workflows in DeX.
 - Use compact, low-profile controls, a slim activity rail, and collapsible panels. Avoid oversized tile/button interfaces.
@@ -16,11 +16,13 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 ### Phase 1 — Agent Operations Center
 **Implemented baseline**
-- Live list of persistent OpenCode, Codex, and Claude Code sessions owned by TerminalService.
+- Live list of persistent OpenCode, Codex, Claude Code, Grok, and Freebuff sessions owned by TerminalService.
 - Start additional agents without replacing the active terminal; switch to a selected session; close an individual session with confirmation.
 - Multi-agent dispatch remains available.
 - Named workspace groups, custom workspace catalog persistence, and per-project panel/split layout restoration.
 - Command palette entry points for common project and agent actions.
+
+**Implemented next slice:** Grok and Freebuff are native session kinds alongside OpenCode, Codex, Claude Code, and shell. Setup, workspace migration, and update install their official CLIs. New-session menus, defaults, profiles, shortcuts, voice routes, worktree launch, multi-agent dispatch, compaction, and peer review include both agents. Freebuff profile launch does not pass `--model`, because that CLI selects models itself. Galaxy/DeX acceptance of these sessions remains open.
 
 **Implemented next slice:** persistent per-agent task title, queued/in-progress/blocked/needs-review/complete state, notes, update time, and multi-agent dispatch tracking. Task metadata survives app-process recreation without touching the agent PTY.
 
@@ -282,7 +284,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Push-to-talk dictation in terminal and source editor using Android's selected recognition provider.
 - Opt-in foreground wake listener for “Hey Clyde”, with visible ongoing microphone notification and stop action.
 - Uses Android on-device speech recognition when available, otherwise the configured speech-recognition provider with offline preference; this is an app-local listener, not a replacement for Google Assistant's system hotword.
-- Allow-listed voice routing for IDE navigation, OBD workbench, external devices, settings, shortcuts, and new OpenCode/Codex/Claude/Shell sessions.
+- Allow-listed voice routing for IDE navigation, OBD workbench, external devices, settings, shortcuts, and new OpenCode/Codex/Claude/Grok/Freebuff/Shell sessions.
 - Build/test speech routes open the reviewable project workbench; they do not execute a build without user interaction.
 - Unrecognized speech remains editable dictation; it is never silently executed as a shell command.
 - Wake listener can pause while the user dictates a full command and resume afterward.

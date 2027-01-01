@@ -203,7 +203,7 @@ class TerminalService : Service(), TerminalSession.Listener {
         state: AgentTaskState,
         notes: String? = null,
     ) {
-        if (session !in sessions || session.kind !in setOf(SessionKind.OPENCODE, SessionKind.CODEX, SessionKind.CLAUDE)) return
+        if (session !in sessions || !AgentActivityJournal.isAgent(session.kind)) return
         val normalizedTitle = title?.trim()?.take(160)?.takeIf { it.isNotEmpty() }
         if (normalizedTitle == null || state == AgentTaskState.IDLE) {
             session.taskTitle = null

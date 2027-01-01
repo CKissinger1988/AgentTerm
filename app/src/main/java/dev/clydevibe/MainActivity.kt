@@ -458,6 +458,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             "new_opencode" -> openSession(SessionKind.OPENCODE)
             "new_codex" -> openSession(SessionKind.CODEX)
             "new_claude" -> openSession(SessionKind.CLAUDE)
+            "new_grok" -> openSession(SessionKind.GROK)
+            "new_freebuff" -> openSession(SessionKind.FREEBUFF)
             "new_shell" -> openSession(SessionKind.SHELL)
             "obd_live" -> openObdVoiceAction("live")
             "obd_vin" -> openObdVoiceAction("vin")
@@ -734,6 +736,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             VoiceCommandRouter.Action.NEW_OPENCODE -> { VoiceFeedback.speak(this, "Starting a new OpenCode session."); openSession(SessionKind.OPENCODE); false }
             VoiceCommandRouter.Action.NEW_CODEX -> { VoiceFeedback.speak(this, "Starting a new Codex session."); openSession(SessionKind.CODEX); false }
             VoiceCommandRouter.Action.NEW_CLAUDE -> { VoiceFeedback.speak(this, "Starting a new Claude Code session."); openSession(SessionKind.CLAUDE); false }
+            VoiceCommandRouter.Action.NEW_GROK -> { VoiceFeedback.speak(this, "Starting a new Grok session."); openSession(SessionKind.GROK); false }
+            VoiceCommandRouter.Action.NEW_FREEBUFF -> { VoiceFeedback.speak(this, "Starting a new Freebuff session."); openSession(SessionKind.FREEBUFF); false }
             VoiceCommandRouter.Action.NEW_SHELL -> { VoiceFeedback.speak(this, "Starting a new shell session."); openSession(SessionKind.SHELL); false }
             VoiceCommandRouter.Action.DISCOVER_SUPPORTED_PIDS -> { openObdVoiceAction("pids"); false }
             VoiceCommandRouter.Action.READ_FREEZE_FRAME -> { openObdVoiceAction("freeze"); false }
@@ -963,6 +967,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     val kind = when (env.defaultSessionKind) {
                         SessionKind.CODEX.name -> SessionKind.CODEX
                         SessionKind.CLAUDE.name -> SessionKind.CLAUDE
+                        SessionKind.GROK.name -> SessionKind.GROK
+                        SessionKind.FREEBUFF.name -> SessionKind.FREEBUFF
                         SessionKind.SHELL.name -> SessionKind.SHELL
                         else -> SessionKind.OPENCODE
                     }
@@ -1473,7 +1479,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         ) { showSettingsDialog() }
         val agentsContent = sectionContent(
             "AI agents",
-            "Choose OpenCode, Codex CLI, Claude Code CLI, or Shell and manage persistent agent profiles.",
+            "Choose OpenCode, Codex CLI, Claude Code CLI, Grok, Freebuff, or Shell and manage persistent agent profiles.",
             "Manage agent profiles",
         ) { showSettingsDialog() }
 
@@ -1975,7 +1981,7 @@ jobs:
             "‹" -> "Switch to the previous session tab."
             "›" -> "Switch to the next session tab."
             "✦" -> "Open the AI coding command center."
-            "+" -> "Create a shell, OpenCode, Codex, or Claude Code session."
+            "+" -> "Create a shell, OpenCode, Codex, Claude Code, Grok, or Freebuff session."
             "⋮" -> "Open ClydeVibe menu and settings."
             else -> label
         }
@@ -2278,7 +2284,7 @@ jobs:
         })
         val agent = android.widget.Spinner(this).apply {
             adapter = android.widget.ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
-                arrayOf("OpenCode 2 (recommended)", "Codex CLI", "Claude Code CLI", "Shell only"))
+                arrayOf("OpenCode 2 (recommended)", "Codex CLI", "Claude Code CLI", "Grok CLI", "Freebuff CLI", "Shell only"))
             setSelection(0)
         }
         panel.addView(agent, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -2345,7 +2351,9 @@ jobs:
                 val kind = when (agent.selectedItemPosition) {
                     1 -> SessionKind.CODEX
                     2 -> SessionKind.CLAUDE
-                    3 -> SessionKind.SHELL
+                    3 -> SessionKind.GROK
+                    4 -> SessionKind.FREEBUFF
+                    5 -> SessionKind.SHELL
                     else -> SessionKind.OPENCODE
                 }
                 env.defaultSessionKind = kind.name
@@ -2550,6 +2558,8 @@ jobs:
                     SessionKind.OPENCODE -> "OC"
                     SessionKind.CODEX -> "CX"
                     SessionKind.CLAUDE -> "CL"
+                    SessionKind.GROK -> "GR"
+                    SessionKind.FREEBUFF -> "FB"
                     SessionKind.SHELL -> "SH"
                 }
                 val active = s === current
@@ -2599,6 +2609,8 @@ jobs:
                 SessionKind.OPENCODE -> "OPENCODE"
                 SessionKind.CODEX -> "CODEX"
                 SessionKind.CLAUDE -> "CLAUDE"
+                SessionKind.GROK -> "GROK"
+                SessionKind.FREEBUFF -> "FREEBUFF"
                 SessionKind.SHELL -> "SHELL"
             }
             val item = TextView(this).apply {
@@ -2690,20 +2702,28 @@ jobs:
         m.menu.add(0, 3, 0, "New OpenCode tab")
         m.menu.add(0, 2, 1, "New Codex tab")
         m.menu.add(0, 7, 2, "New Claude Code tab")
-        m.menu.add(0, 1, 3, "New shell")
-        m.menu.add(0, 4, 4, "Set OpenCode as default")
-        m.menu.add(0, 5, 5, "Set Codex as default")
-        m.menu.add(0, 8, 6, "Set Claude Code as default")
-        m.menu.add(0, 6, 7, "Set Shell as default")
+        m.menu.add(0, 9, 3, "New Grok tab")
+        m.menu.add(0, 10, 4, "New Freebuff tab")
+        m.menu.add(0, 1, 5, "New shell")
+        m.menu.add(0, 4, 6, "Set OpenCode as default")
+        m.menu.add(0, 5, 7, "Set Codex as default")
+        m.menu.add(0, 8, 8, "Set Claude Code as default")
+        m.menu.add(0, 11, 9, "Set Grok as default")
+        m.menu.add(0, 12, 10, "Set Freebuff as default")
+        m.menu.add(0, 6, 11, "Set Shell as default")
         m.setOnMenuItemClickListener {
             when (it.itemId) {
                 1 -> openSession(SessionKind.SHELL)
                 2 -> openSession(SessionKind.CODEX)
                 3 -> openSession(SessionKind.OPENCODE)
                 7 -> openSession(SessionKind.CLAUDE)
+                9 -> openSession(SessionKind.GROK)
+                10 -> openSession(SessionKind.FREEBUFF)
                 4 -> { env.defaultSessionKind = SessionKind.OPENCODE.name; Toast.makeText(this, "Default: OpenCode", Toast.LENGTH_SHORT).show() }
                 5 -> { env.defaultSessionKind = SessionKind.CODEX.name; Toast.makeText(this, "Default: Codex", Toast.LENGTH_SHORT).show() }
                 8 -> { env.defaultSessionKind = SessionKind.CLAUDE.name; Toast.makeText(this, "Default: Claude Code", Toast.LENGTH_SHORT).show() }
+                11 -> { env.defaultSessionKind = SessionKind.GROK.name; Toast.makeText(this, "Default: Grok", Toast.LENGTH_SHORT).show() }
+                12 -> { env.defaultSessionKind = SessionKind.FREEBUFF.name; Toast.makeText(this, "Default: Freebuff", Toast.LENGTH_SHORT).show() }
                 6 -> { env.defaultSessionKind = SessionKind.SHELL.name; Toast.makeText(this, "Default: Shell", Toast.LENGTH_SHORT).show() }
             }
             true
@@ -3128,18 +3148,18 @@ jobs:
         }
 
         section("AI context", "Reduce prompt usage by summarizing older conversation history.")
-        row("Compact active agent chat", "Send /compact to the current OpenCode, Codex or Claude Code session. This asks the agent to summarize older context and continue with a smaller history.") {
+        row("Compact active agent chat", "Send /compact to the current OpenCode, Codex, Claude Code, Grok or Freebuff session. This asks the agent to summarize older context and continue with a smaller history.") {
             when (current?.kind) {
-                SessionKind.OPENCODE, SessionKind.CODEX, SessionKind.CLAUDE -> {
+                SessionKind.OPENCODE, SessionKind.CODEX, SessionKind.CLAUDE, SessionKind.GROK, SessionKind.FREEBUFF -> {
                     termView.sendRaw("/compact\r")
                     Toast.makeText(this, "Context compaction requested", Toast.LENGTH_SHORT).show()
                 }
-                else -> Toast.makeText(this, "Open an OpenCode, Codex or Claude Code chat first.", Toast.LENGTH_LONG).show()
+                else -> Toast.makeText(this, "Open an OpenCode, Codex, Claude Code, Grok or Freebuff chat first.", Toast.LENGTH_LONG).show()
             }
         }
 
         section("AI agents", "Profiles and instructions are saved on this device and survive app and Linux environment updates.")
-        row("Agent profiles & instructions", "Create named OpenCode, Codex, Claude Code or shell profiles with a project folder, model and reusable AGENTS.md instructions.") {
+        row("Agent profiles & instructions", "Create named OpenCode, Codex, Claude Code, Grok, Freebuff or shell profiles with a project folder, model and reusable AGENTS.md instructions.") {
             showAgentProfilesDialog()
         }
 
@@ -3150,9 +3170,9 @@ jobs:
         }
 
         section("AI agents", "Choose which terminal session opens by default.")
-        row("Default agent: ${runCatching { SessionKind.valueOf(env.defaultSessionKind).label }.getOrDefault("OpenCode")}", "OpenCode is recommended; Codex, Claude Code and Shell remain available.") {
-            val choices = arrayOf("OpenCode", "Codex", "Claude Code", "Shell")
-            val kinds = arrayOf(SessionKind.OPENCODE, SessionKind.CODEX, SessionKind.CLAUDE, SessionKind.SHELL)
+        row("Default agent: ${runCatching { SessionKind.valueOf(env.defaultSessionKind).label }.getOrDefault("OpenCode")}", "OpenCode is recommended; Codex, Claude Code, Grok, Freebuff and Shell remain available.") {
+            val choices = arrayOf("OpenCode", "Codex", "Claude Code", "Grok", "Freebuff", "Shell")
+            val kinds = arrayOf(SessionKind.OPENCODE, SessionKind.CODEX, SessionKind.CLAUDE, SessionKind.GROK, SessionKind.FREEBUFF, SessionKind.SHELL)
             val selected = kinds.indexOfFirst { it.name == env.defaultSessionKind }.coerceAtLeast(0)
             AlertDialog.Builder(this)
                 .setTitle("Default session")
@@ -3168,7 +3188,7 @@ jobs:
             env.autoUpdate = it
         }
         row("Update channel", "Current: ${env.updateChannel}. AUTO follows the installed build; ALPHA or STABLE pins the update track. Same-signer checks always apply.") { showUpdateChannelDialog() }
-        row("Update everything now", "Update Ubuntu packages, OpenCode, Codex and Claude Code when newer versions are available, and check for a ClydeVibe update.") { updateEverything() }
+        row("Update everything now", "Update Ubuntu packages, OpenCode, Codex, Claude Code, Grok and Freebuff when newer versions are available, and check for a ClydeVibe update.") { updateEverything() }
 
         section("Devices", "Connect external serial hardware and manage Android device settings.")
         row("USB / Bluetooth external devices", "Connect USB serial, Bluetooth SPP or BLE UART adapters.") { showExternalDevices() }
@@ -3261,13 +3281,15 @@ jobs:
         if (session == null) {
             AlertDialog.Builder(this)
                 .setTitle("Vibe coding")
-                .setItems(arrayOf("Agent operations center", "Open OpenCode", "Open Codex", "Open Claude", "Multi-agent dispatch")) { _, which ->
+                .setItems(arrayOf("Agent operations center", "Open OpenCode", "Open Codex", "Open Claude", "Open Grok", "Open Freebuff", "Multi-agent dispatch")) { _, which ->
                     when (which) {
                         0 -> showAgentOperationsCenter()
                         1 -> openSession(SessionKind.OPENCODE)
                         2 -> openSession(SessionKind.CODEX)
                         3 -> openSession(SessionKind.CLAUDE)
-                        4 -> showMultiAgentDispatchDialog()
+                        4 -> openSession(SessionKind.GROK)
+                        5 -> openSession(SessionKind.FREEBUFF)
+                        6 -> showMultiAgentDispatchDialog()
                     }
                 }
                 .setNegativeButton("Cancel", null)
@@ -3702,6 +3724,8 @@ jobs:
             "OpenCode" to SessionKind.OPENCODE,
             "Codex" to SessionKind.CODEX,
             "Claude" to SessionKind.CLAUDE,
+            "Grok" to SessionKind.GROK,
+            "Freebuff" to SessionKind.FREEBUFF,
         )
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -3806,7 +3830,7 @@ jobs:
         panel.addView(header)
         if (sessions.isEmpty()) {
             panel.addView(TextView(this).apply {
-                text = "No agent sessions yet. Start OpenCode, Codex, or Claude above. Sessions continue running in the background when you leave this screen."
+                text = "No agent sessions yet. Start OpenCode, Codex, Claude, Grok, or Freebuff above. Sessions continue running in the background when you leave this screen."
                 textSize = 12f
                 setTextColor(0xffa9b8c9.toInt())
                 setPadding(0, (8 * dp).toInt(), 0, (12 * dp).toInt())
@@ -4156,6 +4180,8 @@ jobs:
         starter("＋ OpenCode", SessionKind.OPENCODE)
         starter("＋ Codex", SessionKind.CODEX)
         starter("＋ Claude", SessionKind.CLAUDE)
+        starter("＋ Grok", SessionKind.GROK)
+        starter("＋ Freebuff", SessionKind.FREEBUFF)
         form.addView(starters)
         val prompt = EditText(this).apply {
             hint = "Describe the task to delegate to selected agents"
@@ -4260,7 +4286,7 @@ jobs:
     }
 
     private fun isAgentSession(session: TerminalSession): Boolean =
-        session.isRunning && (session.kind == SessionKind.OPENCODE || session.kind == SessionKind.CODEX || session.kind == SessionKind.CLAUDE)
+        session.isRunning && session.kind != SessionKind.SHELL
 
     private fun showSendTextDialog() {
         val input = EditText(this).apply {
@@ -4526,9 +4552,9 @@ jobs:
             return edit
         }
         val name = field("Profile name", existing?.name.orEmpty())
-        val agent = field("Agent: OPENCODE, CODEX, CLAUDE or SHELL", existing?.agent ?: "OPENCODE")
+        val agent = field("Agent: OPENCODE, CODEX, CLAUDE, GROK, FREEBUFF or SHELL", existing?.agent ?: "OPENCODE")
         val project = field("Absolute project folder (e.g. /root/projects/app)", existing?.projectPath ?: "/root")
-        val model = field("Model (optional)", existing?.model.orEmpty())
+        val model = field("Model (optional; Freebuff uses its own picker)", existing?.model.orEmpty())
         val instructions = field("Persistent project instructions", existing?.instructions.orEmpty(), true)
         AlertDialog.Builder(this)
             .setTitle(if (existing == null) "Create agent profile" else "Edit agent profile")
@@ -4538,7 +4564,7 @@ jobs:
                 val profileName = name.text.toString().trim()
                 val agentName = agent.text.toString().trim().uppercase()
                 val projectPath = project.text.toString().trim()
-                if (profileName.isBlank() || agentName !in setOf("OPENCODE", "CODEX", "CLAUDE", "SHELL") ||
+                if (profileName.isBlank() || agentName !in setOf("OPENCODE", "CODEX", "CLAUDE", "GROK", "FREEBUFF", "SHELL") ||
                     !projectPath.startsWith("/") || projectPath.contains("\n") || projectPath.contains("\r")) {
                     Toast.makeText(this, "Enter a name, a supported agent and an absolute project path.", Toast.LENGTH_LONG).show()
                     return@setPositiveButton
@@ -4587,10 +4613,13 @@ jobs:
         val agentCommand = when (profile.agent) {
             "CODEX" -> "codex"
             "CLAUDE" -> "claude"
+            "GROK" -> "grok"
+            "FREEBUFF" -> "freebuff"
             "SHELL" -> "bash -l"
             else -> "opencode"
         }
-        val args = if (profile.model.isBlank() || profile.agent == "SHELL") "" else " --model ${shellQuote(profile.model)}"
+        // Freebuff selects models inside the CLI; its published help has no --model flag.
+        val args = if (profile.model.isBlank() || profile.agent == "SHELL" || profile.agent == "FREEBUFF") "" else " --model ${shellQuote(profile.model)}"
         commands += "exec $agentCommand$args"
         return commands.joinToString("; ") + "\r"
     }
@@ -4771,7 +4800,7 @@ jobs:
     private fun confirmReset() {
         AlertDialog.Builder(this)
             .setTitle("Reset Linux environment?")
-            .setMessage("This closes all tabs and deletes everything inside the Linux environment, including your projects in /root and any logins for Codex or OpenCode. It re-downloads Linux afterwards.")
+            .setMessage("This closes all tabs and deletes everything inside the Linux environment, including your projects in /root and any agent sign-ins. It re-downloads Linux afterwards.")
             .setPositiveButton("Delete and reinstall") { _, _ ->
                 service?.sessions?.toList()?.forEach { it.kill() }
                 current = null
@@ -4795,7 +4824,7 @@ jobs:
             .setMessage(
                 "A terminal for coding agents.\n\n" +
                     "Runs Ubuntu Linux in an unprivileged proot container inside this app, with Node.js, " +
-                    "Codex CLI, Claude Code and OpenCode installed on first launch.\n\n" +
+                    "Codex CLI, Claude Code, Grok, Freebuff and OpenCode installed on first launch.\n\n" +
                     "proot is GPL-2.0-or-later; see NOTICE in the source.",
             )
             .setPositiveButton("OK", null)

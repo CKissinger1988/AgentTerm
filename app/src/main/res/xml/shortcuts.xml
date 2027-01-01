@@ -21,4 +21,26 @@
             <extra android:name="kind" android:value="OPENCODE" />
         </intent>
     </shortcut>
+    <shortcut
+        android:shortcutId="grok"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_grok">
+        <intent
+            android:action="dev.clydevibe.OPEN_SESSION"
+            android:targetPackage="dev.clydevibe"
+            android:targetClass="dev.clydevibe.MainActivity">
+            <extra android:name="kind" android:value="GROK" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="freebuff"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_freebuff">
+        <intent
+            android:action="dev.clydevibe.OPEN_SESSION"
+            android:targetPackage="dev.clydevibe"
+            android:targetClass="dev.clydevibe.MainActivity">
+            <extra android:name="kind" android:value="FREEBUFF" />
+        </intent>
+    </shortcut>
 </shortcuts>

@@ -4,7 +4,7 @@ package dev.clydevibe.voice
 object VoiceCommandRouter {
     enum class Action {
         OPEN_IDE, OPEN_OBD, OPEN_ANDROID_DEVICE, OPEN_AGENT_CENTER, OPEN_DATABASE_WORKBENCH, OPEN_API_WORKBENCH, OPEN_ENVIRONMENT_WORKBENCH, OPEN_LINUX_DESKTOP, OPEN_SPLIT_TERMINAL, START_ANDROID_LOGCAT_STREAM, STOP_ANDROID_LOGCAT_STREAM, OPEN_EXTERNAL_DEVICES, OPEN_SETTINGS, SHOW_SHORTCUTS,
-        NEW_OPENCODE, NEW_CODEX, NEW_CLAUDE, NEW_SHELL, BUILD_HELP, TEST_HELP, STOP_LISTENING,
+        NEW_OPENCODE, NEW_CODEX, NEW_CLAUDE, NEW_GROK, NEW_FREEBUFF, NEW_SHELL, BUILD_HELP, TEST_HELP, STOP_LISTENING,
         READ_LIVE_DATA, READ_VIN, READ_READINESS, READ_STORED_CODES, READ_PENDING_CODES,
         READ_PERMANENT_CODES, CLEAR_CODES, START_DATA_LOG, STOP_DATA_LOG, START_LIVE_MONITOR, STOP_LIVE_MONITOR, OPEN_CALIBRATION, DISCOVER_SUPPORTED_PIDS, READ_FREEZE_FRAME,
         OPEN_COMMAND_PALETTE, OPEN_PROJECT_FILES, QUICK_OPEN_FILE, SEARCH_PROJECT, FIND_IN_FILE,
@@ -174,6 +174,8 @@ object VoiceCommandRouter {
             text in setOf("new opencode", "new opencode session", "open opencode") -> Action.NEW_OPENCODE
             text in setOf("new codex", "new codex session", "open codex") -> Action.NEW_CODEX
             text in setOf("new claude", "new claude session", "open claude code") -> Action.NEW_CLAUDE
+            text in setOf("new grok", "new grok session", "open grok") -> Action.NEW_GROK
+            text in setOf("new freebuff", "new freebuff session", "open freebuff") -> Action.NEW_FREEBUFF
             text in setOf("new shell", "new shell session", "open terminal") -> Action.NEW_SHELL
             text in setOf("discover supported pids", "show supported pids", "list supported obd pids") -> Action.DISCOVER_SUPPORTED_PIDS
             text in setOf("read freeze frame", "read freeze frame data", "show freeze frame") -> Action.READ_FREEZE_FRAME

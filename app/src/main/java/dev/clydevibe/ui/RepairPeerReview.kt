@@ -122,7 +122,7 @@ internal object RepairPeerReview {
 
     fun distinct(author: Agent, reviewer: Agent): Boolean =
         author.id > 0 && reviewer.id > 0 && author.startedAt > 0 && reviewer.startedAt > 0 &&
-            author.kind in setOf("codex", "claude", "opencode") && reviewer.kind in setOf("codex", "claude", "opencode") &&
+            author.kind in setOf("codex", "claude", "opencode", "grok", "freebuff") && reviewer.kind in setOf("codex", "claude", "opencode", "grok", "freebuff") &&
             author.id != reviewer.id
 
     fun prompt(patch: ReviewedRepairPatch.Patch, identity: TaskReproductionPolicy.RepairIdentity): String? {

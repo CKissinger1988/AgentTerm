@@ -18,6 +18,8 @@ class RepairPeerReviewTest {
         assertFalse(RepairPeerReview.distinct(author, RepairPeerReview.Agent(1, 200, "claude")))
         assertFalse(RepairPeerReview.distinct(author, RepairPeerReview.Agent(2, 200, "shell")))
         assertTrue(RepairPeerReview.distinct(author, RepairPeerReview.Agent(2, 200, "claude")))
+        assertTrue(RepairPeerReview.distinct(author, RepairPeerReview.Agent(3, 200, "grok")))
+        assertTrue(RepairPeerReview.distinct(RepairPeerReview.Agent(4, 200, "freebuff"), RepairPeerReview.Agent(5, 200, "opencode")))
     }
 
     @Test fun exactDiffEscapesLineBreaksAndRetainsWhitespace() {

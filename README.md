@@ -1,16 +1,16 @@
 # ClydeVibe
 
-A native Android terminal app, built around **OpenCode**, with **OpenAI Codex CLI** available as an alternative.
+A native Android terminal app, built around **OpenCode**, with **OpenAI Codex CLI**, **Claude Code**, **Grok**, and **Freebuff** available as additional agent sessions.
 You own the source: branding, signing and distribution are yours.
 
 * Own terminal emulator (xterm-compatible, truecolor, alt screen, mouse, bracketed paste, OSC 52 clipboard, ...) and
   own PTY layer (under 200 lines of C). No third-party terminal library.
 * Runs an unprivileged **Ubuntu 24.04 LTS ARM64/AMD64** userland inside the app using **PRoot** (no Android root needed). First launch downloads
-  the official Ubuntu Base archive (about 30 MB, SHA-256 verified), then provisions a mobile developer toolchain and two AI coding agents.
+  the official Ubuntu Base archive (about 30 MB, SHA-256 verified), then provisions a mobile developer toolchain and the OpenCode, Codex, Claude Code, Grok, and Freebuff coding agents.
 * Tabs, a foreground service so agents keep working with the screen off, an extra-keys row (Esc/Ctrl/Alt/arrows/Fn/...),
-  pinch-to-zoom, text selection, tap-to-open links with confirmation, launcher shortcuts for Codex and OpenCode.
+  pinch-to-zoom, text selection, tap-to-open links with confirmation, launcher shortcuts for Codex, OpenCode, Grok, and Freebuff.
 * Mouse-over tooltips for terminal controls, extra keys, IDE actions, and desktop controls in DeX.
-* OpenCode is the default first agent; Codex remains available as a secondary tab.
+* OpenCode is the default first agent; Codex, Claude Code, Grok, Freebuff, and a plain shell remain available as other tabs.
 * USB CDC-ACM and paired Bluetooth SPP serial devices can be exposed to the Linux environment through `clydevibe-device`.
 
 ## Build
@@ -38,8 +38,8 @@ Install with `adb install -r app/build/outputs/apk/release/app-release.apk` or c
 ## First run
 
 1. Launch. An overlay shows PRoot unpacking and Ubuntu Base downloading (needs internet).
-2. The first terminal runs `clydevibe-setup` automatically. It installs core terminal, Git, Node.js, Python, native build and quality tools, then provisions Codex and OpenCode 2.
-3. OpenCode starts by default. Use **+** to open additional OpenCode tabs, Codex, or a shell.
+2. The first terminal runs `clydevibe-setup` automatically. It installs core terminal, Git, Node.js, Python, native build and quality tools, then provisions Codex, Claude Code, Grok, Freebuff, and OpenCode 2.
+3. OpenCode starts by default. Use **+** to open additional OpenCode, Codex, Claude Code, Grok, or Freebuff tabs, or a shell. Existing Ubuntu homes upgrade through `clydevibe-migrate`, which installs Grok and Freebuff when they are missing.
 
 ## Developer workspace
 
@@ -80,7 +80,7 @@ Open **Settings → Developer workspace → On-device project testing** from a s
 
 This is local execution inside the app's Ubuntu/PRoot Linux environment, not an Android emulator or a full hardware-device farm. Android app builds may need an Android SDK/NDK and remote build host; Docker/Podman daemons, privileged containers and kernel-dependent integration tests are not assumed to work inside PRoot. Native compilation and test feasibility depend on the installed toolchain, device architecture, memory and available storage.
 
-**Update everything now** upgrades Ubuntu packages and only advances Codex/OpenCode when their update commands report a newer version. ClydeVibe checks the latest published GitHub release and only downloads an APK with a higher version; Android still asks you to confirm installation. Alpha APK versions include their Android version code. The Alpha updater only selects newer Alpha prereleases and never falls back to stable releases; stable builds use the stable channel. A different signer still requires a separately approved installation migration.
+**Update everything now** upgrades Ubuntu packages and advances Codex, Claude Code, OpenCode, Grok, and Freebuff when newer releases are available. Grok and Freebuff are installed during the update if an earlier workspace does not already have them. ClydeVibe checks the latest published GitHub release and only downloads an APK with a higher version; Android still asks you to confirm installation. Alpha APK versions include their Android version code. The Alpha updater only selects newer Alpha prereleases and never falls back to stable releases; stable builds use the stable channel. A different signer still requires a separately approved installation migration.
 
 ### Reusable project tool profiles
 
@@ -94,7 +94,7 @@ clydevibe-profile apply mobile-web
 clydevibe-profile delete mobile-web
 ```
 
-Supported packs are the same as `clydevibe-tools install`: `core`, `lazygit`, `web`, `python`, `native`, `go`, `rust`, `java`, `database`, `mcp`, `llama` and `cloud`. Profiles contain only tool-pack names; API keys and credentials are never stored. `apply` installs the selected packs explicitly and links the current project; `delete` removes the saved template without changing existing project links. Open **Settings → Developer workspace → Project profiles** for a shortcut. These reusable tool profiles are separate from the Android-side **Agent profiles & instructions** that remember an agent, project folder, model and `AGENTS.md` instructions.
+Supported packs are the same as `clydevibe-tools install`: `core`, `lazygit`, `web`, `python`, `native`, `go`, `rust`, `java`, `database`, `mcp`, `llama` and `cloud`. Profiles contain only tool-pack names; API keys and credentials are never stored. `apply` installs the selected packs explicitly and links the current project; `delete` removes the saved template without changing existing project links. Open **Settings → Developer workspace → Project profiles** for a shortcut. These reusable tool profiles are separate from the Android-side **Agent profiles & instructions** that remember an agent, project folder, model and `AGENTS.md` instructions. A saved model is passed to OpenCode, Codex, Claude Code, and Grok. Freebuff chooses its model inside the CLI, so a saved Freebuff model is not passed on launch.
 
 ### Plugins and extensions
 
@@ -194,7 +194,7 @@ The responsive layout is based on Android window size and orientation rather tha
 
 ## Mobile vibe-coding command center
 
-Tap the **✦** button in the terminal toolbar while an OpenCode or Codex session is active. Choose a ready-made prompt for feature planning, implementation, debugging, code review, regression tests or project explanation. Review and customize the prompt before sending it. ClydeVibe pastes the complete multi-line prompt into the active agent session; it does not silently submit tasks or run them in the background.
+Tap the **✦** button in the terminal toolbar while an OpenCode, Codex, Claude Code, Grok, or Freebuff session is active. Choose a ready-made prompt for feature planning, implementation, debugging, code review, regression tests or project explanation. Review and customize the prompt before sending it. ClydeVibe pastes the complete multi-line prompt into the active agent session; it does not silently submit tasks or run them in the background.
 
 ## Workflow recipes and review reminders
 
@@ -232,7 +232,7 @@ A checkpoint stores tracked and untracked changes in Git stash and leaves the wo
 
 ## Agent context compaction
 
-Open **Settings → AI context → Compact active agent chat** while an OpenCode or Codex session is active. ClydeVibe sends the agent's native `/compact` command, asking it to summarize older conversation history and continue with a smaller context. You can also type `/compact` directly in either agent. Compaction is handled by the agent itself; it does not change the model's context-window size or guarantee a fixed token reduction. Agent-native automatic compaction remains responsible for handling context limits during long sessions.
+Open **Settings → AI context → Compact active agent chat** while an OpenCode, Codex, Claude Code, Grok, or Freebuff session is active. ClydeVibe sends the agent's native `/compact` command, asking it to summarize older conversation history and continue with a smaller context. You can also type `/compact` directly in those agents. Compaction is handled by the agent itself; it does not change the model's context-window size or guarantee a fixed token reduction. Agent-native automatic compaction remains responsible for handling context limits during long sessions.
 
 ## MCP servers and agent skills
 
@@ -254,9 +254,14 @@ App updates refresh the Android PRoot runtime while preserving the Ubuntu userla
 
 - Codex: `codex login` prints a URL; tap it (or use the built-in URL confirmation). Or configure an API key.
 - OpenCode: `opencode auth login`, or use `/connect` inside the TUI.
-- Credentials live inside the Linux environment (`/root/.codex`, `/root/.local/share/opencode`). "Reset Linux environment" deletes them.
+- Claude Code: complete sign-in inside the Claude Code session.
+- Grok: the first launch opens a browser sign-in. On a headless or remote display, run `grok login --device-auth`. An `XAI_API_KEY` from the xAI console can also be exported for non-interactive use. Grok stores its home under `/root/.grok`.
+- Freebuff: run `freebuff login`. Choose a model inside Freebuff with `/model`. Freebuff is a third-party service; review its current documentation and privacy policy before signing in.
+- Credentials live inside the Linux environment. "Reset Linux environment" deletes them.
 
 Update the agents later with `clydevibe-update`.
+
+Voice commands that open a new session include `new grok`, `new grok session`, `open grok`, `new freebuff`, `new freebuff session`, and `open freebuff`, alongside the existing OpenCode, Codex, Claude, and shell phrases.
 
 ## Using it
 
@@ -266,7 +271,7 @@ Update the agents later with `clydevibe-update`.
 | Select + copy | Long-press (selects a word), drag to extend, tap **Copy** |
 | Paste | Selection menu, the **PASTE** key, the ⋮ menu, or Ctrl+Shift+V on a hardware keyboard |
 | Font size | Pinch, or Settings → Appearance |
-| Newline without sending | **⏎ nl** key (Ctrl+J), or Shift+Enter on a hardware keyboard. Both agents treat it as "insert newline" |
+| Newline without sending | **⏎ nl** key (Ctrl+J), or Shift+Enter on a hardware keyboard. Agent CLIs that support it treat this as "insert newline" |
 | Open a link | Tap it, confirm the dialog |
 | Close a tab | Long-press the tab, or `exit` |
 | Settings | Tap **⋮ → Settings** for appearance, terminal, Linux, agent, device and app preferences. |

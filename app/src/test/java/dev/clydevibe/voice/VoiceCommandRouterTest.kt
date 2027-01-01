@@ -25,6 +25,8 @@ class VoiceCommandRouterTest {
     @Test fun routesAgentSessionCommands() {
         assertEquals(VoiceCommandRouter.Action.NEW_CODEX, VoiceCommandRouter.parse("new Codex session"))
         assertEquals(VoiceCommandRouter.Action.NEW_CLAUDE, VoiceCommandRouter.parse("open Claude Code"))
+        assertEquals(VoiceCommandRouter.Action.NEW_GROK, VoiceCommandRouter.parse("new Grok session"))
+        assertEquals(VoiceCommandRouter.Action.NEW_FREEBUFF, VoiceCommandRouter.parse("open Freebuff"))
         assertEquals(VoiceCommandRouter.Action.NEW_SHELL, VoiceCommandRouter.parse("new shell"))
     }
     @Test fun buildAndTestAreRoutedToReviewableIdeEntryPoints() {
