@@ -63,6 +63,7 @@ import dev.clydevibe.term.AgentTaskHealth
 import dev.clydevibe.term.AgentActivityJournal
 import dev.clydevibe.term.HandoffGitSnapshot
 import dev.clydevibe.term.ProviderLocalStatus
+import dev.clydevibe.term.TaskProviderVersions
 import dev.clydevibe.term.ProviderInventoryHistory
 import dev.clydevibe.term.ProviderHealthRecords
 import dev.clydevibe.term.ProviderHealthSummary
@@ -5498,6 +5499,65 @@ jobs:
             }.setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
     }
 
+    private fun showTaskProviderVersions(entry: TaskInbox.Entry) {
+        val prefs = getSharedPreferences("task_provider_versions", MODE_PRIVATE)
+        val inventory = getSharedPreferences("provider_inventory_history", MODE_PRIVATE)
+        fun records() = TaskProviderVersions.decode(prefs.getString("records", null))
+        fun currentTask() = TaskInbox.decode(inboxPrefs.getString("entries", null))?.singleOrNull { it.id == entry.id }
+        val saved = records()
+        if (saved == null) {
+            AlertDialog.Builder(this).setTitle("Provider observations unavailable")
+                .setMessage("Stored records could not be validated and were preserved.")
+                .setPositiveButton("Back") { _, _ -> showTaskInbox() }.show()
+            return
+        }
+        val current = TaskProviderVersions.current(saved, entry)
+        val allForTask = saved.filter { it.taskId == entry.id }
+        fun store(expected: List<TaskProviderVersions.Record>, next: List<TaskProviderVersions.Record>): Boolean {
+            if (records() != expected || currentTask() != entry) return false
+            return runCatching { prefs.edit().putString("records", TaskProviderVersions.encode(next)).commit() }.getOrDefault(false)
+        }
+        AlertDialog.Builder(this).setTitle("Task provider versions")
+            .setMessage(TaskProviderVersions.describe(current) +
+                (if (allForTask.size != current.size) "\nEarlier request text has separate retained records." else "") +
+                "\n\nThese are owner-linked local package observations. They do not prove which CLI ran the task, its sign-in, or its model.")
+            .setNegativeButton("Back") { _, _ -> showTaskInbox() }
+            .setPositiveButton("Link observation") { _, _ ->
+                val observations = ProviderInventoryHistory.decode(inventory.getString("observations", null))
+                val choices = observations.filter { observation -> current.none { it.observation == observation } }
+                if (choices.isEmpty()) {
+                    Toast.makeText(this, "No unlinked local inventory observations. Refresh provider inventory first.", Toast.LENGTH_LONG).show()
+                    showTaskProviderVersions(entry)
+                } else AlertDialog.Builder(this).setTitle("Select retained inventory observation")
+                    .setItems(choices.map { "${it.kind.displayName} · ${java.util.Date(it.at)} · ${it.version ?: "unknown version"}" }.toTypedArray()) { _, index ->
+                        val selected = choices[index]
+                        AlertDialog.Builder(this).setTitle("Link observation to task?")
+                            .setMessage(TaskProviderVersions.describe(listOf(TaskProviderVersions.Record(
+                                entry.id, TaskProviderVersions.digest(entry.text), selected, maxOf(selected.at, System.currentTimeMillis())
+                            ))) + "\n\nThis is a manual association, not proof of execution.")
+                            .setNegativeButton("Back") { _, _ -> showTaskProviderVersions(entry) }
+                            .setPositiveButton("Link") { _, _ ->
+                                val now = System.currentTimeMillis()
+                                val retained = ProviderInventoryHistory.decode(inventory.getString("observations", null))
+                                val next = if (selected in retained) TaskProviderVersions.link(saved, entry, selected, now) else null
+                                if (next == null || !store(saved, next))
+                                    Toast.makeText(this, "Observation unavailable, task changed, or storage limit reached.", Toast.LENGTH_LONG).show()
+                                showTaskInbox()
+                            }.show()
+                    }.setNegativeButton("Back") { _, _ -> showTaskProviderVersions(entry) }.show()
+            }
+            .also { if (allForTask.isNotEmpty()) it.setNeutralButton("Clear task records") { _, _ ->
+                AlertDialog.Builder(this).setTitle("Clear linked observations?")
+                    .setMessage("Remove all provider observations linked to this task, including earlier request text.")
+                    .setNegativeButton("Cancel") { _, _ -> showTaskProviderVersions(entry) }
+                    .setPositiveButton("Clear") { _, _ ->
+                        if (!store(saved, saved.filterNot { it.taskId == entry.id }))
+                            Toast.makeText(this, "Task or records changed. Review again.", Toast.LENGTH_LONG).show()
+                        showTaskInbox()
+                    }.show()
+            } }.show()
+    }
+
     private fun showTaskInbox() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -5531,6 +5591,28 @@ jobs:
                             else -> Unit
                         }
                     }.setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
+            }
+        })
+        val versionPrefs = getSharedPreferences("task_provider_versions", MODE_PRIVATE)
+        val versionRecords = TaskProviderVersions.decode(versionPrefs.getString("records", null))
+        val orphanCount = if (entries == null || versionRecords == null) 0
+            else versionRecords.count { record -> entries.none { it.id == record.taskId } }
+        if (orphanCount > 0) panel.addView(Button(this).apply {
+            text = "Review orphaned provider observations ($orphanCount)"
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity).setTitle("Remove orphaned observations?")
+                    .setMessage("These records belong to discarded tasks. Other task records will be kept.")
+                    .setNegativeButton("Cancel", null).setPositiveButton("Remove") { _, _ ->
+                        val latestEntries = TaskInbox.decode(inboxPrefs.getString("entries", null))
+                        val latest = TaskProviderVersions.decode(versionPrefs.getString("records", null))
+                        val removed = if (latestEntries == entries && latest == versionRecords && latest != null) {
+                            val remaining = latest.filter { record -> latestEntries.orEmpty().any { it.id == record.taskId } }
+                            runCatching { versionPrefs.edit().putString("records", TaskProviderVersions.encode(remaining)).commit() }.getOrDefault(false)
+                        } else false
+                        if (!removed) Toast.makeText(this@MainActivity, "Queue or records changed, or storage failed. Review again.", Toast.LENGTH_LONG).show()
+                        dialog.dismiss()
+                        showTaskInbox()
+                    }.show()
             }
         })
         panel.addView(Button(this).apply {
@@ -5618,6 +5700,7 @@ jobs:
                                 }.setPositiveButton("Close") { _, _ -> showTaskInbox() }.show()
                         }.setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
                 }
+                action("Provider version observations") { showTaskProviderVersions(entry) }
                 action("Owner decision log") { showInboxDecisionLog(entry) }
                 action("Override history") { showInboxOverrideHistory(entry) }
                 if (entry.state == TaskInbox.State.QUEUED) {

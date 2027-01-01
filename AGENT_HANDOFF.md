@@ -502,3 +502,7 @@ Before editing, inspect git status, worktrees, remote state, active claims and t
 - Branch feature/recent-provider-failure-signals replaces flattened terminal-tail classification with bounded individual-line analysis. Split chunks and SGR colors are handled without joining separate lines; cursor edits, oversized lines and incomplete escapes are discarded.
 - Only the most recent recognized category and timestamp remain after the PTY closes. Hints expire after two minutes and are shown as advisory in the handoff editor. The owner must enter and review a category independently. Signal detection never triggers cooldown, dispatch or retries.
 - Added focused tests for chunk boundaries, separate lines, age, reset, ANSI, OSC and oversized output. git diff --check passed. Android CI remains required.
+## Task provider version observations — 2027-01-01
+- Branch feature/task-provider-version-history follows b7d44ad2. Added owner-linked local inventory history per task and request text fingerprint, bounded storage, chronological comparison and explicit cleanup of orphaned records.
+- Links use retained inventory change timestamps. They do not prove provider execution, authentication or model selection. No provider commands or network requests are added.
+- Added focused tests for identity, changes, malformed records and bounds. git diff --check passed. Android CI and device acceptance remain required; local Gradle distribution unavailable.
