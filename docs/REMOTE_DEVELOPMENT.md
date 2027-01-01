@@ -37,6 +37,8 @@ The browser lists up to 120 regular files and directories per page, with up to f
 
 The remote workbench provides SSH sessions, reviewed rsync push/pull, explicit remote tasks, bounded read-only browsing and manifest-based task suggestions. The native project editor and local build/test runner continue to operate on the selected local PRoot project. Remote editing and richer remote task orchestration remain separate work.
 
+A successful **Retrieve file** save writes `<name>.provenance.json` beside the ignored artifact. The record names the reviewed remote path, size, SHA-256, retrieval time, and non-secret project and SSH profile bindings. It does not store the host, username, credentials, or file contents. The record is advisory: it does not authenticate the remote host beyond the existing SSH checks, and it does not prove build provenance or executable safety.
+
 ### Declared task discovery
 
 Open a complete, non-truncated `package.json`, `Makefile`, or Gradle build file in the read-only remote browser and select **Declared tasks**. ClydeVibe suggests literal script/target names only, recognizes the allow-listed package-manager declaration, and never executes a manifest during discovery. Suggestions populate the remote command and manifest folder for review before **Run remote task**; tool availability and target validity are checked by the actual command, not inferred from static analysis.
