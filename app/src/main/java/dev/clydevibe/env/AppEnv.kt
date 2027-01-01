@@ -25,8 +25,8 @@ class AppEnv(val context: Context) {
     // Version 9 moves the Linux userland to Ubuntu 24.04 LTS with glibc.
     // Version 10 refreshes managed assets and PRoot-safe APT configuration for optional installs.
     private companion object {
-        // Refresh managed profile and Git preflight helpers without replacing Ubuntu.
-        const val RUNTIME_INSTALL_VERSION = "14"
+        // Refresh managed profile, Git preflight and provider inventory helpers without replacing Ubuntu.
+        const val RUNTIME_INSTALL_VERSION = "15"
     }
 
     // Keep the installed preference file name so app updates retain user settings.
