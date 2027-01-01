@@ -4176,7 +4176,7 @@ jobs:
                 form.addView(TextView(this).apply {
                     text = "New ${kind.displayName} tab in $workspace · $directory\n" +
                         "Review the project changes and stop any active work first. Remove sensitive details before Preview, which saves these fields locally. Nothing is typed into either CLI.\n" +
-                        "If a failure signal is suggested, it came from a bounded local session tail and must be reviewed; it is never auto-submitted."
+                        "Failure hints are advisory, based on a recent individual output line. Confirm the category yourself; no hint is submitted automatically."
                 })
                 fun field(label: String, value: String) = EditText(this).apply {
                     hint = label
@@ -4184,13 +4184,18 @@ jobs:
                     isSaveEnabled = false
                     form.addView(this)
                 }
-                val suggestedFailure = source.recentFailureClassForReview()?.name?.lowercase().orEmpty()
+                val signal = source.recentFailureSignalForReview()
+                val signalAge = signal?.let { ((System.currentTimeMillis() - it.observedAtMs).coerceAtLeast(0) / 1000) }
+                if (signal != null) form.addView(TextView(this).apply {
+                    text = "Advisory recent output: ${signal.failure.name.lowercase()} · ${signalAge}s ago. " +
+                        "Review independently and enter a category or details only if confirmed."
+                })
                 val goal = field("Task", storedFields[ProviderFailoverCheckpoint.Field.GOAL] ?: title)
                 val directions = field("Owner decisions / constraints (optional)", storedFields[ProviderFailoverCheckpoint.Field.DIRECTIONS].orEmpty())
                 val completed = field("Completed steps (optional)", storedFields[ProviderFailoverCheckpoint.Field.COMPLETED].orEmpty())
                 val changedFiles = field("Changed files (owner notes, optional)", storedFields[ProviderFailoverCheckpoint.Field.FILES].orEmpty())
                 val summary = field("Next step and blockers", storedFields[ProviderFailoverCheckpoint.Field.NEXT] ?: notes)
-                val failure = field("Failure category hint: $suggestedFailure · enter details (optional)", storedFields[ProviderFailoverCheckpoint.Field.FAILURE].orEmpty())
+                val failure = field("Reviewed failure category / details (optional)", storedFields[ProviderFailoverCheckpoint.Field.FAILURE].orEmpty())
                 val editor = AlertDialog.Builder(this)
                     .setTitle("Edit handoff")
                     .setView(ScrollView(this).apply { addView(form) })
