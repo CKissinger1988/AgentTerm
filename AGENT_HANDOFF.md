@@ -366,3 +366,7 @@ Before editing, inspect git status, worktrees, remote state, active claims and t
 - Branch feature/run-environment-observations follows #428. Recent run history can attach an explicitly reviewed current system tool-version observation. Fixed system paths, bounded subprocesses and numeric versions only. It records capture time and does not attest the earlier run's environment or project PATH.
 - Python helper suite passes 4 tests including version output filtering. Kotlin parser tests added. git diff --check passed. Android CI and device validation remain pending.
 - Next: publish and verify stacked CI; continue roadmap implementation. Luna handles reviews, fetching and authorized merges.
+
+## Compare tool observations — 2027-01-01
+- Branch feature/run-environment-comparison follows #429. Retained run observations can be compared across selected runs. Missing versions remain unknown and differences do not establish causation.
+- Focused Kotlin test added. git diff --check passed. Android CI required.
