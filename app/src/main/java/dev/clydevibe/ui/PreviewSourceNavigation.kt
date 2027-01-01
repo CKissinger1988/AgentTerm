@@ -386,10 +386,10 @@ internal object PreviewSourceNavigation {
             mapReference.contains('\\')) return emptyList()
         val mapRelative = resolveLocalPath(sourceSegments.dropLast(1), mapReference, allowAbsolute = true) ?: return emptyList()
         val mapFile = resolveMap(root, mapRelative) ?: return emptyList()
-        val mapText = runCatching { mapFile.readText() }.getOrNull() ?: return emptyList()
+        val mapText = runCatching { BoundedCaptureEvidence.read(mapFile, 512L * 1024) }.getOrNull() ?: return emptyList()
         if (mapText.length > 512 * 1024) return emptyList()
         val map = runCatching { JSONObject(mapText) }.getOrNull() ?: return emptyList()
-        if (map.optInt("version", -1) != 3) return emptyList()
+        if (WorkflowExecutionEvidence.strictInt(map, "version") != 3) return emptyList()
         val choices = linkedSetOf<String>()
         val scanBudget = intArrayOf(0)
         if (map.has("sections")) {
@@ -410,7 +410,7 @@ internal object PreviewSourceNavigation {
                     if (urlRaw.isEmpty()) return emptyList()
                     val sectionRelative = resolveLocalPath(indexBase, urlRaw, allowAbsolute = false) ?: return emptyList()
                     val sectionFile = resolveMap(root, sectionRelative) ?: return emptyList()
-                    val sectionText = runCatching { sectionFile.readText() }.getOrNull() ?: return emptyList()
+                    val sectionText = runCatching { BoundedCaptureEvidence.read(sectionFile, 512L * 1024) }.getOrNull() ?: return emptyList()
                     if (sectionText.length > 512 * 1024) return emptyList()
                     val parsed = runCatching { JSONObject(sectionText) }.getOrNull() ?: return emptyList()
                     parsed to sectionRelative
@@ -432,7 +432,7 @@ internal object PreviewSourceNavigation {
         choices: LinkedHashSet<String>,
         sourcesScanned: IntArray,
     ): Boolean {
-        if (map.optInt("version", -1) != 3 || map.has("sections")) return false
+        if (WorkflowExecutionEvidence.strictInt(map, "version") != 3 || map.has("sections")) return false
         val sources = map.optJSONArray("sources") ?: return false
         val sourceRoot = map.optString("sourceRoot", "")
         val mapBase = mapRelative.split('/').dropLast(1)
@@ -554,10 +554,10 @@ internal object PreviewSourceNavigation {
             mapReference.contains('\\')) return null
         val mapRelative = resolveLocalPath(sourceSegments.dropLast(1), mapReference, allowAbsolute = true) ?: return null
         val mapFile = resolveMap(root, mapRelative) ?: return null
-        val mapText = runCatching { mapFile.readText() }.getOrNull() ?: return null
+        val mapText = runCatching { BoundedCaptureEvidence.read(mapFile, 512L * 1024) }.getOrNull() ?: return null
         if (mapText.length > 512 * 1024) return null
         val map = runCatching { JSONObject(mapText) }.getOrNull() ?: return null
-        if (map.optInt("version", -1) != 3) return null
+        if (WorkflowExecutionEvidence.strictInt(map, "version") != 3) return null
         return LoadedSourceMap(map, mapRelative)
     }
 
@@ -596,11 +596,11 @@ internal object PreviewSourceNavigation {
                     section.optJSONObject("map") ?: return null
                 } else {
                     val sectionFile = resolveMap(root, sectionMapRelative) ?: return null
-                    val sectionText = runCatching { sectionFile.readText() }.getOrNull() ?: return null
+                    val sectionText = runCatching { BoundedCaptureEvidence.read(sectionFile, 512L * 1024) }.getOrNull() ?: return null
                     if (sectionText.length > 512 * 1024) return null
                     runCatching { JSONObject(sectionText) }.getOrNull() ?: return null
                 }
-                if (sectionMap.optInt("version", -1) != 3 || sectionMap.has("sections")) return null
+                if (WorkflowExecutionEvidence.strictInt(sectionMap, "version") != 3 || sectionMap.has("sections")) return null
                 parsed += SourceMapV3Mapping.IndexSection(
                     SourceMapV3Mapping.SectionOffset(offsetLine, offsetColumn),
                     sectionMap,
