@@ -4,6 +4,8 @@ Date: 2026-12-31
 Application ID: `dev.clydevibe`
 Primary repository: https://github.com/CKissinger1988/ClydeVibe
 
+**Usage checkpoint, 2026-12-31** — Both in-progress slices are on GitHub. Preview search match jump is `cursor/remote-preview-match-jump-dbee` head `128e7bdc04a8ce8e4fa2486689beae9c4a592ba7`. Crash clue context window is `cursor/crash-clue-line-dbee` head `5ed62e85e9d2839d78badbcc7522f3c0bbbdaf5a`. Neither slice has a pull request yet. Lead review and lead-confirmed tests are not finished. Broader remote editor capabilities, instrumentation, hardware acceptance, stable signing, and the other remaining roadmap items stay listed. This does not claim roadmap completion.
+
 **Crash clue line window checkpoint, 2026-12-31** — The next independent slice opens one listed saved-logcat crash clue and shows a bounded, secret-redacted window of that same capture around the clue line. The window is clue context only. It is not a verified root cause, not new instrumentation, and not UI or hardware acceptance. Instrumentation and the other remaining roadmap items stay listed. This does not claim roadmap completion.
 
 **Preview search match jump checkpoint, 2026-12-31** — The next slice opens one listed search match as a line jump inside the already loaded remote text preview. It stays local to the shown preview and does not fetch more remote bytes or edit the remote file. Broader remote editor capabilities, live SSH acceptance, and the other remaining roadmap items stay listed. This does not claim roadmap completion.
