@@ -21,9 +21,16 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Provider audit follow-up
 
-- Branch fix/provider-attempt-history (based on the exact contents of PR #368). Claim: MainActivity.kt, ProviderFailoverState.kt, ProviderFailoverStateTest.kt, roadmap and this handoff.
+- PR #369, branch fix/provider-attempt-history (based on exact contents of PR #368), remote head 4c54a3fb79b11263ab7baab941e2dac68b927ea7, CI 53101232731 in progress. Claim: MainActivity.kt, ProviderFailoverState.kt, ProviderFailoverStateTest.kt, roadmap and this handoff.
 - Found handoff eligibility failed to record the selected target after provider launch, permitting repeated launches for the same source task. Switching between tasks also replaced the single persisted attempt record. Record successful target creation, preserve the source attempt, migrate legacy single-task state into a bounded 32-task history, and test separate task isolation, migration and bounded retention. Failed target creation remains eligible for an explicit retry. Cross-session task lineage and live quota acceptance remain unfinished.
 - Local diff check passed; run exact CI before integration; merge parent #368 first. Continue the broader audit afterwards.
+
+## Repair and preview evidence audit
+
+- Branch fix/repair-preview-evidence follows #369. Claim: ReviewedRepairPatch.kt and tests, PreviewPointInspection.kt and tests, ProjectIdeActivity.kt, roadmap and this handoff.
+- Found copy verification compared current source and destination only, allowing both to be changed together after the reviewed patch. Rebind source type, mode and bytes to reviewed HEAD, reject symlink parents again during verification, use literal Git pathspecs for tracked-file queries and explicit relative paths for ignore checks. Test tampering with both copies and literal wildcard file names.
+- Preview source point mapping previously ignored the rendered tag and clipped long IDs before lookup, allowing a false local-source mapping. Require the full bounded ID and matching tag, retain duplicate-ID rejection, bound bridge JSON, and accept only numeric rectangle values. Added focused regressions.
+- Local git diff check, literal Git pathspec/check-ignore fixture and Git apply --check passed. Exact Android CI required; keep merges in parent order. Continue independent audit of lockfile consistency, remote transport, workflow and update/runtime surfaces.
 
 ## Handoff procedure
 

@@ -74,6 +74,33 @@ class ReviewedRepairPatchTest {
         }
     }
 
+    @Test fun literalPatchNamesDoNotExpandGitPathspecs() {
+        assumeTrue(runCatching { ProcessBuilder("git", "--version").start().waitFor() == 0 }.getOrDefault(false))
+        val root = Files.createTempDirectory("repair-literal-pathspec").toFile()
+        try {
+            fun ok(command: String): String {
+                val process = ProcessBuilder("bash", "-c", command).directory(root).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().readText()
+                assertEquals(output, 0, process.waitFor())
+                return output
+            }
+            ok("git init -q && git config user.name Test && git config user.email test@example.invalid && git config commit.gpgsign false")
+            File(root, "note-other.txt").writeText("existing\n")
+            ok("git add . && git commit -qm initial")
+            val path = "note*.txt"
+            val patch = ReviewedRepairPatch.parse(
+                "diff --git a/$path b/$path\nnew file mode 100644\n--- /dev/null\n+++ b/$path\n@@ -0,0 +1 @@\n+new\n"
+            ).getOrThrow()
+            val head = ReviewedRepairPatch.checkedHead(ok(ReviewedRepairPatch.command(patch)))!!
+            ok(ReviewedRepairPatch.command(patch, head))
+            assertEquals("new\n", File(root, path).readText())
+            assertEquals("existing\n", File(root, "note-other.txt").readText())
+            ok(ReviewedRepairPatch.verificationPrefix(patch, head))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun executableCreateParsesRequiresConfirmationAndAppliesWithoutStaging() {
         val create = "diff --git a/bin/run.sh b/bin/run.sh\nnew file mode 100755\n--- /dev/null\n+++ b/bin/run.sh\n@@ -0,0 +1 @@\n+#!/bin/sh\n"
         val patch = ReviewedRepairPatch.parse(create).getOrThrow()
@@ -260,6 +287,11 @@ class ReviewedRepairPatchTest {
             assertNotEquals(0, run(ReviewedRepairPatch.verificationPrefix(patch, head)).first)
             File(root, "copy.txt").writeText("hello\n")
             ok(ReviewedRepairPatch.verificationPrefix(patch, head))
+            // The copy must still match the reviewed HEAD even if both working files change together.
+            File(root, "src.txt").writeText("unreviewed\n")
+            File(root, "copy.txt").writeText("unreviewed\n")
+            assertNotEquals(0, run(ReviewedRepairPatch.verificationPrefix(patch, head)).first)
+            File(root, "src.txt").writeText("hello\n")
             File(root, "copy.txt").delete()
             val execCopy = ReviewedRepairPatch.parse(
                 "diff --git a/bin/run.sh b/bin/run2.sh\nsimilarity index 100%\ncopy from bin/run.sh\ncopy to bin/run2.sh\n",
