@@ -782,3 +782,5 @@ The SSH workbench can explicitly compare local and remote Git HEAD commit IDs us
 
 ### Progress — provider health resource context
 Owner-recorded provider health events retain available host-wide Android storage, memory, low-memory flag and CPU pressure at recording time. These observations are advisory and are not from the remote host or necessarily the moment a failure occurred. Older events show unavailable context. No change to dispatch or provider scoring.
+### Progress — remote Git status summary
+The SSH workbench can request aggregate staged, unstaged, untracked and conflict counts from the selected remote repository. A fixed read-only query aggregates porcelain status remotely, with optional Git locks disabled. Trusted noninteractive SSH and Bash are required. Failed or malformed results remain unknown. An entry may be both staged and unstaged, and untracked directories may count as one entry. No filenames or raw status are retained. Live-host acceptance remains required.
