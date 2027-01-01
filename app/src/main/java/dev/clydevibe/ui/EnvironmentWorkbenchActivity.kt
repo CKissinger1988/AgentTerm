@@ -609,6 +609,10 @@ class EnvironmentWorkbenchActivity : Activity() {
                     dialog.dismiss()
                     selectArtifacts(profile, candidates)
                 }
+                if (!recursive && query.isEmpty()) option("Create text file…") {
+                    dialog.dismiss()
+                    createRemoteText(profile, segments)
+                }
                 option("Search this folder") { search(false) }
                 option("Search nested folders") { search(true) }
                 if (query.isNotEmpty()) option("Clear search") {
@@ -1126,13 +1130,60 @@ class EnvironmentWorkbenchActivity : Activity() {
             .edit().putString(RemoteEditPeerReview.receiptKey(projectPath, receipt.identity), item.toString()).commit()
     }
 
-    private fun saveRemoteText(profile: RemoteSshProfile, segments: List<String>, command: String, expected: String) {
+    private fun createRemoteText(profile: RemoteSshProfile, directory: List<String>) {
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val name = EditText(this).apply {
+            hint = "New filename"
+            isSingleLine = true
+            filters = arrayOf(android.text.InputFilter.LengthFilter(128))
+        }
+        val content = EditText(this).apply {
+            hint = "UTF-8 text (up to 16,000 bytes)"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 8
+            maxLines = 16
+            typeface = Typeface.MONOSPACE
+            filters = arrayOf(android.text.InputFilter.LengthFilter(RemoteTextEdit.MAX_BYTES))
+        }
+        body.addView(name); body.addView(content)
+        val dialog = AlertDialog.Builder(this).setTitle("Create remote text file")
+            .setMessage("Creates only a new non-sensitive regular file, never overwrites an existing path. Requires an existing trusted SSH host and Python 3.")
+            .setView(ScrollView(this).apply { addView(body) })
+            .setNegativeButton("Cancel", null).setPositiveButton("Review", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val segments = directory + name.text.toString()
+                val text = content.text.toString()
+                val reviewed = runCatching { RemoteTextEdit.createCommand(profile, segments, text) to RemoteTextEdit.digest(text) }
+                    .getOrElse {
+                        Toast.makeText(this, it.message ?: "Invalid file.", Toast.LENGTH_LONG).show()
+                        return@setOnClickListener
+                    }
+                dialog.dismiss()
+                val report = TextView(this).apply {
+                    this.text = "Host: ${profile.displayName}\nPath: ${profile.remotePath.trimEnd('/')}/${segments.joinToString("/")}\nSHA-256: ${reviewed.second}\n\n$text"
+                    typeface = Typeface.MONOSPACE
+                    setTextIsSelectable(true)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                }
+                AlertDialog.Builder(this).setTitle("Review new remote file")
+                    .setMessage("The complete reviewed text will be published only if the destination does not exist. It will not be executed.")
+                    .setView(ScrollView(this).apply { addView(report) })
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Create file") { _, _ -> saveRemoteText(profile, segments, reviewed.first, reviewed.second, creating = true) }.show()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun saveRemoteText(profile: RemoteSshProfile, segments: List<String>, command: String, expected: String, creating: Boolean = false) {
         if (readRemoteProfile() != profile || !RemoteArtifactTransfer.projectCurrent(projectRoot)) {
             Toast.makeText(this, "Project or SSH profile changed. Review the replacement again.", Toast.LENGTH_LONG).show()
             return
         }
-        val progress = AlertDialog.Builder(this).setTitle("Saving remote file")
-            .setMessage("Rechecking the reviewed file and saving through the trusted SSH connection…")
+        val progress = AlertDialog.Builder(this).setTitle(if (creating) "Creating remote file" else "Saving remote file")
+            .setMessage(if (creating) "Publishing new reviewed text without overwriting any existing path…" else
+                "Rechecking the reviewed file and saving through the trusted SSH connection…")
             .setCancelable(false).show()
         val result = StringBuilder()
         var overflow = false
@@ -1144,10 +1195,11 @@ class EnvironmentWorkbenchActivity : Activity() {
             override fun onFinished(exitCode: Int?, error: String?) {
                 if (isFinishing || isDestroyed) return
                 progress.dismiss()
-                val saved = !overflow && exitCode == 0 && error == null && RemoteTextEdit.confirmed(result.toString(), expected)
+                val saved = !overflow && exitCode == 0 && error == null &&
+                    (if (creating) RemoteTextEdit.confirmedCreation(result.toString(), expected) else RemoteTextEdit.confirmed(result.toString(), expected))
                 AlertDialog.Builder(this@EnvironmentWorkbenchActivity)
-                    .setTitle(if (saved) "Remote file saved" else "Remote save not confirmed")
-                    .setMessage(if (saved) "The host confirmed the replacement digest. Reopen the file to review."
+                    .setTitle(if (saved) if (creating) "Remote file created" else "Remote file saved" else "Remote write not confirmed")
+                    .setMessage(if (saved) "The host confirmed the reviewed digest. Reopen the file to review."
                         else "The file may have changed, the host may not support editing, or the connection may have failed. Reopen and verify the remote contents before retrying. No automatic retry was made.")
                     .setPositiveButton("Reopen file") { _, _ -> browseRemote(profile, segments, file = true) }
                     .setNegativeButton("Close", null).show()

@@ -474,6 +474,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Successfully verified signed statements can optionally retain the detached signature, public key, observed digest/size and path/build metadata in a bounded project-specific local proof list. The retained fingerprint is displayed for reference only and is not prefilled on re-verification. Each recheck observes current artifact bytes and requires a newly supplied independently trusted fingerprint. Invalid or full proof storage is not silently overwritten, and removing a proof leaves the artifact unchanged.
 
+- Remote folder browsing supports explicitly reviewed new bounded UTF-8 text file creation. Host-side no-follow directory traversal, exclusive temporary creation and no-overwrite link publication preserve existing paths. A failed or disconnected result is uncertain and requires inspection; no automatic retry or execution occurs.
+
 **Remaining:** cross-device recipe transfer acceptance, further portability/reconnect workflows beyond on-device rebind/copy, stronger artifact provenance beyond advisory retrieval records, and broader remote editor capabilities; live-network acceptance requires an authorized SSH host.
 
 ### Phase 10 — Voice coding and “Hey Clyde”

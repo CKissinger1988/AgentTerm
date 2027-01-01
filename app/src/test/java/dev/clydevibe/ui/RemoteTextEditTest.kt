@@ -71,4 +71,39 @@ class RemoteTextEditTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun realCreatorNeverOverwritesOrFollowsDirectoryAliases() {
+        assumeTrue(runCatching {
+            ProcessBuilder("python3", "-c", "import os; assert hasattr(os, 'O_NOFOLLOW')").start().waitFor() == 0
+        }.getOrDefault(false))
+        val root = Files.createTempDirectory("remote-create").toFile().canonicalFile
+        try {
+            val folder = File(root, "folder").apply { mkdir() }
+            val data = "new text"
+            val hash = RemoteTextEdit.digest(data)
+            fun run(path: List<String>, payload: String = data): Pair<Int, String> {
+                val process = ProcessBuilder(listOf("python3", "-I", "-c", RemoteTextEdit.creator,
+                    root.path, hash) + path).redirectErrorStream(true).start()
+                process.outputStream.use { it.write(payload.toByteArray()) }
+                val output = process.inputStream.bufferedReader().readText()
+                return process.waitFor() to output
+            }
+            assertTrue(RemoteTextEdit.eligibleCreation(listOf("folder", "new.txt")))
+            assertFalse(RemoteTextEdit.eligibleCreation(listOf(".env")))
+            val created = run(listOf("folder", "new.txt"))
+            assertEquals(created.second, 0, created.first)
+            assertTrue(RemoteTextEdit.confirmedCreation(created.second, hash))
+            val file = File(folder, "new.txt")
+            assertEquals(data, file.readText())
+            assertNotEquals(0, run(listOf("folder", "new.txt")).first)
+            assertEquals(data, file.readText())
+            Files.createSymbolicLink(File(root, "alias").toPath(), folder.toPath())
+            assertNotEquals(0, run(listOf("alias", "bad.txt")).first)
+            assertNotEquals(0, run(listOf("folder", "bad.txt"), "changed").first)
+            assertFalse(File(folder, "bad.txt").exists())
+            assertFalse(folder.listFiles().orEmpty().any { it.name.startsWith(".clydevibe-create-") })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }
