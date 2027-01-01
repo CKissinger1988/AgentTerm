@@ -976,37 +976,249 @@ class EnvironmentWorkbenchActivity : Activity() {
                 val profile = readRemoteProfile()
                 if (profile == null || recipe.profileBinding != RemoteTaskRecipePolicy.profileBinding(profile)) {
                     AlertDialog.Builder(this).setTitle("SSH profile identity changed")
-                        .setMessage("This recipe is bound to a different nonsecret SSH profile identity. Restore the exact host, user, port and remote path to load it, or delete the stale recipe.")
+                        .setMessage("This recipe is bound to a different nonsecret SSH profile identity. Restore the exact host, user, port and remote path to load it, review and rebind it to the current SSH profile for this project, or delete the stale recipe.")
                         .setNegativeButton("Close", null)
+                        .setNeutralButton("Review and rebind") { _, _ -> beginRecipeRebind(recipe) }
                         .setPositiveButton("Delete recipe") { _, _ -> deleteRemoteRecipe(recipe) }
                         .show()
                     return@setItems
                 }
                 AlertDialog.Builder(this).setTitle(recipe.name)
-                    .setMessage("Host: ${profile.displayName}\nProject: ${profile.remotePath}\n\nLoading decrypts the command list for review. Only step 1 can be approved now; each following step needs fresh approval after a successful result.")
-                    .setNegativeButton("Close", null)
-                    .setNeutralButton("Delete recipe") { _, _ -> deleteRemoteRecipe(recipe) }
-                    .setPositiveButton("Load and review") { _, _ ->
-                        val latestProfile = readRemoteProfile()
-                        val projectBinding = runCatching {
-                            RemoteTaskRecipePolicy.projectBinding(projectRoot.canonicalPath)
-                        }.getOrNull()
-                        if (projectBinding == null || latestProfile == null || recipe.profileBinding != RemoteTaskRecipePolicy.profileBinding(latestProfile) ||
-                            recipe.projectBinding != projectBinding) {
-                            Toast.makeText(this, "Project or SSH profile changed. No command was loaded.", Toast.LENGTH_LONG).show()
-                            return@setPositiveButton
+                    .setItems(arrayOf("Load and review", "Copy to another project", "Delete recipe")) { _, action ->
+                        when (action) {
+                            0 -> loadSavedRemoteRecipe(recipe)
+                            1 -> promptRecipeCopyDestination(recipe)
+                            2 -> deleteRemoteRecipe(recipe)
                         }
-                        val commands = runCatching { RemoteTaskRecipePolicy.decrypt(recipe, projectBinding,
-                            latestProfile, RemoteTaskRecipeKey.get()) }.getOrNull()
-                        val sequence = commands?.let { RemoteTaskSequence.review(latestProfile, it.joinToString("\n")) }
-                            ?.bindTo(projectBinding, recipe.profileBinding)
-                        if (sequence == null) {
-                            Toast.makeText(this, "Recipe authentication failed or stored commands are invalid. No command was run.", Toast.LENGTH_LONG).show()
-                        } else reviewRemoteSequenceStep(sequence, first = true)
                     }.show()
             }
             .setNegativeButton("Close", null)
             .show()
+    }
+
+    private fun loadSavedRemoteRecipe(recipe: RemoteTaskRecipePolicy.Record) {
+        val latestProfile = readRemoteProfile()
+        val projectBinding = currentRecipeProjectBinding()
+        if (projectBinding == null || latestProfile == null || recipe.profileBinding != RemoteTaskRecipePolicy.profileBinding(latestProfile) ||
+            recipe.projectBinding != projectBinding) {
+            Toast.makeText(this, "Project or SSH profile changed. No command was loaded.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val commands = runCatching {
+            RemoteTaskRecipePolicy.decrypt(recipe, projectBinding, latestProfile, RemoteTaskRecipeKey.get())
+        }.getOrNull()
+        val sequence = commands?.let { RemoteTaskSequence.review(latestProfile, it.joinToString("\n")) }
+            ?.bindTo(projectBinding, recipe.profileBinding)
+        if (sequence == null) {
+            Toast.makeText(this, "Recipe authentication failed or stored commands are invalid. No command was run.", Toast.LENGTH_LONG).show()
+        } else reviewRemoteSequenceStep(sequence, first = true)
+    }
+
+    private fun beginRecipeRebind(recipe: RemoteTaskRecipePolicy.Record) {
+        val profile = readRemoteProfile() ?: run {
+            Toast.makeText(this, "Enter a valid SSH profile before rebinding a recipe.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val projectBinding = currentRecipeProjectBinding() ?: run {
+            Toast.makeText(this, "Local project identity changed. Nothing was decrypted.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (recipe.projectBinding != projectBinding) {
+            Toast.makeText(this, "Local project binding no longer matches this recipe.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val commands = runCatching {
+            RemoteTaskRecipePolicy.decryptForRebind(recipe, projectBinding, profile, RemoteTaskRecipeKey.get())
+        }.getOrNull()
+        if (commands == null) {
+            Toast.makeText(this, "Recipe authentication failed or commands are invalid for the current SSH profile.", Toast.LENGTH_LONG).show()
+            return
+        }
+        reviewRecipePortability(
+            title = "Rebind encrypted recipe",
+            confirmation = "Write a new encrypted recipe for this project and the current SSH profile, then remove the stale binding? No remote command will run.",
+            source = recipe, commands = commands, destinationProject = projectRoot.canonicalFile,
+            destinationProfile = profile, replaceSourceInSameStore = true,
+        )
+    }
+
+    private fun promptRecipeCopyDestination(recipe: RemoteTaskRecipePolicy.Record) {
+        val input = EditText(this).apply {
+            hint = "Absolute local project path"
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this).setTitle("Copy recipe to another project")
+            .setMessage("Enter the absolute canonical path of an existing local project under the Ubuntu rootfs. ClydeVibe will not create directories.")
+            .setView(input).setNegativeButton("Cancel", null)
+            .setPositiveButton("Continue") { _, _ ->
+                val destination = resolveRecipeCopyDestination(input.text.toString().trim())
+                if (destination == null) {
+                    Toast.makeText(this, "Enter an existing canonical project directory under the Ubuntu rootfs that is not this project.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val profile = readRemoteProfile() ?: run {
+                    Toast.makeText(this, "Enter a valid SSH profile before copying a recipe.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val projectBinding = currentRecipeProjectBinding() ?: run {
+                    Toast.makeText(this, "Local project identity changed. Nothing was decrypted.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                if (recipe.projectBinding != projectBinding || recipe.profileBinding != RemoteTaskRecipePolicy.profileBinding(profile)) {
+                    Toast.makeText(this, "Project or SSH profile changed before copy could continue.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val commands = runCatching {
+                    RemoteTaskRecipePolicy.decrypt(recipe, projectBinding, profile, RemoteTaskRecipeKey.get())
+                }.getOrNull()
+                if (commands == null) {
+                    Toast.makeText(this, "Recipe authentication failed or stored commands are invalid.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                reviewRecipePortability(
+                    title = "Copy encrypted recipe",
+                    confirmation = "Write a new encrypted recipe to the destination project and keep the source recipe unchanged? No remote command will run.",
+                    source = recipe, commands = commands, destinationProject = destination,
+                    destinationProfile = profile, replaceSourceInSameStore = false,
+                )
+            }.show()
+    }
+
+    private fun reviewRecipePortability(
+        title: String, confirmation: String, source: RemoteTaskRecipePolicy.Record, commands: List<String>,
+        destinationProject: File, destinationProfile: RemoteSshProfile, replaceSourceInSameStore: Boolean,
+    ) {
+        val body = buildRecipePortabilitySummary(destinationProject.canonicalPath, destinationProfile, commands) +
+            "\n\nThis review does not run commands, start SSH, or store credentials."
+        AlertDialog.Builder(this).setTitle(title).setMessage(body).setNegativeButton("Cancel", null)
+            .setPositiveButton("Continue") { _, _ ->
+                AlertDialog.Builder(this).setTitle("Confirm encrypted recipe write")
+                    .setMessage("$confirmation\n\n${buildRecipePortabilitySummary(destinationProject.canonicalPath, destinationProfile, commands)}")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Write recipe") { _, _ ->
+                        commitRecipePortability(source, commands, destinationProject, destinationProfile, replaceSourceInSameStore)
+                    }.show()
+            }.show()
+    }
+
+    private fun buildRecipePortabilitySummary(
+        destinationProjectPath: String, profile: RemoteSshProfile, commands: List<String>,
+    ) = buildString {
+        appendLine("Destination local project: $destinationProjectPath")
+        appendLine("SSH profile: ${profile.displayName}")
+        appendLine("Host: ${profile.host}")
+        appendLine("User: ${profile.username}")
+        appendLine("Port: ${profile.port}")
+        appendLine("Remote path: ${profile.remotePath}")
+        appendLine("\nCommands:")
+        commands.forEachIndexed { index, command -> appendLine("${index + 1}. $command") }
+    }
+
+    private fun commitRecipePortability(
+        source: RemoteTaskRecipePolicy.Record, commands: List<String>, destinationProject: File,
+        destinationProfile: RemoteSshProfile, replaceSourceInSameStore: Boolean,
+    ) {
+        val currentBinding = currentRecipeProjectBinding()
+        if (currentBinding == null || source.projectBinding != currentBinding) {
+            Toast.makeText(this, "Local project binding changed. No recipe was written.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val latestProfile = readRemoteProfile()
+        if (latestProfile == null || RemoteTaskRecipePolicy.profileBinding(latestProfile) != RemoteTaskRecipePolicy.profileBinding(destinationProfile) ||
+            latestProfile.host != destinationProfile.host || latestProfile.username != destinationProfile.username ||
+            latestProfile.port != destinationProfile.port || latestProfile.remotePath != destinationProfile.remotePath) {
+            Toast.makeText(this, "SSH profile identity changed. No recipe was written.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val validated = RemoteTaskRecipePolicy.parseCommands(latestProfile, commands.joinToString("\n"))
+        if (validated == null) {
+            Toast.makeText(this, "Stored commands are invalid for the destination SSH profile. No recipe was written.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val destinationCanonical = runCatching { destinationProject.canonicalFile }.getOrNull()
+        val resolvedDestination = destinationCanonical?.takeIf { it.isDirectory && it == destinationProject.absoluteFile }
+        if (resolvedDestination == null || !recipeDestinationAllowed(resolvedDestination)) {
+            Toast.makeText(this, "Destination project path is missing, not canonical, or outside the Ubuntu rootfs.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val destinationBinding = RemoteTaskRecipePolicy.projectBinding(resolvedDestination.canonicalPath)
+        val sameStore = replaceSourceInSameStore && resolvedDestination.canonicalPath == projectRoot.canonicalPath
+        if (replaceSourceInSameStore && !sameStore) {
+            Toast.makeText(this, "Rebind must stay on the current project store.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val destinationRecords = readRemoteRecipesFor(resolvedDestination.canonicalPath)
+        if (destinationRecords == null) {
+            Toast.makeText(this, "Destination recipe store is malformed or unreadable. Nothing was written.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!replaceSourceInSameStore && destinationRecords.size >= RemoteTaskRecipePolicy.MAX_RECIPES) {
+            Toast.makeText(this, "The destination project already has the maximum number of saved recipes.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val key = RemoteTaskRecipeKey.get()
+        val updated = if (replaceSourceInSameStore) {
+            val currentRecords = readRemoteRecipes()
+            if (currentRecords == null || currentRecords.none { it.id == source.id }) {
+                Toast.makeText(this, "Saved recipe data could not be read safely. Nothing was written.", Toast.LENGTH_LONG).show()
+                return
+            }
+            RemoteTaskRecipePolicy.rebind(
+                currentRecords, source.id, source.name, destinationBinding, latestProfile, validated,
+                System.currentTimeMillis(), key,
+            )
+        } else {
+            RemoteTaskRecipePolicy.save(
+                destinationRecords, source.name, destinationBinding, latestProfile, validated,
+                System.currentTimeMillis(), key,
+            )
+        }
+        if (updated == null) {
+            Toast.makeText(this, "The recipe could not be encrypted for the destination binding.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val written = if (sameStore) writeRemoteRecipes(updated)
+        else writeRemoteRecipesFor(resolvedDestination.canonicalPath, updated)
+        if (!written) {
+            Toast.makeText(this, "Recipe write failed. The source recipe was left unchanged.", Toast.LENGTH_LONG).show()
+            return
+        }
+        Toast.makeText(this,
+            if (replaceSourceInSameStore) "Recipe rebound to the current SSH profile. No remote command was run."
+            else "Recipe copied to the destination project. No remote command was run.",
+            Toast.LENGTH_LONG).show()
+    }
+
+    private fun currentRecipeProjectBinding(): String? = runCatching {
+        RemoteTaskRecipePolicy.projectBinding(projectRoot.canonicalPath)
+    }.getOrNull()
+
+    private fun recipeDestinationAllowed(destination: File): Boolean {
+        val root = env.rootfs.canonicalFile
+        val current = projectRoot.canonicalFile
+        return destination != current && (destination == root || destination.path.startsWith(root.path + File.separator))
+    }
+
+    private fun resolveRecipeCopyDestination(rawPath: String): File? = runCatching {
+        if (rawPath.isEmpty()) return null
+        val requested = File(rawPath)
+        val canonical = requested.canonicalFile
+        if (!canonical.isDirectory || canonical != requested.absoluteFile) return null
+        canonical.takeIf(::recipeDestinationAllowed)
+    }.getOrNull()
+
+    private fun readRemoteRecipesFor(canonicalProjectPath: String): List<RemoteTaskRecipePolicy.Record>? = runCatching {
+        RemoteTaskRecipePolicy.decodeStrict(getSharedPreferences("remote_task_recipes", MODE_PRIVATE)
+            .getString(canonicalProjectPath, "").orEmpty())
+    }.getOrNull()
+
+    private fun writeRemoteRecipesFor(canonicalProjectPath: String, records: List<RemoteTaskRecipePolicy.Record>): Boolean {
+        val encoded = RemoteTaskRecipePolicy.encode(records)
+        if (records.isNotEmpty() && encoded.isEmpty()) return false
+        return runCatching {
+            getSharedPreferences("remote_task_recipes", MODE_PRIVATE).edit()
+                .putString(canonicalProjectPath, encoded).commit()
+        }.getOrDefault(false)
     }
 
     private fun deleteRemoteRecipe(recipe: RemoteTaskRecipePolicy.Record) {

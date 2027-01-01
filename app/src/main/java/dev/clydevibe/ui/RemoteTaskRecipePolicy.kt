@@ -65,9 +65,28 @@ internal object RemoteTaskRecipePolicy {
     fun decrypt(record: Record, projectBinding: String, profile: RemoteSshProfile, key: SecretKey): List<String>? {
         if (!validRecord(record) || record.projectBinding != projectBinding ||
             record.profileBinding != profileBinding(profile) || !validProfile(profile)) return null
+        return decryptedCommands(record, projectBinding, profile, key)
+    }
+
+    /** Decrypt with stored record bindings; destination profile must still accept the command list. */
+    fun decryptForRebind(record: Record, projectBinding: String, destinationProfile: RemoteSshProfile, key: SecretKey): List<String>? {
+        if (!validRecord(record) || record.projectBinding != projectBinding || !validProfile(destinationProfile)) return null
+        return decryptedCommands(record, projectBinding, destinationProfile, key)
+    }
+
+    fun rebind(
+        records: List<Record>, sourceId: String, nameInput: String, projectBinding: String, profile: RemoteSshProfile,
+        commands: List<String>, createdAt: Long, key: SecretKey,
+    ): List<Record>? {
+        if (records.none { it.id == sourceId }) return null
+        return save(delete(records, sourceId), nameInput, projectBinding, profile, commands, createdAt, key)
+    }
+
+    private fun decryptedCommands(record: Record, projectBinding: String, profile: RemoteSshProfile, key: SecretKey): List<String>? {
+        if (record.projectBinding != projectBinding) return null
         val plaintext = open(record, key) ?: return null
         val commands = plaintext.split('\n')
-        return commands.takeIf { it.joinToString("\n") == plaintext && parseCommands(profile, plaintext) == it }
+        return commands.takeIf { it.joinToString("\n") == plaintext && parseCommands(profile, plaintext) == commands }
     }
 
     private fun open(record: Record, key: SecretKey): String? = runCatching {
