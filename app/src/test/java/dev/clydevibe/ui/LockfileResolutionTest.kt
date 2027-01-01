@@ -103,4 +103,38 @@ class LockfileResolutionTest {
         File(nested, "package.json").writeText("{}")
         assertNull(LockfileResolution.inspect(nested, LockfileResolution.Ecosystem.YARN, boundary))
     }
+
+    @Test fun reviewsBundlerShardsAndConanWithoutInstallCommands() {
+        val root = folder.root.canonicalFile
+        File(root, "Gemfile").writeText("source 'https://rubygems.org'")
+        val bundle = LockfileResolution.inspect(root, LockfileResolution.Ecosystem.BUNDLER, root)!!
+        assertTrue(bundle.ecosystem.command.contains("bundle lock"))
+        assertTrue(LockfileResolution.describe(bundle).contains("executable Ruby"))
+        File(root, "gems.rb").writeText("source 'https://rubygems.org'")
+        assertNull(LockfileResolution.inspect(root, LockfileResolution.Ecosystem.BUNDLER, root))
+        File(root, "shard.yml").writeText("name: demo")
+        assertEquals("shards lock", LockfileResolution.inspect(root, LockfileResolution.Ecosystem.SHARDS, root)!!.ecosystem.command)
+        File(root, "conanfile.txt").writeText("[requires]")
+        val conan = LockfileResolution.inspect(root, LockfileResolution.Ecosystem.CONAN_TXT, root)!!
+        assertTrue(conan.ecosystem.command.contains("conan lock create conanfile.txt"))
+        File(root, "conanfile.py").writeText("recipe")
+        assertNull(LockfileResolution.inspect(root, LockfileResolution.Ecosystem.CONAN_TXT, root))
+        assertNull(LockfileResolution.inspect(root, LockfileResolution.Ecosystem.CONAN_PY, root))
+    }
+
+    @Test fun terraformReviewsAllBoundedRootSourcesAndDetectsNewFiles() {
+        val root = folder.root.canonicalFile
+        val terraform = LockfileResolution.Ecosystem.TERRAFORM
+        assertNull(LockfileResolution.inspect(root, terraform, root))
+        File(root, "providers.tf").writeText("terraform {}")
+        File(root, "extra.tf.json").writeText("{}")
+        val before = LockfileResolution.inspect(root, terraform, root)!!
+        assertEquals(setOf("providers.tf", "extra.tf.json", ".terraform.lock.hcl"), before.files.keys)
+        assertTrue(before.ecosystem.command.contains("providers lock"))
+        File(root, "new.tf").writeText("terraform {}")
+        val after = LockfileResolution.inspect(root, terraform, root)!!
+        assertTrue(LockfileResolution.changes(before, after).contains("new.tf"))
+        Files.createSymbolicLink(File(root, "alias.tf").toPath(), File(root, "new.tf").toPath())
+        assertNull(LockfileResolution.inspect(root, terraform, root))
+    }
 }
