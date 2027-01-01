@@ -1178,7 +1178,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             .setNegativeButton("Cancel", null)
             .create()
         panel.addView(Button(this).apply {
-            text = "Capture as queued task"
+            this.text = "Capture as queued task"
             setOnClickListener { review.dismiss(); onCaptureTask(text) }
         }, 0)
         review.show()
