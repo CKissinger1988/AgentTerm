@@ -25,7 +25,7 @@ internal object TaskRepeat {
         val entry = TaskInbox.create(source.text, source.priority, now) ?: return null
         var result = TaskInbox.changeSchedule(entry, schedule, now) ?: return null
         for (criterion in source.criteria) result = TaskInbox.addCriterion(result, criterion.description, now) ?: return null
-        return result
+        return result.copy(template = source.template?.let { TaskTemplates.Progress(it.template) })
     }
 
     /** Returns the unchanged list when no occurrence can safely be added. */

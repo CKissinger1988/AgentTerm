@@ -204,7 +204,8 @@ internal object TaskInbox {
     fun prepare(entry: Entry, provider: SessionKind, now: Long, entries: List<Entry> = listOf(entry),
                 reviewedBlockers: Set<String> = emptySet(), overrideReason: String? = null,
                 timingReview: TaskWorkWindow.Review? = null, windowReason: String? = null): Entry? {
-        if (entry.state != State.QUEUED || provider !in ProviderOrder.defaults) return null
+        if (entry.state != State.QUEUED || provider !in ProviderOrder.defaults ||
+            !TaskTemplates.canPrepare(entry.template)) return null
         val blocked = blockers(entries, entry) ?: return null
         if (blocked != reviewedBlockers || (blocked.isNotEmpty() &&
                 (overrideReason == null || overrideReason.length > 500 || !validText(overrideReason)))) return null

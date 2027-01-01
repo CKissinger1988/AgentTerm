@@ -339,3 +339,9 @@ One agent at a time. Preserve all existing functionality and complete every mand
 ## Handoff procedure
 
 Before editing, inspect git status, worktrees, remote state, active claims and this document. Record exact branch/commit, PR and CI states, changes, checks, limitations and next action at each milestone. Never store credentials, private screen content or raw transcripts. Quota hints cannot authorize automatic prompt submission or retries. Verify optional provider package provenance and ARM64 compatibility before expanding provisioning.
+
+## Template preparation and recurrence — 2027-01-01
+- PR #424 head 43ff4af986e5c3c6db0be7ed9721b81e6e245414 passed Android CI 53193783894 and merged as 94e3cc0ec2c5fd3f88359af117216ea9e5989780. It includes the #423 and #422 changes.
+- Read-only review found preparation bypassed the first template checkpoint and recurring tasks lost template identity. Branch fix/template-dispatch-gates requires first-checkpoint approval before preparation and resets approvals while retaining the template on recurrence. UI explains checkpoint behavior. Added focused tests.
+- Local git diff --check passed. Android SDK and Gradle are unavailable locally. Android CI is required for this branch. Physical device and DeX acceptance remain unverified.
+- Next: verify branch CI, merge, continue mandatory roadmap implementation. Use Luna for read-only reviews and fetching. Keep implementation on the primary model.
