@@ -4,7 +4,7 @@ Updated 2027-01-01 (Codex takeover from OpenCode)
 
 ## Owner direction
 
-One agent at a time. Preserve all existing functionality and complete every mandatory roadmap item in docs/DEVELOPMENT_EXPANSION_ROADMAP.md. No DeX or physical-device work unless explicitly requested. All builds remain Alpha until stable signing and owner-run acceptance. Continue uninterrupted through consolidation, comprehensive audit, repairs, and unfinished implementation. Keep provider actions, task execution and review owner-controlled.
+Parallel independent implementation, audit, publication and CI work is expressly authorized by the owner. Preserve all existing functionality and complete every mandatory roadmap item in docs/DEVELOPMENT_EXPANSION_ROADMAP.md. No DeX or physical-device work unless explicitly requested. All builds remain Alpha until stable signing and owner-run acceptance. Continue uninterrupted through consolidation, comprehensive audit, repairs, and unfinished implementation. Keep provider actions, task execution and review owner-controlled.
 
 ## Verified consolidation
 
@@ -526,3 +526,8 @@ Retain bounded successful presence observations per exact profile, compare adjac
 
 ### Remote Git revision comparison
 Added reviewed local/remote HEAD comparison with bounded output parsing and tests. Unknown results remain explicit. No live SSH host was contacted. Diff check passed; Android CI and authorized-host acceptance remain required.
+
+## Provider health host context and verified consolidation — 2027-01-01
+- Existing owner-reported provider health events now attach bounded Android host storage/RAM/low-memory/CPU pressure observations at event recording, with no path or raw terminal data retained. Legacy events have unknown resource context. This is local host context only, not failure-time measurement or proof of cause.
+- Added focused record binding and compatibility tests. git diff --check passed; Android CI required.
+- Exact-head Android CI passed and PRs #437–461 merged sequentially as of this checkpoint; #456 initial NDK archive download failed, rerun succeeded. Latest verified merge #461 d18956a. PRs #462–466 published with exact verified trees and queued for CI/merge. Continue independent slices while tests run. No hardware or stable release acceptance claimed.

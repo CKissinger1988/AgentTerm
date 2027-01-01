@@ -779,3 +779,6 @@ Successful SSH checks now retain a local history of up to eight observations per
 
 ### Progress — remote Git revision comparison
 The SSH workbench can explicitly compare local and remote Git HEAD commit IDs using a read-only, noninteractive trusted-host query. Missing repositories, failed transport and malformed results remain unknown. This comparison does not include uncommitted changes or establish identical worktrees. No transfer or Git mutation is performed. Live authorized-host acceptance remains required.
+
+### Progress — provider health resource context
+Owner-recorded provider health events retain available host-wide Android storage, memory, low-memory flag and CPU pressure at recording time. These observations are advisory and are not from the remote host or necessarily the moment a failure occurred. Older events show unavailable context. No change to dispatch or provider scoring.

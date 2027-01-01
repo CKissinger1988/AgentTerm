@@ -4111,6 +4111,12 @@ jobs:
             .apply()
     }
 
+    private fun providerHealthRecord(kind: SessionKind, outcome: ProviderHealthRecords.Outcome): ProviderHealthRecords.Record {
+        val path = env.rootfs.takeIf { it.isDirectory } ?: filesDir
+        val sample = runCatching { WorkspaceResourceContext.collect(this, path) }.getOrNull()
+        return ProviderHealthRecords.Record(kind, outcome, sample?.at ?: System.currentTimeMillis(), sample)
+    }
+
     private fun recordReviewedProviderFailure(kind: SessionKind, failure: ProviderFailoverPolicy.FailureClass) {
         val outcome = when (failure) {
             ProviderFailoverPolicy.FailureClass.QUOTA -> ProviderHealthRecords.Outcome.QUOTA_LIMIT
@@ -4120,7 +4126,7 @@ jobs:
         }
         val prefs = getSharedPreferences("provider_health_records", MODE_PRIVATE)
         val history = ProviderHealthRecords.decode(prefs.getString("records", null))
-        val record = ProviderHealthRecords.Record(kind, outcome, System.currentTimeMillis())
+        val record = providerHealthRecord(kind, outcome)
         prefs.edit().putString("records", ProviderHealthRecords.encode(ProviderHealthRecords.append(history, record))).apply()
     }
 
@@ -5959,10 +5965,15 @@ jobs:
             .setMessage(ProviderOrder.defaults.joinToString("\n") { provider ->
                 val summary = ProviderHealthSummary.summarize(rows, provider, System.currentTimeMillis(), 24 * 60 * 60_000L)
                 "${provider.displayName} · ${summary.state.name.lowercase().replace('_', ' ')}"
-            } + "\nOwner-reported status only. Events older than 24 hours are stale.\n\n" +
+            } + "\nOwner-reported status only. Events older than 24 hours are stale. New records include available Android host resource readings at recording time, not the time of an earlier failure.\n\n" +
                 if (rows.isEmpty()) "No owner-reported events." else rows.joinToString("\n") {
-                "${android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", it.at)} · ${it.provider.displayName} · ${it.outcome.name.lowercase()}"
-            })
+                "${android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", it.at)} · ${it.provider.displayName} · ${it.outcome.name.lowercase()}" +
+                    (it.hostResources?.let { sample ->
+                        fun mib(bytes: Long?) = bytes?.let { n -> "${n / 1048576} MiB" } ?: "unknown"
+                        "\n  Host storage ${mib(sample.availableStorage)} free; RAM ${mib(sample.availableMemory)} free; " +
+                            "low memory ${sample.lowMemory?.toString() ?: "unknown"}; CPU pressure ${sample.cpuPressure10?.let { n -> "$n%" } ?: "unknown"}"
+                    } ?: "\n  No host resource observation.")
+            } + "\n\nContext only; these readings do not establish cause or remote host state.")
             .setNegativeButton("Back") { _, _ -> showProviderLocalStatus(false) }
             .setNeutralButton("Clear") { _, _ ->
                 AlertDialog.Builder(this).setTitle("Clear all provider health records?")
@@ -5978,7 +5989,7 @@ jobs:
                         val outcomes = ProviderHealthRecords.Outcome.entries
                         AlertDialog.Builder(this).setTitle("Record owner-observed outcome")
                             .setItems(outcomes.map { it.name.lowercase().replace('_', ' ') }.toTypedArray()) { _, choice ->
-                                val record = ProviderHealthRecords.Record(providers[index], outcomes[choice], System.currentTimeMillis())
+                                val record = providerHealthRecord(providers[index], outcomes[choice])
                                 prefs.edit().putString("records", ProviderHealthRecords.encode(
                                     ProviderHealthRecords.append(records(), record))).apply()
                                 showProviderHealthRecords()
