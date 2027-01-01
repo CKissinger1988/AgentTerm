@@ -301,6 +301,10 @@ One agent at a time. Preserve all existing functionality and complete every mand
 - Branch feature/provider-health-records follows #415. Provider status offers bounded owner-reported connection, quota, authentication and recovery events with explicit clear. Records contain provider, outcome and timestamp only. Live provider verification remains required.
 - Focused tests added. Android CI required.
 
+## Recovery artifact export
+- #415 and #416 passed CI 53185097797 and 53185232642. #416 merged as 883e067d50bdbe689e93004b5606f7e6bb00e8e3.
+- Branch feature/recovery-artifacts adds opt-in artifact fingerprints and owner-reported independent review records to reviewed recovery bundles. No original file content is exported. Existing exact-queue checks cover these records. Focused test added; Android CI required.
+
 ## Handoff procedure
 
 Before editing, inspect git status, worktrees, remote state, active claims and this document. Record exact branch/commit, PR and CI states, changes, checks, limitations and next action at each milestone. Never store credentials, private screen content or raw transcripts. Quota hints cannot authorize automatic prompt submission or retries. Verify optional provider package provenance and ARM64 compatibility before expanding provisioning.
