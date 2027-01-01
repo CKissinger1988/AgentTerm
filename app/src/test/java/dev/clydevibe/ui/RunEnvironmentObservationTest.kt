@@ -19,4 +19,13 @@ class RunEnvironmentObservationTest {
         assertNull(RunEnvironmentObservation.parse(output.replace("\"node\":null", "\"other\":null"), 100))
         assertNull(RunEnvironmentObservation.parse(output, 0))
     }
+
+    @Test fun comparisonsDistinguishUnknownFromChanged() {
+        val before = RunEnvironmentObservation.parse(output, 100)!!
+        val after = RunEnvironmentObservation.parse(output.replace("2.43.0", "2.44.0"), 200)!!
+        val report = RunEnvironmentObservation.compare(before, after)
+        assertTrue(report.contains("2.43.0 → 2.44.0"))
+        assertTrue(report.contains("Unknown on one or both"))
+        assertTrue(report.contains("Same (3.12.1)"))
+    }
 }

@@ -5758,7 +5758,24 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 "The observation is made now and does not verify the environment of the earlier run.")
             .setNegativeButton("Close", null).setPositiveButton("Capture now") { _, _ ->
                 captureRunEnvironment(entry)
+            }.also { builder ->
+                if (entry.environment != null && taskHistory.any { it.id != entry.id && it.environment != null }) {
+                    builder.setNeutralButton("Compare") { _, _ -> compareRunEnvironments(entry) }
+                }
             }.show()
+    }
+
+    private fun compareRunEnvironments(entry: TaskHistoryEntry) {
+        val current = entry.environment ?: return
+        val candidates = taskHistory.filter { it.id != entry.id && it.environment != null }
+        if (candidates.isEmpty()) return
+        AlertDialog.Builder(this).setTitle("Choose another observation")
+            .setItems(candidates.map { "${it.task} · ${android.text.format.DateFormat.format("MM-dd HH:mm", it.startedAt)}" }.toTypedArray()) { _, index ->
+                val other = candidates[index].environment ?: return@setItems
+                AlertDialog.Builder(this).setTitle("Tool version comparison")
+                    .setMessage(RunEnvironmentObservation.compare(other, current))
+                    .setPositiveButton("Close", null).show()
+            }.setNegativeButton("Cancel", null).show()
     }
 
     private fun captureRunEnvironment(entry: TaskHistoryEntry) {

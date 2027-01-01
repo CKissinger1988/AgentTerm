@@ -46,4 +46,19 @@ internal object RunEnvironmentObservation {
         tools.forEach { appendLine("$it · ${sample.versions[it] ?: "Unavailable"}") }
         append("System locations only. Project PATH and the earlier run's environment may differ.")
     }
+
+    fun compare(before: Sample, after: Sample): String = buildString {
+        appendLine("Observations · ${java.util.Date(before.at)} → ${java.util.Date(after.at)}")
+        tools.forEach { tool ->
+            val a = before.versions[tool]
+            val b = after.versions[tool]
+            val result = when {
+                a == null || b == null -> "Unknown on one or both observations"
+                a == b -> "Same ($a)"
+                else -> "$a → $b"
+            }
+            appendLine("$tool · $result")
+        }
+        append("Version differences provide context and do not establish the cause of a run result.")
+    }
 }
