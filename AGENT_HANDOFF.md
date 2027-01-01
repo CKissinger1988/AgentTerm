@@ -147,38 +147,45 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: workspace resource context
 
-- PR #389, branch feature/workspace-resource-context follows #388; exact head 8a1db12a85c49dcb74ef7de8c7d85e3c5c3478f8, CI 53163724847 in progress. Claim: WorkspaceResourceContext.kt, MainActivity.kt, ProjectIdeActivity.kt, focused tests, roadmap and this handoff.
+- PR #389, branch feature/workspace-resource-context follows #388; exact head 8a1db12a85c49dcb74ef7de8c7d85e3c5c3478f8, CI 53163724847 passed, merged 6b5ff87b92bc1ae5a5cb15e5010649fc9d5bc79d with exact tree d9f6ae3d68478fdc8ecf316b0dcc7d418481bd18 verified on main. Released claim: WorkspaceResourceContext.kt, MainActivity.kt, ProjectIdeActivity.kt, focused tests, roadmap and this handoff.
 - Read-only Android host context shows actual filesystem free/total, system RAM available/total, Android low-memory flag and kernel CPU pressure (10-second some stall) when exposed. CPU data is read directly by Android, never from synthetic Ubuntu /proc mounts. Restricted/missing values remain unavailable; no process inspection or root permission.
 - Agent Operations Center and IDE build/test expose current readings; IDE-managed task runs retain before/after samples within exact existing private run records and display context in failure triage and run details. Historical records migrate without invented readings. Explicitly distinguish host-wide instantaneous samples from individual provider consumption, peaks and cause of failure. No background polling, network, or logs.
 - Deterministic tests cover bounded CPU parsing, unavailable data, strict numeric storage, invalid inputs and retained record round-trip. Diff check passed; exact Android CI required. Per-agent resources, active sampling, baseline comparison and Galaxy validation remain required.
 
 ## Roadmap implementation: owner-selected regression watch
 
-- PR #390, branch feature/regression-watch follows #389; exact head a333b1116c388f2db1ec30a88c1273b3bdf9eed4, CI 53163950231 in progress. Claim: TaskRegressionWatch.kt, ProjectIdeActivity.kt, regression tests, roadmap and this handoff.
+- PR #390, branch feature/regression-watch follows #389; exact head a333b1116c388f2db1ec30a88c1273b3bdf9eed4, CI 53163950231 passed, merged 272d7437245a396bfcbd6229f34bd401ad2c6b75 with exact tree e4a7c0dd0b47afa9e17e9b42f41370c0587c2fa9 verified on main. Released claim: TaskRegressionWatch.kt, ProjectIdeActivity.kt, regression tests, roadmap and this handoff.
 - Regression watch in the build/test panel explicitly selects, replaces or clears one private baseline per project and known task type. Exact retained run evidence and nonsecret result metadata are re-read at confirmation; stored references survive eight-run history pruning and contain no logs. New IDE runs record the exact invoked command fingerprint, not the command itself.
 - Compares latest newer same-project/same-task retained run against baseline and reports observed regression warning, recovery, same category or inconclusive. Shows elapsed difference, command fingerprint comparison and retained before/after Android resource readings. Does not attribute cause, establish equal tool versions, execute anything or claim continuous background monitoring.
 - Deterministic tests cover same project/task and chronology, status transitions, unknown/changed command and strict baseline persistence. Diff check passed; exact CI required. Continuous notification, richer environment fingerprint and Galaxy acceptance remain open.
 
 ## Roadmap implementation: workflow recipe dry run
 
-- PR #391, branch feature/workflow-dry-run follows #390; exact head ea557f727cbb3b55783d22cd0773cced28bfbe12, CI 53164190346 in progress. Claim: WorkflowRecipePreview.kt, ProjectIdeActivity.kt, focused dry-run tests, roadmap and this handoff.
+- PR #391, branch feature/workflow-dry-run follows #390; exact head ea557f727cbb3b55783d22cd0773cced28bfbe12, CI 53164190346 passed, merged fc4ba682fbf10a7e9e4b76b3b2ac9bf9e339f747 with exact tree ba72bec9e9d6861e8eb46fb5d4ed7ea9caac848f verified on main. Released claim: WorkflowRecipePreview.kt, ProjectIdeActivity.kt, focused dry-run tests, roadmap and this handoff.
 - Separate no-execution preview in existing workflow recipes displays exact runner wrapper commands, ordered approvals, current project, busy/dirty states, no AI provider dispatch, and bounded known manifest/directory presence observations. Never reads script contents or executes commands. Explicitly identifies indirect tool, file, network and script effects as unknown.
 - Manual recipe launch reviews the same preview and rejects changed recipe or observed file presence/state before execution. Existing wrapper command strings moved unchanged to the shared preview object; arming and subsequent execution policies preserved. No claim of atomic project state or exhaustive write prediction.
 - Focused fixture tests cover exact wrappers, approval gates, no script execution or modification, linked candidate path refusal and changed observed presence. Diff check passed; exact Android CI required. General automation/agent plans, predicted writes and change budgets remain required.
 
 ## Roadmap implementation: private owner decision log
 
-- PR #392, branch feature/task-decision-log follows #391; exact head 3cd545fd8d8c640fd98cd81e08543c55053d7795, CI 53164362954 in progress. Claim: TaskDecisionLog.kt, TaskInbox.kt, MainActivity.kt, focused tests, roadmap and this handoff.
+- PR #392, branch feature/task-decision-log follows #391; exact head 3cd545fd8d8c640fd98cd81e08543c55053d7795, CI 53164362954 passed, merged 3e3ac514fb9d4108add85fbccce15c25b0491803 with exact tree 1131c415235b4f6ae6c7bb282789f0c3fae254a6 verified on main. Released claim: TaskDecisionLog.kt, TaskInbox.kt, MainActivity.kt, focused tests, roadmap and this handoff.
 - Task inbox entries now retain up to 16 bounded owner-authored decision or constraint notes, separately from generated summaries and acceptance evidence. Each has an exact UUID, creation and edit timestamps, explicit edit/removal and no automatic instructions or agent submission. Preparation preview shows the notes separately from the exact pasted text, and stale dialogs are rejected by exact-entry compare-and-replace.
 - Legacy tasks migrate without notes. Reject recognized secrets, control characters, oversized notes, invalid timestamps, duplicate IDs and mutation during incomplete PTY preparation. Notes persist across task text edits; owner chooses if they remain relevant. Completed tasks permit explicit note maintenance without altering acceptance evidence.
 - Focused tests cover exact edit/removal identity, timestamps, round-trip, bounds, secrets, clock rollback and in-flight preparation. Diff check passed; exact Android CI required. Automatic override-event history, export filtering and Galaxy acceptance remain required.
 
 ## Roadmap implementation: override chronology and compact task actions
 
-- Branch feature/task-override-history follows #392. Claim: TaskOverrideHistory.kt, TaskInbox.kt, MainActivity.kt, focused tests, roadmap and this handoff.
+- PR #393, branch feature/task-override-history follows #392; exact head c21e533b8ef51a74563897b7fc7a8457ab68c500, CI 53164642121 in progress. Claim: TaskOverrideHistory.kt, TaskInbox.kt, MainActivity.kt, focused tests, roadmap and this handoff.
 - Every new prerequisite and work-window override is retained chronologically with exact attempt, time, distinct reason, blocked identifiers or window condition. Up to 24 events per task; no silent evictions. Full histories refuse new overrides until the owner explicitly clears retained history. Legacy last-decision records migrate honestly as only the last known decision per kind. Earlier overrides never authorize retry.
 - History screen exposes exact recorded blockers and conditions and explicit confirmation to clear; denies mutation during dispatch preparation. Inbox primary prepare/recovery actions remain visible, while secondary actions move into one contextual Task actions list. Preserves acceptance criteria, owner notes, dependencies, window controls, completion, requeue and discard.
 - Tests cover simultaneous overrides, chronology, preserved attempts, no replay, migration, cap, last-decision consistency and explicit clear. Diff check passed; exact Android CI required. Export/filtering, richer graph display and Galaxy UI acceptance remain required.
+
+## Roadmap implementation: workflow Git change budget
+
+- Branch feature/workflow-change-budget follows #393. Claim: WorkflowChangeBudget.kt, ProjectIdeActivity.kt, bundled handoff snapshot helper, AppEnv.kt, focused host/unit tests, shell suite, roadmap and this handoff.
+- Optional per-project limits for changed paths, Git-added plus removed lines, and up to five protected relative paths. Read-only bounded Git status and staged/unstaged diff-stat mode of existing trusted helper reports counts, unmeasured paths, protected hits and measurement fingerprint, without outputting paths or diff content; runtime revision 16 refreshes helper.
+- Before each configured recipe step (including foreground-armed and subsequent steps), fails closed on invalid or unavailable measurement, pauses at exact threshold/protected hit or unmeasured lines with a line budget. Owner may approve one measured step; recheck same project/recipe/configuration/foreground/idle state and measurement identity before executing. No implicit unknown-data override, no auto-run from dry run, no changes to ordinary CLI workflows.
+- Host fixture passed staged/unstaged count, untracked and protected metrics, nonmutation, invalid paths and subdirectory refusal; previous three Git handoff tests also passed. Added strict parser/budget unit tests. Diff check passed; exact CI required. This measures Git activity, not unique changed lines or subprocess write effects; does not police already-running commands, native agents, ignored files, untracked contents or submodule internals. Full live agent budget and environment acceptance remain required.
 
 ## Handoff procedure
 
