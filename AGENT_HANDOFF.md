@@ -346,3 +346,8 @@ Before editing, inspect git status, worktrees, remote state, active claims and t
 - Local git diff --check passed. Android SDK and Gradle are unavailable locally. Android CI is required for this branch. Physical device and DeX acceptance remain unverified.
 - Next: verify branch CI, merge, continue mandatory roadmap implementation. Use Luna for read-only reviews and fetching. Keep implementation on the primary model.
 - Follow-up: completion also requires all template checkpoints to be approved. The completion action opens checkpoint review when needed. Added a focused completion test. Re-run Android CI for the updated head.
+
+## Dependency impact preview — 2027-01-01
+- Branch feature/task-dependency-impact follows PR #425 head 745817f8caa67afdee64af73b66f8b5f46456cef. Adds a read-only task dependency preview with transitive prerequisites and dependents, shortest link depth, and task states. Direct incomplete prerequisites remain the dispatch blockers.
+- Tests cover diamond graphs, cycles, missing tasks and stale entries. Local diff check pending final commit. Android CI required. No device acceptance claimed.
+- Next: verify #425 CI and merge, then verify and merge the dependency preview. Continue the remaining mandatory roadmap. Luna handles read-only review and fetching.

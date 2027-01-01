@@ -67,6 +67,7 @@ import dev.clydevibe.term.ProviderInventoryHistory
 import dev.clydevibe.term.ProviderHealthRecords
 import dev.clydevibe.term.ProviderHealthSummary
 import dev.clydevibe.term.TaskInbox
+import dev.clydevibe.term.TaskDependencyImpact
 import dev.clydevibe.term.TaskWorkWindow
 import dev.clydevibe.term.TaskRepeat
 import dev.clydevibe.term.TaskTemplates
@@ -5271,6 +5272,26 @@ jobs:
         dialog.show()
     }
 
+    private fun showDependencyImpact(entry: TaskInbox.Entry) {
+        val entries = TaskInbox.decode(inboxPrefs.getString("entries", null))
+        val report = entries?.let { TaskDependencyImpact.inspect(it, entry) }
+        if (entries == null || report == null) {
+            Toast.makeText(this, "Queue changed; review again.", Toast.LENGTH_LONG).show()
+            showTaskInbox()
+            return
+        }
+        val byId = entries.associateBy { it.id }
+        fun describe(links: List<TaskDependencyImpact.Link>): String =
+            links.joinToString("\n") { link ->
+                val task = byId.getValue(link.id)
+                val state = task.state.name.lowercase()
+                "${link.depth} link(s) · $state · ${task.text.take(100)}"
+            }.ifEmpty { "None" }
+        AlertDialog.Builder(this).setTitle("Dependency impact")
+            .setView(taskMetadataReviewView("Prerequisites\n${describe(report.prerequisites)}\n\nDependent tasks\n${describe(report.dependents)}\n\nDepth is the shortest path. Only incomplete direct prerequisites block preparation."))
+            .setPositiveButton("Back") { _, _ -> showTaskInbox() }.show()
+    }
+
     private fun reviewTemplateSteps(entry: TaskInbox.Entry) {
         val progress = entry.template ?: return
         val steps = progress.template.steps
@@ -5379,6 +5400,7 @@ jobs:
                     panel.addView(Button(this).apply { text = label; setOnClickListener { dialog.dismiss(); handler() } })
                 }
                 action("Acceptance criteria") { showInboxCriteria(entry) }
+                action("Dependency impact") { showDependencyImpact(entry) }
                 if (entry.state == TaskInbox.State.QUEUED) action("Apply task template") { selectTaskTemplate(entry) }
                 if (entry.template != null) action("Review template checkpoints") { reviewTemplateSteps(entry) }
                 if (entry.artifacts.size < 8 && entry.state != TaskInbox.State.PREPARING)
