@@ -136,7 +136,7 @@ internal object TaskInbox {
 
     fun complete(entry: Entry, now: Long): Entry? =
         if (entry.state != State.PREPARING && entry.state != State.COMPLETE &&
-            TaskTemplates.canComplete(entry.template) &&
+            TaskTemplates.canComplete(entry.template) && (entry.template == null || entry.state == State.PREPARED) &&
             entry.criteria.all { it.verdict == TaskAcceptance.Verdict.OWNER_ACCEPTED })
             entry.copy(state = State.COMPLETE, updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid) else null
 
@@ -204,11 +204,18 @@ internal object TaskInbox {
             }, updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid)
     }
 
-    fun approveTemplateStep(entry: Entry, expected: TaskTemplates.Progress, now: Long): Entry? {
-        if (entry.state == State.PREPARING || entry.template != expected || now < entry.updatedAt) return null
-        val next = TaskTemplates.approve(expected, now) ?: return null
+    fun decideTemplateStep(entry: Entry, expected: TaskTemplates.Progress, approved: Boolean,
+                           note: String?, now: Long): Entry? {
+        if (entry.state == State.PREPARING || entry.state == State.COMPLETE ||
+            entry.template != expected || now < entry.updatedAt ||
+            (expected.approved.isEmpty() && entry.state != State.QUEUED) ||
+            (expected.approved.isNotEmpty() && entry.state != State.PREPARED)) return null
+        val next = TaskTemplates.decide(expected, approved, note, now) ?: return null
         return entry.copy(template = next, updatedAt = now).takeIf(::valid)
     }
+
+    fun approveTemplateStep(entry: Entry, expected: TaskTemplates.Progress, now: Long): Entry? =
+        decideTemplateStep(entry, expected, true, null, now)
 
     fun create(text: String, priority: Priority, now: Long): Entry? =
         Entry(UUID.randomUUID().toString(), now, now, text, priority).takeIf(::valid)
@@ -217,7 +224,7 @@ internal object TaskInbox {
         if (entry.state == State.QUEUED) entry.copy(text = text, priority = priority,
             independentReviews = if (text == entry.text) entry.independentReviews else emptyList(),
             artifacts = if (text == entry.text) entry.artifacts else emptyList(),
-            template = if (text == entry.text) entry.template else entry.template?.copy(approved = emptyList()),
+            template = if (text == entry.text) entry.template else entry.template?.copy(approved = emptyList(), decisions = emptyList()),
             criteria = if (text == entry.text) entry.criteria else entry.criteria.map {
                 it.copy(verdict = TaskAcceptance.Verdict.PENDING, note = null, reviewedAt = null, evidence = null)
             }, evidenceProject = entry.evidenceProject.takeIf { text == entry.text },
@@ -249,7 +256,11 @@ internal object TaskInbox {
         val history = entry.overrideHistory + listOfNotNull(decision?.let(TaskOverrideHistory::from),
             windowDecision?.let(TaskOverrideHistory::from))
         if (history.size > TaskOverrideHistory.MAX_EVENTS) return null
-        return entry.copy(state = State.PREPARING, attempt = attempt, provider = provider,
+        val currentTemplate = entry.template?.let { progress ->
+            if (progress.approved.size <= 1) progress else progress.copy(
+                approved = progress.approved.take(1), decisions = progress.decisions.filter { it.step == 0 })
+        }
+        return entry.copy(state = State.PREPARING, attempt = attempt, provider = provider, template = currentTemplate,
             updatedAt = at, lastOverride = decision ?: entry.lastOverride,
             lastWindowOverride = windowDecision ?: entry.lastWindowOverride, overrideHistory = history).takeIf(::valid)
     }
@@ -262,6 +273,7 @@ internal object TaskInbox {
     fun requeue(entry: Entry, now: Long): Entry? =
         if (entry.state in setOf(State.PREPARED, State.UNCONFIRMED))
             entry.copy(state = State.QUEUED, attempt = null, provider = null,
+                template = entry.template?.let { TaskTemplates.Progress(it.template) },
                 updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid) else null
 
     fun encode(entries: List<Entry>): String {
@@ -346,7 +358,14 @@ internal object TaskInbox {
                     if (row.has("requirePrerequisiteArtifacts")) {
                         require(row.get("requirePrerequisiteArtifacts") is Boolean)
                         row.getBoolean("requirePrerequisiteArtifacts")
-                    } else false)
+                    } else false).let { entry ->
+                    // Older records did not bind later approvals to a confirmed paste.
+                    val progress = entry.template
+                    if (entry.state != State.COMPLETE && progress != null &&
+                        progress.decisions.isEmpty() && progress.approved.size > 1)
+                        entry.copy(template = progress.copy(approved = progress.approved.take(1)))
+                    else entry
+                }
             }
             require(validGraph(entries))
             entries
