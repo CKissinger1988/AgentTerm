@@ -350,7 +350,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Localhost-only USB permission forwarding/control for Linux sessions is implemented (`clydevibe-usb`, localhost control port) to list/status/request Android USB serial permission via the normal system dialog; no permission bypass and no raw `/dev/bus/usb` exposure into PRoot. Real-device validation remains required.
 
-- Bounded crash and ANR clue extraction from an already saved project-confined logcat capture: the device history log viewer can re-read a safe capture file and list at most 20 secret-redacted fatal, runtime, ANR and process-death clues with line numbers. Matches are clues only; they are not a verified root cause, not new instrumentation, and not UI or hardware acceptance. An optional application ID filter keeps only clues whose excerpt or the following eight lines mention that exact package.
+- Bounded crash and ANR clue extraction from an already saved project-confined logcat capture: the device history log viewer can re-read a safe capture file and list at most 20 secret-redacted fatal, runtime, ANR and process-death clues with line numbers. Matches are clues only; they are not a verified root cause, not new instrumentation, and not UI or hardware acceptance. When the Android panel application ID is set, only clues whose line or the following eight lines mention that exact package are kept. A blank application ID leaves the package unchecked.
 
 **Remaining:** physical-device validation of USB permission forwarding, reviewed project-specific Gradle signing configuration (implemented slice listed above; pending Codex review), and richer app-run/debug feedback and instrumentation beyond the saved-logcat crash and ANR clues slice above.
 

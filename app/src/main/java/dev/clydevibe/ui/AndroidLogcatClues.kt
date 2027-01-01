@@ -26,6 +26,7 @@ internal object AndroidLogcatClues {
         val available: Boolean,
         val clues: List<Clue> = emptyList(),
         val packageFilterChecked: Boolean = false,
+        val truncated: Boolean = false,
         val detail: String? = null,
     )
 
@@ -40,29 +41,26 @@ internal object AndroidLogcatClues {
         }
 
         val lines = captureText.lineSequence().toList()
-        val rawClues = mutableListOf<Clue>()
+        val matched = mutableListOf<Clue>()
         lines.forEachIndexed { index, line ->
-            if (rawClues.size >= MAX_CLUES) return@forEachIndexed
             val kind = classify(line) ?: return@forEachIndexed
             val excerpt = excerpt(line) ?: return@forEachIndexed
-            rawClues += Clue(index + 1, kind, excerpt)
+            if (filter.isNotEmpty() && !mentionsPackage(lines, index, filter)) return@forEachIndexed
+            matched += Clue(index + 1, kind, excerpt)
         }
-
-        val clues = if (filter.isEmpty()) {
-            rawClues
-        } else {
-            rawClues.filter { clue ->
-                val start = clue.lineNumber - 1
-                val endExclusive = minOf(lines.size, start + 1 + PACKAGE_LOOKAHEAD_LINES)
-                (start until endExclusive).any { lines[it].contains(filter) }
-            }
-        }
-
+        val truncated = matched.size > MAX_CLUES
         return Result(
             available = true,
-            clues = clues,
+            clues = matched.take(MAX_CLUES),
             packageFilterChecked = filter.isNotEmpty(),
+            truncated = truncated,
         )
+    }
+
+    private fun mentionsPackage(lines: List<String>, start: Int, filter: String): Boolean {
+        val token = Regex("(?<![A-Za-z0-9_.])${Regex.escape(filter)}(?![A-Za-z0-9_.])")
+        val endExclusive = minOf(lines.size, start + 1 + PACKAGE_LOOKAHEAD_LINES)
+        return (start until endExclusive).any { token.containsMatchIn(lines[it]) }
     }
 
     fun format(result: Result): String = buildString {
@@ -86,7 +84,7 @@ internal object AndroidLogcatClues {
                 append("L").append(clue.lineNumber).append(" · ").append(clue.kind.label).append(" · ")
                 appendLine(clue.excerpt)
             }
-            if (result.clues.size >= MAX_CLUES) {
+            if (result.truncated) {
                 appendLine("Clue list capped at $MAX_CLUES matches.")
             }
         }
@@ -100,7 +98,7 @@ internal object AndroidLogcatClues {
             return Kind.RUNTIME
         }
         if (line.contains("ANR in ")) return Kind.ANR
-        if (PROCESS_DIED.containsMatchIn(line) || line.contains("has died")) return Kind.DIED
+        if (PROCESS_DIED.containsMatchIn(line) || (line.contains("Process") && line.contains("has died"))) return Kind.DIED
         return null
     }
 

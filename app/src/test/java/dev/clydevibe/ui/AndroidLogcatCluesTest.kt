@@ -45,6 +45,24 @@ class AndroidLogcatCluesTest {
         assertEquals(1, result.clues.size)
         assertEquals(2, result.clues.single().lineNumber)
         assertEquals(AndroidLogcatClues.Kind.FATAL, result.clues.single().kind)
+        val longer = AndroidLogcatClues.extract(
+            "E AndroidRuntime: FATAL EXCEPTION: main\nProcess com.example.application died\n",
+            "com.example.app",
+        )
+        assertTrue(longer.clues.isEmpty())
+    }
+
+    @Test fun packageFilterStillFindsAMatchAfterTwentyUnrelatedClues() {
+        val log = buildString {
+            repeat(20) { appendLine("E AndroidRuntime: FATAL EXCEPTION: other-$it") }
+            repeat(8) { appendLine("ordinary line $it") }
+            appendLine("E AndroidRuntime: FATAL EXCEPTION: main")
+            appendLine("Process com.example.app died")
+        }
+        val result = AndroidLogcatClues.extract(log, "com.example.app")
+        assertEquals(listOf(29, 30), result.clues.map { it.lineNumber })
+        assertEquals(listOf(AndroidLogcatClues.Kind.FATAL, AndroidLogcatClues.Kind.DIED), result.clues.map { it.kind })
+        assertFalse(result.truncated)
     }
 
     @Test fun invalidPackageFilterFailsClosed() {
