@@ -196,9 +196,16 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: explicit terminal and shared-note task intake
 
-- Branch feature/task-intake follows #395. Claim: TaskIntake.kt, MainActivity.kt, ProjectIdeActivity.kt, TerminalView.kt, TerminalContextMenu.kt, focused tests, roadmap and this handoff.
+- PR #396, branch feature/task-intake follows #395; exact head 2640660a641e7cebe5693e04ae0d36e715b099b3, CI 53169885578 in progress. Claim: TaskIntake.kt, MainActivity.kt, ProjectIdeActivity.kt, TerminalView.kt, TerminalContextMenu.kt, focused tests, roadmap and this handoff.
 - Owner-selected text in terminal mouse/touch selection menus (main terminal and IDE dock), or incoming Android shared-text review, may open an editable private queued-task draft. Existing copy, paste, share and raw-send actions remain. Exact safe one-line text may prefill the draft; multiline, oversized, control or recognized sensitive input requires manually writing a new request rather than flattening or retaining raw source.
 - Explicit owner save with priority and bounded task validation only; no clipboard mutation, automatic command submission or agent launch from intake. Tests cover exact safe draft, rejected multiline/sensitive/control input, contextual availability and labels. Diff check passed; exact Android CI required. Galaxy keyboard/mouse and Android share lifecycle acceptance remain open.
+
+## Roadmap implementation: advisory readiness at task preparation
+
+- Branch feature/task-readiness follows #396. Claim: TaskReadiness.kt, MainActivity.kt, focused tests, roadmap and this handoff.
+- Selecting a running destination for a queued task initiates existing bounded read-only local Git and provider inventory checks, plus Android network validation and configured-directory free space. Review explicitly reports missing/dirtied Git, storage, local command presence/architecture/version, remote uncertainty, and unknown required tools, provider sign-in/quota/model/service reachability. No provider invocation, credential read, network probe or remote command is introduced.
+- Destination identity now binds the exact session ID, kind, workspace, configured directory, observed PTY PID/start evidence and remote metadata; changed identity/clock or observations older than five minutes require renewed review. Existing dependency, schedule, exact queue validation and no-Enter PTY preparation remain unchanged. Warnings remain advisory to the owner, not proof of readiness.
+- Focused tests cover identity, expiry, clock rollback, changed directory/remote flag, dirty Git and unknown remote conditions. Diff check passed; exact Android CI and device/runtime acceptance required. Actual provider sign-in checks, task-specific tool requirements, and continuous environment measurements remain required.
 
 ## Handoff procedure
 

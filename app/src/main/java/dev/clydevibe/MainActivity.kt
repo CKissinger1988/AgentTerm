@@ -68,6 +68,7 @@ import dev.clydevibe.term.TaskOverrideHistory
 import dev.clydevibe.term.TaskDecisionLog
 import dev.clydevibe.term.PortableTaskMetadata
 import dev.clydevibe.term.TaskIntake
+import dev.clydevibe.term.TaskReadiness
 import dev.clydevibe.term.TaskInboxStore
 import dev.clydevibe.term.TaskAcceptance
 import dev.clydevibe.term.TerminalBookmarkRules
@@ -172,6 +173,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var dashboardRunner: ProjectCommandRunner? = null
     private var handoffSnapshotRunner: ProjectCommandRunner? = null
     private var providerStatusRunner: ProjectCommandRunner? = null
+    private var taskReadinessRunner: ProjectCommandRunner? = null
     private var templateRunner: ProjectCommandRunner? = null
 
     private val dp get() = resources.displayMetrics.density
@@ -1204,6 +1206,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         handoffSnapshotRunner = null
         providerStatusRunner?.close()
         providerStatusRunner = null
+        taskReadinessRunner?.close()
+        taskReadinessRunner = null
         templateRunner?.close()
         templateRunner = null
         try { unbindService(connection) } catch (_: IllegalArgumentException) {}
@@ -4585,6 +4589,59 @@ jobs:
         if (timing.stale) appendLine("Task metadata is at least 24 hours old. Review before preparing.")
     }.trim()
 
+    private fun readinessDestination(target: TerminalSession) = TaskReadiness.Destination(
+        target.id, target.kind, target.workspaceName, target.workingDirectory, target.observedProcessId,
+        target.startedAtMs, target.observedProcessStartTicks, target.remoteProfileBinding, target.remoteProjectPath, target.remoteLaunchRequiresReview)
+
+    private fun captureTaskReadiness(target: TerminalSession, done: (TaskReadiness.Report) -> Unit) {
+        val destination = readinessDestination(target)
+        val remote = destination.remoteBinding != null || destination.remoteProject != null || destination.remoteReview
+        val path = if (remote) null else runCatching { LinuxWorkingDirectory.resolve(env.rootfs, destination.directory) }.getOrNull()
+        val available = path?.let { runCatching { android.os.StatFs(File(env.rootfs, it.trimStart('/')).absolutePath).availableBytes }.getOrNull() }
+        val network = runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        }.getOrNull()
+        val started = System.currentTimeMillis()
+        fun finish(git: HandoffGitSnapshot?, provider: ProviderLocalStatus.Entry?) {
+            if (!isFinishing && !isDestroyed) done(TaskReadiness.Report(started, destination, git, available, network, provider))
+        }
+        fun inventory(git: HandoffGitSnapshot?) {
+            if (path == null || !env.isInstalled()) { finish(git, null); return }
+            taskReadinessRunner?.close()
+            val runner = ProjectCommandRunner(env, File(env.rootfs, "root"))
+            taskReadinessRunner = runner
+            val progress = AlertDialog.Builder(this).setTitle("Inspecting local provider inventory")
+                .setMessage("Read-only package and executable metadata; no provider command, credentials or network request.")
+                .setNegativeButton("Cancel", null).create()
+            progress.setOnDismissListener {
+                if (taskReadinessRunner === runner) {
+                    taskReadinessRunner = null
+                    runner.close()
+                }
+            }
+            progress.show()
+            val output = StringBuilder()
+            var overflow = false
+            runner.run("/usr/bin/python3 -I /usr/local/bin/clydevibe-provider-status", object : ProjectCommandRunner.Listener {
+                override fun onOutput(text: String) {
+                    if (output.length + text.length > 2048) overflow = true else if (!overflow) output.append(text)
+                }
+                override fun onFinished(exitCode: Int?, error: String?) {
+                    if (taskReadinessRunner !== runner) return
+                    taskReadinessRunner = null
+                    runner.close()
+                    progress.dismiss()
+                    val result = if (exitCode == 0 && error == null && !overflow)
+                        ProviderLocalStatus.parse(output.toString())?.entries?.singleOrNull { it.kind == target.kind } else null
+                    finish(git, result)
+                }
+            })
+        }
+        if (path == null || !env.isInstalled()) inventory(null)
+        else captureHandoffGit(path) { inventory(it) }
+    }
+
     private fun prepareInboxEntry(entry: TaskInbox.Entry, reviewedBlockers: Set<String> = emptySet(),
                                   overrideReason: String? = null, reviewedTiming: TaskWorkWindow.Review? = null,
                                   windowReason: String? = null) {
@@ -4676,6 +4733,13 @@ jobs:
         AlertDialog.Builder(this).setTitle("Choose destination (no submission)")
             .setItems(agents.map { "${it.kind.displayName} · ${it.workspaceName} · ${it.displayTitle}" }.toTypedArray()) { _, index ->
                 val target = agents[index]
+                captureTaskReadiness(target) { report ->
+                if (target !in svc.sessions || !target.isRunning || target.userClosed ||
+                    !TaskReadiness.current(report, readinessDestination(target), System.currentTimeMillis())) {
+                    Toast.makeText(this, "Destination or readiness review changed. Review again.", Toast.LENGTH_LONG).show()
+                    showTaskInbox()
+                    return@captureTaskReadiness
+                }
                 AlertDialog.Builder(this).setTitle("Review queued request")
                     .setMessage("${entry.text}\n\nAcceptance criteria: " +
                         entry.criteria.joinToString("; ") { it.description }.ifEmpty { "None defined" } +
@@ -4683,14 +4747,17 @@ jobs:
                             entry.decisions.joinToString("\n") { "${it.kind.name.lowercase()}: ${it.text}" }) +
                         "\n\n" + (overrideReason?.let { "Reviewed dependency override: $it\n\n" } ?: "") +
                         (windowReason?.let { "Reviewed window override: $it\n\n" } ?: "") +
-                        timingSummary(entry, timing).let { if (it.isBlank()) "" else "$it\n\n" } + "Destination: ${target.kind.displayName} · ${target.workspaceName}\nMake sure the CLI is ready for text. ClydeVibe will paste this exact line into the PTY without pressing Enter. Only you can submit it.")
+                        timingSummary(entry, timing).let { if (it.isBlank()) "" else "$it\n\n" } + "Destination: ${target.kind.displayName} · ${target.workspaceName}\n\n" +
+                        TaskReadiness.describe(report) + "\n\nMake sure the CLI is ready for text. ClydeVibe will paste this exact line into the PTY without pressing Enter. Only you can submit it.")
                     .setNegativeButton("Back") { _, _ -> showTaskInbox() }
                     .setPositiveButton("Paste for review") { _, _ ->
                         val latest = TaskInbox.decode(inboxPrefs.getString("entries", null))
                         val next = latest?.let {
                             TaskInbox.prepare(entry, target.kind, System.currentTimeMillis(), it, reviewedBlockers, overrideReason, timing, windowReason)
                         }
-                        if (target !in svc.sessions || !target.isRunning || target.userClosed || next == null || !updateInbox(entry, next)) {
+                        if (target !in svc.sessions || !target.isRunning || target.userClosed ||
+                            !TaskReadiness.current(report, readinessDestination(target), System.currentTimeMillis()) ||
+                            next == null || !updateInbox(entry, next)) {
                             Toast.makeText(this, "Queue or destination changed. Nothing was pasted.", Toast.LENGTH_LONG).show()
                             showTaskInbox()
                         } else {
@@ -4712,6 +4779,7 @@ jobs:
                             }
                         }
                     }.show()
+                }
             }.setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
     }
 
