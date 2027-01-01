@@ -168,7 +168,7 @@ internal object ProjectIntelligence {
         fun read(name: String): String? {
             val file = File(project, name)
             if (runCatching { file.canonicalFile != file.absoluteFile }.getOrDefault(true) || !file.isFile || file.length() > 256 * 1024) return null
-            return runCatching { file.readText().take(256 * 1024) }.getOrNull()
+            return runCatching { BoundedCaptureEvidence.read(file, 256L * 1024) }.getOrNull()
         }
         fun add(command: String, source: String) {
             if (command.isNotBlank() && found.size < 30) found += command + " — " + DebugAssist.redact(source)
@@ -213,7 +213,7 @@ internal object ProjectIntelligence {
         fun read(name: String): String? {
             val file = File(project, name)
             if (runCatching { file.canonicalFile != file.absoluteFile }.getOrDefault(true) || !file.isFile || file.length() > 256 * 1024) return null
-            return runCatching { file.readText().take(256 * 1024) }.getOrNull()
+            return runCatching { BoundedCaptureEvidence.read(file, 256L * 1024) }.getOrNull()
         }
         fun add(name: String, source: String) {
             if (name.isNotBlank() && found.size < 40) found += "$name — $source"

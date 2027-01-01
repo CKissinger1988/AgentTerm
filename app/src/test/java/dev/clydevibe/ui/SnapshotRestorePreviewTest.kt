@@ -62,6 +62,35 @@ class SnapshotRestorePreviewTest {
         }
     }
 
+    @Test fun creatorPreservesExistingArchiveAndMetadataAndRejectsLinkedStorage() {
+        val dir = Files.createTempDirectory("snapshot-exclusive").toFile()
+        try {
+            val project = File(dir, "project").apply { mkdir() }
+            File(project, "file.txt").writeText("project contents")
+            val archive = File(dir, "archive.tar.gz").apply { writeText("existing archive") }
+            val metadata = File(dir, "archive.tar.gz.json")
+            fun run(path: File): Pair<Int, String> {
+                val p = ProcessBuilder("bash", "-c", SnapshotRestorePreview.createCommand(project.path, path.path, "Test"))
+                    .directory(dir).redirectErrorStream(true).start()
+                return p.inputStream.bufferedReader().readText().let { p.waitFor() to it }
+            }
+            assertNotEquals(0, run(archive).first)
+            assertEquals("existing archive", archive.readText())
+            assertFalse(metadata.exists())
+            archive.delete()
+            metadata.writeText("existing metadata")
+            assertNotEquals(0, run(archive).first)
+            assertEquals("existing metadata", metadata.readText())
+            assertFalse(archive.exists())
+            val outside = File(dir, "outside").apply { mkdir() }
+            val link = File(dir, "linked")
+            Files.createSymbolicLink(link.toPath(), outside.toPath())
+            assertNotEquals(0, run(File(link, "nested/archive.tar.gz")).first)
+            assertFalse(File(outside, "nested").exists())
+            assertNotEquals(0, run(File(project, "archive.tar.gz")).first)
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun actualArchiveValidationRejectsUnsafeStructureBeforeCreatingDestination() {
         fun run(command: String, dir: File): Pair<Int, String> {
             val p = ProcessBuilder("bash", "-c", command).directory(dir).redirectErrorStream(true).start()
@@ -113,6 +142,13 @@ archive('chain', [('file', f, ''), ('alias', s, 'file'), ('chain', s, 'alias')])
             assertNotEquals(0, run(SnapshotRestorePreview.restoreCommand(good, existing.absolutePath, digest), dir).first)
             assertEquals("keep", File(existing, "keep.txt").readText())
             assertFalse(File(existing, "file.txt").exists())
+            val realParent = File(dir, "real-parent").apply { mkdir() }
+            File(realParent, "nested").mkdir()
+            val aliasParent = File(dir, "alias-parent")
+            Files.createSymbolicLink(aliasParent.toPath(), realParent.toPath())
+            val linkedTarget = File(aliasParent, "nested/restored")
+            assertNotEquals(0, run(SnapshotRestorePreview.restoreCommand(good, linkedTarget.absolutePath, digest), dir).first)
+            assertFalse(File(realParent, "nested/restored").exists())
             val blockedParent = File(dir, "blocked-parent").apply { mkdir() }
             blockedParent.setWritable(false, false)
             try {
