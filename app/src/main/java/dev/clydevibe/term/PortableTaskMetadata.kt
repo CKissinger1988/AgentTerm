@@ -13,7 +13,7 @@ internal object PortableTaskMetadata {
     const val MAX_BYTES = 256 * 1024
     data class Note(val kind: TaskDecisionLog.Kind, val text: String)
     data class Row(val text: String, val priority: TaskInbox.Priority, val schedule: TaskWorkWindow.Schedule,
-                   val prerequisites: Set<Int>, val criteria: List<String>, val notes: List<Note>, val repeat: TaskRepeat.Interval? = null, val template: TaskTemplates.Template? = null)
+                   val prerequisites: Set<Int>, val criteria: List<String>, val notes: List<Note>, val repeat: TaskRepeat.Interval? = null, val template: TaskTemplates.Template? = null, val requirePrerequisiteArtifacts: Boolean = false)
 
     fun select(all: List<TaskInbox.Entry>, selected: Set<String>, includeNotes: Boolean): List<Row>? {
         if (!TaskInbox.validGraph(all) || selected.size !in 1..MAX_ITEMS) return null
@@ -24,7 +24,7 @@ internal object PortableTaskMetadata {
         return chosen.map { entry ->
             Row(entry.text, entry.priority, entry.schedule, entry.prerequisites.map { indices.getValue(it) }.toSet(),
                 entry.criteria.map { it.description },
-                if (includeNotes) entry.decisions.map { Note(it.kind, it.text) } else emptyList(), entry.repeat, entry.template?.template)
+                if (includeNotes) entry.decisions.map { Note(it.kind, it.text) } else emptyList(), entry.repeat, entry.template?.template, entry.requirePrerequisiteArtifacts)
         }.takeIf(::valid)
     }
 
@@ -58,6 +58,7 @@ internal object PortableTaskMetadata {
                 .also { obj ->
                     it.repeat?.let { interval -> obj.put("repeat", interval.name) }
                     it.template?.let { template -> obj.put("template", template.name) }
+                    if (it.requirePrerequisiteArtifacts) obj.put("requirePrerequisiteArtifacts", true)
                 }
                 .put("prerequisites", JSONArray(it.prerequisites.sorted()))
                 .put("criteria", JSONArray(it.criteria))
@@ -82,7 +83,8 @@ internal object PortableTaskMetadata {
             val rows = (0 until tasks.length()).map { index ->
                 val row = tasks.getJSONObject(index)
                 fields(row, setOf("text", "priority", "schedule", "prerequisites", "criteria", "notes") + (if (row.has("repeat")) setOf("repeat") else emptySet()) +
-                    (if (row.has("template")) setOf("template") else emptySet()))
+                    (if (row.has("template")) setOf("template") else emptySet()) +
+                    (if (row.has("requirePrerequisiteArtifacts")) setOf("requirePrerequisiteArtifacts") else emptySet()))
                 val schedule = row.getJSONObject("schedule")
                 require(schedule.keys().asSequence().all { it in setOf("earliest", "latest", "deadline") })
                 val deps = row.getJSONArray("prerequisites")
@@ -100,7 +102,9 @@ internal object PortableTaskMetadata {
                         fields(note, setOf("kind", "text"))
                         Note(TaskDecisionLog.Kind.valueOf(string(note, "kind")), string(note, "text"))
                     }, if (row.has("repeat")) TaskRepeat.Interval.valueOf(string(row, "repeat")) else null,
-                    if (row.has("template")) TaskTemplates.Template.valueOf(string(row, "template")) else null)
+                    if (row.has("template")) TaskTemplates.Template.valueOf(string(row, "template")) else null,
+                    if (row.has("requirePrerequisiteArtifacts")) row.get("requirePrerequisiteArtifacts") as? Boolean
+                        ?: error("Invalid artifact requirement") else false)
             }
             rows.takeIf(::valid)
         }.getOrNull()
@@ -132,7 +136,8 @@ internal object PortableTaskMetadata {
         }
         return entries.mapIndexed { index, entry ->
             entry.copy(prerequisites = rows[index].prerequisites.map { entries[it].id }.toSet(), repeat = rows[index].repeat,
-                template = rows[index].template?.let { TaskTemplates.Progress(it) })
+                template = rows[index].template?.let { TaskTemplates.Progress(it) },
+                requirePrerequisiteArtifacts = rows[index].requirePrerequisiteArtifacts)
         }.takeIf(TaskInbox::validGraph)
     }
 }

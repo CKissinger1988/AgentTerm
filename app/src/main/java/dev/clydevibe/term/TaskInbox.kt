@@ -26,6 +26,7 @@ internal object TaskInbox {
         val independentReviews: List<IndependentReview.Record> = emptyList(),
         val artifacts: List<TaskArtifactReceipt.Receipt> = emptyList(),
         val template: TaskTemplates.Progress? = null,
+        val requirePrerequisiteArtifacts: Boolean = false,
     )
 
     private fun validId(value: String?) = value != null && runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
@@ -84,6 +85,26 @@ internal object TaskInbox {
         val byId = entries.associateBy { it.id }
         return entry.prerequisites.filter { byId.getValue(it).state != State.COMPLETE }.toSet()
     }
+
+    /** Exact latest receipt per direct prerequisite. Null means a required receipt is absent. */
+    data class ArtifactRequirement(val taskId: String, val receipt: TaskArtifactReceipt.Receipt)
+    data class ArtifactCheck(val requirement: ArtifactRequirement, val checkedAt: Long)
+    const val ARTIFACT_CHECK_MAX_AGE_MS = 5 * 60_000L
+
+    fun artifactRequirements(entries: List<Entry>, entry: Entry): List<ArtifactRequirement>? {
+        if (!validGraph(entries) || entries.none { it == entry }) return null
+        if (!entry.requirePrerequisiteArtifacts) return emptyList()
+        val byId = entries.associateBy { it.id }
+        return entry.prerequisites.sorted().map { id ->
+            val receipt = byId.getValue(id).artifacts.lastOrNull() ?: return null
+            ArtifactRequirement(id, receipt)
+        }
+    }
+
+    fun requireArtifacts(entry: Entry, enabled: Boolean, now: Long): Entry? =
+        if (entry.state == State.QUEUED && now >= entry.updatedAt)
+            entry.copy(requirePrerequisiteArtifacts = enabled, updatedAt = now).takeIf(::valid)
+        else null
 
     fun changeDependencies(entries: List<Entry>, entry: Entry, prerequisites: Set<String>, now: Long): Entry? {
         if (entry.state != State.QUEUED || entries.none { it == entry }) return null
@@ -204,10 +225,14 @@ internal object TaskInbox {
 
     fun prepare(entry: Entry, provider: SessionKind, now: Long, entries: List<Entry> = listOf(entry),
                 reviewedBlockers: Set<String> = emptySet(), overrideReason: String? = null,
-                timingReview: TaskWorkWindow.Review? = null, windowReason: String? = null): Entry? {
+                timingReview: TaskWorkWindow.Review? = null, windowReason: String? = null,
+                verifiedArtifacts: List<ArtifactCheck> = emptyList()): Entry? {
         if (entry.state != State.QUEUED || provider !in ProviderOrder.defaults ||
             !TaskTemplates.canPrepare(entry.template)) return null
         val blocked = blockers(entries, entry) ?: return null
+        val required = artifactRequirements(entries, entry) ?: return null
+        if (verifiedArtifacts.map { it.requirement } != required ||
+            verifiedArtifacts.any { it.checkedAt <= 0 || now < it.checkedAt || now - it.checkedAt > ARTIFACT_CHECK_MAX_AGE_MS }) return null
         if (blocked != reviewedBlockers || (blocked.isNotEmpty() &&
                 (overrideReason == null || overrideReason.length > 500 || !validText(overrideReason)))) return null
         val timing = TaskWorkWindow.review(entry.schedule, entry.updatedAt, now, blocked.isNotEmpty())
@@ -253,6 +278,7 @@ internal object TaskInbox {
                 .put("overrideHistory", TaskOverrideHistory.encode(it.overrideHistory))
                 .put("independentReviews", JSONArray(it.independentReviews.map(IndependentReview::encode)))
                 .put("artifacts", JSONArray(it.artifacts.map(TaskArtifactReceipt::encode)))
+                .put("requirePrerequisiteArtifacts", it.requirePrerequisiteArtifacts)
                 .also { row -> it.template?.let { progress -> row.put("template", TaskTemplates.encode(progress)) } }
                 .also { row -> it.repeat?.let { interval -> row.put("repeat", interval.name) } }
                 .also { row -> it.lastWindowOverride?.let { decision ->
@@ -316,7 +342,11 @@ internal object TaskInbox {
                         require(artifacts.length() <= 8)
                         (0 until artifacts.length()).map { TaskArtifactReceipt.decode(artifacts.getJSONObject(it)) }
                     } else emptyList(),
-                    if (row.has("template")) TaskTemplates.decode(row.getJSONObject("template")) else null)
+                    if (row.has("template")) TaskTemplates.decode(row.getJSONObject("template")) else null,
+                    if (row.has("requirePrerequisiteArtifacts")) {
+                        require(row.get("requirePrerequisiteArtifacts") is Boolean)
+                        row.getBoolean("requirePrerequisiteArtifacts")
+                    } else false)
             }
             require(validGraph(entries))
             entries

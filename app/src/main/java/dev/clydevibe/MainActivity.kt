@@ -126,6 +126,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         const val REQUEST_IMPORT_TASKS = 13
         const val REQUEST_TASK_ARTIFACT = 14
         const val REQUEST_VERIFY_ARTIFACT = 15
+        const val REQUEST_PREREQUISITE_ARTIFACT = 16
     }
 
     private val localDictation = OnDeviceDictation(this)
@@ -551,6 +552,31 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
     }
 
+    private var pendingPrerequisiteVerification: Pair<TaskInbox.ArtifactRequirement, (Boolean) -> Unit>? = null
+
+    private fun verifyPrerequisiteArtifact(requirement: TaskInbox.ArtifactRequirement, result: (Boolean) -> Unit) {
+        if (pendingPrerequisiteVerification != null || isFinishing || isDestroyed) {
+            result(false)
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Verify prerequisite artifact")
+            .setMessage("Task ${requirement.taskId}\n${requirement.receipt.kind} · ${requirement.receipt.bytes} bytes\nSHA-256: ${requirement.receipt.digest}\nChoose the exact file. Source identity is owner-reported.")
+            .setNegativeButton("Cancel") { _, _ -> result(false) }
+            .setOnCancelListener { result(false) }
+            .setPositiveButton("Choose file") { _, _ ->
+                pendingPrerequisiteVerification = requirement to result
+                runCatching {
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }, REQUEST_PREREQUISITE_ARTIFACT)
+                }.onFailure {
+                    pendingPrerequisiteVerification = null
+                    result(false)
+                }
+            }.show()
+    }
+
     private data class ArtifactSelection(val entry: TaskInbox.Entry, val kind: TaskArtifactReceipt.Kind, val source: String)
     private var pendingArtifact: ArtifactSelection? = null
 
@@ -582,6 +608,21 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_PREREQUISITE_ARTIFACT) {
+            val pending = pendingPrerequisiteVerification
+            pendingPrerequisiteVerification = null
+            val uri = data?.data
+            if (pending != null) {
+                if (resultCode != RESULT_OK || uri == null) pending.second(false)
+                else Thread {
+                    val matches = runCatching {
+                        contentResolver.openInputStream(uri)?.use { TaskArtifactReceipt.verify(it, pending.first.receipt) } == true
+                    }.getOrDefault(false)
+                    runOnUiThread { if (!isFinishing && !isDestroyed) pending.second(matches) }
+                }.start()
+            }
+            return
+        }
         if (requestCode == REQUEST_VERIFY_ARTIFACT) {
             val receipt = pendingReceiptVerification
             pendingReceiptVerification = null
@@ -1305,6 +1346,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         externalReviewDialog = null
         pendingExternalCommand = null
         pendingExternalVoice = null
+        pendingPrerequisiteVerification = null
         modelReadiness.cancel()
         localDictation.cancel()
         service?.let {
@@ -4924,7 +4966,7 @@ jobs:
 
     private fun prepareInboxEntry(entry: TaskInbox.Entry, reviewedBlockers: Set<String> = emptySet(),
                                   overrideReason: String? = null, reviewedTiming: TaskWorkWindow.Review? = null,
-                                  windowReason: String? = null) {
+                                  windowReason: String? = null, verifiedArtifacts: List<TaskInbox.ArtifactCheck>? = null) {
         if (!TaskTemplates.canPrepare(entry.template)) {
             Toast.makeText(this, "Review the first template checkpoint before preparing.", Toast.LENGTH_LONG).show()
             reviewTemplateSteps(entry)
@@ -4997,7 +5039,7 @@ jobs:
                     Toast.makeText(this, "Enter a bounded nonsecret override reason.", Toast.LENGTH_LONG).show()
                 } else {
                     review.dismiss()
-                    prepareInboxEntry(entry, blocked, overrideReason, timing, justification)
+                    prepareInboxEntry(entry, blocked, overrideReason, timing, justification, verifiedArtifacts)
                 }
             }
             return
@@ -5006,6 +5048,35 @@ jobs:
         if (entry.overrideHistory.size + additionalEvents > TaskOverrideHistory.MAX_EVENTS) {
             Toast.makeText(this, "Override history is full. Review and explicitly clear it before recording another override.", Toast.LENGTH_LONG).show()
             showInboxOverrideHistory(entry)
+            return
+        }
+        val requirements = TaskInbox.artifactRequirements(entries, entry)
+        if (requirements == null) {
+            Toast.makeText(this, "A required prerequisite artifact receipt is missing. Attach it to the prerequisite first.", Toast.LENGTH_LONG).show()
+            showTaskInbox()
+            return
+        }
+        if (verifiedArtifacts != null && verifiedArtifacts.map { it.requirement } != requirements) {
+            Toast.makeText(this, "Prerequisite artifacts changed. Review again.", Toast.LENGTH_LONG).show()
+            showTaskInbox()
+            return
+        }
+        if (requirements.isNotEmpty() && verifiedArtifacts == null) {
+            fun verifyNext(done: List<TaskInbox.ArtifactCheck>) {
+                if (done.size == requirements.size) {
+                    prepareInboxEntry(entry, blocked, overrideReason, timing, windowReason, done)
+                    return
+                }
+                val next = requirements[done.size]
+                verifyPrerequisiteArtifact(next) { matches ->
+                    if (matches) verifyNext(done + TaskInbox.ArtifactCheck(next, System.currentTimeMillis()))
+                    else {
+                        Toast.makeText(this, "Artifact verification cancelled or failed. Nothing was pasted.", Toast.LENGTH_LONG).show()
+                        showTaskInbox()
+                    }
+                }
+            }
+            verifyNext(emptyList())
             return
         }
         val svc = service ?: return
@@ -5038,7 +5109,7 @@ jobs:
                     .setPositiveButton("Paste for review") { _, _ ->
                         val latest = TaskInbox.decode(inboxPrefs.getString("entries", null))
                         val next = latest?.let {
-                            TaskInbox.prepare(entry, target.kind, System.currentTimeMillis(), it, reviewedBlockers, overrideReason, timing, windowReason)
+                            TaskInbox.prepare(entry, target.kind, System.currentTimeMillis(), it, reviewedBlockers, overrideReason, timing, windowReason, verifiedArtifacts.orEmpty())
                         }
                         if (target !in svc.sessions || !target.isRunning || target.userClosed ||
                             !TaskReadiness.current(report, readinessDestination(target), System.currentTimeMillis()) ||
@@ -5462,6 +5533,16 @@ jobs:
                 if (entry.state == TaskInbox.State.QUEUED) {
                     action("Edit request") { editInboxEntry(entry) }
                     action("Set prerequisites") { editInboxDependencies(entry, entries) }
+                    action("Require prerequisite artifacts · " + if (entry.requirePrerequisiteArtifacts) "on" else "off") {
+                        AlertDialog.Builder(this).setTitle("Prerequisite artifact verification")
+                            .setMessage("When enabled, preparing requires selecting and verifying the latest saved artifact for every direct prerequisite. Completion and override rules still apply.")
+                            .setNegativeButton("Cancel") { _, _ -> showTaskInbox() }
+                            .setPositiveButton(if (entry.requirePrerequisiteArtifacts) "Disable" else "Enable") { _, _ ->
+                                val next = TaskInbox.requireArtifacts(entry, !entry.requirePrerequisiteArtifacts, System.currentTimeMillis())
+                                if (next == null || !updateInbox(entry, next)) Toast.makeText(this, "Task changed. Review again.", Toast.LENGTH_LONG).show()
+                                showTaskInbox()
+                            }.show()
+                    }
                     action("Work window & deadline") { editInboxSchedule(entry) }
                     primary("Review & prepare") { prepareInboxEntry(entry) }
                 } else if (entry.state == TaskInbox.State.PREPARING && entry.attempt?.let { it !in inboxAttempts } == true) {
