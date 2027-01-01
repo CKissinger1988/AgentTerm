@@ -37,9 +37,11 @@ internal object RemoteTextEdit {
             name.endsWith(".jks") || name.endsWith(".p12") || name == ".git" || name == ".ssh"
     }
 
+    fun eligiblePath(segments: List<String>): Boolean =
+        segments.isNotEmpty() && segments.size <= 32 && segments.all { component(it) && !sensitive(it) }
+
     fun editable(segments: List<String>, preview: RemoteReadBrowser.Preview): Boolean =
-        !preview.truncated && segments.isNotEmpty() && segments.size <= 32 &&
-            segments.all { component(it) && !sensitive(it) } && runCatching { bytes(preview.text) }.isSuccess
+        !preview.truncated && eligiblePath(segments) && runCatching { bytes(preview.text) }.isSuccess
 
     // A directory FD and O_NOFOLLOW protect referenced child paths. A cooperative
     // flock plus immediate stat/digest revalidation detects ordinary concurrent edits.

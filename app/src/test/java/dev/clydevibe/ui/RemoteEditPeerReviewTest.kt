@@ -13,7 +13,9 @@ class RemoteEditPeerReviewTest {
         val identity = RemoteEditPeerReview.identity(root, segments, before, after)!!
         val prompt = RemoteEditPeerReview.prompt(before, after, identity)!!
         assertFalse(prompt.contains('\n'))
-        assertTrue(prompt.contains(identity.remotePath))
+        assertTrue(prompt.contains("Remote path JSON string: \"${identity.remotePath}\""))
+        assertNull(RemoteEditPeerReview.identity(root, listOf("..", "main.kt"), before, after))
+        assertNull(RemoteEditPeerReview.identity("srv/app", segments, before, after))
         assertTrue(prompt.contains("original SHA-256: ${identity.beforeDigest}"))
         assertTrue(prompt.contains("replacement SHA-256: ${identity.afterDigest}"))
         assertTrue(prompt.contains("alpha\\n"))
@@ -39,6 +41,10 @@ class RemoteEditPeerReviewTest {
         val otherPath = RemoteEditPeerReview.identity(root, listOf("other.kt"), before, after)!!
         assertFalse(RemoteEditPeerReview.sameIdentity(identity, otherPath))
         assertTrue(RemoteEditPeerReview.sameIdentity(identity, identity.copy()))
+        assertNotEquals(
+            RemoteEditPeerReview.receiptKey("/project", identity),
+            RemoteEditPeerReview.receiptKey("/project", otherDigest),
+        )
     }
 
     @Test fun shellOrSameSessionIsNotDistinctReviewer() {
