@@ -34,6 +34,7 @@ import android.widget.TextView
 import android.widget.Toast
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.view.MotionEvent
 import androidx.core.content.FileProvider
 import dev.clydevibe.WorkspaceSidebar
 import dev.clydevibe.MainActivity
@@ -50,6 +51,7 @@ import dev.clydevibe.service.TerminalService
 import dev.clydevibe.term.TerminalSession
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.File
 import java.nio.charset.StandardCharsets
 
@@ -153,6 +155,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var previewCommandField: EditText? = null
     private var previewLog: TextView? = null
     private var previewWebView: WebView? = null
+    private var previewPointInspectActive = false
     private val panelViews = mutableMapOf<WorkspacePanel, View>()
     private val density get() = resources.displayMetrics.density
     private val voiceRequestCode = 91
@@ -3606,6 +3609,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             addView(button("Back") { if (previewWebView?.canGoBack() == true) previewWebView?.goBack() })
             addView(button("Reload") { loadPreview() })
             addView(button("Source") { showPreviewSourceCandidates() })
+            addView(button("Inspect point") { beginPreviewPointInspection() })
         }
         root.addView(titleRow, LinearLayout.LayoutParams(-1, dp(44)))
         previewUrlField = EditText(this).apply {
@@ -3658,11 +3662,130 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
             settings.allowContentAccess = false
-            webViewClient = object : WebViewClient() {}
+            webViewClient = object : WebViewClient() {
+                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                    previewPointInspectActive = false
+                }
+            }
             setBackgroundColor(0xfff4f5f7.toInt())
+            setOnTouchListener { view, event ->
+                if (!previewPointInspectActive) return@setOnTouchListener false
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> true
+                    MotionEvent.ACTION_UP -> {
+                        previewPointInspectActive = false
+                        val webView = view as WebView
+                        val urlAtTap = webView.url.orEmpty()
+                        val scale = webView.scale.takeIf { it > 0f } ?: 1f
+                        val cssX = (event.x / scale + webView.scrollX / scale).toInt()
+                        val cssY = (event.y / scale + webView.scrollY / scale).toInt()
+                        inspectPreviewPoint(webView, urlAtTap, cssX, cssY, event.x, event.y)
+                        true
+                    }
+                    else -> true
+                }
+            }
         }
         root.addView(previewWebView, LinearLayout.LayoutParams(-1, 0, 1f))
         return root
+    }
+
+    private fun parsePreviewPointJson(raw: String?): JSONObject? = runCatching {
+        if (raw.isNullOrBlank() || raw == "null") return null
+        when (val decoded = JSONTokener(raw).nextValue()) {
+            is String -> JSONObject(decoded)
+            is JSONObject -> decoded
+            else -> null
+        }
+    }.getOrNull()
+
+    private fun beginPreviewPointInspection() {
+        val webView = previewWebView
+        if (webView == null) {
+            Toast.makeText(this, "Preview is not ready.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        previewPointInspectActive = true
+        Toast.makeText(
+            this,
+            "Tap the preview once. The tap will not navigate.",
+            Toast.LENGTH_LONG,
+        ).show()
+    }
+
+    private fun inspectPreviewPoint(
+        webView: WebView,
+        urlAtTap: String,
+        cssX: Int,
+        cssY: Int,
+        viewX: Float,
+        viewY: Float,
+    ) {
+        val script = """
+            (function(x, y) {
+              var el = document.elementFromPoint(x, y);
+              if (!el) return JSON.stringify({tag:'',id:'',text:''});
+              var id = el.id || '';
+              var text = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+              if (text.length > 80) text = text.substring(0, 80);
+              return JSON.stringify({tag: String(el.tagName || '').toLowerCase(), id: id, text: text});
+            })($cssX, $cssY)
+        """.trimIndent()
+        webView.evaluateJavascript(script) { raw ->
+            if (webView.url.orEmpty() != urlAtTap) {
+                return@evaluateJavascript
+            }
+            runOnUiThread { showPreviewPointInspectionResult(urlAtTap, raw, cssX, cssY, viewX, viewY) }
+        }
+    }
+
+    private fun showPreviewPointInspectionResult(
+        previewUrl: String,
+        rawJson: String?,
+        cssX: Int,
+        cssY: Int,
+        viewX: Float,
+        viewY: Float,
+    ) {
+        val parsed = parsePreviewPointJson(rawJson)
+        val tag = parsed?.optString("tag").orEmpty().ifBlank { "(none)" }
+        val elementId = parsed?.optString("id").orEmpty()
+        val text = parsed?.optString("text").orEmpty().ifBlank { "(none)" }
+        val mapping = elementId.takeIf { it.isNotEmpty() }?.let { id ->
+            PreviewPointInspection.mapElementId(projectRoot, previewUrl, id, tag)
+        }
+        val coordText = "Tap CSS $cssX,$cssY (view ${viewX.toInt()},${viewY.toInt()})"
+        val limitation =
+            "This does not map every rendered pixel, dynamic route, or generated page."
+        val body = buildString {
+            appendLine("Tag: $tag")
+            appendLine("Id: ${elementId.ifBlank { "(none)" }}")
+            appendLine("Text: $text")
+            appendLine(coordText)
+            appendLine()
+            if (mapping != null) {
+                append("Mapped to ${mapping.sourceRelative} line ${mapping.line}.")
+            } else {
+                append("This rendered point is not mapped to a unique local source id.")
+            }
+            appendLine()
+            append(limitation)
+        }
+        val builder = AlertDialog.Builder(this)
+            .setTitle("Preview point")
+            .setMessage(body)
+            .setNegativeButton("Close", null)
+        if (mapping != null) {
+            val file = PreviewSourceNavigation.resolve(projectRoot, mapping.sourceRelative)
+            builder.setPositiveButton("Open source") { _, _ ->
+                if (file == null) {
+                    Toast.makeText(this, "Mapped source file is unavailable.", Toast.LENGTH_SHORT).show()
+                } else {
+                    runEditorAction { openFile(file, mapping.line) }
+                }
+            }
+        }
+        builder.show()
     }
 
     private fun showPreviewSourceCandidates() {
