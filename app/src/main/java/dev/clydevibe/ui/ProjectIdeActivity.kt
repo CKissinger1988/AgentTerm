@@ -530,6 +530,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "preview" -> { showPanel(WorkspacePanel.PREVIEW); loadPreview() }
             "terminal" -> if (terminalDock.visibility != View.VISIBLE) toggleTerminalDock()
             "split" -> toggleSplitWorkspace()
+            "preview_panel" -> showPanel(WorkspacePanel.PREVIEW)
+            "review_terminal" -> reviewSecondaryVoiceAction("terminal")
+            "review_split" -> reviewSecondaryVoiceAction("split")
+            "review_close_tab" -> reviewSecondaryVoiceAction("close_tab")
             "refresh_git" -> showPanel(WorkspacePanel.CHANGES)
             "open_file" -> openFileByVoice(spoken)
             "search_query" -> searchProjectByVoice(spoken)
@@ -559,12 +563,69 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
     }
 
+    private fun voiceReviewCurrent(root: File): Boolean = runCatching {
+        val boundary = env.rootfs.canonicalFile
+        !isFinishing && !isDestroyed && root == projectRoot && root.isDirectory &&
+            root.canonicalFile == root.absoluteFile &&
+            (root == boundary || root.path.startsWith(boundary.path + File.separator))
+    }.getOrDefault(false)
+
+    private fun reviewSecondaryVoiceAction(action: String) {
+        val root = projectRoot
+        val file = activeFile
+        val initialSplit = splitWorkspace
+        val initialDock = terminalDock.visibility
+        val (title, message) = when (action) {
+            "terminal" -> {
+                if (initialDock == View.VISIBLE) {
+                    Toast.makeText(this, "Terminal dock is already open.", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                "Open terminal dock?" to "This may start a Linux shell in the current project if no running session is available."
+            }
+            "split" -> {
+                if (!wide) {
+                    Toast.makeText(this, "Split workspace requires a wide window.", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                "Change split workspace?" to "This will ${if (initialSplit) "disable" else "enable"} the saved split workspace layout."
+            }
+            "close_tab" -> {
+                if (file == null) {
+                    Toast.makeText(this, "No active editor tab to close.", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                "Close ${file.name}?" to "Close the current tab. Unsaved changes will still require a separate save or discard decision."
+            }
+            else -> return
+        }
+        AlertDialog.Builder(this).setTitle(title).setMessage("Project: ${root.name}\n\n$message")
+            .setNegativeButton("Cancel", null).setPositiveButton("Confirm") { _, _ ->
+                if (!voiceReviewCurrent(root) ||
+                    action == "terminal" && terminalDock.visibility != initialDock ||
+                    action == "split" && (splitWorkspace != initialSplit || !wide) ||
+                    action == "close_tab" && activeFile != file) {
+                    Toast.makeText(this, "Project changed. Review the voice action again.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                when (action) {
+                    "terminal" -> toggleTerminalDock()
+                    "split" -> toggleSplitWorkspace()
+                    "close_tab" -> runEditorAction { closeActiveTab() }
+                }
+            }.show()
+    }
+
     private fun reviewVoiceTask(task: String) {
+        val root = projectRoot
         showPanel(WorkspacePanel.TASKS)
         AlertDialog.Builder(this).setTitle("Run project $task?")
-            .setMessage("This executes the configured project task and may write build outputs. Review before running.")
+            .setMessage("Project: ${root.name}\n\nThis executes the configured project task and may write build outputs. Review before running.")
             .setNegativeButton("Cancel", null)
-            .setPositiveButton("Run $task") { _, _ -> launchTask(task) }.show()
+            .setPositiveButton("Run $task") { _, _ ->
+                if (voiceReviewCurrent(root)) launchTask(task)
+                else Toast.makeText(this, "Project changed. Review the voice action again.", Toast.LENGTH_LONG).show()
+            }.show()
     }
 
     private fun openFileByVoice(spoken: String) {

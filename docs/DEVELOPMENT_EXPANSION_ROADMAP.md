@@ -511,7 +511,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Voice settings can explicitly query Android 13+ on-device speech support for the selected exact BCP-47 language using the free-form dictation intent. Installed, pending, downloadable, online-only and unknown states are distinguished without starting the microphone or falling back to a system recognizer. The owner can explicitly request a reported downloadable model; Android 14+ provider progress/scheduled/success/error callbacks are displayed, while Android 13 remains unverified until a new readiness check. Provider reports are not independent offline accuracy, wake-model or battery acceptance.
 
-**Remaining:** validated offline model availability for supported devices/languages, dedicated wake-word model, further secondary-panel commands that would start a shell, close a tab, change layout, or mutate project data, and Galaxy battery/DeX acceptance testing.
+- Secondary voice navigation now opens preview controls without loading a URL and offers separate foreground confirmations for opening the terminal dock, changing split layout, closing the current editor tab, and running build/test tasks. Project identity is rechecked before confirmation; changed dock/layout/tab state rejects the stale review, and the existing unsaved-change flow remains mandatory. Nothing is executed solely by the recognized secondary-workbench command.
+
+**Remaining:** validated offline model availability for supported devices/languages, dedicated wake-word model, further reviewed secondary-panel actions that mutate project data, and Galaxy battery/DeX acceptance testing.
 
 ### Phase 12 — OBD / OBD-II vehicle workbench
 **Implemented foundation**

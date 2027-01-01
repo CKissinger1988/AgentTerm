@@ -109,7 +109,7 @@ class VoiceCommandRouterTest {
         assertEquals(VoiceCommandRouter.Action.OPEN_ENVIRONMENT_WORKBENCH, VoiceCommandRouter.parse("browse remote project"))
     }
 
-    @Test fun secondaryWorkbenchRoutesAreNavigationOnly() {
+    @Test fun secondaryWorkbenchRoutesNavigateOrOpenExplicitReviews() {
         val accepted = mapOf("show project files" to "files", "open file src/Main.kt" to "open_file",
             "search project for MainActivity" to "search_query", "show git changes" to "changes",
             "show tasks" to "tasks", "show device test history" to "device_history", "build help" to "tasks",
@@ -122,14 +122,16 @@ class VoiceCommandRouterTest {
             "diagnose last failure" to "diagnosis", "prepare agent diagnosis" to "diagnosis",
             "review lockfile consistency" to "lockfile", "show lockfile consistency" to "lockfile",
             "compare npm dependencies" to "npm_audit", "show npm dependency audit" to "npm_audit",
-            "inspect go checksums" to "go_checksums", "show go checksum inventory" to "go_checksums")
+            "inspect go checksums" to "go_checksums", "show go checksum inventory" to "go_checksums",
+            "show project preview" to "preview_panel", "show preview" to "preview_panel", "show terminal" to "review_terminal",
+            "close editor tab" to "review_close_tab", "toggle split workspace" to "review_split",
+            "build project" to "build", "run tests" to "test")
         accepted.forEach { (spoken, route) ->
             assertEquals(route, VoiceCommandRouter.secondaryWorkbenchRoute(VoiceCommandRouter.parse(spoken)))
         }
-        listOf("save file", "build project", "run tests", "create checkpoint", "prepare git commit",
+        listOf("save file", "create checkpoint", "prepare git commit",
             "create pull request", "start live logcat", "clear codes", "create new file",
-            "dictate show tasks", "show preview", "show terminal", "close editor tab",
-            "toggle split workspace").forEach { spoken ->
+            "dictate show tasks").forEach { spoken ->
             assertNull(spoken, VoiceCommandRouter.secondaryWorkbenchRoute(VoiceCommandRouter.parse(spoken)))
         }
     }
