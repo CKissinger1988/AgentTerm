@@ -66,6 +66,7 @@ import dev.clydevibe.term.ProviderLocalStatus
 import dev.clydevibe.term.ProviderInventoryHistory
 import dev.clydevibe.term.TaskInbox
 import dev.clydevibe.term.TaskWorkWindow
+import dev.clydevibe.term.TaskRepeat
 import dev.clydevibe.term.TaskOverrideHistory
 import dev.clydevibe.term.TaskDecisionLog
 import dev.clydevibe.term.PortableTaskMetadata
@@ -5193,6 +5194,28 @@ jobs:
                             }
                             showTaskInbox()
                         }.show()
+                }
+                if (entry.state == TaskInbox.State.COMPLETE && entry.schedule.earliest != null) action("Preview next occurrence") {
+                    val zone = java.time.ZoneId.systemDefault()
+                    val start = entry.schedule.earliest!!
+                    val intervals = TaskRepeat.Interval.entries
+                    AlertDialog.Builder(this).setTitle("Repeat completed task")
+                        .setItems(intervals.map { it.name.lowercase().replaceFirstChar(Char::uppercase) }.toTypedArray()) { _, index ->
+                            val interval = intervals[index]
+                            val next = TaskRepeat.create(entry, start, interval, zone, System.currentTimeMillis())
+                            if (next == null) {
+                                Toast.makeText(this, "Cannot calculate the next occurrence.", Toast.LENGTH_LONG).show()
+                                showTaskInbox()
+                            } else AlertDialog.Builder(this).setTitle("Review next occurrence")
+                                .setMessage(next.text + "\n" + timingSummary(next, TaskWorkWindow.review(next.schedule, next.updatedAt, System.currentTimeMillis(), false)) +
+                                    "\nTimezone: $zone. Creates one new queued request for review.")
+                                .setNegativeButton("Back") { _, _ -> showTaskInbox() }
+                                .setPositiveButton("Queue occurrence") { _, _ ->
+                                    if (TaskInboxStore.load(this) != entries || !updateInbox(null, next))
+                                        Toast.makeText(this, "Queue changed or is full.", Toast.LENGTH_LONG).show()
+                                    showTaskInbox()
+                                }.show()
+                        }.setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
                 }
                 if (entry.state != TaskInbox.State.PREPARING) action("Discard request") {
                     AlertDialog.Builder(this).setTitle("Discard saved request?")
