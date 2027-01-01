@@ -790,3 +790,6 @@ The Linux workbench can check command presence for an individual toolchain pack 
 
 ### Progress — Android project SDK preflight
 The IDE Android panel and `clydevibe-android preflight [DIR]` check Gradle project files, wrapper or fallback availability, Java presence and configured Android 35 SDK components. The aapt2 check reads the ELF header to identify common host architecture mismatches without executing it. Missing, unknown or mismatched components make the check incomplete. Project target and SDK overrides, tool versions and actual build execution remain unverified. Runtime revision 20 refreshes the helper.
+
+### Progress — retained raw calibration layouts
+The calibration workbench can retain owner-defined raw numeric table layouts, bound to the SHA-256 and size of the exact imported image or ordered comparison pair. Loading requires the same binding and a fresh explicit inspection; the underlying reader still verifies full file digest. Layouts are read-only local definitions, not vendor-validated map semantics, physical units, checksum algorithms or programming addresses.

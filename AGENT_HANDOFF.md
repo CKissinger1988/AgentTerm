@@ -539,3 +539,7 @@ Added read-only per-pack command presence checks in the Linux helper and workben
 
 ### Android project SDK preflight
 Added read-only project and configured SDK checks, including aapt2 ELF architecture inspection, to the IDE Android panel and CLI. Two host fixture tests and shell syntax passed. Runtime revision 20 refreshes the helper. Android CI and device acceptance remain required.
+
+## Image-bound calibration layouts — 2027-01-01
+- Raw-table dialog can save, reopen and explicitly remove up to 32 owner-defined layouts. Every definition is bound to the imported SHA-256 and size of the exact image or ordered comparison pair and validated against both file bounds. No paths, binary bytes or inferred ECU metadata are stored. Inspection rechecks the existing full file digest before reading values.
+- Added focused codec, bounds and identity-binding tests. git diff --check passed; Android CI and real-device validation required. These are not trusted vendor programming definitions.
