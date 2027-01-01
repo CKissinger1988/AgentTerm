@@ -10,24 +10,22 @@ internal object SourceMapV3Mapping {
     data class MappedOriginal(val sourceRelative: String, val lineOneBased: Int)
 
     fun decodeVLQ(mappings: String, startIndex: IntArray): Int? {
-        var result = 0
+        var result = 0L
         var shift = 0
-        var index = startIndex[0]
-        var continuation = true
-        while (continuation) {
-            if (index >= mappings.length) return null
-            val char = mappings[index++]
-            val digit = BASE64.indexOf(char)
+        var index = startIndex.getOrNull(0) ?: return null
+        if (index < 0) return null
+        while (true) {
+            if (index >= mappings.length || shift > 30) return null
+            val digit = BASE64.indexOf(mappings[index++])
             if (digit < 0) return null
-            continuation = digit and 32 != 0
-            result += (digit and 31) shl shift
+            result = result or ((digit and 31).toLong() shl shift)
+            if (digit and 32 == 0) break
             shift += 5
-            if (shift > 35) return null
         }
+        val magnitude = result ushr 1
+        if (magnitude > Int.MAX_VALUE || (magnitude == 0L && result and 1L != 0L)) return null
         startIndex[0] = index
-        val negate = result and 1 != 0
-        result = result ushr 1
-        return if (negate) -result else result
+        return if (result and 1L != 0L) -magnitude.toInt() else magnitude.toInt()
     }
 
     fun lookupInRegularMap(
@@ -38,11 +36,13 @@ internal object SourceMapV3Mapping {
         generatedColumn: Int,
         resolveSource: (JSONObject, String, Int, File) -> String?,
     ): MappedOriginal? {
-        if (map.optInt("version", -1) != 3 || map.has("sections")) return null
-        val mappings = map.optString("mappings", "")
+        if (WorkflowExecutionEvidence.strictInt(map, "version") != 3 || map.has("sections")) return null
+        val mappings = map.opt("mappings") as? String ?: return null
         if (mappings.length > 512 * 1024) return null
-        val match = findMapping(mappings, generatedLine, generatedColumn) ?: return null
-        if (match.originalLine < 0 || match.originalLine > 1_000_000) return null
+        val sources = map.optJSONArray("sources") ?: return null
+        val names = map.optJSONArray("names")
+        if (map.has("names") && names == null) return null
+        val match = findMapping(mappings, generatedLine, generatedColumn, sources.length(), names?.length() ?: 0) ?: return null
         val relative = resolveSource(map, mapRelative, match.sourceIndex, root) ?: return null
         return MappedOriginal(relative, match.originalLine + 1)
     }
@@ -52,72 +52,55 @@ internal object SourceMapV3Mapping {
     private fun segmentDelimiter(mappings: String, index: Int): Boolean =
         index >= mappings.length || mappings[index] == ',' || mappings[index] == ';'
 
-    private fun parseSegment(
-        mappings: String,
-        cursor: IntArray,
-        stateGeneratedColumn: IntArray,
-        stateSourceIndex: IntArray,
-        stateOriginalLine: IntArray,
-        stateOriginalColumn: IntArray,
-    ): Boolean? {
-        if (segmentDelimiter(mappings, cursor[0])) return true
-        val generatedDelta = decodeVLQ(mappings, cursor) ?: return null
-        stateGeneratedColumn[0] += generatedDelta
-        if (stateGeneratedColumn[0] < 0) return null
-        if (segmentDelimiter(mappings, cursor[0])) return true
-        val sourceDelta = decodeVLQ(mappings, cursor) ?: return null
-        if (segmentDelimiter(mappings, cursor[0])) return null
-        stateSourceIndex[0] += sourceDelta
-        val originalLineDelta = decodeVLQ(mappings, cursor) ?: return null
-        if (segmentDelimiter(mappings, cursor[0])) return null
-        stateOriginalLine[0] += originalLineDelta
-        val originalColumnDelta = decodeVLQ(mappings, cursor) ?: return null
-        stateOriginalColumn[0] += originalColumnDelta
-        if (!segmentDelimiter(mappings, cursor[0])) {
-            decodeVLQ(mappings, cursor) ?: return null
-            if (!segmentDelimiter(mappings, cursor[0])) return null
-        }
-        return false
-    }
+    private fun addWithin(value: Int, delta: Int, maximum: Int): Int? =
+        (value.toLong() + delta).takeIf { it in 0L..maximum.toLong() }?.toInt()
 
-    private fun findMapping(mappings: String, generatedLine: Int, generatedColumn: Int): MappingMatch? {
-        if (generatedLine < 0 || generatedColumn < 0) return null
-        var index = 0
-        var lineIndex = 0
-        val stateGeneratedColumn = intArrayOf(0)
-        val stateSourceIndex = intArrayOf(0)
-        val stateOriginalLine = intArrayOf(0)
-        val stateOriginalColumn = intArrayOf(0)
+    /** Greatest lower bound applies to all segments, including generated-only (unmapped) spans. */
+    private fun findMapping(mappings: String, generatedLine: Int, generatedColumn: Int,
+                            sourceCount: Int, nameCount: Int): MappingMatch? {
+        if (generatedLine < 0 || generatedColumn < 0 || sourceCount <= 0) return null
+        var line = 0
+        var generated = 0
+        var source = 0
+        var originalLine = 0
+        var originalColumn = 0
+        var name = 0
+        var hasSegment = false
         var best: MappingMatch? = null
-        var bestGeneratedColumn = Int.MIN_VALUE
-
-        while (lineIndex <= generatedLine) {
-            if (index < mappings.length && mappings[index] == ',') {
-                index++
-                continue
-            }
-            if (index < mappings.length && mappings[index] == ';') {
-                index++
-                lineIndex++
-                stateGeneratedColumn[0] = 0
-                continue
-            }
-            if (index >= mappings.length) return if (lineIndex < generatedLine) null else best
-            val cursor = intArrayOf(index)
-            when (val onlyGeneratedColumn = parseSegment(mappings, cursor, stateGeneratedColumn, stateSourceIndex, stateOriginalLine, stateOriginalColumn)) {
-                null -> return null
-                true -> Unit
-                false -> if (lineIndex == generatedLine &&
-                    stateGeneratedColumn[0] <= generatedColumn &&
-                    stateGeneratedColumn[0] >= bestGeneratedColumn
-                ) {
-                    bestGeneratedColumn = stateGeneratedColumn[0]
-                    best = MappingMatch(stateSourceIndex[0], stateOriginalLine[0])
+        val cursor = intArrayOf(0)
+        while (cursor[0] < mappings.length && line <= generatedLine) {
+            when (mappings[cursor[0]]) {
+                ';' -> {
+                    cursor[0]++
+                    line++
+                    generated = 0
+                    hasSegment = false
+                    continue
                 }
+                ',' -> return null // a comma is consumed only after a complete segment
             }
-            index = cursor[0]
+            val delta = decodeVLQ(mappings, cursor) ?: return null
+            if (delta < 0 || (hasSegment && delta == 0)) return null
+            generated = addWithin(generated, delta, Int.MAX_VALUE) ?: return null
+            hasSegment = true
+            var mapped: MappingMatch? = null
+            if (!segmentDelimiter(mappings, cursor[0])) {
+                source = addWithin(source, decodeVLQ(mappings, cursor) ?: return null, sourceCount - 1) ?: return null
+                originalLine = addWithin(originalLine, decodeVLQ(mappings, cursor) ?: return null, 1_000_000) ?: return null
+                originalColumn = addWithin(originalColumn, decodeVLQ(mappings, cursor) ?: return null, Int.MAX_VALUE) ?: return null
+                if (!segmentDelimiter(mappings, cursor[0])) {
+                    name = addWithin(name, decodeVLQ(mappings, cursor) ?: return null, nameCount - 1) ?: return null
+                    if (!segmentDelimiter(mappings, cursor[0])) return null
+                }
+                mapped = MappingMatch(source, originalLine)
+            }
+            if (line == generatedLine && generated <= generatedColumn) best = mapped
+            if (cursor[0] < mappings.length && mappings[cursor[0]] == ',') {
+                cursor[0]++
+                if (segmentDelimiter(mappings, cursor[0])) return null
+            }
         }
-        return best
+        return if (line < generatedLine) null else best
     }
 
     data class SectionOffset(val line: Int, val column: Int)

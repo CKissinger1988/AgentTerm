@@ -102,22 +102,28 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: private offline task inbox
 
-- PR #382, branch feature/task-inbox follows #381; exact head 871d1a865cc37c1376d3fb3478c81bcc3c828b04, CI 53104404048 in progress. Claim: MainActivity.kt, TaskInbox.kt and focused tests, roadmap and this handoff.
+- PR #382, branch feature/task-inbox follows #381; exact head 871d1a865cc37c1376d3fb3478c81bcc3c828b04, CI 53104404048 passed, merged 7c6b9e546dc7e95cd53a0fc74aec0e0ed924b5e9 with exact tree 2cd4abd2f5698cb4526c66fb06bd73b1332acf59 verified on main. Released claim: MainActivity.kt, TaskInbox.kt and focused tests, roadmap and this handoff.
 - A bounded 64-request local inbox supports owner creation, editing, manual priority, review and discard. Displays Android network validation while visible, queued age, and preparation state; never auto-dispatches upon network change. User chooses a running agent, reviews exact one-line request, then explicitly pastes without Enter or changing clipboard. Provider connectivity remains unknown. Local PTY transport receipt distinguishes prepared, unconfirmed and interrupted; persist preparation state before writing, never auto-replay, require explicit warning/requeue. No task assigned or claimed until user acts.
 - Reject recognized credentials/control characters and oversized requests; preserve malformed stored queue rather than silently overwrite. Private device preferences only; no sync or provider calls. Unit tests cover exact attempt transition, interruption, retry, malformed data and bounded validation. Diff check passed; exact CI required. Deadline scheduling, background connectivity notification, actual submitted-task receipts and cross-device intake remain required.
 
 ## Roadmap implementation: task dependencies, visible graph and overrides
 
-- PR #383, branch feature/task-dependency-graph follows #382; exact head 31dd989f90ebed810e3126c333a7fdc01bcdecdf, CI 53104639660 in progress. Claim: TaskInbox.kt, MainActivity.kt, TaskDependencyGraphTest.kt, roadmap and this handoff.
+- PR #383, branch feature/task-dependency-graph follows #382; exact head 31dd989f90ebed810e3126c333a7fdc01bcdecdf, CI 53104639660 passed, merged ca2758566cc82097831af332f594c4b3ca8d464b with exact tree d94b4a87418e0b0c839cd0701e821493357a72ad verified on main. Released claim: TaskInbox.kt, MainActivity.kt, TaskDependencyGraphTest.kt, roadmap and this handoff.
 - Owner can assign prerequisites to queued tasks. Inbox renders upstream/downstream relations, owner-reported prerequisite completion and blocked reasons. Graph validation rejects cycles, self/missing IDs, duplicate IDs and deletion of still-referenced prerequisite tasks. Existing queue records migrate with no dependencies.
 - Preparation requires exact currently reviewed blockers. An incomplete prerequisite is refused unless the owner supplies a bounded nonsecret override reason and reviews the destination and request. Persist decision/attempt/time/blocked IDs before PTY paste, revalidate latest queue, and retain last override as history, not authorization to replay. Explicit completion records owner declaration only; actual artifact evidence-linked completion remains required.
 - Deterministic tests cover cycles, dangling dependencies, blocked preparation, exact override, changed readiness, retained decision and migration. Diff check passed; exact CI required. Future graph visualization, multiple historical override records and task evidence attachment remain required.
 
 ## Roadmap implementation: acceptance criteria and retained-run evidence
 
-- Branch feature/task-acceptance-evidence follows #383. Claim: TaskAcceptance.kt, TaskInbox.kt, TaskInboxStore.kt, MainActivity.kt, ProjectIdeActivity.kt, tests, roadmap and this handoff.
+- PR #384, branch feature/task-acceptance-evidence follows #383; exact head 31f38dbab68b93148fbe4804d175f51229645622, CI 53105035255 passed, merged c0b87807344a7e69c5fbbbc073eac3a0509b4222 with exact tree 73685b1253f49105ed2f1ddd0e2d4d8ddd5c31ef verified on main. Released claim: TaskAcceptance.kt, TaskInbox.kt, TaskInboxStore.kt, MainActivity.kt, ProjectIdeActivity.kt, tests, roadmap and this handoff.
 - Owner can define up to eight acceptance criteria on queued requests, review explicit Pending/Owner accepted/Owner rejected states with bounded assessment, and attach a retained local IDE build/test/bundle run from task history. The exact project digest, run ID, timestamp, result, exit and retained-record fingerprint bind to the criterion; no log, credentials or generated summary exported. Re-read evidence on confirmation, reject ambiguous/mismatched project or changed task. Linking resets the review; changing the task text clears prior evidence/verdicts. Completion is refused while defined criteria lack owner acceptance; owner acceptance is not independent proof.
 - Shared exact-entry store protects inbox edits from stale dialogs across activities. Existing queue records migrate with empty criteria. Tests cover exact run identity, exit consistency, cross-project mismatch, changed task, completion gate, retention and ambiguity. Diff check passed; exact CI required. Patch/screenshot attachment, source session provenance, independent reviewer origin and evidence availability after history retention remain required.
+
+## Preview source mapping audit
+
+- Branch fix/source-map-position-audit follows #384. Claim: SourceMapV3Mapping.kt, PreviewSourceNavigation.kt, targeted mapping tests, roadmap and this handoff.
+- Generated-only segments now clear earlier mappings rather than falsely attributing unmapped output to source. Reject integer overflow, negative and ambiguous generated positions, invalid cumulative source/name/line/column indices, malformed delimiters and nonnumeric version fields. All local map reads are bounded throughout and require stable regular files. Existing guarded source and index-section resolution remains in place.
+- Added focused tests for unmapped spans, malformed and overflowing mappings. Diff check passed; exact Android CI required. General rendered preview coordinate mapping and hardware acceptance remain open.
 
 ## Handoff procedure
 

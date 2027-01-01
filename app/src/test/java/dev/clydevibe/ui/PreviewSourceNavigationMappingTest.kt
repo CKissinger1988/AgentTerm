@@ -260,4 +260,31 @@ class PreviewSourceNavigationMappingTest {
         assertEquals(listOf("public/src/app.ts"), PreviewSourceNavigation.sourceMapCandidates(temporary.root, "public/src/app.js", content))
         assertNull(PreviewSourceNavigation.mapGeneratedPosition(temporary.root, "public/src/app.js", content, 1, 1))
     }
+
+    @Test fun generatedOnlySegmentClearsEarlierMappingUntilNextMappedSegment() {
+        write("app.ts")
+        val generated = write("app.js", "//# sourceMappingURL=app.js.map\n")
+        val boundary = encodeVLQ(5)
+        val resumed = encodeVLQ(5) + encodeVLQ(0) + encodeVLQ(2) + encodeVLQ(0)
+        write("app.js.map", """{"version":3,"sources":["app.ts"],"mappings":"AAAA,$boundary,$resumed"}""")
+        val text = generated.readText()
+        assertNotNull(PreviewSourceNavigation.mapGeneratedPosition(temporary.root, "app.js", text, 1, 5))
+        assertNull(PreviewSourceNavigation.mapGeneratedPosition(temporary.root, "app.js", text, 1, 6))
+        assertNull(PreviewSourceNavigation.mapGeneratedPosition(temporary.root, "app.js", text, 1, 10))
+        assertEquals(PreviewSourceNavigation.MappedOriginalPosition("app.ts", 3),
+            PreviewSourceNavigation.mapGeneratedPosition(temporary.root, "app.js", text, 1, 11))
+    }
+
+    @Test fun rejectsOverflowNegativeAndAmbiguousMappingDeltas() {
+        assertNull(SourceMapV3Mapping.decodeVLQ("ggggggE", intArrayOf(0)))
+        assertNull(SourceMapV3Mapping.decodeVLQ("gggggggA", intArrayOf(0)))
+        write("app.ts")
+        val generated = write("app.js", "//# sourceMappingURL=app.js.map\n")
+        val file = write("app.js.map")
+        val negativeOriginalColumn = "AAA" + encodeVLQ(-1)
+        for (mapping in listOf("AAAA,AAAA", "AAAA,DAAA", negativeOriginalColumn, "AAAA,,IAAA", "AAAAC")) {
+            file.writeText("""{"version":3,"sources":["app.ts"],"names":[],"mappings":"$mapping"}""")
+            assertNull(mapping, PreviewSourceNavigation.mapGeneratedPosition(temporary.root, "app.js", generated.readText(), 1, 1))
+        }
+    }
 }
