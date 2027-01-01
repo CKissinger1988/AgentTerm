@@ -19,6 +19,60 @@ internal object RemoteReadBrowser {
     data class Entry(val name: String, val directory: Boolean)
     data class Listing(val entries: List<Entry>, val truncated: Boolean, val skipped: Int)
     data class Preview(val text: String, val truncated: Boolean)
+    data class PreviewSearchMatch(val line: Int, val excerpt: String)
+    data class PreviewSearchResult(val matches: List<PreviewSearchMatch>, val previewTruncated: Boolean, val moreMatches: Boolean)
+
+    const val MAX_PREVIEW_SEARCH_MATCHES = 40
+    const val MAX_PREVIEW_SEARCH_EXCERPT = 120
+
+    /** Rejects blank, overlong, whitespace-only, or control-character preview search queries. */
+    fun previewSearchQueryError(query: String): String? = when {
+        query.isEmpty() -> "Enter search text."
+        query.isBlank() -> "Search text cannot be only blank characters."
+        query.length > MAX_QUERY_CHARS -> "Search text is limited to $MAX_QUERY_CHARS characters."
+        query.any { it.isISOControl() || it == '\uFFFD' || Character.getType(it) == Character.FORMAT.toInt() } ->
+            "Search text cannot include control characters."
+        else -> null
+    }
+
+    /** Literal case-sensitive search in an already parsed preview; no remote I/O. */
+    fun searchPreview(preview: Preview, query: String): Result<PreviewSearchResult> = runCatching {
+        previewSearchQueryError(query)?.let { error(it) }
+        val needle = query
+        val text = preview.text
+        val matches = mutableListOf<PreviewSearchMatch>()
+        var index = 0
+        var total = 0
+        while (index <= text.length - needle.length) {
+            val found = text.indexOf(needle, index)
+            if (found < 0) break
+            total++
+            if (matches.size < MAX_PREVIEW_SEARCH_MATCHES) {
+                matches += PreviewSearchMatch(lineNumberAt(text, found), matchExcerpt(text, found))
+            }
+            index = found + needle.length
+        }
+        PreviewSearchResult(matches, preview.truncated, total > MAX_PREVIEW_SEARCH_MATCHES)
+    }
+
+    fun formatPreviewSearchResult(result: PreviewSearchResult): String = buildString {
+        append("Literal, case-sensitive matches in the displayed preview only.\n\n")
+        if (result.previewTruncated) append("Search covered only the shown preview prefix, not the whole remote file.\n\n")
+        if (result.matches.isEmpty()) append("No matches.")
+        else {
+            result.matches.forEach { append("Line ${it.line}: ${it.excerpt}\n") }
+            if (result.moreMatches) append("\nShowing $MAX_PREVIEW_SEARCH_MATCHES matches. More matches exist.")
+        }
+    }
+
+    private fun lineNumberAt(text: String, index: Int): Int = text.take(index).count { it == '\n' } + 1
+
+    private fun matchExcerpt(text: String, start: Int): String {
+        val lineStart = text.lastIndexOf('\n', startIndex = start - 1).let { if (it < 0) 0 else it + 1 }
+        val lineEnd = text.indexOf('\n', start).let { if (it < 0) text.length else it }
+        val line = text.substring(lineStart, lineEnd)
+        return if (line.length <= MAX_PREVIEW_SEARCH_EXCERPT) line else line.take(MAX_PREVIEW_SEARCH_EXCERPT - 1) + "…"
+    }
 
     /** Manifest hints only; the user reviews the command and explicitly runs it. */
     fun suggestedTasks(entries: List<Entry>): List<String> = buildList {

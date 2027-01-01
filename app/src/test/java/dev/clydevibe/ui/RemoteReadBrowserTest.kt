@@ -93,6 +93,41 @@ class RemoteReadBrowserTest {
         assertTrue(RemoteReadBrowser.declaredTasks("go.mod", RemoteReadBrowser.Preview("modulex example.com/a\ngo 1.23", false)).isEmpty())
     }
 
+    @Test fun previewSearchRejectsInvalidQueries() {
+        assertNotNull(RemoteReadBrowser.previewSearchQueryError(""))
+        assertNotNull(RemoteReadBrowser.previewSearchQueryError("   "))
+        assertNotNull(RemoteReadBrowser.previewSearchQueryError("a".repeat(RemoteReadBrowser.MAX_QUERY_CHARS + 1)))
+        assertNotNull(RemoteReadBrowser.previewSearchQueryError("alpha\nbeta"))
+        assertNull(RemoteReadBrowser.previewSearchQueryError("needle"))
+        assertNull(RemoteReadBrowser.previewSearchQueryError(" spaced "))
+        assertTrue(RemoteReadBrowser.searchPreview(RemoteReadBrowser.Preview("text", false), "   ").isFailure)
+    }
+
+    @Test fun previewSearchReportsLineNumbersAndNonOverlappingMatches() {
+        val preview = RemoteReadBrowser.Preview("LINE one\nTwo LINE\naaa", false)
+        val result = RemoteReadBrowser.searchPreview(preview, "LINE").getOrThrow()
+        assertEquals(listOf(1, 2), result.matches.map { it.line })
+        assertEquals(listOf(3), RemoteReadBrowser.searchPreview(preview, "aaa").getOrThrow().matches.map { it.line })
+        val caseSensitive = RemoteReadBrowser.searchPreview(preview, "line").getOrThrow()
+        assertTrue(caseSensitive.matches.isEmpty())
+        assertEquals("Two LINE", result.matches[1].excerpt)
+    }
+
+    @Test fun previewSearchCapsMatchesAndNotesTruncatedPreview() {
+        val repeated = "x\n".repeat(50)
+        val many = RemoteReadBrowser.Preview(repeated, false)
+        val capped = RemoteReadBrowser.searchPreview(many, "x").getOrThrow()
+        assertEquals(RemoteReadBrowser.MAX_PREVIEW_SEARCH_MATCHES, capped.matches.size)
+        assertTrue(capped.moreMatches)
+        val empty = RemoteReadBrowser.searchPreview(many, "missing").getOrThrow()
+        assertTrue(empty.matches.isEmpty())
+        assertFalse(empty.moreMatches)
+        val truncated = RemoteReadBrowser.Preview("alpha\nbeta", true)
+        val formatted = RemoteReadBrowser.formatPreviewSearchResult(
+            RemoteReadBrowser.searchPreview(truncated, "beta").getOrThrow())
+        assertTrue(formatted.contains("shown preview prefix"))
+    }
+
     @Test fun actualReadOnlyScriptListsPreviewsAndRefusesSymlinkEscape() {
         assumeTrue(runCatching {
             ProcessBuilder("bash", "-c", "find --version && head --version && base64 --version")

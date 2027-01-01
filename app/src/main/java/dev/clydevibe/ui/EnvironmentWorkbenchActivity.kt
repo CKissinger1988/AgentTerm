@@ -426,9 +426,28 @@ class EnvironmentWorkbenchActivity : Activity() {
                             setTextIsSelectable(true)
                             setPadding(dp(10), dp(10), dp(10), dp(10))
                         }
+                        val panel = LinearLayout(this@EnvironmentWorkbenchActivity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(dp(8), dp(4), dp(8), dp(4))
+                        }
+                        val findRow = LinearLayout(this@EnvironmentWorkbenchActivity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                        }
+                        val findHint = TextView(this@EnvironmentWorkbenchActivity).apply {
+                            text = "Preview search is literal and case-sensitive."
+                            textSize = 11f
+                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                        }
+                        findRow.addView(findHint)
+                        findRow.addView(action("Find…") { showRemotePreviewSearch(preview) },
+                            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                        panel.addView(findRow)
+                        panel.addView(ScrollView(this@EnvironmentWorkbenchActivity).apply { addView(viewer) },
+                            LinearLayout.LayoutParams(-1, minOf(dp(480), (resources.displayMetrics.heightPixels * 0.55f).toInt()).coerceAtLeast(dp(120))))
                         val builder = AlertDialog.Builder(this@EnvironmentWorkbenchActivity)
                             .setTitle(segments.last())
-                            .setView(ScrollView(this@EnvironmentWorkbenchActivity).apply { addView(viewer) })
+                            .setView(panel)
                             .setNegativeButton("Close", null)
                             .setPositiveButton("Back to folder") { _, _ -> browseRemote(profile, returnSegments ?: segments.dropLast(1), query = query, page = page, recursive = recursive) }
                         val tasks = RemoteReadBrowser.declaredTasks(segments.last(), preview)
@@ -566,6 +585,51 @@ class EnvironmentWorkbenchActivity : Activity() {
             }
         }
         dialog.show()
+    }
+
+    private fun showRemotePreviewSearch(preview: RemoteReadBrowser.Preview) {
+        val input = EditText(this).apply {
+            hint = "Find text"
+            setSingleLine()
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Find in preview")
+            .setMessage("Literal, case-sensitive search in the already loaded preview. This does not read or change the remote file.")
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Find", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val query = input.text.toString()
+                RemoteReadBrowser.previewSearchQueryError(query)?.let { message ->
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                val result = RemoteReadBrowser.searchPreview(preview, query).getOrElse {
+                    Toast.makeText(this, it.message ?: "Preview search failed.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                showRemotePreviewSearchResults(result)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showRemotePreviewSearchResults(result: RemoteReadBrowser.PreviewSearchResult) {
+        val viewer = TextView(this).apply {
+            text = RemoteReadBrowser.formatPreviewSearchResult(result)
+            typeface = android.graphics.Typeface.MONOSPACE
+            textSize = 12f
+            setTextIsSelectable(true)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Preview search")
+            .setView(ScrollView(this).apply { addView(viewer) })
+            .setPositiveButton("Close", null)
+            .show()
     }
 
     private fun editRemoteText(profile: RemoteSshProfile, segments: List<String>, preview: RemoteReadBrowser.Preview) {
