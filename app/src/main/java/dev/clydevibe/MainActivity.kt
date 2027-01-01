@@ -63,11 +63,15 @@ import dev.clydevibe.term.AgentTaskHealth
 import dev.clydevibe.term.AgentActivityJournal
 import dev.clydevibe.term.HandoffGitSnapshot
 import dev.clydevibe.term.ProviderLocalStatus
+import dev.clydevibe.term.ProviderInventoryHistory
 import dev.clydevibe.term.TaskInbox
 import dev.clydevibe.term.TaskWorkWindow
 import dev.clydevibe.term.TaskOverrideHistory
 import dev.clydevibe.term.TaskDecisionLog
 import dev.clydevibe.term.PortableTaskMetadata
+import dev.clydevibe.term.TaskRecoveryBundle
+import dev.clydevibe.term.CheckpointRecoveryDrill
+import dev.clydevibe.term.TaskTimeSummary
 import dev.clydevibe.term.TaskIntake
 import dev.clydevibe.term.TaskReadiness
 import dev.clydevibe.term.TaskInboxStore
@@ -160,7 +164,12 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var pendingAppUpdateUrl: String? = null
     private var pendingTranscriptExport: String? = null
     private var pendingWorkspaceExport: String? = null
-    private data class TaskExport(val entries: List<TaskInbox.Entry>, val payload: String)
+    private data class TaskExport(val entries: List<TaskInbox.Entry>, val payload: String,
+                                  val checkpoints: Map<String, ProviderFailoverState.StoredCheckpoint>? = null)
+    private fun taskExportCurrent(reviewed: TaskExport): Boolean =
+        TaskInboxStore.load(this) == reviewed.entries &&
+            (reviewed.checkpoints == null || TaskRecoveryBundle.unchanged(reviewed.checkpoints,
+                ProviderFailoverState.retainedCheckpoints(handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null))))
     private var pendingTaskExport: TaskExport? = null
     private var suppressAutoOpen = false
     private var isDesktopLayout = false
@@ -534,13 +543,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             pendingTaskExport = null
             val destination = data?.data
             if (resultCode == RESULT_OK && destination != null) {
-                if (reviewed == null || TaskInboxStore.load(this) != reviewed.entries) {
+                if (reviewed == null || !taskExportCurrent(reviewed)) {
                     Toast.makeText(this, "Export review expired or queue changed. No data was written.", Toast.LENGTH_LONG).show()
-                } else AlertDialog.Builder(this).setTitle("Write reviewed task metadata?")
-                    .setMessage("Destination: $destination\n\nThe selected document provider may store or sync this unencrypted data. Write the exact reviewed metadata? No project files or session credentials are included.")
+                } else AlertDialog.Builder(this).setTitle("Write reviewed export?")
+                    .setMessage("Destination: $destination\n\nThe selected document provider may store or sync this unencrypted data. Write the exact reviewed contents? No project files or session authority are included. Confirm that all free-form notes are safe to share.")
                     .setNegativeButton("Cancel", null).setPositiveButton("Write reviewed file") { _, _ ->
-                        if (TaskInboxStore.load(this) != reviewed.entries) {
-                            Toast.makeText(this, "Queue changed. No data was written.", Toast.LENGTH_LONG).show()
+                        if (!taskExportCurrent(reviewed)) {
+                            Toast.makeText(this, "Queue or selected checkpoint changed. No data was written.", Toast.LENGTH_LONG).show()
                         } else Thread {
                             val saved = runCatching {
                                 contentResolver.openOutputStream(destination, "wt")?.use {
@@ -549,7 +558,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                             }.isSuccess
                             runOnUiThread {
                                 if (!isFinishing && !isDestroyed) Toast.makeText(this,
-                                    if (saved) "Reviewed task metadata exported." else "Export failed or incomplete; inspect the document before retrying.", Toast.LENGTH_LONG).show()
+                                    if (saved) "Reviewed export written." else "Export failed or incomplete; inspect the document before retrying.", Toast.LENGTH_LONG).show()
                             }
                         }.start()
                     }.show()
@@ -4183,6 +4192,62 @@ jobs:
             }.show()
     }
 
+    private fun showTaskTimeSummary() {
+        val svc = service ?: return
+        val events = svc.agentActivityEvents()
+        val ids = events.mapNotNull { it.taskLink?.lineageId }.distinct()
+        if (ids.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("Task time summary")
+                .setMessage("No linked task activity retained yet.")
+                .setPositiveButton("Back") { _, _ -> showAgentOperationsCenter() }.show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Select task lineage")
+            .setItems(ids.toTypedArray()) { _, index ->
+                val summary = TaskTimeSummary.summarize(svc.agentActivityEvents(), ids[index])
+                AlertDialog.Builder(this).setTitle("Task time summary")
+                    .setMessage(summary?.let(TaskTimeSummary::describe) ?: "No retained data")
+                    .setNegativeButton("Back") { _, _ -> showTaskTimeSummary() }
+                    .setPositiveButton("Close") { _, _ -> showAgentOperationsCenter() }.show()
+            }.setNegativeButton("Back") { _, _ -> showAgentOperationsCenter() }.show()
+    }
+
+    private fun showCheckpointRecoveryDrill() {
+        val svc = service ?: return
+        val retained = ProviderFailoverState.retainedCheckpoints(
+            handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null)).values.sortedByDescending { it.savedAtMs }
+        if (retained.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("Checkpoint recovery drill")
+                .setMessage("No retained checkpoints are available. Save an owner-reviewed handoff preview first.")
+                .setPositiveButton("Back") { _, _ -> showAgentOperationsCenter() }.show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Select checkpoint for isolated review")
+            .setItems(retained.map { checkpoint ->
+                "${checkpoint.sourceKind?.displayName ?: "Unknown provider"} · " +
+                    AgentTaskHealth.labelAge(checkpoint.savedAtMs, System.currentTimeMillis()) + " · " +
+                    checkpoint.fields[ProviderFailoverCheckpoint.Field.GOAL].orEmpty().take(100)
+            }.toTypedArray()) { _, index ->
+                val selected = retained[index]
+                val current = ProviderFailoverState.checkpointForTask(
+                    handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null), selected.taskId)
+                val live = svc.sessions.filter { it.taskTitle != null && !it.userClosed }.mapNotNull {
+                    AgentTaskIdentity.create(svc.stableSessionProfileId(it), it.taskUpdatedAtMs)
+                }.toSet()
+                val saved = svc.recoveryProfiles().filter { it.taskTitle != null }.mapNotNull {
+                    AgentTaskIdentity.create(it.id, it.taskUpdatedAtMs)
+                }.toSet()
+                val preview = CheckpointRecoveryDrill.open(selected, current, live, saved, System.currentTimeMillis())
+                if (preview == null) {
+                    Toast.makeText(this, "Checkpoint changed or invalid. Select again.", Toast.LENGTH_LONG).show()
+                    showCheckpointRecoveryDrill()
+                } else AlertDialog.Builder(this).setTitle("Recovery drill · isolated review")
+                    .setView(taskMetadataReviewView(CheckpointRecoveryDrill.describe(preview)))
+                    .setNegativeButton("Back") { _, _ -> showCheckpointRecoveryDrill() }
+                    .setPositiveButton("Close preview") { _, _ -> showAgentOperationsCenter() }.show()
+            }.setNegativeButton("Back") { _, _ -> showAgentOperationsCenter() }.show()
+    }
+
     private fun editTaskAttention() {
         val prefs = dev.clydevibe.service.TaskAttentionPreferences(this)
         val saved = prefs.load()
@@ -4864,7 +4929,7 @@ jobs:
         })
     }
 
-    private fun selectTaskExport(entries: List<TaskInbox.Entry>) {
+    private fun selectTaskExport(entries: List<TaskInbox.Entry>, recovery: Boolean = false) {
         if (pendingTaskExport != null) return
         val eligible = entries.filter { it.state != TaskInbox.State.PREPARING }
         if (eligible.isEmpty()) {
@@ -4878,6 +4943,10 @@ jobs:
             }.setNegativeButton("Back") { _, _ -> showTaskInbox() }
             .setPositiveButton("Review selected tasks") { _, _ ->
                 val ids = eligible.indices.filter { selected[it] }.map { eligible[it].id }.toSet()
+                if (recovery) {
+                    selectRecoveryScope(entries, ids)
+                    return@setPositiveButton
+                }
                 val notes = android.widget.CheckBox(this).apply { text = "Include private owner decision and constraint notes"; isChecked = false }
                 AlertDialog.Builder(this).setTitle("Portable metadata scope")
                     .setMessage("Only selected requests, priority, schedule, prerequisite links and acceptance descriptions. Select every prerequisite. All imported requests will be queued again. No provider, run evidence, completion state, original identifiers, override history or project files.")
@@ -4902,6 +4971,70 @@ jobs:
                                     Toast.makeText(this, "Document picker unavailable.", Toast.LENGTH_LONG).show()
                                 }
                             }.show()
+                    }.show()
+            }.show()
+    }
+
+    private fun selectRecoveryScope(entries: List<TaskInbox.Entry>, ids: Set<String>) {
+        if (PortableTaskMetadata.select(entries, ids, false) == null || TaskInboxStore.load(this) != entries) {
+            Toast.makeText(this, "Select 1–16 tasks including their prerequisites from the current queue.", Toast.LENGTH_LONG).show()
+            showTaskInbox()
+            return
+        }
+        val checkpoints = ProviderFailoverState.retainedCheckpoints(
+            handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null))
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+        }
+        panel.addView(TextView(this).apply {
+            text = "Export-only review bundle. Checkpoints are separate retained owner notes, not proven task matches. " +
+                "Evidence is retained runner metadata, not logs or independent verification. No session identity or execution authority is restored."
+        })
+        val notes = CheckBox(this).apply { text = "Include selected requests’ owner decision notes"; panel.addView(this) }
+        panel.addView(TextView(this).apply { text = "Select up to 16 checkpoints (optional)" })
+        val checkpointChoices = checkpoints.entries.sortedByDescending { it.value.savedAtMs }.map { (id, checkpoint) ->
+            id to CheckBox(this).apply {
+                text = "${checkpoint.sourceKind?.displayName ?: "Unknown provider"} · " +
+                    "${AgentTaskHealth.labelAge(checkpoint.savedAtMs, System.currentTimeMillis())} · " +
+                    checkpoint.fields[ProviderFailoverCheckpoint.Field.GOAL].orEmpty().take(100)
+                panel.addView(this)
+            }
+        }
+        panel.addView(TextView(this).apply { text = "Select up to 32 linked evidence records (optional)" })
+        val evidenceChoices = entries.filter { it.id in ids }.flatMap { entry ->
+            entry.criteria.filter { it.evidence != null }.map { criterion ->
+                TaskRecoveryBundle.EvidenceSelection(entry.id, criterion.id) to CheckBox(this).apply {
+                    text = "${entry.text.take(70)} · ${criterion.description.take(100)} · ${criterion.evidence?.task} / ${criterion.evidence?.status}"
+                    panel.addView(this)
+                }
+            }
+        }
+        AlertDialog.Builder(this).setTitle("Recovery bundle scope")
+            .setView(ScrollView(this).apply { addView(panel) })
+            .setNegativeButton("Back") { _, _ -> showTaskInbox() }
+            .setPositiveButton("Preview exact file") { _, _ ->
+                val selected = checkpoints.filterKeys { key -> checkpointChoices.any { it.first == key && it.second.isChecked } }
+                val evidence = evidenceChoices.filter { it.second.isChecked }.map { it.first }.toSet()
+                val payload = TaskRecoveryBundle.encode(entries, ids, notes.isChecked, selected, evidence)
+                val reviewed = payload?.let { TaskExport(entries, it, selected) }
+                if (reviewed == null || !taskExportCurrent(reviewed)) {
+                    Toast.makeText(this, "Selection exceeds limits, is invalid, or changed. Review again.", Toast.LENGTH_LONG).show()
+                    showTaskInbox()
+                } else AlertDialog.Builder(this).setTitle("Review exact unencrypted recovery file")
+                    .setMessage("Review every field. Known sensitive patterns are filtered, but remove any other private details before sharing.")
+                    .setView(taskMetadataReviewView(reviewed.payload))
+                    .setNegativeButton("Back") { _, _ -> showTaskInbox() }
+                    .setPositiveButton("Choose destination") { _, _ ->
+                        pendingTaskExport = reviewed
+                        runCatching { startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "application/json"
+                            putExtra(Intent.EXTRA_TITLE, "clydevibe-recovery-review.json")
+                        }, REQUEST_EXPORT_TASKS) }.onFailure {
+                            pendingTaskExport = null
+                            Toast.makeText(this, "Document picker unavailable.", Toast.LENGTH_LONG).show()
+                        }
                     }.show()
             }.show()
     }
@@ -4956,8 +5089,13 @@ jobs:
             setOnClickListener {
                 dialog.dismiss()
                 AlertDialog.Builder(this@MainActivity).setTitle("Task metadata portability")
-                    .setItems(arrayOf("Export selected requests", "Import reviewed file")) { _, index ->
-                        if (index == 0) selectTaskExport(entries.orEmpty()) else openTaskImport()
+                    .setItems(arrayOf("Export selected requests", "Import reviewed file", "Export recovery review bundle")) { _, index ->
+                        when (index) {
+                            0 -> selectTaskExport(entries.orEmpty())
+                            1 -> openTaskImport()
+                            2 -> selectTaskExport(entries.orEmpty(), recovery = true)
+                            else -> Unit
+                        }
                     }.setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
             }
         })
@@ -5083,6 +5221,25 @@ jobs:
         panel.addView(status)
         panel.addView(refresh)
         panel.addView(rows)
+        val historyPrefs = getSharedPreferences("provider_inventory_history", MODE_PRIVATE)
+        fun history() = ProviderInventoryHistory.decode(historyPrefs.getString("observations", null))
+        panel.addView(Button(this).apply {
+            text = "Local inventory history"
+            setOnClickListener {
+                val records = history()
+                AlertDialog.Builder(this@MainActivity).setTitle("Local inventory history")
+                    .setMessage(if (records.isEmpty()) "No observations retained." else records.joinToString("\n") {
+                        "${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it.at))} · ${it.kind.displayName} · " +
+                            (if (it.found) it.version ?: "Version unknown" else "Command missing") + " · ${it.architecture.label}"
+                    })
+                    .setNegativeButton("Close", null)
+                    .setPositiveButton("Clear history") { _, _ ->
+                        AlertDialog.Builder(this@MainActivity).setTitle("Clear local inventory history?")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Clear") { _, _ -> historyPrefs.edit().remove("observations").apply() }.show()
+                    }.show()
+            }
+        })
         var dialog: AlertDialog? = null
         fun refreshInventory() {
             providerStatusRunner?.close()
@@ -5111,6 +5268,8 @@ jobs:
                     status.text = if (inventory == null) "Local check unavailable · $timestamp"
                         else "Ubuntu architecture: ${inventory.machine} · $timestamp"
                     if (inventory == null) return
+                    historyPrefs.edit().putString("observations", ProviderInventoryHistory.encode(
+                        ProviderInventoryHistory.append(history(), inventory, System.currentTimeMillis()))).apply()
                     rows.addView(TextView(this@MainActivity).apply {
                         text = "Sign-in, connectivity, quota and model availability are not established by local inventory. No provider process, credentials or network were accessed."
                     })
@@ -5338,6 +5497,24 @@ jobs:
             setTextColor(0xff8bd5ff.toInt())
             isFocusable = true
             setOnClickListener { dialog?.dismiss(); showTaskBoard() }
+        })
+        panel.addView(TextView(this).apply {
+            text = "Task time summary"
+            textSize = 13f
+            minHeight = (48 * dp).toInt()
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(0xff8bd5ff.toInt())
+            isFocusable = true
+            setOnClickListener { dialog?.dismiss(); showTaskTimeSummary() }
+        })
+        panel.addView(TextView(this).apply {
+            text = "Checkpoint recovery drill"
+            textSize = 13f
+            minHeight = (48 * dp).toInt()
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(0xff8bd5ff.toInt())
+            isFocusable = true
+            setOnClickListener { dialog?.dismiss(); showCheckpointRecoveryDrill() }
         })
         panel.addView(TextView(this).apply {
             text = "Task attention notifications"
