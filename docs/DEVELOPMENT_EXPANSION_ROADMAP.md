@@ -386,6 +386,9 @@ A phase is not complete merely because its documentation or UI entry point exist
 **Remaining acceptance:** user-run physical Galaxy DeX checks for keyboard/mouse input, resizing, multi-window behavior, and sustained desktop stability. CI does not replace hardware acceptance.
 
 ### Phase 14 — Unified agent providers and quota continuation
+
+See the [temporary OpenCode handoff](OPENCODE_HANDOFF.md) for tested scope, open acceptance checks and the next quota and cooldown work.
+
 **Alpha integration in progress**
 - Add Grok and FreeBuff CLI providers alongside OpenCode, Codex, Claude Code and shell. Preserve existing profile records and persistent terminal sessions during migration.
 - Install and verify supported provider builds in Ubuntu/PRoot on Android ARM64, including upgrades and sign-in recovery. Keep each CLI available as a normal interactive session.

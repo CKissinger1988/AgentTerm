@@ -4,6 +4,10 @@ Date: 2027-01-01
 Application ID: `dev.clydevibe`
 Primary repository: https://github.com/CKissinger1988/ClydeVibe
 
+## Temporary lead transfer · 2027-01-01 UTC
+
+[OpenCode takeover guide](OPENCODE_HANDOFF.md) covers all four agents, verification and the next task. Use `~/ClydeVibe-OpenCode` on `codex/provider-handoff-alpha`. Codex has released the files. Check current claims before editing. The archived local checkout contains older evidence and must stay separate.
+
 ## Provider handoff Alpha · 2027-01-01 UTC
 
 Branch `codex/provider-handoff-alpha` is based on `a635105`. See [the handoff guide](../README.md#agent-handoffs-in-alpha) and [Phase 14 onward](DEVELOPMENT_EXPANSION_ROADMAP.md#phase-14--unified-agent-providers-and-quota-continuation).
