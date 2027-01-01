@@ -517,3 +517,7 @@ Added reviewed multi-selection stop within a terminal workspace, with exact prof
 - Focused Kotlin tests added. Equivalent shell guard verified against temporary Git repo: dirty, moved source and successful pinned merge checks passed. Android CI required.
 ### Remote connection check
 Added a reviewed fixed SSH probe for directory and tool presence, bounded response parsing and focused tests. Existing host trust is required. No live remote host was contacted. Diff check passed; Android CI and authorized-host acceptance remain required.
+
+## Merged managed branch cleanup — 2027-01-01
+- Git branch dialog offers explicit cleanup of merged ClydeVibe-managed branch refs. Reviewed target and source IDs, clean checkout, ancestry, no attached Git worktree and branch identity are rechecked. The Git ref transaction verifies target and deletes only the expected source ref without dereferencing it. Other Git clients must remain idle; worktree registration itself is not transaction-locked. Branch config remains.
+- Equivalent shell transaction passed temporary Git integration checks for attached worktree rejection, dirty checkout rejection and successful cleanup. Added focused Kotlin tests. Android CI required.

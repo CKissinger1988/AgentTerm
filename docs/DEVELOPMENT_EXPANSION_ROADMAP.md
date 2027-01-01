@@ -772,3 +772,6 @@ Terminal workspaces now support selecting running sessions within a group and re
 Managed-worktree merge confirmation now binds source and target commit IDs and target branch, renders an exact commit-pair diff summary, and checks these identities and clean status again before merging the pinned source. This is a point-in-time guard, not a cross-process Git lock. The source worktree and branch remain available.
 ### Progress — remote connection check
 The SSH workbench offers an owner-approved read-only connection check using existing host trust and noninteractive authentication. It reports project-directory and Git, Bash and rsync presence. Failed, oversized or malformed responses remain unknown. No raw response is retained, and no build or transfer runs. Presence does not establish tool versions or remote project health. Live authorized-host and Android acceptance remain required.
+
+### Progress — merged branch cleanup
+The Git branch dialog can now explicitly remove a selected merged managed-agent branch ref. Confirmation includes exact target and source commits; a clean checkout, ancestry and no attached worktree are required. A Git ref transaction checks both commit identities. Branch configuration is retained, and concurrent external Git clients should remain idle.

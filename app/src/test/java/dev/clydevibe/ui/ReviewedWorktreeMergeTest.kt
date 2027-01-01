@@ -25,4 +25,14 @@ class ReviewedWorktreeMergeTest {
         assertTrue(command.endsWith("git merge --no-ff --no-edit -- '$source'"))
         assertTrue(ReviewedWorktreeMerge.summary(identity).contains("$target...$source"))
     }
+    @Test fun cleanupChecksMergedAndUnattachedAndUsesRefTransaction() {
+        val command = ReviewedWorktreeMerge.cleanup(identity, branch)
+        assertTrue(command.contains("git merge-base --is-ancestor"))
+        assertTrue(command.contains("git worktree list --porcelain"))
+        assertTrue(command.contains("branch refs/heads/$branch"))
+        assertTrue(command.contains("option no-deref"))
+        assertTrue(command.endsWith("git update-ref --stdin"))
+        assertEquals(listOf(branch), ReviewedWorktreeMerge.cleanupCandidates("refs/heads/$branch\n"))
+        assertNull(ReviewedWorktreeMerge.cleanupCandidates("refs/heads/main"))
+    }
 }
