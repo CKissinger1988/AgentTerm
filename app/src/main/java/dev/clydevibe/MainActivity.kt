@@ -65,6 +65,7 @@ import dev.clydevibe.term.HandoffGitSnapshot
 import dev.clydevibe.term.ProviderLocalStatus
 import dev.clydevibe.term.ProviderInventoryHistory
 import dev.clydevibe.term.ProviderHealthRecords
+import dev.clydevibe.term.ProviderHealthSummary
 import dev.clydevibe.term.TaskInbox
 import dev.clydevibe.term.TaskWorkWindow
 import dev.clydevibe.term.TaskRepeat
@@ -3923,6 +3924,19 @@ jobs:
             .apply()
     }
 
+    private fun recordReviewedProviderFailure(kind: SessionKind, failure: ProviderFailoverPolicy.FailureClass) {
+        val outcome = when (failure) {
+            ProviderFailoverPolicy.FailureClass.QUOTA -> ProviderHealthRecords.Outcome.QUOTA_LIMIT
+            ProviderFailoverPolicy.FailureClass.AUTHENTICATION -> ProviderHealthRecords.Outcome.AUTH_FAILURE
+            ProviderFailoverPolicy.FailureClass.NETWORK -> ProviderHealthRecords.Outcome.CONNECTION_FAILURE
+            else -> return
+        }
+        val prefs = getSharedPreferences("provider_health_records", MODE_PRIVATE)
+        val history = ProviderHealthRecords.decode(prefs.getString("records", null))
+        val record = ProviderHealthRecords.Record(kind, outcome, System.currentTimeMillis())
+        prefs.edit().putString("records", ProviderHealthRecords.encode(ProviderHealthRecords.append(history, record))).apply()
+    }
+
     private fun recordHandoffCooldown(kind: SessionKind) {
         val now = System.currentTimeMillis()
         val current = ProviderFailoverState.decodeCooldowns(handoffPreferences.getString(ProviderFailoverState.KEY_COOLDOWNS, null))
@@ -4203,6 +4217,7 @@ jobs:
                                         saveHandoffCheckpoint(lineageId, source.kind, checkpoint, attempted, snapshot)
                                         svc.recordHandoffEvent(source, AgentActivityJournal.Type.HANDOFF_APPROVED, kind,
                                             failureClass.takeIf { failureText.isNotEmpty() })
+                                        if (failureText.isNotEmpty()) recordReviewedProviderFailure(source.kind, failureClass)
                                         if (failureClass == ProviderFailoverPolicy.FailureClass.QUOTA) {
                                             recordHandoffCooldown(source.kind)
                                             svc.recordHandoffEvent(source, AgentActivityJournal.Type.COOLDOWN_RECORDED, kind, failureClass)
@@ -5477,7 +5492,11 @@ jobs:
         fun records() = ProviderHealthRecords.decode(prefs.getString("records", null))
         val rows = records()
         AlertDialog.Builder(this).setTitle("Provider health history")
-            .setMessage(if (rows.isEmpty()) "No owner-reported events." else rows.joinToString("\n") {
+            .setMessage(ProviderOrder.defaults.joinToString("\n") { provider ->
+                val summary = ProviderHealthSummary.summarize(rows, provider, System.currentTimeMillis(), 24 * 60 * 60_000L)
+                "${provider.displayName} · ${summary.state.name.lowercase().replace('_', ' ')}"
+            } + "\nOwner-reported status only. Events older than 24 hours are stale.\n\n" +
+                if (rows.isEmpty()) "No owner-reported events." else rows.joinToString("\n") {
                 "${android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", it.at)} · ${it.provider.displayName} · ${it.outcome.name.lowercase()}"
             })
             .setNegativeButton("Back") { _, _ -> showProviderLocalStatus(false) }
