@@ -4484,14 +4484,31 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             Toast.makeText(this, "The selected run did not contain a failure.", Toast.LENGTH_SHORT).show()
             return
         }
-        showTaskDiagnosisPrompt(prompt)
+        showTaskDiagnosisPrompt(failed, prompt)
     }
 
     /** Let the user inspect the redacted prompt before copying or inserting it into an agent. */
-    private fun showTaskDiagnosisPrompt(prompt: String) {
+    private fun showTaskDiagnosisPrompt(failed: TaskHistoryEntry, prompt: String) {
+        val identity = DiagnosisPeerReview.identity(
+            failed.task, failed.startedAt, failed.exitCode ?: -1, prompt,
+        )
+        val receipt = identity?.let(::readDiagnosisReview)
         val agents = diagnosisAgentSessions()
+        val header = buildString {
+            if (identity != null) {
+                append("Task: ${failed.task}\nRun startedAt: ${failed.startedAt}\nExit code: ${failed.exitCode ?: -1}\n")
+                append("Diagnosis prompt SHA-256: ${identity.digest}\n")
+                receipt?.let {
+                    val captured = it.response?.let { evidence ->
+                        " · captured response ${evidence.verdict?.label ?: "without a single verdict"} · excerpt SHA-256 ${evidence.digest}"
+                    }.orEmpty()
+                    append("${it.outcome.label} · ${it.reviewer.kind} session #${it.reviewer.id} · ${it.transport.label}$captured (advisory)\n\n")
+                } ?: append("No peer review recorded (advisory)\n\n")
+            }
+            append(prompt)
+        }
         val preview = TextView(this).apply {
-            text = prompt
+            text = header
             textSize = 12f
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
@@ -4500,9 +4517,21 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val scroll = ScrollView(this).apply {
             addView(preview, ViewGroup.LayoutParams(-1, -2))
         }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(scroll)
+            if (identity != null) {
+                addView(actionItem(
+                    if (receipt == null) "Peer review" else "Peer review outcome",
+                ) {
+                    if (receipt == null) requestDiagnosisPeerReview(failed, prompt, identity)
+                    else showDiagnosisReviewOutcome(failed, prompt, identity, receipt)
+                })
+            }
+        }
         val builder = AlertDialog.Builder(this)
             .setTitle("Review secret-redacted diagnosis")
-            .setView(scroll)
+            .setView(content)
             .setNegativeButton("Close", null)
             .setNeutralButton("Copy prompt") { _, _ ->
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -4515,6 +4544,180 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             builder.setPositiveButton("Close", null)
         }
         builder.show()
+    }
+
+    private fun diagnosisReviewAgent(session: TerminalSession) =
+        DiagnosisPeerReview.Agent(session.id, session.startedAtMs, session.kind.label)
+
+    private fun diagnosisReviewStorageKey(identity: DiagnosisPeerReview.Identity): String =
+        "${projectRoot.absolutePath}|${identity.task}|${identity.startedAt}|${identity.digest}"
+
+    private fun requestDiagnosisPeerReview(failed: TaskHistoryEntry, diagnosisPrompt: String, identity: DiagnosisPeerReview.Identity) {
+        val prompt = DiagnosisPeerReview.prompt(diagnosisPrompt, identity)
+        if (prompt == null) {
+            AlertDialog.Builder(this).setTitle("Peer handoff unavailable")
+                .setMessage("The checked diagnosis prompt may contain credential-like content, unsupported characters, or excessive length. Review it manually; no review prompt was sent.")
+                .setPositiveButton("Back") { _, _ -> showTaskDiagnosisPrompt(failed, diagnosisPrompt) }.show()
+            return
+        }
+        val agents = diagnosisAgentSessions()
+        if (agents.size < 2) {
+            AlertDialog.Builder(this).setTitle("Two running agents required")
+                .setMessage("Start a separate agent session and return to the diagnosis prompt. ClydeVibe will not label a self-review as independent.")
+                .setPositiveButton("Back") { _, _ -> showTaskDiagnosisPrompt(failed, diagnosisPrompt) }.show()
+            return
+        }
+        fun labelAgent(agent: TerminalSession) = "${agent.kind.label} #${agent.id} · ${agent.displayTitle}"
+        AlertDialog.Builder(this).setTitle("Select the agent that supplied or received the diagnosis")
+            .setItems(agents.map(::labelAgent).toTypedArray()) { _, index ->
+                val author = agents.getOrNull(index) ?: return@setItems
+                val reviewers = diagnosisAgentSessions()
+                    .filter { DiagnosisPeerReview.distinct(diagnosisReviewAgent(author), diagnosisReviewAgent(it)) }
+                    .sortedBy { it.kind == author.kind }
+                if (reviewers.isEmpty()) {
+                    showTaskDiagnosisPrompt(failed, diagnosisPrompt)
+                    return@setItems
+                }
+                AlertDialog.Builder(this).setTitle("Select a separate reviewer")
+                    .setItems(reviewers.map(::labelAgent).toTypedArray()) { _, which ->
+                        val reviewer = reviewers.getOrNull(which) ?: return@setItems
+                        val report = TextView(this).apply {
+                            text = prompt
+                            textSize = 12f
+                            typeface = Typeface.MONOSPACE
+                            setTextIsSelectable(true)
+                            setPadding(dp(12), dp(10), dp(12), dp(10))
+                        }
+                        AlertDialog.Builder(this).setTitle("Diagnosis review handoff · ${labelAgent(reviewer)}")
+                            .setMessage("Review this single-line prompt before inserting it into an empty agent prompt. No Enter is sent and no agent output is read. The review is advisory and does not apply a patch or prove reviewer origin.")
+                            .setView(ScrollView(this).apply { addView(report) })
+                            .setNegativeButton("Cancel") { _, _ -> showTaskDiagnosisPrompt(failed, diagnosisPrompt) }
+                            .setPositiveButton("Insert for review") { _, _ ->
+                                val stillRunning = terminalService?.sessions?.any { it === reviewer && it.isRunning && !it.userClosed } == true
+                                val authorRunning = terminalService?.sessions?.any { it === author && it.isRunning && !it.userClosed } == true
+                                if (!stillRunning || !authorRunning ||
+                                    !DiagnosisPeerReview.distinct(diagnosisReviewAgent(author), diagnosisReviewAgent(reviewer))) {
+                                    Toast.makeText(this, "Agent sessions changed; select them again.", Toast.LENGTH_LONG).show()
+                                    return@setPositiveButton
+                                }
+                                val requested = DiagnosisPeerReview.Receipt(
+                                    identity, diagnosisReviewAgent(author), diagnosisReviewAgent(reviewer),
+                                    System.currentTimeMillis(), DiagnosisPeerReview.Outcome.REQUESTED, DiagnosisPeerReview.Transport.QUEUED,
+                                )
+                                writeDiagnosisReview(requested)
+                                terminalService?.setActiveSession(reviewer)
+                                reviewer.pasteWithTransportReceipt(prompt) { success ->
+                                    DiagnosisPeerReview.updateTransport(readDiagnosisReview(identity), requested, success)?.let { updated ->
+                                        writeDiagnosisReview(updated)
+                                        if (!isDestroyed && !isFinishing) Toast.makeText(this,
+                                            if (success) "Local PTY write confirmed. Check the prompt before submitting it yourself." else
+                                                "PTY delivery is unconfirmed. Check the agent prompt before retrying or submitting.",
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    }
+                                }
+                                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                                Toast.makeText(this, "Review prompt queued; check delivery in the agent terminal before submitting.", Toast.LENGTH_LONG).show()
+                            }.show()
+                    }.setNegativeButton("Cancel") { _, _ -> showTaskDiagnosisPrompt(failed, diagnosisPrompt) }.show()
+            }.setNegativeButton("Cancel") { _, _ -> showTaskDiagnosisPrompt(failed, diagnosisPrompt) }.show()
+    }
+
+    private fun readDiagnosisReview(identity: DiagnosisPeerReview.Identity): DiagnosisPeerReview.Receipt? = runCatching {
+        val key = diagnosisReviewStorageKey(identity)
+        val item = JSONObject(getSharedPreferences("diagnosis_peer_review", MODE_PRIVATE).getString(key, null) ?: return@runCatching null)
+        if (item.optString("task") != identity.task || item.optLong("startedAt") != identity.startedAt ||
+            item.optInt("exitCode") != identity.exitCode || item.optString("digest") != identity.digest) return@runCatching null
+        fun agent(prefix: String) = DiagnosisPeerReview.Agent(item.getInt(prefix + "Id"), item.getLong(prefix + "Start"), item.getString(prefix + "Kind"))
+        val author = agent("author")
+        val reviewer = agent("reviewer")
+        if (!DiagnosisPeerReview.distinct(author, reviewer)) return@runCatching null
+        val response = DiagnosisPeerReview.restoreResponse(
+            item.optString("responseDigest"), item.optString("responseExcerpt"),
+            item.optString("responseVerdict"), item.optLong("responseCapturedAt"), identity,
+        )
+        DiagnosisPeerReview.Receipt(identity, author, reviewer, item.getLong("requestedAt"), DiagnosisPeerReview.Outcome.valueOf(item.getString("outcome")),
+            runCatching { DiagnosisPeerReview.Transport.valueOf(item.optString("transport")) }.getOrDefault(DiagnosisPeerReview.Transport.LEGACY),
+            response)
+    }.getOrNull()
+
+    private fun writeDiagnosisReview(receipt: DiagnosisPeerReview.Receipt) {
+        val item = JSONObject().apply {
+            put("task", receipt.identity.task); put("startedAt", receipt.identity.startedAt)
+            put("exitCode", receipt.identity.exitCode); put("digest", receipt.identity.digest)
+            put("requestedAt", receipt.requestedAt); put("outcome", receipt.outcome.name); put("transport", receipt.transport.name)
+            put("authorId", receipt.author.id); put("authorStart", receipt.author.startedAt); put("authorKind", receipt.author.kind)
+            put("reviewerId", receipt.reviewer.id); put("reviewerStart", receipt.reviewer.startedAt); put("reviewerKind", receipt.reviewer.kind)
+            receipt.response?.let { evidence ->
+                put("responseDigest", evidence.digest)
+                put("responseExcerpt", evidence.excerpt)
+                put("responseCapturedAt", evidence.capturedAt)
+                evidence.verdict?.let { put("responseVerdict", it.name) }
+            }
+        }
+        getSharedPreferences("diagnosis_peer_review", MODE_PRIVATE).edit()
+            .putString(diagnosisReviewStorageKey(receipt.identity), item.toString())
+            .commit()
+    }
+
+    private fun showDiagnosisReviewOutcome(
+        failed: TaskHistoryEntry,
+        diagnosisPrompt: String,
+        identity: DiagnosisPeerReview.Identity,
+        receipt: DiagnosisPeerReview.Receipt,
+    ) {
+        val outcomes = listOf(DiagnosisPeerReview.Outcome.APPROVED, DiagnosisPeerReview.Outcome.CHANGES, DiagnosisPeerReview.Outcome.INCONCLUSIVE)
+        val actions = outcomes.map { it.label } + listOf("Capture reviewer response", "Request new peer review")
+        AlertDialog.Builder(this).setTitle("Record personally reviewed outcome (advisory)")
+            .setItems(actions.toTypedArray()) { _, index ->
+                when {
+                    index == outcomes.size -> captureDiagnosisReviewResponse(failed, diagnosisPrompt, identity, receipt)
+                    index == outcomes.size + 1 -> requestDiagnosisPeerReview(failed, diagnosisPrompt, identity)
+                    else -> {
+                        outcomes.getOrNull(index)?.let { outcome ->
+                            val updated = DiagnosisPeerReview.updateOutcome(readDiagnosisReview(identity), receipt, outcome)
+                            if (updated != null) writeDiagnosisReview(updated)
+                            else Toast.makeText(this, "Review request changed. Reopen the current receipt before recording an outcome.", Toast.LENGTH_LONG).show()
+                        }
+                        showTaskDiagnosisPrompt(failed, diagnosisPrompt)
+                    }
+                }
+            }.setNegativeButton("Back") { _, _ -> showTaskDiagnosisPrompt(failed, diagnosisPrompt) }.show()
+    }
+
+    private fun captureDiagnosisReviewResponse(
+        failed: TaskHistoryEntry,
+        diagnosisPrompt: String,
+        identity: DiagnosisPeerReview.Identity,
+        receipt: DiagnosisPeerReview.Receipt,
+    ) {
+        val reviewer = terminalService?.sessions?.firstOrNull {
+            it.id == receipt.reviewer.id && it.startedAtMs == receipt.reviewer.startedAt &&
+                it.kind.label == receipt.reviewer.kind && it.isRunning && !it.userClosed
+        }
+        if (reviewer == null) {
+            Toast.makeText(this, "The reviewer session is no longer available. Captured response was not recorded.", Toast.LENGTH_LONG).show()
+            showDiagnosisReviewOutcome(failed, diagnosisPrompt, identity, receipt)
+            return
+        }
+        val transcript = synchronized(reviewer.emulator.lock) {
+            val end = (reviewer.emulator.totalLines() - 1).coerceAtLeast(0)
+            val start = (reviewer.emulator.totalLines() - TerminalService.SCROLLBACK_LINES).coerceAtLeast(0)
+            reviewer.emulator.getText(start, 0, end, (reviewer.emulator.cols - 1).coerceAtLeast(0))
+        }
+        val handoff = DiagnosisPeerReview.prompt(diagnosisPrompt, identity)
+        val evidence = handoff?.let { DiagnosisPeerReview.captureResponse(transcript, identity, System.currentTimeMillis(), it) }
+        val updated = evidence?.let { DiagnosisPeerReview.attachResponse(readDiagnosisReview(identity), receipt, it) }
+        if (updated == null) {
+            Toast.makeText(this, "Reviewer output did not cite the checked task, startedAt, and diagnosis prompt digest outside the handoff prompt. Nothing was recorded.", Toast.LENGTH_LONG).show()
+            showDiagnosisReviewOutcome(failed, diagnosisPrompt, identity, receipt)
+            return
+        }
+        writeDiagnosisReview(updated)
+        AlertDialog.Builder(this).setTitle("Captured reviewer response (advisory)")
+            .setMessage("This excerpt is bound to the checked diagnosis identity. It does not prove the reviewer is independent, and it does not approve any patch.\n\n${updated.response?.verdict?.label ?: "No single verdict line was found."}\nExcerpt SHA-256: ${updated.response?.digest}")
+            .setPositiveButton("Back") { _, _ -> showTaskDiagnosisPrompt(failed, diagnosisPrompt) }
+            .show()
     }
 
     private fun diagnosisAgentSessions(): List<TerminalSession> =

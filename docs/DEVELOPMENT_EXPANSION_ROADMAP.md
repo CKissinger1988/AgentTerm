@@ -34,7 +34,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Peer-review handoff records whether the exact paste reached the local PTY write stream, with queued/confirmed/unconfirmed/legacy states. Transport evidence is independent of the user-reported review outcome, and stale callbacks cannot overwrite newer requests or outcomes. A successful local write does not demonstrate agent submission, response, or independent approval.
 
-**Remaining:** independent review across other agent workflows, richer process-level activity evidence, and review evidence that proves reviewer origin rather than only captured terminal text.
+- Advisory peer review for a checked failed-run diagnosis prompt to a separate running agent selected by the user, with receipt bound to the task name, run `startedAt`, exit code, and SHA-256 of the exact secret-redacted diagnosis prompt. The handoff is single-line, does not send Enter, and does not apply a patch or claim reviewer origin. Peer review of a checked diagnosis prompt is advisory.
+
+**Remaining:** independent review of other agent workflows remains; richer process-level activity evidence; and review evidence that proves reviewer origin rather than only captured terminal text.
 
 ### Phase 2 — Persistent terminal workspaces
 **Partially implemented**
@@ -96,7 +98,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** compact dated project-context inventory from Project Intelligence with review, refresh, copy and explicit insert into a selected running agent without submitting it. Context excludes absolute root, file contents, raw script bodies and dependency versions, and limits metadata length. The timestamp and partial-scan warning remain visible.
 
-- Bounded first/tail task output capture and deterministic, redacted compiler/test/dependency/environment/exception triage with explicit agent diagnosis handoff. Pattern matches are clues, not verified root causes.
+- Bounded first/tail task output capture and deterministic, redacted compiler/test/dependency/environment/exception triage with explicit agent diagnosis handoff. Pattern matches are clues, not verified root causes. Peer review of a checked diagnosis prompt is advisory.
 
 - Reviewed text repair additionally supports bounded new text file creation (nonexecutable and executable), text deletion and pure 100%-similarity renames, with explicit operation listing, destination collision and symlink checks, and additional approval for executable creation, deletion and rename.
 
@@ -112,7 +114,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - User-requested peer-review capture records a bounded redacted reviewer transcript excerpt only when reviewer text after the current handoff prompt cites the checked HEAD and patch SHA-256. A single verdict line is stored as terminal-text evidence. The capture does not change the user-reported outcome, prove reviewer independence, or authorize applying the patch.
 
-**Remaining:** deeper execution-path analysis (structured task/source clues and exact observed workflow progression implemented above; broader cross-task causal graphs remain), broader repair formats, and independently verified review evidence beyond captured reviewer terminal text and the user-reported patch review.
+- Advisory diagnosis peer review for a checked secret-redacted failure diagnosis prompt, binding task name, run `startedAt`, exit code, and prompt SHA-256; requiring two distinct running agent sessions; inserting a single-line review prompt without Enter; persisting transport and optional captured reviewer transcript excerpts that cite the bound identity. The review is advisory and does not apply patches or prove reviewer origin.
+
+**Remaining:** deeper execution-path analysis (structured task/source clues and exact observed workflow progression implemented above; broader cross-task causal graphs remain), broader repair formats, diagnosis peer review implemented above, and independently verified review evidence beyond captured reviewer terminal text and the user-reported patch review.
 
 
 ### Phase 5 — Android device bridge and visual debugging
