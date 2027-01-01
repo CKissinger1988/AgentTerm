@@ -147,10 +147,17 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: workspace resource context
 
-- Branch feature/workspace-resource-context follows #388. Claim: WorkspaceResourceContext.kt, MainActivity.kt, ProjectIdeActivity.kt, focused tests, roadmap and this handoff.
+- PR #389, branch feature/workspace-resource-context follows #388; exact head 8a1db12a85c49dcb74ef7de8c7d85e3c5c3478f8, CI 53163724847 in progress. Claim: WorkspaceResourceContext.kt, MainActivity.kt, ProjectIdeActivity.kt, focused tests, roadmap and this handoff.
 - Read-only Android host context shows actual filesystem free/total, system RAM available/total, Android low-memory flag and kernel CPU pressure (10-second some stall) when exposed. CPU data is read directly by Android, never from synthetic Ubuntu /proc mounts. Restricted/missing values remain unavailable; no process inspection or root permission.
 - Agent Operations Center and IDE build/test expose current readings; IDE-managed task runs retain before/after samples within exact existing private run records and display context in failure triage and run details. Historical records migrate without invented readings. Explicitly distinguish host-wide instantaneous samples from individual provider consumption, peaks and cause of failure. No background polling, network, or logs.
 - Deterministic tests cover bounded CPU parsing, unavailable data, strict numeric storage, invalid inputs and retained record round-trip. Diff check passed; exact Android CI required. Per-agent resources, active sampling, baseline comparison and Galaxy validation remain required.
+
+## Roadmap implementation: owner-selected regression watch
+
+- Branch feature/regression-watch follows #389. Claim: TaskRegressionWatch.kt, ProjectIdeActivity.kt, regression tests, roadmap and this handoff.
+- Regression watch in the build/test panel explicitly selects, replaces or clears one private baseline per project and known task type. Exact retained run evidence and nonsecret result metadata are re-read at confirmation; stored references survive eight-run history pruning and contain no logs. New IDE runs record the exact invoked command fingerprint, not the command itself.
+- Compares latest newer same-project/same-task retained run against baseline and reports observed regression warning, recovery, same category or inconclusive. Shows elapsed difference, command fingerprint comparison and retained before/after Android resource readings. Does not attribute cause, establish equal tool versions, execute anything or claim continuous background monitoring.
+- Deterministic tests cover same project/task and chronology, status transitions, unknown/changed command and strict baseline persistence. Diff check passed; exact CI required. Continuous notification, richer environment fingerprint and Galaxy acceptance remain open.
 
 ## Handoff procedure
 
