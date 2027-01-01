@@ -41,7 +41,7 @@ class TaskRecoveryBundleTest {
         val task = TaskInbox.create("Review", TaskInbox.Priority.NORMAL, 1)!!
         val checkpoint = ProviderFailoverState.StoredCheckpoint("one", 2, SessionKind.CODEX,
             mapOf(ProviderFailoverCheckpoint.Field.GOAL to "Review", ProviderFailoverCheckpoint.Field.NEXT to "https://private-token@example.com"))
-        assertNull(TaskRecoveryBundle.encode(listOf(task), setOf(task.id), false, mapOf("two" to checkpoint), emptySet())
+        assertNull(TaskRecoveryBundle.encode(listOf(task), setOf(task.id), false, mapOf("two" to checkpoint), emptySet()))
         val raw = TaskRecoveryBundle.encode(listOf(task), setOf(task.id), false, mapOf("one" to checkpoint), emptySet())!!
         assertFalse(raw.contains("private-token"))
         assertTrue(raw.contains("[REDACTED]"))
