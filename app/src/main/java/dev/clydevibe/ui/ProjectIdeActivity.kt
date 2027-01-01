@@ -135,6 +135,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private val taskHistory = mutableListOf<TaskHistoryEntry>()
     private var activeTaskName: String? = null
     private var activeTaskStartedAt = 0L
+    private var activeTaskResources: WorkspaceResourceContext.Sample? = null
     private var activeTaskReproductionOf: String? = null
     private var activeTaskRepair: TaskReproductionPolicy.RepairIdentity? = null
     private var activeRecipe: WorkflowRecipe.Cursor? = null
@@ -184,6 +185,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val repair: TaskReproductionPolicy.RepairIdentity? = null,
         val recipeStep: String? = null,
         val workflowLink: WorkflowExecutionEvidence.Link? = null,
+        val resourcesBefore: WorkspaceResourceContext.Sample? = null,
+        val resourcesAfter: WorkspaceResourceContext.Sample? = null,
     )
 
     private val terminalConnection = object : ServiceConnection {
@@ -3959,6 +3962,12 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         root.addView(header, LinearLayout.LayoutParams(-1, dp(48)))
         root.addView(actionItem("Workflow recipes") { showWorkflowRecipes() }, LinearLayout.LayoutParams(-1, dp(36)))
+        root.addView(actionItem("Workspace resources") {
+            val sample = WorkspaceResourceContext.collect(this, projectRoot)
+            AlertDialog.Builder(this).setTitle("Current workspace resources")
+                .setMessage(WorkspaceResourceContext.describe(sample) + "\n\nHost-wide point-in-time readings, not per-agent usage.")
+                .setPositiveButton("Close", null).show()
+        }, LinearLayout.LayoutParams(-1, dp(36)))
         root.addView(label("Recent runs", 11f, 0xff91a4b8.toInt()).apply {
             setPadding(dp(10), dp(4), dp(10), dp(2))
         })
@@ -4872,6 +4881,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         activeTaskRepair = repair
         activeRecipe = recipeCursor
         activeTaskStartedAt = System.currentTimeMillis()
+        activeTaskResources = runCatching { WorkspaceResourceContext.collect(this, projectRoot) }.getOrNull()
         activeTaskOutput = TaskLogTriage.Capture()
         taskStatus?.text = recipeCursor?.let { "Running ${it.display} · ${WorkflowRecipe.label(task)}" } ?: "Running ${task.replaceFirstChar { it.uppercase() }}…"
         taskOutput?.text = ""
@@ -4954,6 +4964,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             repair = activeTaskRepair,
             recipeStep = activeRecipe?.display,
             workflowLink = activeRecipe?.let(WorkflowExecutionEvidence::fromCursor),
+            resourcesBefore = activeTaskResources,
+            resourcesAfter = runCatching { WorkspaceResourceContext.collect(this, projectRoot) }.getOrNull(),
         ))
         while (taskHistory.size > 8) taskHistory.removeAt(taskHistory.lastIndex)
         activeTaskName = null
@@ -4961,6 +4973,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         activeTaskRepair = null
         activeRecipe = null
         activeTaskStartedAt = 0L
+        activeTaskResources = null
         activeTaskOutput = TaskLogTriage.Capture()
         saveTaskHistory()
         renderTaskHistory()
@@ -4979,7 +4992,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun showTaskLogTriage(entry: TaskHistoryEntry) {
         val analysis = TaskExecutionPath.analyze(entry.output)
         val report = TextView(this).apply {
-            text = TaskExecutionPath.render(analysis) + "\n\n" + TaskLogTriage.summarize(entry.output)
+            text = TaskExecutionPath.render(analysis) + "\n\n" + TaskLogTriage.summarize(entry.output) + "\n\n" +
+                WorkspaceResourceContext.report(entry.resourcesBefore, entry.resourcesAfter)
             textSize = 12f
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
@@ -5361,6 +5375,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     repair = TaskReproductionPolicy.restoreRepairIdentity(item.optString("repairHead"), item.optString("repairDigest")),
                     recipeStep = item.optString("recipeStep").take(100).takeIf { it.isNotBlank() && !item.isNull("recipeStep") },
                     workflowLink = WorkflowExecutionEvidence.readLink(item),
+                    resourcesBefore = WorkspaceResourceContext.decode(item.optJSONObject("resourcesBefore")),
+                    resourcesAfter = WorkspaceResourceContext.decode(item.optJSONObject("resourcesAfter")),
                 )
             }
         }
@@ -5376,6 +5392,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 entry.repair?.let { put("repairHead", it.head); put("repairDigest", it.digest) }
                 entry.recipeStep?.let { put("recipeStep", it) }
                 entry.workflowLink?.let { WorkflowExecutionEvidence.writeLink(this, it) }
+                entry.resourcesBefore?.let { put("resourcesBefore", WorkspaceResourceContext.encode(it)) }
+                entry.resourcesAfter?.let { put("resourcesAfter", WorkspaceResourceContext.encode(it)) }
                 put("startedAt", entry.startedAt)
                 put("durationMs", entry.durationMs)
                 if (entry.exitCode == null) put("exitCode", JSONObject.NULL) else put("exitCode", entry.exitCode)
@@ -5455,6 +5473,13 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             if (entry.task in WorkflowRecipe.allowed) {
                 row.addView(actionItem("Link") { linkTaskAcceptanceEvidence(entry) }.apply {
                     contentDescription = "Link retained run to task acceptance criterion"
+                })
+            }
+            if (entry.resourcesBefore != null || entry.resourcesAfter != null) {
+                row.addView(actionItem("Resources") {
+                    AlertDialog.Builder(this).setTitle("Run resource context")
+                        .setMessage(WorkspaceResourceContext.report(entry.resourcesBefore, entry.resourcesAfter))
+                        .setPositiveButton("Close", null).show()
                 })
             }
             if (entry.status == "failed") {

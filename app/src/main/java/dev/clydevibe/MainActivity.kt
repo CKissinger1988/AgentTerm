@@ -69,6 +69,7 @@ import dev.clydevibe.term.TaskAcceptance
 import dev.clydevibe.term.TerminalBookmarkRules
 import dev.clydevibe.term.TerminalSession
 import dev.clydevibe.term.SessionActivityFormatter
+import dev.clydevibe.ui.WorkspaceResourceContext
 import dev.clydevibe.ui.ExtraKeysView
 import dev.clydevibe.ui.LayoutPolicy
 import dev.clydevibe.ui.KeyboardShortcutBindings
@@ -4919,6 +4920,24 @@ jobs:
             setTextColor(0xff8bd5ff.toInt())
             isFocusable = true
             setOnClickListener { dialog?.dismiss(); showTaskBoard() }
+        })
+        panel.addView(TextView(this).apply {
+            text = "Workspace resources"
+            textSize = 13f
+            minHeight = (48 * dp).toInt()
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(0xff8bd5ff.toInt())
+            isFocusable = true
+            setOnClickListener {
+                dialog?.dismiss()
+                val path = env.rootfs.takeIf { it.isDirectory } ?: filesDir
+                val sample = WorkspaceResourceContext.collect(this@MainActivity, path)
+                AlertDialog.Builder(this@MainActivity).setTitle("Android workspace resources")
+                    .setMessage(WorkspaceResourceContext.describe(sample) +
+                        "\n\nHost-wide point-in-time readings, not individual agent usage. If Ubuntu is not installed, storage refers to app data.")
+                    .setNegativeButton("Back") { _, _ -> showAgentOperationsCenter() }
+                    .setPositiveButton("Close", null).show()
+            }
         })
         panel.addView(TextView(this).apply {
             text = "Failover simulation"
