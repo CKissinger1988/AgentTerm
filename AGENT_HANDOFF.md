@@ -469,3 +469,7 @@ Before editing, inspect git status, worktrees, remote state, active claims and t
 - Branch feature/observed-build-settings adds bounded root gradle.properties observations to existing opt-in pre-run and explicit current tool captures. Only typed allowlisted booleans, worker count and Kotlin style are retained. Arbitrary properties and environment variables are excluded.
 - Retained observations and comparisons distinguish absent, unavailable and present files. These are project declarations, not effective Gradle settings or proof of historical configuration.
 - Added focused parsing, storage, comparison, secret-exclusion and symlink tests. Android CI and device acceptance remain required.
+
+## Reviewed remote text file creation — 2027-01-01
+- Branch feature/remote-create-text-file follows #450. SSH browser folder options now allow creating a bounded UTF-8 regular file after exact text/path/digest review. Host helper uses no-follow directory traversal and same-directory exclusive temporary creation; a hard link publishes without overwriting, and ambiguous outcomes require reopening the file. No execution or automatic retry.
+- Local Python integration checks passed for create, collision, symlink, digest mismatch and cleanup. Android CI, trusted-host and DeX acceptance remain required.
