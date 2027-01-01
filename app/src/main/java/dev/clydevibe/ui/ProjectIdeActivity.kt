@@ -2539,6 +2539,48 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun previewDenoDependencyMutation(request: DenoDependencyMutation.Request) =
         previewDependencyManifestPatch("deno.json", DenoDependencyMutation.previewCommand(request), "Python and Git")
 
+    private fun showMixDependencyMutation() {
+        if (!repairReady()) return
+        AlertDialog.Builder(this).setTitle("Review mix.exs dependency change")
+            .setItems(arrayOf("Add or change exact version", "Remove dependency declaration")) { _, index ->
+                val action = if (index == 0) MixDependencyMutation.Action.SET else MixDependencyMutation.Action.REMOVE
+                val name = EditText(this).apply {
+                    hint = "Dependency name (e.g. jason)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact version (e.g. 1.4.4)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(name)
+                    if (action == MixDependencyMutation.Action.SET) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare mix.exs change")
+                    .setMessage("Edit one exact Mix dependency tuple on a private mix.exs copy. Supported forms are {:name, \"1.2.3\"} and {:name, \"== 1.2.3\"}. Ranges, options, git, and path dependencies are refused. No mix command runs, and mix.lock is not changed.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = MixDependencyMutation.validate(name.text.toString().trim(), action,
+                            if (action == MixDependencyMutation.Action.SET) version.text.toString().trim() else null)
+                        if (request == null) name.error = "Enter a lowercase dependency name and, for changes, an exact version."
+                        else if (repairReady()) {
+                            dialog.dismiss()
+                            previewMixDependencyMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewMixDependencyMutation(request: MixDependencyMutation.Request) =
+        previewDependencyManifestPatch("mix.exs", MixDependencyMutation.previewCommand(request), "Python and Git")
+
     private fun showPipfileDependencyMutation() {
         if (!repairReady()) return
         AlertDialog.Builder(this).setTitle("Review Pipfile declaration change")
@@ -2629,7 +2671,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     /** Dependency flows pass the same single-file, bounded Git patch and explicit review gate. */
     private fun previewDependencyManifestPatch(manifest: String, command: String, toolLabel: String) {
-        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Pipfile", "pyproject.toml", "Gemfile", "Cargo.toml", "composer.json", "pom.xml", "pubspec.yaml", "deno.json", NuGetDependencyMutation.MANIFEST, GradleVersionCatalogMutation.PATH))
+        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Pipfile", "pyproject.toml", "Gemfile", "Cargo.toml", "composer.json", "pom.xml", "pubspec.yaml", "deno.json", "mix.exs", NuGetDependencyMutation.MANIFEST, GradleVersionCatalogMutation.PATH))
         val dialog = AlertDialog.Builder(this).setTitle("Preparing private manifest diff")
             .setMessage("Preparing a private $manifest snapshot. No packages are installed or downloaded.")
             .setCancelable(false).show()
@@ -5615,6 +5657,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Review pubspec.yaml dependency change" to { showPubspecDependencyMutation() },
             "Review NuGet PackageReference change" to { showNuGetDependencyMutation() },
             "Review deno.json import change" to { showDenoDependencyMutation() },
+            "Review mix.exs dependency change" to { showMixDependencyMutation() },
             "Review Pipfile dependency change" to { showPipfileDependencyMutation() },
             "Review pyproject.toml dependency change" to { showPyprojectDependencyMutation() },
             "Inspect Go dependency checksum records" to { showGoChecksumInventory() },
