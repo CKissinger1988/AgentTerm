@@ -137,6 +137,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var activeTaskStartedAt = 0L
     private var activeTaskResources: WorkspaceResourceContext.Sample? = null
     private var activeTaskCommandDigest: String? = null
+    private var budgetRunner: ProjectCommandRunner? = null
     private var activeTaskReproductionOf: String? = null
     private var activeTaskRepair: TaskReproductionPolicy.RepairIdentity? = null
     private var activeRecipe: WorkflowRecipe.Cursor? = null
@@ -3971,6 +3972,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 .setPositiveButton("Close", null).show()
         }, LinearLayout.LayoutParams(-1, dp(36)))
         root.addView(actionItem("Regression watch") { showRegressionWatch() }, LinearLayout.LayoutParams(-1, dp(36)))
+        root.addView(actionItem("Workflow change budget") { editWorkflowChangeBudget() }, LinearLayout.LayoutParams(-1, dp(36)))
         root.addView(label("Recent runs", 11f, 0xff91a4b8.toInt()).apply {
             setPadding(dp(10), dp(4), dp(10), dp(2))
         })
@@ -4847,7 +4849,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     private fun showWorkflowDryRun(recipe: WorkflowRecipe.Recipe) {
         val plan = reviewWorkflowPlan(recipe)
-        val message = if (plan == null) "Recipe or project unavailable. No commands ran." else WorkflowRecipePreview.render(plan)
+        val message = if (plan == null) "Recipe or project unavailable. No commands ran." else
+            WorkflowRecipePreview.render(plan) + "\n\n" + budgetPreviewSummary()
         val report = TextView(this).apply {
             text = message
             setTextIsSelectable(true)
@@ -4869,7 +4872,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             return
         }
         AlertDialog.Builder(this).setTitle("Run ${recipe.name}?")
-            .setMessage(WorkflowRecipePreview.render(plan) +
+            .setMessage(WorkflowRecipePreview.render(plan) + "\n\n" + budgetPreviewSummary() +
                 "\n\nTasks stop on nonzero or unknown exit, cancellation or unsaved editor changes. No install, upload, signing or publishing is initiated by the IDE itself.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Run recipe") { _, _ ->
@@ -4888,11 +4891,139 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             }.show()
     }
 
+    private fun budgetPreviewSummary(): String {
+        val config = WorkflowChangeBudget.decode(budgetRaw()) ?: return "Change budget: invalid configuration; recipe will not run."
+        if (!config.enabled) return "Change budget: disabled."
+        return "Change budget: checked before each actual recipe step. No Git measurement ran during this preview.\n" +
+            "Changed paths: ${config.files ?: "No limit"} · changed lines: ${config.lines ?: "No limit"} · protected: " +
+            config.protectedAreas.joinToString().ifBlank { "None" }
+    }
+
+    private fun budgetPrefs() = getSharedPreferences("workflow_change_budget", MODE_PRIVATE)
+    private fun budgetRaw() = budgetPrefs().getString(projectRoot.absolutePath, null)
+
+    private fun editWorkflowChangeBudget() {
+        val raw = budgetRaw()
+        val current = WorkflowChangeBudget.decode(raw)
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
+        panel.addView(label("Optional per-project recipe-step check against Git index and worktree. Blank disables a limit. Native CLI commands are not restricted.", 13f, 0xffa9b8c9.toInt()))
+        if (current == null) panel.addView(label("Stored budget is invalid; explicitly replace it to use recipes.", 12f, 0xffffc56d.toInt()))
+        fun field(title: String, value: String, numeric: Boolean): EditText {
+            panel.addView(label(title, 12f, 0xffa9b8c9.toInt()))
+            return EditText(this).apply {
+                setSingleLine(true)
+                isSaveEnabled = false
+                inputType = if (numeric) android.text.InputType.TYPE_CLASS_NUMBER else android.text.InputType.TYPE_CLASS_TEXT
+                setText(value)
+                panel.addView(this)
+            }
+        }
+        val files = field("Changed paths limit (1–100000)", current?.files?.toString().orEmpty(), true)
+        val lines = field("Added + removed lines limit (1–1000000000)", current?.lines?.toString().orEmpty(), true)
+        val areas = field("Protected relative paths (up to five, comma separated)", current?.protectedAreas?.joinToString(",").orEmpty(), false)
+        val dialog = AlertDialog.Builder(this).setTitle("Workflow change budget")
+            .setView(ScrollView(this).apply { addView(panel) }).setNegativeButton("Cancel", null).setPositiveButton("Save", null).show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val fileText = files.text.toString().trim()
+            val lineText = lines.text.toString().trim()
+            val config = WorkflowChangeBudget.Config(fileText.toIntOrNull(), lineText.toLongOrNull(),
+                areas.text.toString().trim().takeIf { it.isNotEmpty() }?.split(',')?.map { it.trim() }.orEmpty())
+            if ((fileText.isNotEmpty() && config.files == null) || (lineText.isNotEmpty() && config.lines == null) ||
+                !WorkflowChangeBudget.valid(config) || raw != budgetRaw()) {
+                Toast.makeText(this, "Invalid budget or settings changed. Review again.", Toast.LENGTH_LONG).show()
+            } else if (budgetPrefs().edit().putString(projectRoot.absolutePath, WorkflowChangeBudget.encode(config)).commit()) {
+                dialog.dismiss()
+            } else Toast.makeText(this, "Budget could not be saved.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun measureWorkflowBudget(config: WorkflowChangeBudget.Config, callback: (WorkflowChangeBudget.Measurement?) -> Unit) {
+        budgetRunner?.close()
+        val runner = ProjectCommandRunner(env, projectRoot)
+        budgetRunner = runner
+        val progress = AlertDialog.Builder(this).setTitle("Checking Git change budget")
+            .setMessage("Measuring changed paths and bounded Git diff statistics without changing project files.")
+            .setNegativeButton("Stop recipe", null).create()
+        progress.setOnDismissListener {
+            if (budgetRunner === runner) {
+                budgetRunner = null
+                runner.close()
+                taskStatus?.text = "Recipe stopped before budget review."
+            }
+        }
+        progress.show()
+        val output = StringBuilder()
+        var overflow = false
+        val command = "/usr/bin/python3 -I /usr/local/bin/clydevibe-handoff-snapshot --change-budget" +
+            config.protectedAreas.joinToString("") { " " + shellQuote(it) }
+        runner.run(command, object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) {
+                if (output.length + text.length > 256) overflow = true else if (!overflow) output.append(text)
+            }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (budgetRunner !== runner) return
+                budgetRunner = null
+                runner.close()
+                progress.dismiss()
+                if (!isFinishing && !isDestroyed) callback(if (exitCode == 0 && error == null && !overflow)
+                    WorkflowChangeBudget.parse(output.toString()) else null)
+            }
+        })
+    }
+
+    private fun checkRecipeBudget(cursor: WorkflowRecipe.Cursor, raw: String?, config: WorkflowChangeBudget.Config,
+                                  proceed: () -> Unit) {
+        val epoch = taskLaunchEpoch
+        fun stillValid() = taskLaunchEpoch == epoch && activeTaskName == null && !workflowEditorIsDirty() &&
+            reviewRemindersVisible && !isFinishing && !isDestroyed && raw == budgetRaw() &&
+            readWorkflowRecipes().any { it.id == cursor.recipe.id && it.name == cursor.recipe.name &&
+                it.steps == cursor.recipe.steps && it.reviewBetweenSteps == cursor.recipe.reviewBetweenSteps }
+        fun stop() { taskStatus?.text = "Recipe stopped before ${cursor.display}; review current state." }
+        measureWorkflowBudget(config) { measurement ->
+            if (!stillValid()) { stop(); return@measureWorkflowBudget }
+            val reasons = WorkflowChangeBudget.reasons(config, measurement)
+            if (reasons.isEmpty()) {
+                proceed()
+            } else {
+                taskStatus?.text = "Recipe paused for change-budget review · ${cursor.display}"
+                val builder = AlertDialog.Builder(this).setTitle("Change budget review · ${cursor.display}")
+                    .setMessage(WorkflowChangeBudget.describe(config, measurement) +
+                        "\n\nExisting changes may not belong to this recipe. Stop or explicitly approve this measured state for one next step.")
+                    .setNegativeButton("Stop recipe") { _, _ -> stop() }.setOnCancelListener { stop() }
+                if (measurement != null) builder.setPositiveButton("Approve one step") { _, _ ->
+                    if (!stillValid()) { stop(); return@setPositiveButton }
+                    measureWorkflowBudget(config) { current ->
+                        if (stillValid() && current == measurement) proceed()
+                        else {
+                            stop()
+                            Toast.makeText(this, "Budget, measurements or workspace changed. Start a new review.", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+                builder.show()
+            }
+        }
+    }
+
     private fun launchProjectCommand(
         task: String, reproductionOf: String? = null,
         repair: TaskReproductionPolicy.RepairIdentity? = null, verificationPrefix: String? = null,
-        recipeCursor: WorkflowRecipe.Cursor? = null,
+        recipeCursor: WorkflowRecipe.Cursor? = null, budgetChecked: Boolean = false,
     ) {
+        if (recipeCursor != null && !budgetChecked) {
+            val raw = budgetRaw()
+            val config = WorkflowChangeBudget.decode(raw)
+            if (config == null) {
+                taskStatus?.text = "Recipe stopped: invalid change budget. Review budget settings."
+                return
+            }
+            if (config.enabled) {
+                checkRecipeBudget(recipeCursor, raw, config) {
+                    launchProjectCommand(task, reproductionOf, repair, verificationPrefix, recipeCursor, budgetChecked = true)
+                }
+                return
+            }
+        }
         armedWorkflowRun = null
         taskLaunchEpoch++
         if (activeTaskName != null) finishActiveTask(null, "Cancelled")
@@ -7408,6 +7539,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             taskRunner.stop()
             finishActiveTask(null, "Stopped")
         }
+        budgetRunner?.close()
+        budgetRunner = null
         if (::taskRunner.isInitialized) taskRunner.close()
         if (::gitRunner.isInitialized) gitRunner.close()
         if (::repairRunner.isInitialized) repairRunner.close()
