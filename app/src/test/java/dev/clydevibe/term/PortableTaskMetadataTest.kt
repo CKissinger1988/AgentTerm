@@ -41,4 +41,12 @@ class PortableTaskMetadataTest {
         assertNull(PortableTaskMetadata.read(ByteArrayInputStream(ByteArray(PortableTaskMetadata.MAX_BYTES + 1))))
         assertNull(PortableTaskMetadata.read(ByteArrayInputStream(byteArrayOf(0xc3.toByte(), 0x28))))
     }
+    @Test fun repeatRuleSurvivesExplicitExportAndImport() {
+        val entry = TaskInbox.create("Review", TaskInbox.Priority.NORMAL, 100)!!
+        val scheduled = TaskInbox.changeSchedule(entry, TaskWorkWindow.Schedule(1000), 101)!!
+            .copy(repeat = TaskRepeat.Interval.WEEKLY)
+        val rows = PortableTaskMetadata.select(listOf(scheduled), setOf(scheduled.id), false)!!
+        val decoded = PortableTaskMetadata.decode(PortableTaskMetadata.encode(rows))!!
+        assertEquals(TaskRepeat.Interval.WEEKLY, PortableTaskMetadata.instantiate(decoded, 200)!!.single().repeat)
+    }
 }

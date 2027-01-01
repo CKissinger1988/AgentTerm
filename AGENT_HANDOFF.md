@@ -271,6 +271,10 @@ One agent at a time. Preserve all existing functionality and complete every mand
 - Branch feature/persistent-repeat persists opt-in daily/weekly rules on scheduled inbox entries. While the terminal service runs, completed entries advance atomically to a fresh queued occurrence, transferring the rule and retaining prerequisite links. No provider dispatch occurs. A full queue delays advancement. The device zone is used for calendar calculations.
 - Tests cover persistence and duplicate prevention. Android CI required. Background delivery while the service is stopped and portable repeat rules remain open.
 
+## Portable repeat rules
+- Branch feature/portable-repeat follows #410. Adds optional repeat metadata to explicitly reviewed task exports and restores it on fresh queued imports. Legacy files remain readable. No execution authority is imported.
+- Focused round-trip test added. Android CI required.
+
 ## Handoff procedure
 
 Before editing, inspect git status, worktrees, remote state, active claims and this document. Record exact branch/commit, PR and CI states, changes, checks, limitations and next action at each milestone. Never store credentials, private screen content or raw transcripts. Quota hints cannot authorize automatic prompt submission or retries. Verify optional provider package provenance and ARM64 compatibility before expanding provisioning.
