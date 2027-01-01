@@ -515,3 +515,5 @@ Added reviewed multi-selection stop within a terminal workspace, with exact prof
 ## Exact reviewed worktree merge — 2027-01-01
 - Managed agent worktree merge now previews both target and source commit identities, uses their exact IDs for the diff, and rechecks clean status, target branch/HEAD and source ref before merging the pinned source commit. Ref changes or dirty checkout abort; other Git clients must remain idle because the guard is not an atomic cross-process lock.
 - Focused Kotlin tests added. Equivalent shell guard verified against temporary Git repo: dirty, moved source and successful pinned merge checks passed. Android CI required.
+### Remote connection check
+Added a reviewed fixed SSH probe for directory and tool presence, bounded response parsing and focused tests. Existing host trust is required. No live remote host was contacted. Diff check passed; Android CI and authorized-host acceptance remain required.
