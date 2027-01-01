@@ -375,3 +375,7 @@ Before editing, inspect git status, worktrees, remote state, active claims and t
 - Branch feature/opt-in-run-tool-capture follows #430. Project owners can enable pre-run system tool observations. Capture occurs before each IDE task, and the timestamped observation is saved with its result. Failed capture asks whether to continue. Cancellation stops before launch.
 - Existing change-budget checks run after capture. The preflight checks project identity and launch epoch before proceeding. System tool versions do not attest project PATH or build settings.
 - git diff --check passed. Android CI and device validation required. Remaining environment scope includes nonsecret build target settings and broader toolchain selection.
+
+## Declared build target context — 2027-01-01
+- Branch feature/run-build-target-context follows #431. Project owners can label observations with a bounded declared build target. The label does not change or verify the executed command. Legacy observations remain readable.
+- Added target persistence and comparison display and a focused round-trip test. git diff --check passed. Android CI required.
