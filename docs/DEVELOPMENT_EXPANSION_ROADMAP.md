@@ -509,6 +509,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Secondary workbenches can open the existing Go checksum inventory for the current canonical project. The spoken command only opens that read-only dialog. Refresh re-reads bounded go.mod and go.sum records and does not run Go. Opening go.mod still requires the dialog button.
 
+- Voice settings can explicitly query Android 13+ on-device speech support for the selected exact BCP-47 language using the free-form dictation intent. Installed, pending, downloadable, online-only and unknown states are distinguished without starting the microphone or falling back to a system recognizer. The owner can explicitly request a reported downloadable model; Android 14+ provider progress/scheduled/success/error callbacks are displayed, while Android 13 remains unverified until a new readiness check. Provider reports are not independent offline accuracy, wake-model or battery acceptance.
+
 **Remaining:** validated offline model availability for supported devices/languages, dedicated wake-word model, further secondary-panel commands that would start a shell, close a tab, change layout, or mutate project data, and Galaxy battery/DeX acceptance testing.
 
 ### Phase 12 — OBD / OBD-II vehicle workbench
