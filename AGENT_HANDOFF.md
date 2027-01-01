@@ -571,3 +571,8 @@ Added read-only project and configured SDK checks, including aapt2 ELF architect
   - PR #475 (`feature/handoff-resume-review`, head ba1cf4f6, CI 53215014094): `HandoffResumeReview` pure paused/resume pending-work and stale-checkpoint review decision; no session mutation.
 - Merged in order (#473 as fc6015a9, #474 as d279c16b, #475 as 52b25a6c). Phase 16/20 roadmap wording now distinguishes these policy units and existing recipe-local dry run / synthetic rehearsal from still-required UI wiring, live evidence and enforcement. No device/UI, provider sign-in or stable signing acceptance claimed.
 - Next: UI wiring of accepted policies into Agent Operations Center and continued mandatory roadmap units.
+
+### Phase 17 overlap policy and Phase 16 resume-review UI — 2027-01-01
+- PR #476 (`feature/worktree-overlap-policy`, head 426e8d05, CI 53216637688 SUCCESS) merged as 04fd90a4: `WorktreeOverlapDetector` advisory path-overlap analysis with no Git execution and fail-closed bounds. Main CI on d431f360 (53215883669) SUCCESS.
+- Local `lab-build :app:compileDebugKotlin` now succeeds on Termux (55s, 14 tasks) when dependencies are available, despite earlier native-registration aborts; Android CI remains required for full verification.
+- Branch `feature/resume-review-ui` wires `HandoffResumeReview` into Handoff order: unchecking Pause when pending task revisions or retained checkpoints exist now shows a bounded review dialog with reason counts, a Task board shortcut, and an explicit Resume with review / Keep paused choice before saving. Compile verified locally; PR pending.
