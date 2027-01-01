@@ -531,3 +531,5 @@ Added reviewed local/remote HEAD comparison with bounded output parsing and test
 - Existing owner-reported provider health events now attach bounded Android host storage/RAM/low-memory/CPU pressure observations at event recording, with no path or raw terminal data retained. Legacy events have unknown resource context. This is local host context only, not failure-time measurement or proof of cause.
 - Added focused record binding and compatibility tests. git diff --check passed; Android CI required.
 - Exact-head Android CI passed and PRs #437–461 merged sequentially as of this checkpoint; #456 initial NDK archive download failed, rerun succeeded. Latest verified merge #461 d18956a. PRs #462–466 published with exact verified trees and queued for CI/merge. Continue independent slices while tests run. No hardware or stable release acceptance claimed.
+### Remote Git status summary
+Added reviewed aggregate remote Git status counts and bounded parsing tests. A local temporary Git fixture verified staged/unstaged/untracked aggregation. No remote host was contacted. Diff check passed; Android CI and authorized-host validation remain required.

@@ -207,6 +207,8 @@ class EnvironmentWorkbenchActivity : Activity() {
         })
         remoteControls.addView(action("Compare Git revisions") { compareRemoteGitRevision(readRemoteProfile()) },
             LinearLayout.LayoutParams(-1, dp(38)))
+        remoteControls.addView(action("Remote Git status summary") { showRemoteGitStatus(readRemoteProfile()) },
+            LinearLayout.LayoutParams(-1, dp(38)))
 
 
         val pushActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -395,6 +397,50 @@ class EnvironmentWorkbenchActivity : Activity() {
         status.text = "Remote command started in a separate terminal session."
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
         return session
+    }
+
+    private fun showRemoteGitStatus(profile: RemoteSshProfile?) {
+        if (profile == null) return
+        if (!File(env.rootfs, "usr/bin/ssh").isFile) {
+            showRemoteInstallRequired()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Review remote Git status")
+            .setMessage("Read the Git status summary on ${profile.displayName}? Existing SSH trust and noninteractive authentication are required. Only counts are returned.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Read status") { _, _ ->
+                if (readRemoteProfile() != profile) {
+                    Toast.makeText(this, "SSH profile changed. Review again.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                var cancelled = false
+                val progress = AlertDialog.Builder(this).setTitle("Reading remote Git status")
+                    .setMessage("Checking the selected remote repository…").setCancelable(false)
+                    .setNegativeButton("Stop") { _, _ -> cancelled = true; browseRunner.stop() }.show()
+                val output = StringBuilder()
+                var overflow = false
+                browseRunner.run(RemoteGitStatus.remoteCommand(profile), object : ProjectCommandRunner.Listener {
+                    override fun onOutput(text: String) {
+                        if (output.length + text.length > RemoteGitStatus.MAX_OUTPUT) overflow = true
+                        val remaining = RemoteGitStatus.MAX_OUTPUT - output.length
+                        if (remaining > 0) output.append(text.take(remaining))
+                    }
+                    override fun onFinished(exitCode: Int?, error: String?) {
+                        if (cancelled || isFinishing || isDestroyed) return
+                        progress.dismiss()
+                        val summary = RemoteGitStatus.parse(output.toString(), exitCode, error, overflow)
+                        val message = if (summary == null) {
+                            "Status unavailable. Check SSH trust, authentication, Bash, Git and the remote repository."
+                        } else {
+                            "Staged: ${summary.staged}\nUnstaged: ${summary.unstaged}\n" +
+                                "Untracked entries: ${summary.untracked}\nConflicts: ${summary.conflicts}" +
+                                "\n\nA tracked entry can be both staged and unstaged. Untracked directories may count as one entry."
+                        }
+                        AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle("Remote Git status")
+                            .setMessage(message).setPositiveButton("Close", null).show()
+                    }
+                })
+            }.show()
     }
 
     private fun compareRemoteGitRevision(profile: RemoteSshProfile?) {
