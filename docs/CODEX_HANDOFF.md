@@ -8,9 +8,9 @@ All remaining tracked and untracked source/docs in the older `~/ClydeVibe` check
 
 Use [CONTINUATION_PROMPT.md](CONTINUATION_PROMPT.md) for the next operator. Existing FreeBuff instructions remain available, but no provider task was dispatched by this publication step. No merge, release, installation or device interaction was performed. Prior recorded local evidence: 32 focused tests and 532 full JVM passes with two skips; no tests were rerun for documentation publication. Hardware, provider authentication, automatic continuation and stable signing acceptance remain open.
 
-## FreeBuff takeover · 2027-01-01 UTC
+## Temporary agent operating rule · 2027-01-01
 
-The owner will paste the [temporary lead brief](FREEBUFF_HANDOFF.md) into the interactive FreeBuff CLI. This supersedes earlier delegation instructions. OpenCode is paused. Codex will audit contributions after the reset, excluding Grok.
+Use one agent at a time. Do not delegate or spawn agents unless the owner explicitly asks. DeX and lab-build workflows are not in use; follow the current repository build instructions and do not start device work unless requested. The historical FreeBuff takeover note below is superseded by this rule.
 
 The integrated provider fixes passed 32 focused tests. Full local JVM results were 532 passed, 2 skipped, zero failures. Check the latest GitHub Actions result before merging. No live CLI or device acceptance is claimed.
 
