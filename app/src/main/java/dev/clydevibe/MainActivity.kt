@@ -4387,6 +4387,22 @@ jobs:
                         }
                     }
                 })
+                val linked = row.lineage?.let { lineage ->
+                    AgentActivityJournal.filter(svc.agentActivityEvents(), null, null, lineage)
+                }.orEmpty()
+                rows.addView(Button(this).apply {
+                    text = "Handoff history (${linked.size})"
+                    contentDescription = "Handoff history for ${row.title}"
+                    isEnabled = linked.isNotEmpty()
+                    setOnClickListener {
+                        AlertDialog.Builder(this@MainActivity).setTitle("Task handoff history")
+                            .setMessage(linked.joinToString("\n\n") { event ->
+                                val time = android.text.format.DateFormat.format("yyyy-MM-dd HH:mm:ss", event.atMs)
+                                "$time · ${event.kind.displayName} · ${event.type.label}" +
+                                    (event.taskLink?.peer?.let { " · ${it.displayName}" } ?: "")
+                            }).setNegativeButton("Close", null).show()
+                    }
+                })
                 displayed++
             }
             if (displayed == 0) rows.addView(TextView(this).apply { text = "No matching tasks." })
