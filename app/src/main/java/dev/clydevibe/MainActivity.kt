@@ -63,6 +63,7 @@ import dev.clydevibe.term.AgentTaskHealth
 import dev.clydevibe.term.AgentActivityJournal
 import dev.clydevibe.term.HandoffGitSnapshot
 import dev.clydevibe.term.ProviderLocalStatus
+import dev.clydevibe.term.ProviderInventoryHistory
 import dev.clydevibe.term.TaskInbox
 import dev.clydevibe.term.TaskWorkWindow
 import dev.clydevibe.term.TaskOverrideHistory
@@ -5220,6 +5221,25 @@ jobs:
         panel.addView(status)
         panel.addView(refresh)
         panel.addView(rows)
+        val historyPrefs = getSharedPreferences("provider_inventory_history", MODE_PRIVATE)
+        fun history() = ProviderInventoryHistory.decode(historyPrefs.getString("observations", null))
+        panel.addView(Button(this).apply {
+            text = "Local inventory history"
+            setOnClickListener {
+                val records = history()
+                AlertDialog.Builder(this@MainActivity).setTitle("Local inventory history")
+                    .setMessage(if (records.isEmpty()) "No observations retained." else records.joinToString("\n") {
+                        "${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it.at))} · ${it.kind.displayName} · " +
+                            (if (it.found) it.version ?: "Version unknown" else "Command missing") + " · ${it.architecture.label}"
+                    })
+                    .setNegativeButton("Close", null)
+                    .setPositiveButton("Clear history") { _, _ ->
+                        AlertDialog.Builder(this@MainActivity).setTitle("Clear local inventory history?")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Clear") { _, _ -> historyPrefs.edit().remove("observations").apply() }.show()
+                    }.show()
+            }
+        })
         var dialog: AlertDialog? = null
         fun refreshInventory() {
             providerStatusRunner?.close()
@@ -5248,6 +5268,8 @@ jobs:
                     status.text = if (inventory == null) "Local check unavailable · $timestamp"
                         else "Ubuntu architecture: ${inventory.machine} · $timestamp"
                     if (inventory == null) return
+                    historyPrefs.edit().putString("observations", ProviderInventoryHistory.encode(
+                        ProviderInventoryHistory.append(history(), inventory, System.currentTimeMillis()))).apply()
                     rows.addView(TextView(this@MainActivity).apply {
                         text = "Sign-in, connectivity, quota and model availability are not established by local inventory. No provider process, credentials or network were accessed."
                     })

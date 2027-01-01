@@ -243,6 +243,10 @@ One agent at a time. Preserve all existing functionality and complete every mand
 - Branch feature/task-time-summary follows corrected stack #403. Local linked exit events now retain task lineage. The summary reports recorded ended-session runtime, missing runtime and profile count from the bounded activity journal. Whole-session time may overlap and is not task execution time. Provider usage remains unavailable.
 - Focused tests cover linked observations, missing duration and invalid lineage. Exact Android CI and device verification remain required.
 
+## Roadmap implementation: local provider inventory history
+- Branch feature/provider-inventory-history follows #404. Manual inventory refresh records changes to installed command, package version and architecture in a bounded private history with explicit clear. No authentication, quota, provider connectivity or model health is verified.
+- Focused tests cover change detection and encoding. Android CI required.
+
 ## Handoff procedure
 
 Before editing, inspect git status, worktrees, remote state, active claims and this document. Record exact branch/commit, PR and CI states, changes, checks, limitations and next action at each milestone. Never store credentials, private screen content or raw transcripts. Quota hints cannot authorize automatic prompt submission or retries. Verify optional provider package provenance and ARM64 compatibility before expanding provisioning.
