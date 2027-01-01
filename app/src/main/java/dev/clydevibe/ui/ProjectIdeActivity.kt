@@ -3324,7 +3324,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         AlertDialog.Builder(this)
             .setTitle("Review agent repair")
-            .setMessage("Paste a standard Git unified diff for tracked text edits, new text files, text deletions, exact renames, exact copies, or renames with text edits. Creating an executable new file, or copying a file, requires an extra confirmation before apply. Use a clean repository and pause other agents that are editing it. No changes are made by checking the patch." +
+            .setMessage("Paste a standard Git unified diff for tracked text edits, new text files, text deletions, exact renames, exact copies, renames with text edits, copies with text edits, existing-file mode changes between 100644 and 100755, symlink create, retarget, delete, exact rename, and exact copy, a file and symlink type change emitted as a delete plus a create of the same path, Git binary patches for create, modify, delete, rename-and-edit, and copy-and-edit, exact binary renames, or a mode change combined with a binary edit. Creating an executable new file, copying a file, changing a file mode, changing a symlink, changing a path between a file and a symlink, or applying a binary patch requires an extra confirmation before apply. Use a clean repository and pause other agents that are editing it. No changes are made by checking the patch." +
                 (failure?.let { "\n\nLinked failure: ${it.task} · ${android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", it.startedAt)}" } ?: ""))
             .setView(input)
             .setNegativeButton("Cancel", null)
@@ -3429,11 +3429,20 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val executableNote = if (patch.changes.any { it.operation == ReviewedRepairPatch.Operation.CREATE_EXECUTABLE }) {
             "\n\nThe new file will be executable in the working tree. ClydeVibe does not run it."
         } else ""
-        val copyNote = if (patch.changes.any { it.operation == ReviewedRepairPatch.Operation.COPY }) {
+        val copyNote = if (patch.changes.any { it.operation == ReviewedRepairPatch.Operation.COPY || it.operation == ReviewedRepairPatch.Operation.COPY_EDIT }) {
             "\n\nA copied file keeps the source file mode. The source file stays in place. ClydeVibe does not run copied files."
         } else ""
-        AlertDialog.Builder(this).setTitle("Confirm deletions, renames, copies, or executable creation")
-            .setMessage(ops.joinToString("\n") { it.description } + executableNote + copyNote +
+        val modeNote = if (patch.changes.any { it.operation == ReviewedRepairPatch.Operation.MODE || it.operation == ReviewedRepairPatch.Operation.MODE_EDIT }) {
+            "\n\nA mode change updates the working-tree executable bit. ClydeVibe does not run the file."
+        } else ""
+        val binaryNote = if (patch.changes.any { it.binary }) {
+            "\n\nA binary patch changes file bytes that are not shown as a text diff. ClydeVibe does not run the file."
+        } else ""
+        val symlinkNote = if (patch.changes.any { it.symlink || it.operation == ReviewedRepairPatch.Operation.RENAME || it.operation == ReviewedRepairPatch.Operation.COPY || it.operation == ReviewedRepairPatch.Operation.TYPECHANGE }) {
+            "\n\nA symlink change creates, retargets, deletes, renames, or copies a relative link. An exact rename or copy keeps the source link target. A type change replaces a file with a symlink, or a symlink with a file, at the same path. Absolute targets and parent-directory targets are rejected."
+        } else ""
+        AlertDialog.Builder(this).setTitle("Confirm deletions, renames, copies, mode changes, symlink changes, binary patches, or executable creation")
+            .setMessage(ops.joinToString("\n") { it.description } + executableNote + copyNote + modeNote + binaryNote + symlinkNote +
                 "\n\nThe working tree will change. Git HEAD remains unchanged; nothing is committed or staged.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Confirm operations") { _, _ -> if (repairReady()) runRepairPatch(patch, head, failure) }.show()
