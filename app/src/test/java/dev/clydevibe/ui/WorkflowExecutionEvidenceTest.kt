@@ -40,6 +40,7 @@ class WorkflowExecutionEvidenceTest {
         val first = run(1, "build")
         assertNull(WorkflowExecutionEvidence.graph(listOf(first, second), 0))
         assertNull(WorkflowExecutionEvidence.graph(listOf(second, first.copy(exitCode = null)), 0))
+        assertNull(WorkflowExecutionEvidence.graph(listOf(second.copy(exitCode = 1), first), 0))
         assertNull(WorkflowExecutionEvidence.graph(listOf(second, first.copy(id = second.id)), 0))
         assertNull(WorkflowExecutionEvidence.graph(listOf(second, first.copy(link = second.link)), 0))
         assertNull(WorkflowExecutionEvidence.graph(listOf(second, run(1, "build", total = 2)), 0))
