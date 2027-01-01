@@ -362,7 +362,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Bounded crash and ANR clue extraction from an already saved project-confined logcat capture: the device history log viewer can re-read a safe capture file and list at most 20 secret-redacted fatal, runtime, ANR and process-death clues with line numbers. Matches are clues only; they are not a verified root cause, not new instrumentation, and not UI or hardware acceptance. When the Android panel application ID is set, only clues whose line or the following eight lines mention that exact package are kept. A blank application ID leaves the package unchecked.
 
-**Remaining:** physical-device validation of USB permission forwarding, reviewed project-specific Gradle signing configuration (implemented slice listed above; pending Codex review), and richer app-run/debug feedback and instrumentation beyond the saved-logcat crash and ANR clues slice above.
+- Bounded per-clue context from the same saved capture: after the crash-clue list is shown, the user can choose one listed clue and open a secret-redacted window of lines before and after that clue line. The capture is re-read, safety-checked, and the clue is re-matched before display; stale or missing clues fail closed with an error. When the application ID filter was used for the list, the same filter applies before opening the window. Context is not a verified root cause, not instrumentation, and not UI or hardware acceptance.
+
+**Remaining:** physical-device validation of USB permission forwarding, reviewed project-specific Gradle signing configuration (implemented slice listed above; pending Codex review), and richer app-run/debug feedback and instrumentation beyond the saved-logcat crash and ANR clues and per-clue context window slices above.
 
 ## Next implementation priorities
 

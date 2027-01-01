@@ -5,6 +5,8 @@ internal object AndroidLogcatClues {
     private const val MAX_CLUES = 20
     private const val MAX_EXCERPT_CHARS = 240
     private const val PACKAGE_LOOKAHEAD_LINES = 8
+    private const val WINDOW_LINES_BEFORE = 8
+    private const val WINDOW_LINES_AFTER = 8
     private val PACKAGE_ID = Regex("""^[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+$""")
     private val PROCESS_DIED = Regex("""Process\s+\S+.*\bdied\b""")
     private val REDACTION_ONLY = Regex("""^(?:\[REDACTED(?:_CREDENTIAL|_PRIVATE_KEY)?\]\s*)+$""")
@@ -27,6 +29,12 @@ internal object AndroidLogcatClues {
         val clues: List<Clue> = emptyList(),
         val packageFilterChecked: Boolean = false,
         val truncated: Boolean = false,
+        val detail: String? = null,
+    )
+
+    data class WindowResult(
+        val available: Boolean,
+        val text: String? = null,
         val detail: String? = null,
     )
 
@@ -61,6 +69,65 @@ internal object AndroidLogcatClues {
         val token = Regex("(?<![A-Za-z0-9_.])${Regex.escape(filter)}(?![A-Za-z0-9_.])")
         val endExclusive = minOf(lines.size, start + 1 + PACKAGE_LOOKAHEAD_LINES)
         return (start until endExclusive).any { token.containsMatchIn(lines[it]) }
+    }
+
+    fun lineWindow(
+        captureText: String,
+        lineNumber: Int,
+        kind: Kind,
+        packageFilter: String? = null,
+    ): WindowResult {
+        if (lineNumber < 1) {
+            return WindowResult(false, detail = "Clue line number is out of range for this capture.")
+        }
+        val extraction = extract(captureText, packageFilter)
+        if (!extraction.available) {
+            return WindowResult(false, detail = extraction.detail ?: "Crash clue context is unavailable.")
+        }
+        if (extraction.clues.none { it.lineNumber == lineNumber && it.kind == kind }) {
+            return WindowResult(
+                false,
+                detail = "Selected clue is no longer present in this capture; context was not shown.",
+            )
+        }
+        val lines = captureText.lineSequence().toList()
+        if (lineNumber > lines.size) {
+            return WindowResult(false, detail = "Clue line number is out of range for this capture.")
+        }
+        val clueIndex = lineNumber - 1
+        val start = maxOf(0, clueIndex - WINDOW_LINES_BEFORE)
+        val endExclusive = minOf(lines.size, clueIndex + WINDOW_LINES_AFTER + 1)
+        return WindowResult(
+            available = true,
+            text = formatWindow(lineNumber, kind, extraction.packageFilterChecked, lines, start, endExclusive, clueIndex),
+        )
+    }
+
+    private fun formatWindow(
+        lineNumber: Int,
+        kind: Kind,
+        packageFilterChecked: Boolean,
+        lines: List<String>,
+        start: Int,
+        endExclusive: Int,
+        clueIndex: Int,
+    ): String = buildString {
+        appendLine(
+            "Saved-capture context for a pattern-matched clue " +
+                "(clues only — not a verified root cause, not instrumentation, and not UI or hardware acceptance):"
+        )
+        append("Clue: L").append(lineNumber).append(" · ").appendLine(kind.label)
+        if (packageFilterChecked) {
+            appendLine("Application ID filter: checked.")
+        } else {
+            appendLine("Application ID filter: not checked.")
+        }
+        appendLine()
+        for (index in start until endExclusive) {
+            val formatted = formatWindowLine(lines[index]) ?: continue
+            val marker = if (index == clueIndex) ">" else " "
+            append(marker).append("L").append(index + 1).append(' ').appendLine(formatted)
+        }
     }
 
     fun format(result: Result): String = buildString {
@@ -102,11 +169,14 @@ internal object AndroidLogcatClues {
         return null
     }
 
-    private fun excerpt(line: String): String? {
+    private fun excerpt(line: String): String? = formatWindowLine(line)?.takeIf {
+        it.isNotBlank() && !REDACTION_ONLY.matches(it.trim())
+    }
+
+    private fun formatWindowLine(line: String): String? {
         val trimmed = line.trim().filterNot { it.isISOControl() }
         if (trimmed.isEmpty()) return null
         val redacted = DebugAssist.redact(trimmed).take(MAX_EXCERPT_CHARS)
-        if (redacted.isBlank() || REDACTION_ONLY.matches(redacted.trim())) return null
-        return redacted
+        return redacted.ifBlank { null }
     }
 }

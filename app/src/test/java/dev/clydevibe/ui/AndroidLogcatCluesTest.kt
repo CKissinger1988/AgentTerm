@@ -114,6 +114,65 @@ class AndroidLogcatCluesTest {
         assertFalse(result.available)
     }
 
+    @Test fun clueWindowIncludesClueLineAndNearbyLines() {
+        val log = buildString {
+            repeat(5) { appendLine("context before $it") }
+            appendLine("01-01 E AndroidRuntime: FATAL EXCEPTION: main")
+            repeat(5) { appendLine("context after $it") }
+        }
+        val extraction = AndroidLogcatClues.extract(log)
+        val clue = extraction.clues.single()
+        val window = AndroidLogcatClues.lineWindow(log, clue.lineNumber, clue.kind)
+        assertTrue(window.available)
+        val text = window.text.orEmpty()
+        assertTrue(text.contains("L${clue.lineNumber}"))
+        assertTrue(text.contains("FATAL EXCEPTION"))
+        assertTrue(text.contains("context before 4"))
+        assertTrue(text.contains("context after 0"))
+        assertTrue(text.contains(">L${clue.lineNumber}"))
+        assertTrue(text.contains("Saved-capture context for a pattern-matched clue"))
+    }
+
+    @Test fun clueWindowAppliesRedaction() {
+        val token = "github_pat_" + "z".repeat(30)
+        val log = buildString {
+            appendLine("before secret token=$token")
+            appendLine("01-01 E AndroidRuntime: FATAL EXCEPTION: main")
+            appendLine("after")
+        }
+        val clue = AndroidLogcatClues.extract(log).clues.single()
+        val window = AndroidLogcatClues.lineWindow(log, clue.lineNumber, clue.kind)
+        assertTrue(window.available)
+        assertFalse(window.text.orEmpty().contains(token))
+    }
+
+    @Test fun clueWindowOutOfRangeLineFailsClosed() {
+        val log = "01-01 E AndroidRuntime: FATAL EXCEPTION: main\n"
+        val clue = AndroidLogcatClues.extract(log).clues.single()
+        val window = AndroidLogcatClues.lineWindow(log, clue.lineNumber + 99, clue.kind)
+        assertFalse(window.available)
+        assertTrue(window.detail.orEmpty().contains("no longer present"))
+        val invalid = AndroidLogcatClues.lineWindow(log, 0, clue.kind)
+        assertFalse(invalid.available)
+    }
+
+    @Test fun clueWindowChangedCaptureWithoutClueFailsClosed() {
+        val original = "01-01 E AndroidRuntime: FATAL EXCEPTION: main\n"
+        val clue = AndroidLogcatClues.extract(original).clues.single()
+        val changed = "ordinary line\n"
+        val window = AndroidLogcatClues.lineWindow(changed, clue.lineNumber, clue.kind)
+        assertFalse(window.available)
+        assertTrue(window.detail.orEmpty().contains("no longer present"))
+    }
+
+    @Test fun clueWindowUnavailableForOversizedOrEmptyCapture() {
+        val empty = AndroidLogcatClues.lineWindow("", 1, AndroidLogcatClues.Kind.FATAL)
+        assertFalse(empty.available)
+        val oversized = "x".repeat((DeviceTestHistory.MAX_CAPTURE_LOG_BYTES + 1).toInt())
+        val big = AndroidLogcatClues.lineWindow(oversized, 1, AndroidLogcatClues.Kind.FATAL)
+        assertFalse(big.available)
+    }
+
     @Test fun ordinaryLogsProduceNoClues() {
         val log = """
             01-01 00:00:01.000 I chatty: uid=10123 dev.clydevibe identical 4 lines
