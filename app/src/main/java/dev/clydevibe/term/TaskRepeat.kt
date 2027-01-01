@@ -1,0 +1,30 @@
+package dev.clydevibe.term
+
+import java.time.Instant
+import java.time.ZoneId
+
+/** Calendar-based repeat preview. Each occurrence requires an explicit owner action. */
+internal object TaskRepeat {
+    enum class Interval(val days: Long) { DAILY(1), WEEKLY(7) }
+
+    fun next(previousStart: Long, interval: Interval, zone: ZoneId): Long? = runCatching {
+        require(previousStart > 0)
+        Instant.ofEpochMilli(previousStart).atZone(zone).plusDays(interval.days).toInstant().toEpochMilli()
+            .takeIf { it > previousStart }
+    }.getOrNull()
+
+    /** Creates a fresh queued occurrence and clears prior evidence, attempts and approvals. */
+    fun create(source: TaskInbox.Entry, start: Long, interval: Interval, zone: ZoneId, now: Long): TaskInbox.Entry? {
+        if (source.state != TaskInbox.State.COMPLETE || now <= 0) return null
+        val nextStart = next(start, interval, zone) ?: return null
+        val delta = nextStart - start
+        val schedule = runCatching {
+            TaskWorkWindow.Schedule(nextStart, source.schedule.latest?.let { Math.addExact(it, delta) },
+                source.schedule.deadline?.let { Math.addExact(it, delta) })
+        }.getOrNull() ?: return null
+        val entry = TaskInbox.create(source.text, source.priority, now) ?: return null
+        var result = TaskInbox.changeSchedule(entry, schedule, now) ?: return null
+        for (criterion in source.criteria) result = TaskInbox.addCriterion(result, criterion.description, now) ?: return null
+        return result
+    }
+}

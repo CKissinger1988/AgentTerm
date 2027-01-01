@@ -261,6 +261,11 @@ One agent at a time. Preserve all existing functionality and complete every mand
 - PR #407 passed CI 53172852993 and merged as 1fe55b65fe02cf55344d141f05adc89890b5192a, tree 5691298021ee520d8f083c7bc83b4dc1047f509c.
 - Branch feature/task-decision-alerts adds an opt-in notification event for prepared or unconfirmed inbox requests requiring owner review. Existing quiet hours and deduplication apply. No submission is inferred. Focused tests added; Android CI required.
 
+## Recurring occurrence preview
+- PR #408 merged as e3d76a1e0dfb36d5480af03d373af4f3be4239c4 after CI 53175654008 passed.
+- Branch fix/task-attention-delivery adds explicit daily/weekly next-occurrence preview for completed scheduled requests. Calendar arithmetic uses the current device zone. Each new occurrence is queued only after owner confirmation. Evidence and attempts reset. Automatic recurrence and persisted repeat rules remain required.
+- Focused tests cover DST and fresh identity. Android CI required.
+
 ## Handoff procedure
 
 Before editing, inspect git status, worktrees, remote state, active claims and this document. Record exact branch/commit, PR and CI states, changes, checks, limitations and next action at each milestone. Never store credentials, private screen content or raw transcripts. Quota hints cannot authorize automatic prompt submission or retries. Verify optional provider package provenance and ARM64 compatibility before expanding provisioning.
