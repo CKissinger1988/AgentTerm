@@ -1,0 +1,20 @@
+package dev.clydevibe.term
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class TaskArtifactReceiptTest {
+    @Test fun fingerprintsWithoutRetainingContent() {
+        val bytes = "sample".toByteArray()
+        val result = TaskArtifactReceipt.fingerprint(bytes.inputStream())!!
+        assertEquals(6, result.second)
+        assertEquals(64, result.first.length)
+        assertNull(TaskArtifactReceipt.fingerprint(ByteArray(0).inputStream()))
+        assertNull(TaskArtifactReceipt.fingerprint(ByteArray(TaskArtifactReceipt.MAX_BYTES + 1).inputStream()))
+        val task = TaskInbox.create("Review output", TaskInbox.Priority.NORMAL, 100)!!
+        val receipt = TaskArtifactReceipt.Receipt(TaskArtifactReceipt.Kind.SCREENSHOT, "session 1", result.first, 6, 101)
+        val updated = TaskInbox.addArtifact(task, receipt)!!
+        assertEquals(updated, TaskInbox.decode(TaskInbox.encode(listOf(updated)))!!.single())
+        assertNull(TaskInbox.addArtifact(updated, receipt))
+    }
+}
