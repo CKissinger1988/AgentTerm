@@ -506,3 +506,5 @@ Before editing, inspect git status, worktrees, remote state, active claims and t
 - Branch feature/task-provider-version-history follows b7d44ad2. Added owner-linked local inventory history per task and request text fingerprint, bounded storage, chronological comparison and explicit cleanup of orphaned records.
 - Links use retained inventory change timestamps. They do not prove provider execution, authentication or model selection. No provider commands or network requests are added.
 - Added focused tests for identity, changes, malformed records and bounds. git diff --check passed. Android CI and device acceptance remain required; local Gradle distribution unavailable.
+### Contextual workspace guidance
+Dashboard guidance offers one contextual action from local setup/profile/session state. Dismissal persists and Workspace help restores it without restarting the activity or sessions. Added pure decision tests. Local diff check passed; Android CI and owner-run phone/DeX accessibility checks remain required. No provider or device verification was performed.

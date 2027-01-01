@@ -188,6 +188,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var suppressAutoOpen = false
     private var isDesktopLayout = false
     private var pendingGitOperation: GitOperation? = null
+    private var dashboardGuidance: LinearLayout? = null
     private var dashboardProject: TextView? = null
     private var dashboardAgent: TextView? = null
     private var dashboardSessions: TextView? = null
@@ -1573,6 +1574,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(0xff83cfff.toInt())
             })
+            dashboardGuidance = LinearLayout(this@MainActivity)
+            addView(dashboardGuidance)
             fun heading(value: String) {
                 addView(TextView(this@MainActivity).apply {
                     text = value
@@ -1802,7 +1805,43 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         applyKeepScreenOn()
     }
 
+    private fun refreshWorkspaceGuidance() {
+        val guidance = dashboardGuidance ?: return
+        guidance.visibility = if (env.prefs.getBoolean("workspace_guidance_dismissed", false)) View.GONE else View.VISIBLE
+        if (guidance.visibility == View.GONE) return
+        val next = currentWorkspaceGuidance()
+        if (guidance.tag == next && guidance.childCount > 0) return
+        guidance.removeAllViews()
+        guidance.tag = next
+        guidance.orientation = LinearLayout.VERTICAL
+        guidance.setPadding((8 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt())
+        guidance.background = roundedSurface(0xFF151F2A.toInt(), 10f)
+        guidance.addView(TextView(this).apply {
+            text = "Getting started · " + dev.clydevibe.ui.WorkspaceGuidance.explanation(next)
+            textSize = 14f
+            setTextColor(0xffe3eaf2.toInt())
+        })
+        fun action(label: String, callback: () -> Unit) {
+            guidance.addView(TextView(this).apply {
+                text = label
+                textSize = 14f
+                minHeight = (48 * dp).toInt()
+                gravity = Gravity.CENTER_VERTICAL
+                setTextColor(0xff8bd5ff.toInt())
+                isFocusable = true
+                isClickable = true
+                setOnClickListener { callback() }
+            })
+        }
+        action(dev.clydevibe.ui.WorkspaceGuidance.title(next)) { openWorkspaceGuidance(next) }
+        action("Dismiss guidance") {
+            env.prefs.edit().putBoolean("workspace_guidance_dismissed", true).apply()
+            guidance.visibility = View.GONE
+        }
+    }
+
     private fun refreshDashboardStats() {
+        refreshWorkspaceGuidance()
         val profile = agentProfiles.active()
         dashboardProject?.text = profile?.projectPath?.ifBlank { "/root" } ?: "/root"
         dashboardAgent?.text = profile?.let { it.name + " · " + it.agent } ?: env.defaultSessionKind
@@ -2956,6 +2995,44 @@ jobs:
         m.show()
     }
 
+    private fun currentWorkspaceGuidance(): dev.clydevibe.ui.WorkspaceGuidance.Next =
+        dev.clydevibe.ui.WorkspaceGuidance.next(
+            env.isInstalled(),
+            agentProfiles.active()?.projectPath?.isNotBlank() == true,
+            service?.sessions?.any { it.kind != SessionKind.SHELL && it.isRunning && !it.userClosed } == true
+        )
+
+    private fun openWorkspaceGuidance(next: dev.clydevibe.ui.WorkspaceGuidance.Next) {
+        when (next) {
+            dev.clydevibe.ui.WorkspaceGuidance.Next.SETUP -> showSettingsDialog()
+            dev.clydevibe.ui.WorkspaceGuidance.Next.PROJECT -> showFirstRunSetup()
+            dev.clydevibe.ui.WorkspaceGuidance.Next.SESSION -> {
+                val profile = agentProfiles.active()
+                val kind = runCatching { SessionKind.valueOf(profile?.agent ?: env.defaultSessionKind) }
+                    .getOrDefault(SessionKind.OPENCODE)
+                openSession(kind, workingDirectory = profile?.projectPath, profile = profile)
+            }
+            dev.clydevibe.ui.WorkspaceGuidance.Next.REVIEW -> showAgentOperationsCenter()
+        }
+    }
+
+    private fun showWorkspaceHelp() {
+        val next = currentWorkspaceGuidance()
+        val dismissed = env.prefs.getBoolean("workspace_guidance_dismissed", false)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Workspace help")
+            .setMessage(dev.clydevibe.ui.WorkspaceGuidance.explanation(next) +
+                "\n\nGuidance uses local workspace state. Actions open the usual controls.")
+            .setPositiveButton(dev.clydevibe.ui.WorkspaceGuidance.title(next)) { _, _ -> openWorkspaceGuidance(next) }
+            .setNegativeButton("Close", null)
+        if (dismissed) dialog.setNeutralButton("Show guidance") { _, _ ->
+            env.prefs.edit().putBoolean("workspace_guidance_dismissed", false).apply()
+            refreshWorkspaceGuidance()
+            Toast.makeText(this, "Workspace guidance restored", Toast.LENGTH_SHORT).show()
+        }
+        dialog.show()
+    }
+
     private fun showMainMenu(anchor: View) {
         val scroll = android.widget.ScrollView(this).apply {
             isFillViewport = true
@@ -3021,6 +3098,7 @@ jobs:
                     startActivity(Intent(this@MainActivity, ApiWorkbenchActivity::class.java)
                         .putExtra(ApiWorkbenchActivity.EXTRA_PROJECT, project))
                 }
+                52 -> showWorkspaceHelp()
                 37 -> showKeyboardShortcuts()
                 36 -> showSettingsDialog()
                 1 -> activeTerminalView().pasteFromClipboard()
@@ -3106,6 +3184,7 @@ jobs:
         action("External devices", "Manage USB and Bluetooth serial devices.", 12)
         action("Copy diagnostics", "Copy device and runtime details.", 35)
         action("Settings", "Open appearance, Linux, agent and device settings.", 36)
+        action("Workspace help", "Find the next workspace action or restore dismissed guidance.", 52)
         action("About ClydeVibe", "View version and open-source runtime information.", 9)
         scroll.addView(content)
         dialog.show()
