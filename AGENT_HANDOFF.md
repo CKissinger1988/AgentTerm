@@ -493,3 +493,8 @@ Before editing, inspect git status, worktrees, remote state, active claims and t
 - Branch feature/android-app-run-status adds a read-only IDE Android panel action and clydevibe-android device app-status SERIAL PACKAGE command. The exact serial must be online and authorized before and after bounded ADB queries.
 - Reports package presence for Android user 0 and the package-named primary process only. Missing, unknown and query errors are distinguished. No raw package paths, process IDs, logs or other app data are retained. Presence does not prove foreground state or health.
 - Runtime revision 18 refreshes the managed helper. Mock-ADB Python tests and shell syntax checks passed. Android CI and real authorized-device validation remain required.
+
+## Concurrent roadmap delivery and task readiness — 2027-01-01
+- Owner explicitly authorized parallel roadmap work. Primary implementation plus independent Luna worktrees and CI/merge monitoring run concurrently; integrate exact reviewed trees in order. Preserve existing functionality; no physical-device/stable acceptance claim.
+- Local task-inbox preparation now looks up the configured required tools for the resolved local destination directory and observes the IDE command PATH using the existing bounded helper. Missing and unknown are distinct and advisory; remote/active-PTY state is never inferred. Recheck the configured requirement set before paste.
+- Added focused readiness tests; Python handoff helper tests (5) and git diff --check passed. Exact-head Android CI required.

@@ -30,4 +30,17 @@ class TaskReadinessTest {
         assertFalse(remote.contains("2 changed path"))
         assertFalse(remote.contains("1.0.0"))
     }
+    @Test fun configuredToolsDistinguishMissingAndUnknownAndNeverAttestRemote() {
+        val report = TaskReadiness.Report(200, destination, null, null, null, null,
+            setOf("git", "node", "go"), mapOf("git" to true, "node" to false))
+        val local = TaskReadiness.describe(report)
+        assertTrue(local.contains("git: Found"))
+        assertTrue(local.contains("node: Missing"))
+        assertTrue(local.contains("go: Unknown"))
+        assertFalse(local.contains("java:"))
+        assertTrue(local.contains("active CLI PATH may differ"))
+        val remote = TaskReadiness.describe(report.copy(destination = destination.copy(remoteReview = true)))
+        assertTrue(remote.contains("remote state unknown"))
+        assertFalse(remote.contains("git: Found"))
+    }
 }

@@ -97,6 +97,7 @@ import dev.clydevibe.ui.ExternalLaunchReview
 import dev.clydevibe.term.PortableWorkspaceProfiles
 import dev.clydevibe.ui.ProjectIdeActivity
 import dev.clydevibe.ui.ProjectCommandRunner
+import dev.clydevibe.ui.RunEnvironmentObservation
 import dev.clydevibe.ui.ApiWorkbenchActivity
 import dev.clydevibe.ui.DatabaseWorkbenchActivity
 import dev.clydevibe.ui.EnvironmentWorkbenchActivity
@@ -4915,6 +4916,15 @@ jobs:
         target.id, target.kind, target.workspaceName, target.workingDirectory, target.observedProcessId,
         target.startedAtMs, target.observedProcessStartTicks, target.remoteProfileBinding, target.remoteProjectPath, target.remoteLaunchRequiresReview)
 
+    private fun readinessRequiredTools(destination: TaskReadiness.Destination): Set<String> {
+        if (destination.remoteBinding != null || destination.remoteProject != null || destination.remoteReview) return emptySet()
+        val root = runCatching {
+            File(env.rootfs, LinuxWorkingDirectory.resolve(env.rootfs, destination.directory).trimStart('/')).canonicalFile
+        }.getOrNull() ?: return emptySet()
+        return getSharedPreferences("run_required_tools", MODE_PRIVATE).getStringSet(root.absolutePath, emptySet())
+            .orEmpty().intersect(RunEnvironmentObservation.tools.toSet())
+    }
+
     private fun captureTaskReadiness(target: TerminalSession, done: (TaskReadiness.Report) -> Unit) {
         val destination = readinessDestination(target)
         val remote = destination.remoteBinding != null || destination.remoteProject != null || destination.remoteReview
@@ -4925,8 +4935,42 @@ jobs:
             cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
         }.getOrNull()
         val started = System.currentTimeMillis()
-        fun finish(git: HandoffGitSnapshot?, provider: ProviderLocalStatus.Entry?) {
-            if (!isFinishing && !isDestroyed) done(TaskReadiness.Report(started, destination, git, available, network, provider))
+        val required = readinessRequiredTools(destination)
+        fun finish(git: HandoffGitSnapshot?, provider: ProviderLocalStatus.Entry?, toolPath: Map<String, Boolean?>? = null) {
+            if (!isFinishing && !isDestroyed) done(TaskReadiness.Report(started, destination, git, available, network, provider, required, toolPath))
+        }
+        fun captureTools(git: HandoffGitSnapshot?, provider: ProviderLocalStatus.Entry?) {
+            if (path == null || required.isEmpty() || !env.isInstalled()) { finish(git, provider); return }
+            taskReadinessRunner?.close()
+            val runner = ProjectCommandRunner(env, File(env.rootfs, path.trimStart('/')))
+            taskReadinessRunner = runner
+            val progress = AlertDialog.Builder(this).setTitle("Inspecting configured required tools")
+                .setMessage("Local command PATH only; active CLI and remote environment may differ.")
+                .setNegativeButton("Cancel", null).create()
+            progress.setOnDismissListener {
+                if (taskReadinessRunner === runner) {
+                    taskReadinessRunner = null
+                    runner.close()
+                }
+            }
+            progress.show()
+            val output = StringBuilder()
+            var overflow = false
+            runner.run("/usr/bin/python3 -I /usr/local/bin/clydevibe-handoff-snapshot --tool-versions",
+                object : ProjectCommandRunner.Listener {
+                    override fun onOutput(text: String) {
+                        if (output.length + text.length > 1024) overflow = true else if (!overflow) output.append(text)
+                    }
+                    override fun onFinished(exitCode: Int?, error: String?) {
+                        if (taskReadinessRunner !== runner) return
+                        taskReadinessRunner = null
+                        runner.close()
+                        progress.dismiss()
+                        val sample = if (exitCode == 0 && error == null && !overflow)
+                            RunEnvironmentObservation.parse(output.toString(), System.currentTimeMillis()) else null
+                        finish(git, provider, sample?.path)
+                    }
+                })
         }
         fun inventory(git: HandoffGitSnapshot?) {
             if (path == null || !env.isInstalled()) { finish(git, null); return }
@@ -4956,7 +5000,7 @@ jobs:
                     progress.dismiss()
                     val result = if (exitCode == 0 && error == null && !overflow)
                         ProviderLocalStatus.parse(output.toString())?.entries?.singleOrNull { it.kind == target.kind } else null
-                    finish(git, result)
+                    captureTools(git, result)
                 }
             })
         }
@@ -5091,7 +5135,8 @@ jobs:
                 val target = agents[index]
                 captureTaskReadiness(target) { report ->
                 if (target !in svc.sessions || !target.isRunning || target.userClosed ||
-                    !TaskReadiness.current(report, readinessDestination(target), System.currentTimeMillis())) {
+                    !TaskReadiness.current(report, readinessDestination(target), System.currentTimeMillis()) ||
+                    report.requiredTools != readinessRequiredTools(readinessDestination(target))) {
                     Toast.makeText(this, "Destination or readiness review changed. Review again.", Toast.LENGTH_LONG).show()
                     showTaskInbox()
                     return@captureTaskReadiness
@@ -5113,6 +5158,7 @@ jobs:
                         }
                         if (target !in svc.sessions || !target.isRunning || target.userClosed ||
                             !TaskReadiness.current(report, readinessDestination(target), System.currentTimeMillis()) ||
+                            report.requiredTools != readinessRequiredTools(readinessDestination(target)) ||
                             next == null || !updateInbox(entry, next)) {
                             Toast.makeText(this, "Queue or destination changed. Nothing was pasted.", Toast.LENGTH_LONG).show()
                             showTaskInbox()
