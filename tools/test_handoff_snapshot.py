@@ -10,6 +10,19 @@ HELPER = pathlib.Path(__file__).resolve().parents[1] / "app/src/main/assets/scri
 
 
 class SnapshotTests(unittest.TestCase):
+    def test_tool_versions_are_bounded_and_do_not_include_paths(self):
+        import json
+        run = subprocess.run([sys.executable, "-I", str(HELPER), "--tool-versions"],
+                             cwd=self.repo, capture_output=True, check=True)
+        prefix, payload = run.stdout.decode().strip().split(" ", 1)
+        self.assertEqual("CV_TOOL_VERSIONS_1", prefix)
+        versions = json.loads(payload)
+        self.assertEqual({"python", "git", "node", "go", "cargo", "rustc", "java"}, set(versions))
+        import re
+        self.assertTrue(all(value is None or re.fullmatch(r"[0-9]{1,5}[.][0-9]{1,5}(?:[.][0-9]{1,5})?", value)
+                            for value in versions.values()))
+        self.assertNotIn(str(self.repo), run.stdout.decode())
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
