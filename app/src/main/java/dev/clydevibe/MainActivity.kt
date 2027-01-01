@@ -63,6 +63,7 @@ import dev.clydevibe.term.AgentTaskHealth
 import dev.clydevibe.term.HandoffGitSnapshot
 import dev.clydevibe.term.ProviderLocalStatus
 import dev.clydevibe.term.TaskInbox
+import dev.clydevibe.term.TaskWorkWindow
 import dev.clydevibe.term.TaskInboxStore
 import dev.clydevibe.term.TaskAcceptance
 import dev.clydevibe.term.TerminalBookmarkRules
@@ -4349,7 +4350,65 @@ jobs:
             }.show()
     }
 
-    private fun prepareInboxEntry(entry: TaskInbox.Entry, reviewedBlockers: Set<String> = emptySet(), overrideReason: String? = null) {
+    private fun editInboxSchedule(entry: TaskInbox.Entry) {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), 0, (16 * dp).toInt(), 0)
+        }
+        panel.addView(TextView(this).apply {
+            text = "Optional date and time with explicit UTC offset. Blank removes the limit. Example: " +
+                TaskWorkWindow.format(System.currentTimeMillis()) +
+                "\nWindow gates preparation and retry, not an already running CLI. No automatic execution."
+        })
+        fun field(label: String, initial: Long?): EditText {
+            panel.addView(TextView(this).apply { text = label })
+            return EditText(this).apply {
+                setSingleLine(true)
+                isSaveEnabled = false
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                hint = "YYYY-MM-DDThh:mm:ss±hh:mm"
+                setText(initial?.let { TaskWorkWindow.format(it) }.orEmpty())
+                panel.addView(this)
+            }
+        }
+        val earliest = field("Earliest preparation (inclusive)", entry.schedule.earliest)
+        val latest = field("Window ends (exclusive)", entry.schedule.latest)
+        val deadline = field("Deadline", entry.schedule.deadline)
+        val dialog = AlertDialog.Builder(this).setTitle("Work window and deadline")
+            .setView(ScrollView(this).apply { addView(panel) })
+            .setNegativeButton("Back") { _, _ -> showTaskInbox() }.setPositiveButton("Save", null).show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val fields = listOf(earliest, latest, deadline)
+            val parsed = fields.map { TaskWorkWindow.parse(it.text.toString()) }
+            if (fields.indices.any { fields[it].text.isNotBlank() && parsed[it] == null }) {
+                Toast.makeText(this, "Use a valid date and time with a UTC offset.", Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+            val next = TaskInbox.changeSchedule(entry, TaskWorkWindow.Schedule(parsed[0], parsed[1], parsed[2]),
+                System.currentTimeMillis())
+            if (next == null || !updateInbox(entry, next)) {
+                Toast.makeText(this, "Invalid window or task changed. End must follow start.", Toast.LENGTH_LONG).show()
+            } else {
+                dialog.dismiss()
+                showTaskInbox()
+            }
+        }
+    }
+
+    private fun timingSummary(entry: TaskInbox.Entry, timing: TaskWorkWindow.Review): String = buildString {
+        when (timing.window) {
+            TaskWorkWindow.Window.EARLY -> appendLine("Window not open. Next eligible: " + TaskWorkWindow.format(entry.schedule.earliest!!))
+            TaskWorkWindow.Window.CLOSED -> appendLine("Work window closed. Edit it or explicitly override before preparing.")
+            TaskWorkWindow.Window.CLOCK_INVALID -> appendLine("Clock changed. Correct device time before preparing.")
+            TaskWorkWindow.Window.OPEN -> if (entry.schedule.latest != null) appendLine("Window open until " + TaskWorkWindow.format(entry.schedule.latest))
+        }
+        entry.schedule.deadline?.let { appendLine("Deadline: " + TaskWorkWindow.format(it) + " · " + timing.deadline.name.lowercase().replace('_', ' ')) }
+        if (timing.stale) appendLine("Task metadata is at least 24 hours old. Review before preparing.")
+    }.trim()
+
+    private fun prepareInboxEntry(entry: TaskInbox.Entry, reviewedBlockers: Set<String> = emptySet(),
+                                  overrideReason: String? = null, reviewedTiming: TaskWorkWindow.Review? = null,
+                                  windowReason: String? = null) {
         val entries = TaskInbox.decode(inboxPrefs.getString("entries", null))
         if (entries == null) {
             Toast.makeText(this, "Stored queue is unavailable.", Toast.LENGTH_LONG).show()
@@ -4391,6 +4450,37 @@ jobs:
             showTaskInbox()
             return
         }
+        val timing = TaskWorkWindow.review(entry.schedule, entry.updatedAt, System.currentTimeMillis(), blocked.isNotEmpty())
+        if (timing.window == TaskWorkWindow.Window.CLOCK_INVALID || (reviewedTiming != null && reviewedTiming != timing)) {
+            Toast.makeText(this, "Clock or work-window status changed. Review again.", Toast.LENGTH_LONG).show()
+            showTaskInbox()
+            return
+        }
+        if (timing.window != TaskWorkWindow.Window.OPEN && windowReason == null) {
+            val form = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding((16 * dp).toInt(), 0, (16 * dp).toInt(), 0)
+            }
+            form.addView(TextView(this).apply { text = timingSummary(entry, timing) })
+            val reason = EditText(this).apply {
+                hint = "Owner window override reason (no credentials)"
+                setSingleLine(true)
+                isSaveEnabled = false
+            }
+            form.addView(reason)
+            val review = AlertDialog.Builder(this).setTitle("Outside work window").setView(form)
+                .setNegativeButton("Back") { _, _ -> showTaskInbox() }.setPositiveButton("Review override", null).show()
+            review.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val justification = reason.text.toString().trim()
+                if (justification.length > 500 || !TaskInbox.validText(justification)) {
+                    Toast.makeText(this, "Enter a bounded nonsecret override reason.", Toast.LENGTH_LONG).show()
+                } else {
+                    review.dismiss()
+                    prepareInboxEntry(entry, blocked, overrideReason, timing, justification)
+                }
+            }
+            return
+        }
         val svc = service ?: return
         val agents = svc.sessions.filter { it.kind != SessionKind.SHELL && it.isRunning && !it.userClosed }
         if (agents.isEmpty()) {
@@ -4404,12 +4494,14 @@ jobs:
                 AlertDialog.Builder(this).setTitle("Review queued request")
                     .setMessage("${entry.text}\n\nAcceptance criteria: " +
                         entry.criteria.joinToString("; ") { it.description }.ifEmpty { "None defined" } +
-                        "\n\n" + (overrideReason?.let { "Reviewed dependency override: $it\n\n" } ?: "") + "Destination: ${target.kind.displayName} · ${target.workspaceName}\nMake sure the CLI is ready for text. ClydeVibe will paste this exact line into the PTY without pressing Enter. Only you can submit it.")
+                        "\n\n" + (overrideReason?.let { "Reviewed dependency override: $it\n\n" } ?: "") +
+                        (windowReason?.let { "Reviewed window override: $it\n\n" } ?: "") +
+                        timingSummary(entry, timing).let { if (it.isBlank()) "" else "$it\n\n" } + "Destination: ${target.kind.displayName} · ${target.workspaceName}\nMake sure the CLI is ready for text. ClydeVibe will paste this exact line into the PTY without pressing Enter. Only you can submit it.")
                     .setNegativeButton("Back") { _, _ -> showTaskInbox() }
                     .setPositiveButton("Paste for review") { _, _ ->
                         val latest = TaskInbox.decode(inboxPrefs.getString("entries", null))
                         val next = latest?.let {
-                            TaskInbox.prepare(entry, target.kind, System.currentTimeMillis(), it, reviewedBlockers, overrideReason)
+                            TaskInbox.prepare(entry, target.kind, System.currentTimeMillis(), it, reviewedBlockers, overrideReason, timing, windowReason)
                         }
                         if (target !in svc.sessions || !target.isRunning || target.userClosed || next == null || !updateInbox(entry, next)) {
                             Toast.makeText(this, "Queue or destination changed. Nothing was pasted.", Toast.LENGTH_LONG).show()
@@ -4472,6 +4564,10 @@ jobs:
                     text = buildString {
                         appendLine("${entry.priority.name.lowercase()} · ${entry.state.name.lowercase()} · added ${AgentTaskHealth.labelAge(entry.createdAt, System.currentTimeMillis())}")
                         appendLine(entry.text)
+                        val timing = TaskWorkWindow.review(entry.schedule, entry.updatedAt, System.currentTimeMillis(),
+                            blockers.isNotEmpty(), entry.state == TaskInbox.State.COMPLETE)
+                        timingSummary(entry, timing).takeIf { it.isNotBlank() }?.let { appendLine(it) }
+                        entry.lastWindowOverride?.let { appendLine("Last work-window override: ${it.window.name.lowercase()} · ${it.reason}") }
                         if (upstream.isNotEmpty()) {
                             appendLine(if (blockers.isEmpty()) "Prerequisites complete (owner-reported)" else "Blocked: ${blockers.size} incomplete prerequisite(s)")
                             upstream.forEach { appendLine("← ${it.text.take(80)} · ${it.state.name.lowercase()}") }
@@ -4489,6 +4585,7 @@ jobs:
                 if (entry.state == TaskInbox.State.QUEUED) {
                     action("Edit request") { editInboxEntry(entry) }
                     action("Set prerequisites") { editInboxDependencies(entry, entries) }
+                    action("Work window & deadline") { editInboxSchedule(entry) }
                     action("Review & prepare") { prepareInboxEntry(entry) }
                 } else if (entry.state == TaskInbox.State.PREPARING && entry.attempt?.let { it !in inboxAttempts } == true) {
                     action("Resolve interrupted preparation") {

@@ -121,9 +121,16 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Preview source mapping audit
 
-- Branch fix/source-map-position-audit follows #384. Claim: SourceMapV3Mapping.kt, PreviewSourceNavigation.kt, targeted mapping tests, roadmap and this handoff.
+- PR #385, branch fix/source-map-position-audit follows #384; exact head 2282a7d5cd60becddedee3f3ffd68406a551101b, CI 53162935413 in progress. Claim: SourceMapV3Mapping.kt, PreviewSourceNavigation.kt, targeted mapping tests, roadmap and this handoff.
 - Generated-only segments now clear earlier mappings rather than falsely attributing unmapped output to source. Reject integer overflow, negative and ambiguous generated positions, invalid cumulative source/name/line/column indices, malformed delimiters and nonnumeric version fields. All local map reads are bounded throughout and require stable regular files. Existing guarded source and index-section resolution remains in place.
 - Added focused tests for unmapped spans, malformed and overflowing mappings. Diff check passed; exact Android CI required. General rendered preview coordinate mapping and hardware acceptance remain open.
+
+## Roadmap implementation: owner-reviewed one-shot work windows and deadlines
+
+- Branch feature/task-work-windows follows #385. Claim: TaskWorkWindow.kt, TaskInbox.kt, MainActivity.kt, focused tests, roadmap and this handoff.
+- Queued tasks support optional inclusive earliest and exclusive latest preparation times, and a separate deadline. Input uses explicit ISO date/time and offset, persists epoch instants, and displays current timezone offset. Queue shows next eligible time, closed windows, conservative deadline risk and stale metadata (24 hours). No deadlines or priorities inferred.
+- Preparation and retry gates check the exact reviewed timing, dependency set, task, destination and current clock before any PTY paste. Outside-window preparation requires a bounded nonsecret owner reason, retained against the exact attempt and prior condition. Changed status or clock rollback refuses preparation; stale metadata must be explicitly reviewed. No automatic execution, interruption or background schedule is claimed.
+- Deterministic tests cover timezone changes, inclusive/exclusive boundaries, invalid input, clock rollback, stale review, deadline risk, exact override, migration and retry. Diff check passed; exact Android CI required. Recurring windows, automatic pause of active agents, notifications and device verification remain required.
 
 ## Handoff procedure
 
