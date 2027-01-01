@@ -22,4 +22,17 @@ class TaskRepeatTest {
         assertEquals(TaskInbox.State.QUEUED, next.state)
         assertNull(next.attempt)
     }
+    @Test fun completedOccurrenceAdvancesOnceAndPersistsRule() {
+        val entry = TaskInbox.create("Review tests", TaskInbox.Priority.NORMAL, 100)!!
+        val scheduled = TaskInbox.changeSchedule(entry, TaskWorkWindow.Schedule(1000), 110)!!
+            .copy(repeat = TaskRepeat.Interval.DAILY)
+        val completed = TaskInbox.complete(scheduled, 150)!!
+        val zone = ZoneId.of("UTC")
+        val advanced = TaskRepeat.advance(listOf(completed), 200, zone)
+        assertEquals(2, advanced.size)
+        assertNull(advanced.first().repeat)
+        assertEquals(TaskRepeat.Interval.DAILY, advanced.last().repeat)
+        assertEquals(advanced, TaskInbox.decode(TaskInbox.encode(advanced)))
+        assertEquals(advanced, TaskRepeat.advance(advanced, 201, zone))
+    }
 }

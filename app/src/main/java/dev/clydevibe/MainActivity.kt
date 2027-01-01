@@ -5133,6 +5133,7 @@ jobs:
                     text = buildString {
                         appendLine("${entry.priority.name.lowercase()} · ${entry.state.name.lowercase()} · added ${AgentTaskHealth.labelAge(entry.createdAt, System.currentTimeMillis())}")
                         appendLine(entry.text)
+                        entry.repeat?.let { appendLine("Repeat: ${it.name.lowercase()}") }
                         val timing = TaskWorkWindow.review(entry.schedule, entry.updatedAt, System.currentTimeMillis(),
                             blockers.isNotEmpty(), entry.state == TaskInbox.State.COMPLETE)
                         timingSummary(entry, timing).takeIf { it.isNotBlank() }?.let { appendLine(it) }
@@ -5194,6 +5195,21 @@ jobs:
                             }
                             showTaskInbox()
                         }.show()
+                }
+                if (entry.state == TaskInbox.State.QUEUED && entry.schedule.earliest != null) action("Repeat rule") {
+                    val options = listOf("Once", "Daily", "Weekly")
+                    AlertDialog.Builder(this).setTitle("Repeat after completion")
+                        .setMessage("Each completed occurrence creates a fresh queued request. Provider dispatch remains manual. The terminal service checks for completed occurrences while running.")
+                        .setItems(options.toTypedArray()) { _, index ->
+                            val interval = when (index) {
+                                1 -> TaskRepeat.Interval.DAILY
+                                2 -> TaskRepeat.Interval.WEEKLY
+                                else -> null
+                            }
+                            val replacement = entry.copy(repeat = interval, updatedAt = maxOf(entry.updatedAt, System.currentTimeMillis()))
+                            if (!updateInbox(entry, replacement)) Toast.makeText(this, "Queue changed.", Toast.LENGTH_LONG).show()
+                            showTaskInbox()
+                        }.setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
                 }
                 if (entry.state == TaskInbox.State.COMPLETE && entry.schedule.earliest != null) action("Preview next occurrence") {
                     val zone = java.time.ZoneId.systemDefault()

@@ -22,6 +22,7 @@ internal object TaskInbox {
         val schedule: TaskWorkWindow.Schedule = TaskWorkWindow.Schedule(), val lastWindowOverride: TaskWorkWindow.Override? = null,
         val decisions: List<TaskDecisionLog.Note> = emptyList(),
         val overrideHistory: List<TaskOverrideHistory.Event> = emptyList(),
+        val repeat: TaskRepeat.Interval? = null,
     )
 
     private fun validId(value: String?) = value != null && runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
@@ -31,7 +32,7 @@ internal object TaskInbox {
         DebugAssist.redact(value) == value && !Regex("[a-zA-Z][a-zA-Z0-9+.-]*://[^/\\s?#]+@").containsMatchIn(value)
 
     private fun valid(entry: Entry): Boolean = validId(entry.id) && entry.createdAt > 0 &&
-        entry.updatedAt >= entry.createdAt && validText(entry.text) &&
+        entry.updatedAt >= entry.createdAt && (entry.repeat == null || entry.schedule.earliest != null) && validText(entry.text) &&
         TaskAcceptance.validAll(entry.criteria, entry.evidenceProject) && TaskWorkWindow.valid(entry.schedule) &&
         TaskDecisionLog.validAll(entry.decisions, entry.createdAt, entry.updatedAt) &&
         TaskOverrideHistory.validAll(entry.overrideHistory, entry.createdAt, entry.updatedAt, entry.lastOverride, entry.lastWindowOverride) &&
@@ -192,6 +193,7 @@ internal object TaskInbox {
                 .put("schedule", TaskWorkWindow.encode(it.schedule))
                 .put("decisions", TaskDecisionLog.encode(it.decisions))
                 .put("overrideHistory", TaskOverrideHistory.encode(it.overrideHistory))
+                .also { row -> it.repeat?.let { interval -> row.put("repeat", interval.name) } }
                 .also { row -> it.lastWindowOverride?.let { decision ->
                     row.put("lastWindowOverride", JSONObject().put("at", decision.atMs).put("attempt", decision.attempt)
                         .put("window", decision.window.name).put("reason", decision.reason))
@@ -243,7 +245,8 @@ internal object TaskInbox {
                     windowOverride,
                     if (row.has("decisions")) TaskDecisionLog.decode(row.getJSONArray("decisions")) else emptyList(),
                     if (row.has("overrideHistory")) TaskOverrideHistory.decode(row.getJSONArray("overrideHistory"))
-                        else TaskOverrideHistory.legacy(dependencyOverride, windowOverride))
+                        else TaskOverrideHistory.legacy(dependencyOverride, windowOverride),
+                    if (row.has("repeat")) TaskRepeat.Interval.valueOf(row.getString("repeat")) else null)
             }
             require(validGraph(entries))
             entries

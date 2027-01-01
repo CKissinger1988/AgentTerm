@@ -13,7 +13,7 @@ internal object PortableTaskMetadata {
     const val MAX_BYTES = 256 * 1024
     data class Note(val kind: TaskDecisionLog.Kind, val text: String)
     data class Row(val text: String, val priority: TaskInbox.Priority, val schedule: TaskWorkWindow.Schedule,
-                   val prerequisites: Set<Int>, val criteria: List<String>, val notes: List<Note>)
+                   val prerequisites: Set<Int>, val criteria: List<String>, val notes: List<Note>, val repeat: TaskRepeat.Interval? = null)
 
     fun select(all: List<TaskInbox.Entry>, selected: Set<String>, includeNotes: Boolean): List<Row>? {
         if (!TaskInbox.validGraph(all) || selected.size !in 1..MAX_ITEMS) return null
@@ -24,13 +24,14 @@ internal object PortableTaskMetadata {
         return chosen.map { entry ->
             Row(entry.text, entry.priority, entry.schedule, entry.prerequisites.map { indices.getValue(it) }.toSet(),
                 entry.criteria.map { it.description },
-                if (includeNotes) entry.decisions.map { Note(it.kind, it.text) } else emptyList())
+                if (includeNotes) entry.decisions.map { Note(it.kind, it.text) } else emptyList(), entry.repeat)
         }.takeIf(::valid)
     }
 
     private fun valid(rows: List<Row>): Boolean {
         if (rows.size !in 1..MAX_ITEMS || rows.any { row ->
                 !TaskInbox.validText(row.text) || !TaskWorkWindow.valid(row.schedule) ||
+                (row.repeat != null && row.schedule.earliest == null) ||
                 row.prerequisites.any { it !in rows.indices } ||
                 row.criteria.size > TaskAcceptance.MAX_CRITERIA ||
                 row.criteria.any { it.length > 240 || !TaskInbox.validText(it) } ||
@@ -54,6 +55,7 @@ internal object PortableTaskMetadata {
         val payload = JSONObject().put("format", "clydevibe-task-metadata-1").put("tasks", JSONArray(rows.map {
             JSONObject().put("text", it.text).put("priority", it.priority.name)
                 .put("schedule", TaskWorkWindow.encode(it.schedule))
+                .also { obj -> it.repeat?.let { interval -> obj.put("repeat", interval.name) } }
                 .put("prerequisites", JSONArray(it.prerequisites.sorted()))
                 .put("criteria", JSONArray(it.criteria))
                 .put("notes", JSONArray(it.notes.map { note ->
@@ -76,7 +78,7 @@ internal object PortableTaskMetadata {
             require(tasks.length() in 1..MAX_ITEMS)
             val rows = (0 until tasks.length()).map { index ->
                 val row = tasks.getJSONObject(index)
-                fields(row, setOf("text", "priority", "schedule", "prerequisites", "criteria", "notes"))
+                fields(row, setOf("text", "priority", "schedule", "prerequisites", "criteria", "notes") + if (row.has("repeat")) setOf("repeat") else emptySet())
                 val schedule = row.getJSONObject("schedule")
                 require(schedule.keys().asSequence().all { it in setOf("earliest", "latest", "deadline") })
                 val deps = row.getJSONArray("prerequisites")
@@ -93,7 +95,7 @@ internal object PortableTaskMetadata {
                         val note = notes.getJSONObject(it)
                         fields(note, setOf("kind", "text"))
                         Note(TaskDecisionLog.Kind.valueOf(string(note, "kind")), string(note, "text"))
-                    })
+                    }, if (row.has("repeat")) TaskRepeat.Interval.valueOf(string(row, "repeat")) else null)
             }
             rows.takeIf(::valid)
         }.getOrNull()
@@ -124,7 +126,7 @@ internal object PortableTaskMetadata {
             entry
         }
         return entries.mapIndexed { index, entry ->
-            entry.copy(prerequisites = rows[index].prerequisites.map { entries[it].id }.toSet())
+            entry.copy(prerequisites = rows[index].prerequisites.map { entries[it].id }.toSet(), repeat = rows[index].repeat)
         }.takeIf(TaskInbox::validGraph)
     }
 }

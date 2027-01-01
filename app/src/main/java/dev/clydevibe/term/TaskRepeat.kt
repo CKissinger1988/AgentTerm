@@ -27,4 +27,18 @@ internal object TaskRepeat {
         for (criterion in source.criteria) result = TaskInbox.addCriterion(result, criterion.description, now) ?: return null
         return result
     }
+
+    /** Returns the unchanged list when no occurrence can safely be added. */
+    fun advance(entries: List<TaskInbox.Entry>, now: Long, zone: ZoneId): List<TaskInbox.Entry> {
+        var updated = entries
+        for (source in entries) {
+            val interval = source.repeat ?: continue
+            val start = source.schedule.earliest ?: continue
+            if (source.state != TaskInbox.State.COMPLETE || updated.size >= TaskInbox.MAX_ITEMS) continue
+            val next = create(source, start, interval, zone, now) ?: continue
+            val occurrence = next.copy(repeat = interval, prerequisites = source.prerequisites)
+            updated = updated.map { if (it.id == source.id) it.copy(repeat = null) else it } + occurrence
+        }
+        return updated.takeIf(TaskInbox::validGraph) ?: entries
+    }
 }

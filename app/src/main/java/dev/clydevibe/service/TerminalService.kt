@@ -73,6 +73,7 @@ class TerminalService : Service(), TerminalSession.Listener {
     internal fun refreshTaskAttention() {
         try {
             val manager = getSystemService(NotificationManager::class.java)
+            dev.clydevibe.term.TaskInboxStore.advanceRepeats(this, System.currentTimeMillis(), java.time.ZoneId.systemDefault())
             val settings = attentionPrefs.load()
             val now = System.currentTimeMillis()
             val keys = mutableSetOf<String>()
