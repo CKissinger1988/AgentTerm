@@ -87,6 +87,7 @@ internal object RemoteReadBrowser {
         direction: PreviewSearchNavigationDirection,
     ): Int? {
         if (matchCount <= 0) return null
+        if (listedMatchIndex != null && listedMatchIndex !in 0 until matchCount) return null
         return when (listedMatchIndex) {
             null -> when (direction) {
                 PreviewSearchNavigationDirection.NEXT -> 0

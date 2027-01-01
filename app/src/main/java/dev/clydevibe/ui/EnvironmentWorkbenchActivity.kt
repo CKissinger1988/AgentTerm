@@ -701,7 +701,7 @@ class EnvironmentWorkbenchActivity : Activity() {
             minOf(dp(400), (resources.displayMetrics.heightPixels * 0.45f).toInt()).coerceAtLeast(dp(96))))
         val dialog = AlertDialog.Builder(this)
             .setTitle("Preview search")
-            .setMessage("Tap a match to open that line in the preview.")
+            .setMessage("Tap a match, or use Next and Previous, to open that line in the preview.")
             .setView(panel)
             .setNegativeButton("Close", null)
             .create()
@@ -718,8 +718,7 @@ class EnvironmentWorkbenchActivity : Activity() {
         }
         list.setOnItemClickListener { _, _, index, _ ->
             if (isFinishing || isDestroyed) return@setOnItemClickListener
-            dialog.dismiss()
-            openPreviewSearchListedMatch(preview, result, index)
+            if (openPreviewSearchListedMatch(preview, result, index)) dialog.dismiss()
         }
         dialog.show()
     }
@@ -735,7 +734,10 @@ class EnvironmentWorkbenchActivity : Activity() {
             searchResult.matches.size,
             listedMatchIndex,
             direction,
-        ) ?: return
+        ) ?: run {
+            Toast.makeText(this, "That search match is no longer listed.", Toast.LENGTH_LONG).show()
+            return
+        }
         openPreviewSearchListedMatch(preview, searchResult, nextIndex)
     }
 
@@ -743,19 +745,20 @@ class EnvironmentWorkbenchActivity : Activity() {
         preview: RemoteReadBrowser.Preview,
         searchResult: RemoteReadBrowser.PreviewSearchResult,
         matchIndex: Int,
-    ) {
-        if (isFinishing || isDestroyed) return
-        val match = searchResult.matches.getOrNull(matchIndex) ?: return
+    ): Boolean {
+        if (isFinishing || isDestroyed) return false
+        val match = searchResult.matches.getOrNull(matchIndex) ?: return false
         RemoteReadBrowser.previewSearchMatchJumpError(preview, match)?.let { message ->
             Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-            return
+            return false
         }
         val jump = RemoteReadBrowser.jumpToPreviewLineFromSearchMatch(preview, match).getOrElse {
             Toast.makeText(this, it.message ?: "Line jump failed.", Toast.LENGTH_LONG).show()
-            return
+            return false
         }
-        if (isFinishing || isDestroyed) return
+        if (isFinishing || isDestroyed) return false
         showRemotePreviewLineJumpFromSearch(preview, searchResult, matchIndex, jump)
+        return true
     }
 
     private fun showRemotePreviewLineJump(preview: RemoteReadBrowser.Preview) {
@@ -803,7 +806,14 @@ class EnvironmentWorkbenchActivity : Activity() {
     ) {
         if (isFinishing || isDestroyed) return
         val viewer = TextView(this).apply {
-            text = RemoteReadBrowser.formatPreviewLineJumpResult(result)
+            text = buildString {
+                append(RemoteReadBrowser.formatPreviewLineJumpResult(result))
+                if (preview != null && searchResult != null) {
+                    RemoteReadBrowser.previewSearchNavigationScopeNotice(searchResult)?.let {
+                        append("\n\n").append(it)
+                    }
+                }
+            }
             typeface = android.graphics.Typeface.MONOSPACE
             textSize = 12f
             setTextIsSelectable(true)

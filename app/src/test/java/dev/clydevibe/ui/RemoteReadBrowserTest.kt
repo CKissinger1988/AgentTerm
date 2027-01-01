@@ -267,6 +267,12 @@ class RemoteReadBrowserTest {
             preview, result.matches[count - 1]).getOrThrow()
         assertEquals(fromListNext, RemoteReadBrowser.jumpToPreviewLine(preview, "1").getOrThrow())
         assertEquals(fromListPrev, RemoteReadBrowser.jumpToPreviewLine(preview, "3").getOrThrow())
+        assertNull(RemoteReadBrowser.resolvePreviewSearchMatchIndex(
+            0, null, RemoteReadBrowser.PreviewSearchNavigationDirection.NEXT))
+        assertNull(RemoteReadBrowser.resolvePreviewSearchMatchIndex(
+            count, -1, RemoteReadBrowser.PreviewSearchNavigationDirection.NEXT))
+        assertNull(RemoteReadBrowser.resolvePreviewSearchMatchIndex(
+            count, count, RemoteReadBrowser.PreviewSearchNavigationDirection.PREVIOUS))
     }
 
     @Test fun previewSearchNavigationScopeNotesMoreMatches() {
