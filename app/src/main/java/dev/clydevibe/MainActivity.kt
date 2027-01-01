@@ -67,6 +67,7 @@ import dev.clydevibe.term.ProviderInventoryHistory
 import dev.clydevibe.term.TaskInbox
 import dev.clydevibe.term.TaskWorkWindow
 import dev.clydevibe.term.TaskRepeat
+import dev.clydevibe.term.IndependentReview
 import dev.clydevibe.term.TaskOverrideHistory
 import dev.clydevibe.term.TaskDecisionLog
 import dev.clydevibe.term.PortableTaskMetadata
@@ -5081,6 +5082,62 @@ jobs:
             }.show()
     }
 
+    private fun recordIndependentReview(entry: TaskInbox.Entry) {
+        val evidence = entry.criteria.mapNotNull { it.evidence }.distinctBy { it.digest }
+        if (evidence.isEmpty()) {
+            Toast.makeText(this, "Link retained evidence to a criterion first.", Toast.LENGTH_LONG).show()
+            showTaskInbox()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Select reviewed evidence")
+            .setItems(evidence.map { "${it.task} · ${it.digest.take(12)}" }.toTypedArray()) { _, index ->
+                val selected = evidence[index]
+                val providers = ProviderOrder.defaults
+                AlertDialog.Builder(this).setTitle("Identify author provider")
+                    .setItems(providers.map { it.displayName }.toTypedArray()) { _, authorIndex ->
+                        val author = providers[authorIndex]
+                        val reviewers = providers.filter { it != author }
+                        AlertDialog.Builder(this).setTitle("Identify reviewer provider")
+                            .setItems(reviewers.map { it.displayName }.toTypedArray()) { _, reviewerIndex ->
+                                editIndependentReview(entry, selected.digest, author, reviewers[reviewerIndex])
+                            }.setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
+                    }.setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
+            }.setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
+    }
+
+    private fun editIndependentReview(entry: TaskInbox.Entry, fingerprint: String, author: SessionKind, reviewer: SessionKind) {
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        panel.addView(TextView(this).apply {
+            text = "Record an independently obtained review. Author and reviewer identities are owner-reported. Evidence: ${fingerprint.take(12)}. No provider is invoked."
+        })
+        val verdicts = IndependentReview.Verdict.entries
+        val verdict = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, verdicts.map { it.name })
+        }
+        val findings = EditText(this).apply { hint = "Reviewer findings" }
+        val comparison = EditText(this).apply { hint = "Comparison with author summary" }
+        panel.addView(verdict); panel.addView(findings); panel.addView(comparison)
+        val dialog = AlertDialog.Builder(this).setTitle("${author.displayName} · ${reviewer.displayName}")
+            .setView(ScrollView(this).apply { addView(panel) })
+            .setNegativeButton("Back") { _, _ -> showTaskInbox() }.setPositiveButton("Review record", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val record = IndependentReview.Record(author, reviewer, fingerprint, verdicts[verdict.selectedItemPosition],
+                    findings.text.toString().trim(), comparison.text.toString().trim(), System.currentTimeMillis())
+                val updated = TaskInbox.addIndependentReview(entry, record)
+                if (updated == null) Toast.makeText(this, "Enter valid nonsecret findings and comparison.", Toast.LENGTH_LONG).show()
+                else AlertDialog.Builder(this).setTitle("Confirm review record")
+                    .setMessage("${author.displayName} → ${reviewer.displayName}\n${record.verdict}\n${record.findings}\n${record.comparison}")
+                    .setNegativeButton("Back", null).setPositiveButton("Save") { _, _ ->
+                        if (!updateInbox(entry, updated)) Toast.makeText(this, "Task changed; review again.", Toast.LENGTH_LONG).show()
+                        dialog.dismiss()
+                        showTaskInbox()
+                    }.show()
+            }
+        }
+        dialog.show()
+    }
+
     private fun showTaskInbox() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -5155,6 +5212,13 @@ jobs:
                     panel.addView(Button(this).apply { text = label; setOnClickListener { dialog.dismiss(); handler() } })
                 }
                 action("Acceptance criteria") { showInboxCriteria(entry) }
+                if (entry.criteria.any { it.evidence != null }) action("Record independent review") { recordIndependentReview(entry) }
+                if (entry.independentReviews.isNotEmpty()) action("View independent reviews") {
+                    AlertDialog.Builder(this).setTitle("Independent review records")
+                        .setMessage(entry.independentReviews.joinToString("\n\n") {
+                            "${it.author.displayName} → ${it.reviewer.displayName} · ${it.verdict}\n${it.findings}\n${it.comparison}"
+                        }).setPositiveButton("Back") { _, _ -> showTaskInbox() }.show()
+                }
                 action("Owner decision log") { showInboxDecisionLog(entry) }
                 action("Override history") { showInboxOverrideHistory(entry) }
                 if (entry.state == TaskInbox.State.QUEUED) {
