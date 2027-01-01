@@ -3,7 +3,8 @@ package dev.clydevibe.term
 /** Read-only dependency explanations. Depth is the shortest number of links from the task. */
 internal object TaskDependencyImpact {
     data class Link(val id: String, val depth: Int)
-    data class Report(val prerequisites: List<Link>, val dependents: List<Link>)
+    data class Report(val prerequisites: List<Link>, val dependents: List<Link>,
+                      val directBlockers: List<Link>, val rootBlockers: List<Link>)
 
     fun inspect(entries: List<TaskInbox.Entry>, entry: TaskInbox.Entry): Report? {
         if (!TaskInbox.validGraph(entries) || entries.none { it == entry }) return null
@@ -29,6 +30,10 @@ internal object TaskDependencyImpact {
             }
             return result
         }
-        return Report(walk { byId.getValue(it).prerequisites }, walk { reverse[it].orEmpty() })
+        fun incompleteParents(id: String): List<String> = byId.getValue(id).prerequisites
+            .filter { byId.getValue(it).state != TaskInbox.State.COMPLETE }
+        val unresolved = walk(::incompleteParents)
+        return Report(walk { byId.getValue(it).prerequisites }, walk { reverse[it].orEmpty() },
+            unresolved.filter { it.depth == 1 }, unresolved.filter { incompleteParents(it.id).isEmpty() })
     }
 }

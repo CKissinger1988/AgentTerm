@@ -5288,7 +5288,7 @@ jobs:
                 "${link.depth} link(s) · $state · ${task.text.take(100)}"
             }.ifEmpty { "None" }
         AlertDialog.Builder(this).setTitle("Dependency impact")
-            .setView(taskMetadataReviewView("Prerequisites\n${describe(report.prerequisites)}\n\nDependent tasks\n${describe(report.dependents)}\n\nDepth is the shortest path. Only incomplete direct prerequisites block preparation."))
+            .setView(taskMetadataReviewView("Direct blockers\n${describe(report.directBlockers)}\n\nRoot blockers\n${describe(report.rootBlockers)}\n\nPrerequisites\n${describe(report.prerequisites)}\n\nDependent tasks\n${describe(report.dependents)}\n\nDepth is the shortest path. Only incomplete direct prerequisites block preparation."))
             .setPositiveButton("Back") { _, _ -> showTaskInbox() }.show()
     }
 

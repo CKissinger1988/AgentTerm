@@ -356,3 +356,8 @@ Before editing, inspect git status, worktrees, remote state, active claims and t
 - Branch fix/source-map-original-column follows PR #426. Preserve the original UTF-16 column from version-3 mappings and navigate the editor to that column, clamped to the actual line. Both regular and index maps use the same mapping result.
 - Added a mapping test for nonzero original line and column. git diff --check passed. Android CI required. This maps generated positions only, with no claim of rendered pixel or dynamic route mapping.
 - Next: merge #425 and #426 after exact-head CI, then verify this branch. Continue roadmap implementation.
+
+## Task blocker explanations — 2027-01-01
+- Branch feature/task-blocker-explanations follows #427. The dependency preview now distinguishes direct blockers and root blockers by traversing incomplete prerequisites only. Completed prerequisites stop traversal.
+- Added a focused test for incomplete chains and completed intermediates. git diff --check passed. Android CI required.
+- Next: verify and merge the stacked PRs in order. Continue roadmap work. Luna handles reviews and CI monitoring.
