@@ -1198,6 +1198,18 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Install APK" to { reviewAndroidInstall(apk.text.toString().trim(), serial.text.toString().trim()) },
             "Install → launch → screenshot" to { reviewAndroidSmoke(apk.text.toString().trim(), appId.text.toString().trim(), serial.text.toString().trim()) },
             "Launch" to { runAndroidDeviceCommand("launch", appId.text.toString().trim()) },
+            "App status" to {
+                val pinned = serial.text.toString().trim()
+                val packageName = appId.text.toString().trim()
+                if (!pinned.matches(Regex("[A-Za-z0-9._:-]{1,128}")) || pinned.startsWith("-") ||
+                    packageName.length > 255 || !packageName.matches(Regex("[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+"))) {
+                    Toast.makeText(this, "Enter an exact device serial and application ID first.", Toast.LENGTH_LONG).show()
+                } else AlertDialog.Builder(this).setTitle("Review app status query")
+                    .setMessage("Read installation and primary-process presence for $packageName on $pinned (Android user 0)? No launch or logcat will run.")
+                    .setNegativeButton("Cancel", null).setPositiveButton("Query") { _, _ ->
+                        runAndroidDeviceCommand("app-status", pinned, packageName)
+                    }.show()
+            },
             "Logcat" to { runAndroidDeviceCommand("logcat") },
             "Filtered logcat" to {
                 runAndroidDeviceCommand("logcat", logcatFilter.text.toString().trim())
