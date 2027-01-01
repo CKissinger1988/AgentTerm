@@ -17,6 +17,15 @@ internal object TaskInboxStore {
         return runCatching { prefs(context).edit().putString("entries", TaskInbox.encode(existing + imported)).commit() }.getOrDefault(false)
     }
 
+    /** Advance completed recurring requests atomically. Never dispatch to a provider. */
+    @Synchronized
+    fun advanceRepeats(context: Context, now: Long, zone: java.time.ZoneId): Boolean {
+        val entries = load(context) ?: return false
+        val updated = TaskRepeat.advance(entries, now, zone)
+        if (updated == entries) return false
+        return runCatching { prefs(context).edit().putString("entries", TaskInbox.encode(updated)).commit() }.getOrDefault(false)
+    }
+
     @Synchronized
     fun replace(context: Context, expected: TaskInbox.Entry?, replacement: TaskInbox.Entry?): Boolean {
         val entries = load(context) ?: return false
