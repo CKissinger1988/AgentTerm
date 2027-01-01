@@ -1459,10 +1459,6 @@ class EnvironmentWorkbenchActivity : Activity() {
             Toast.makeText(this, "Saved recipe data is malformed or unreadable. No changes were made.", Toast.LENGTH_LONG).show()
             return
         }
-        if (recipes.isEmpty()) {
-            Toast.makeText(this, "No encrypted recipes are saved for this project.", Toast.LENGTH_SHORT).show()
-            return
-        }
         val currentProfile = readRemoteProfile()
         val currentBinding = currentProfile?.let(RemoteTaskRecipePolicy::profileBinding)
         val labels = recipes.map { recipe ->
@@ -1484,16 +1480,144 @@ class EnvironmentWorkbenchActivity : Activity() {
                     return@setItems
                 }
                 AlertDialog.Builder(this).setTitle(recipe.name)
-                    .setItems(arrayOf("Load and review", "Copy to another project", "Delete recipe")) { _, action ->
+                    .setItems(arrayOf("Load and review", "Copy to another project", "Export encrypted recipe", "Delete recipe")) { _, action ->
                         when (action) {
                             0 -> loadSavedRemoteRecipe(recipe)
                             1 -> promptRecipeCopyDestination(recipe)
-                            2 -> deleteRemoteRecipe(recipe)
+                            2 -> exportPortableRecipe(recipe)
+                            3 -> deleteRemoteRecipe(recipe)
                         }
                     }.show()
             }
+            .setNeutralButton("Import encrypted recipe") { _, _ -> importPortableRecipe() }
             .setNegativeButton("Close", null)
             .show()
+    }
+
+    private fun portableRecipeMessage(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    private fun portableRecipeBinding(): String? = runCatching {
+        val root = env.rootfs.canonicalFile
+        val project = projectRoot.canonicalFile
+        if (!project.isDirectory || project != projectRoot.absoluteFile ||
+            (project != root && !project.path.startsWith(root.path + File.separator))) null
+        else RemoteTaskRecipePolicy.projectBinding(project.path)
+    }.getOrNull()
+
+    private fun <T> processPortableRecipe(password: CharArray, operation: (CharArray) -> T?, result: (T?) -> Unit) {
+        val progress = AlertDialog.Builder(this).setTitle("Processing encrypted recipe")
+            .setMessage("Deriving the portable encryption key.")
+            .setNegativeButton("Cancel", null).create()
+        var cancelled = false
+        progress.setOnDismissListener { cancelled = true }
+        progress.show()
+        Thread {
+            val value = try { runCatching { operation(password) }.getOrNull() }
+            finally { password.fill('\u0000') }
+            runOnUiThread {
+                if (cancelled || isFinishing || isDestroyed) return@runOnUiThread
+                progress.setOnDismissListener(null)
+                progress.dismiss()
+                result(value)
+            }
+        }.start()
+    }
+
+    private fun recipePassphrase(title: String, onSubmit: (CharArray) -> Unit) {
+        val input = EditText(this).apply {
+            hint = "Passphrase (16–256 characters)"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSaveEnabled = false
+            filters = arrayOf(android.text.InputFilter.LengthFilter(256))
+        }
+        val dialog = AlertDialog.Builder(this).setTitle(title).setView(input)
+            .setMessage("Use a strong, unique passphrase and transfer it separately. ClydeVibe cannot recover it.")
+            .setNegativeButton("Cancel", null).setPositiveButton("Continue", null).create()
+        dialog.setOnDismissListener { input.text.clear() }
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            if (input.length() < 16) {
+                input.error = "Enter at least 16 characters."
+                return@setOnClickListener
+            }
+            val password = CharArray(input.length()) { input.text[it] }
+            dialog.dismiss()
+            onSubmit(password)
+        }
+    }
+
+    private fun exportPortableRecipe(record: RemoteTaskRecipePolicy.Record) {
+        val profile = readRemoteProfile() ?: return portableRecipeMessage("Enter the matching SSH profile first.")
+        val binding = portableRecipeBinding() ?: return portableRecipeMessage("Local project is unavailable.")
+        val commands = runCatching {
+            if (readRemoteRecipes()?.singleOrNull { it.id == record.id } != record) null
+            else RemoteTaskRecipePolicy.decrypt(record, binding, profile, RemoteTaskRecipeKey.get())
+        }.getOrNull() ?: return portableRecipeMessage("Recipe or profile changed. Review again.")
+        AlertDialog.Builder(this).setTitle("Review encrypted recipe export")
+            .setMessage("Name: ${record.name}\n\n" + commands.joinToString("\n") +
+                "\n\nOnly the name and commands are encrypted for transfer. Commands may contain sensitive values. " +
+                "The SSH profile and local project binding are excluded. No command runs.")
+            .setNegativeButton("Cancel", null).setPositiveButton("Set passphrase") { _, _ ->
+                recipePassphrase("Protect recipe export") { password ->
+                    if (portableRecipeBinding() != binding || readRemoteProfile() != profile ||
+                        readRemoteRecipes()?.singleOrNull { it.id == record.id } != record) {
+                        password.fill('\u0000')
+                        portableRecipeMessage("Recipe or project changed. Nothing was exported.")
+                        return@recipePassphrase
+                    }
+                    processPortableRecipe(password, { PortableRemoteRecipe.seal(PortableRemoteRecipe.Recipe(record.name, commands), profile, it) }) { sealed ->
+                            if (sealed == null || portableRecipeBinding() != binding || readRemoteProfile() != profile ||
+                                readRemoteRecipes()?.singleOrNull { it.id == record.id } != record) {
+                                portableRecipeMessage("Export failed or recipe changed.")
+                            } else {
+                                val share = Intent(Intent.ACTION_SEND).setType("text/plain")
+                                    .putExtra(Intent.EXTRA_TEXT, sealed)
+                                startActivity(Intent.createChooser(share, "Share encrypted recipe"))
+                            }
+                    }
+                }
+            }.show()
+    }
+
+    private fun importPortableRecipe() {
+        val profile = readRemoteProfile() ?: return portableRecipeMessage("Enter the destination SSH profile first.")
+        val binding = portableRecipeBinding() ?: return portableRecipeMessage("Local project is unavailable.")
+        val input = EditText(this).apply {
+            hint = "Paste encrypted recipe"
+            isSaveEnabled = false
+            filters = arrayOf(android.text.InputFilter.LengthFilter(PortableRemoteRecipe.MAX_TEXT + 1))
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Import encrypted recipe")
+            .setView(input).setNegativeButton("Cancel", null).setPositiveButton("Decrypt for review") { _, _ ->
+                val sealed = input.text.toString().trim()
+                if (sealed.length > PortableRemoteRecipe.MAX_TEXT) return@setPositiveButton portableRecipeMessage("Recipe is too large.")
+                recipePassphrase("Unlock recipe for review") { password ->
+                    processPortableRecipe(password, { PortableRemoteRecipe.open(sealed, profile, it) }) { recipe ->
+                            if (recipe == null || portableRecipeBinding() != binding || readRemoteProfile() != profile) {
+                                portableRecipeMessage("Decryption failed or destination changed.")
+                            } else AlertDialog.Builder(this).setTitle("Review imported recipe")
+                                .setMessage("Name: ${recipe.name}\n" + buildRecipePortabilitySummary(projectRoot.canonicalPath, profile, recipe.commands) +
+                                    "\n\nSave a new locally encrypted recipe? No command will run.")
+                                .setNegativeButton("Discard", null).setPositiveButton("Save encrypted recipe") { _, _ ->
+                                    if (portableRecipeBinding() != binding || readRemoteProfile() != profile)
+                                        return@setPositiveButton portableRecipeMessage("Destination changed. Review again.")
+                                    val records = readRemoteRecipes()
+                                    val updated = records?.let { runCatching {
+                                        RemoteTaskRecipePolicy.save(it, recipe.name, binding, profile, recipe.commands,
+                                            System.currentTimeMillis(), RemoteTaskRecipeKey.get())
+                                    }.getOrNull() }
+                                    if (updated == null || readRemoteRecipes() != records || !writeRemoteRecipes(updated))
+                                        portableRecipeMessage("Could not save recipe. Check duplicate name, store capacity or authentication.")
+                                    else portableRecipeMessage("Encrypted recipe imported. No remote command ran.")
+                                }.show()
+                    }
+                }
+            }.create()
+        dialog.setOnDismissListener { input.text.clear() }
+        dialog.show()
     }
 
     private fun loadSavedRemoteRecipe(recipe: RemoteTaskRecipePolicy.Record) {

@@ -63,7 +63,7 @@ internal object WorkflowRecipePreview {
     fun command(task: String): String = when (task) {
         "bundle" -> "clydevibe-android bundle ."
         "build" -> "if command -v clydevibe-test >/dev/null 2>&1; then clydevibe-test build; elif [ -x ./gradlew ]; then ./gradlew assembleDebug; elif [ -f package.json ]; then npm run build; elif [ -f Cargo.toml ]; then cargo build; elif [ -f go.mod ]; then go build ./...; elif [ -f CMakeLists.txt ]; then cmake -S . -B build && cmake --build build; else echo 'No supported build target detected'; exit 2; fi"
-        "test" -> "if command -v clydevibe-test >/dev/null 2>&1; then clydevibe-test test; elif [ -x ./gradlew ]; then ./gradlew test; elif [ -f package.json ]; then npm test; elif [ -f pyproject.toml ] || [ -d tests ]; then python -m pytest; elif [ -f Cargo.toml ]; then cargo test; elif [ -f go.mod ]; then go test ./...; else echo 'No supported test target detected'; exit 2; fi"
+        "test" -> "if command -v clydevibe-test >/dev/null 2>&1; then clydevibe-test test; elif [ -x ./gradlew ]; then ./gradlew test; elif [ -f package.json ]; then npm test; elif [ -f pyproject.toml ] || [ -d tests ]; then python3 -m pytest; elif [ -f Cargo.toml ]; then cargo test; elif [ -f go.mod ]; then go test ./...; else echo 'No supported test target detected'; exit 2; fi"
         else -> "echo 'Unknown IDE task'; exit 2"
     }
 }
