@@ -25,6 +25,7 @@ import dev.clydevibe.term.PendingProfileTransfer
 import dev.clydevibe.term.PortableWorkspaceProfiles
 import dev.clydevibe.term.AgentActivityJournal
 import dev.clydevibe.term.AgentTaskIdentity
+import dev.clydevibe.term.AgentTaskOwnership
 import dev.clydevibe.term.SessionRecoveryPolicy
 import dev.clydevibe.term.TerminalBookmark
 import dev.clydevibe.term.TerminalBookmarkRules
@@ -181,6 +182,17 @@ class TerminalService : Service(), TerminalSession.Listener {
     fun stableSessionProfileId(session: TerminalSession): String? =
         if (session in sessions && !session.userClosed) sessionProfileIds[session] else null
 
+    /** Only running, tracked in-progress sessions are active owners. All updates occur on the UI thread. */
+    private fun taskAssignments(): List<AgentTaskOwnership.Assignment> =
+        sessions.mapNotNull { session ->
+            val profile = stableSessionProfileId(session) ?: return@mapNotNull null
+            AgentTaskOwnership.Assignment(profile, taskLineageId(session), session.taskState,
+                session.isRunning && !session.userClosed)
+        }
+
+    internal fun activeTaskOwners(lineage: String?): Set<String> =
+        AgentTaskOwnership.owners(taskAssignments(), lineage)
+
     /** Local task lineage stays stable across explicit handoffs and state edits. */
     fun taskLineageId(session: TerminalSession): String? =
         if (session.taskTitle != null && session.taskState != AgentTaskState.IDLE)
@@ -219,8 +231,8 @@ class TerminalService : Service(), TerminalSession.Listener {
         state: AgentTaskState,
         notes: String? = null,
         inheritedLineageId: String? = null,
-    ) {
-        if (session !in sessions || !AgentActivityJournal.isAgent(session.kind)) return
+    ): Boolean {
+        if (session !in sessions || session.userClosed || !AgentActivityJournal.isAgent(session.kind)) return false
         val normalizedTitle = title?.trim()?.take(160)?.takeIf { it.isNotEmpty() }
             ?.takeUnless { state == AgentTaskState.IDLE }
         val oldRevision = session.taskUpdatedAtMs
@@ -230,6 +242,11 @@ class TerminalService : Service(), TerminalSession.Listener {
             taskLineageId(session), session.taskTitle, normalizedTitle,
             stableSessionProfileId(session), revision, inheritedLineageId,
         )
+        // Claim before altering task metadata; never dispatch to a conflicting owner.
+        if (normalizedTitle != null && state == AgentTaskState.IN_PROGRESS &&
+            !AgentTaskOwnership.canClaim(taskAssignments(), stableSessionProfileId(session), lineage, session.isRunning)) {
+            return false
+        }
         if (normalizedTitle == null) {
             session.taskTitle = null
             session.taskState = AgentTaskState.IDLE
@@ -244,6 +261,7 @@ class TerminalService : Service(), TerminalSession.Listener {
         saveSessionProfile(session)
         recordAgentEvent(session, AgentActivityJournal.Type.TASK_UPDATED)
         notifySessionsChanged()
+        return true
     }
 
     /** Restore the primary terminal from its stable launch-profile ID. */

@@ -4008,8 +4008,9 @@ jobs:
             (live + pending).filter { it.state != AgentTaskState.IDLE }.sortedByDescending { it.updated }.forEach { row ->
                 val available = row.session?.let { it.isRunning && !it.userClosed } == true
                 val signal = AgentTaskHealth.evaluate(row.state, available, row.updated, now)
+                val owners = svc.activeTaskOwners(row.lineage)
                 val selection = filters[filter.selectedItemPosition.coerceIn(filters.indices)]
-                if (selection != "All tasks" && !(selection == "Needs attention" && signal.attention) &&
+                if (selection != "All tasks" && !(selection == "Needs attention" && (signal.attention || owners.size > 1)) &&
                     selection != row.state.displayLabel) return@forEach
                 val sameTask = stored?.takeIf { it.taskId == row.revision }
                 val history = row.lineage?.let { ProviderFailoverState.decodeAttempted(attempts, it) }.orEmpty()
@@ -4022,6 +4023,12 @@ jobs:
                         appendLine(row.title)
                         appendLine("${row.provider.displayName} · ${row.workspace} · ${row.assigned}")
                         appendLine(signal.label)
+                        appendLine(when {
+                            owners.size > 1 -> "Ownership conflict · review active sessions"
+                            owners.isEmpty() -> "No active claimed owner"
+                            row.session?.let(svc::stableSessionProfileId)?.let { it in owners } == true -> "Active claimed owner"
+                            else -> "Claimed by another session"
+                        })
                         appendLine("Task update: ${AgentTaskHealth.labelAge(row.updated, now)}")
                         appendLine("Checkpoint: $checkpoint")
                         append("Retained attempted providers: " + history.joinToString(", ") { it.displayName }.ifEmpty { "None" })
@@ -4055,7 +4062,7 @@ jobs:
         }
         panel.addView(Button(this).apply { text = "Refresh"; setOnClickListener { render() } })
         panel.addView(TextView(this).apply {
-            text = "Task updates are owner-declared, not proof of progress. Session assignment is not exclusive ownership; provider attempts are retained names, not a full timeline."
+            text = "Task claims control tracked ownership only, not native CLI processes. Task updates are not proof of progress; provider attempts are retained names, not a full timeline."
         })
         render()
         dialog = AlertDialog.Builder(this).setTitle("Task board")
@@ -4346,6 +4353,9 @@ jobs:
                             !target.userClosed && target.taskState != AgentTaskState.COMPLETE &&
                             service?.taskLineageId(target)?.let { handoffTargets(target.kind, it).isNotEmpty() } == true
                         menu.menu.add("Update task state").isEnabled = target.taskTitle != null
+                        menu.menu.add("Claim task").isEnabled = target.taskTitle != null &&
+                            target.taskState !in setOf(AgentTaskState.IDLE, AgentTaskState.COMPLETE, AgentTaskState.IN_PROGRESS) && target.isRunning
+                        menu.menu.add("Release task claim").isEnabled = target.taskState == AgentTaskState.IN_PROGRESS
                         menu.menu.add("Clear task").isEnabled = target.taskTitle != null
                         menu.menu.add("Move to workspace")
                         menu.menu.add("Close session")
@@ -4410,12 +4420,13 @@ jobs:
                                         .setTitle("Track agent task")
                                         .setView(form)
                                         .setNegativeButton("Cancel", null)
-                                        .setPositiveButton("Save") { _, _ ->
+                                        .setPositiveButton("Save & claim") { _, _ ->
                                             val title = taskTitle.text.toString().trim()
                                             if (title.isBlank()) {
                                                 Toast.makeText(this@MainActivity, "Enter a task title.", Toast.LENGTH_SHORT).show()
                                             } else {
-                                                service?.updateAgentTask(target, title, AgentTaskState.IN_PROGRESS, taskNotes.text.toString())
+                                                if (service?.updateAgentTask(target, title, AgentTaskState.IN_PROGRESS, taskNotes.text.toString()) != true)
+                                                    Toast.makeText(this@MainActivity, "Task not claimed. Review the active owner or session availability.", Toast.LENGTH_LONG).show()
                                             }
                                             dialog?.dismiss()
                                             showAgentOperationsCenter()
@@ -4428,12 +4439,31 @@ jobs:
                                     AlertDialog.Builder(this@MainActivity)
                                         .setTitle("Task state · ${target.taskTitle.orEmpty()}")
                                         .setItems(states.map { it.displayLabel }.toTypedArray()) { _, index ->
-                                            service?.updateAgentTask(target, target.taskTitle, states[index], target.taskNotes)
+                                            if (service?.updateAgentTask(target, target.taskTitle, states[index], target.taskNotes) != true)
+                                                Toast.makeText(this@MainActivity, "Task state unchanged. Review the active owner or session availability.", Toast.LENGTH_LONG).show()
                                             dialog?.dismiss()
                                             showAgentOperationsCenter()
                                         }
                                         .setNegativeButton("Cancel", null)
                                         .show()
+                                    true
+                                }
+                                "Claim task", "Release task claim" -> {
+                                    val claim = item.title.toString() == "Claim task"
+                                    AlertDialog.Builder(this@MainActivity)
+                                        .setTitle(if (claim) "Claim task?" else "Release task claim?")
+                                        .setMessage(if (claim)
+                                            "Only one running session may claim this tracked task. This does not submit commands."
+                                        else "The task returns to Needs review. The native CLI keeps running; stop its work yourself before another agent continues.")
+                                        .setNegativeButton("Cancel", null)
+                                        .setPositiveButton(if (claim) "Claim" else "Release") { _, _ ->
+                                            if (service?.updateAgentTask(target, target.taskTitle,
+                                                    if (claim) AgentTaskState.IN_PROGRESS else AgentTaskState.NEEDS_REVIEW,
+                                                    target.taskNotes) != true)
+                                                Toast.makeText(this@MainActivity, "Claim unchanged. Review owner and session state.", Toast.LENGTH_LONG).show()
+                                            dialog?.dismiss()
+                                            showAgentOperationsCenter()
+                                        }.show()
                                     true
                                 }
                                 "Clear task" -> {
@@ -4649,20 +4679,21 @@ jobs:
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("ClydeVibe delegated task", task))
                 val previous = current
+                var dispatched = 0
                 selected.forEach { target ->
-                    if (target.isRunning) {
-                        service?.updateAgentTask(target, task, AgentTaskState.IN_PROGRESS)
+                    if (target.isRunning && service?.updateAgentTask(target, task, AgentTaskState.IN_PROGRESS) == true) {
                         current = target
                         attachCurrent()
                         termView.pasteFromClipboard()
                         termView.sendRaw("\r")
+                        dispatched++
                     }
                 }
                 if (previous?.isRunning == true) {
                     current = previous
                     attachCurrent()
                 }
-                Toast.makeText(this, "Task dispatched to ${selected.size} agent session(s). Switch tabs to compare their work.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Task dispatched to $dispatched of ${selected.size} session(s). Unavailable or conflicting claims were skipped.", Toast.LENGTH_LONG).show()
                 dialog.dismiss()
             }
         }
