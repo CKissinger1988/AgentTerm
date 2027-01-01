@@ -37,6 +37,14 @@ internal object RemoteArtifactTransfer {
 
     data class Preview(val sha256: String, val size: Int)
 
+    /** Advisory local record of a reviewed retrieval. It is not authenticated build provenance. */
+    data class Provenance(
+        val remotePath: String,
+        val projectBinding: String,
+        val profileBinding: String,
+        val retrievedAtMs: Long,
+    )
+
     data class Transfer(val sha256: String, val size: Int, val bytes: ByteArray) {
         override fun equals(other: Any?): Boolean = other is Transfer &&
             sha256 == other.sha256 && size == other.size && bytes.contentEquals(other.bytes)
@@ -196,7 +204,42 @@ finally:
         root.isDirectory && root.absoluteFile == root.canonicalFile
     }.getOrDefault(false)
 
-    fun save(root: File, requestedName: String, transfer: Transfer): Result<File> = runCatching {
+    fun provenanceFileName(requestedName: String): String = "$requestedName.provenance.json"
+
+    fun provenanceText(requestedName: String, transfer: Transfer, provenance: Provenance): String {
+        require(validName(requestedName)) { "Enter a simple file name of at most 128 letters, digits, dots, underscores or hyphens." }
+        require(hashPattern.matches(transfer.sha256) && transfer.size in 0..MAX_BYTES) { "Transfer digest changed." }
+        val segments = provenance.remotePath.split('/')
+        require(eligible(segments) && provenance.remotePath.length <= 1024) { "Remote artifact path is not eligible." }
+        require(hashPattern.matches(provenance.projectBinding) && hashPattern.matches(provenance.profileBinding)) {
+            "Artifact provenance binding is invalid."
+        }
+        require(provenance.retrievedAtMs > 0L) { "Artifact provenance time is invalid." }
+        fun quote(value: String) = buildString {
+            append('"')
+            value.forEach { ch ->
+                when (ch) {
+                    '\\' -> append("\\\\")
+                    '"' -> append("\\\"")
+                    else -> append(ch)
+                }
+            }
+            append('"')
+        }
+        return "{" +
+            "\"schema\":1," +
+            "\"localName\":${quote(requestedName)}," +
+            "\"remotePath\":${quote(provenance.remotePath)}," +
+            "\"size\":${transfer.size}," +
+            "\"sha256\":${quote(transfer.sha256)}," +
+            "\"retrievedAtMs\":${provenance.retrievedAtMs}," +
+            "\"projectBinding\":${quote(provenance.projectBinding)}," +
+            "\"profileBinding\":${quote(provenance.profileBinding)}," +
+            "\"advisory\":true" +
+            "}\n"
+    }
+
+    fun save(root: File, requestedName: String, transfer: Transfer, provenance: Provenance? = null): Result<File> = runCatching {
         require(validName(requestedName)) { "Enter a simple file name of at most 128 letters, digits, dots, underscores or hyphens." }
         require(transfer.bytes.size == transfer.size && transfer.bytes.size <= MAX_BYTES) { "Transfer is larger than the limit." }
         require(digest(transfer.bytes) == transfer.sha256) { "Transfer digest changed." }
@@ -224,6 +267,14 @@ finally:
         }
         val destination = File(directory, requestedName)
         val path = destination.toPath()
+        val provenancePath = provenance?.let {
+            val file = File(directory, provenanceFileName(requestedName))
+            require(!file.exists() && !Files.isSymbolicLink(file.toPath())) {
+                "An artifact provenance record already exists for that name."
+            }
+            provenanceText(requestedName, transfer, it)
+            file
+        }
         // Create and write using the same file descriptor; never reopen an existing destination for writing.
         var identity: Any? = null
         try {
@@ -253,6 +304,45 @@ finally:
                 if (current.isRegularFile && current.fileKey() == identity) Files.deleteIfExists(path)
             }
             throw failure
+        }
+        if (provenance != null && provenancePath != null) {
+            val recordPath = provenancePath.toPath()
+            var recordIdentity: Any? = null
+            try {
+                val text = provenanceText(requestedName, transfer, provenance)
+                val bytes = text.toByteArray(Charsets.UTF_8)
+                FileChannel.open(recordPath, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE,
+                    StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { channel ->
+                    recordIdentity = Files.readAttributes(recordPath, BasicFileAttributes::class.java,
+                        LinkOption.NOFOLLOW_LINKS).fileKey()
+                    val data = ByteBuffer.wrap(bytes)
+                    while (data.hasRemaining()) channel.write(data)
+                    channel.force(true)
+                    require(channel.size() == bytes.size.toLong()) { "Artifact provenance record did not match." }
+                    channel.position(0)
+                    val saved = ByteBuffer.allocate(bytes.size)
+                    while (saved.hasRemaining() && channel.read(saved) >= 0) { /* bounded by declared size */ }
+                    require(!saved.hasRemaining() && saved.array().contentEquals(bytes)) {
+                        "Artifact provenance record did not match."
+                    }
+                    require(Files.isRegularFile(recordPath, LinkOption.NOFOLLOW_LINKS) &&
+                        provenancePath.canonicalFile == provenancePath.absoluteFile &&
+                        (recordIdentity == null || recordIdentity == Files.readAttributes(recordPath,
+                            BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey())) {
+                        "Artifact provenance path changed while saving."
+                    }
+                }
+            } catch (failure: Throwable) {
+                if (recordIdentity != null) runCatching {
+                    val current = Files.readAttributes(recordPath, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                    if (current.isRegularFile && current.fileKey() == recordIdentity) Files.deleteIfExists(recordPath)
+                }
+                if (identity != null) runCatching {
+                    val current = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                    if (current.isRegularFile && current.fileKey() == identity) Files.deleteIfExists(path)
+                }
+                throw failure
+            }
         }
         destination
     }
