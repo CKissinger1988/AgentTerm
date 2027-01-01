@@ -5121,8 +5121,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 val missing = RunEnvironmentObservation.missingRequired(requiredTools, sample)
                 if (sample != null && missing.isEmpty()) proceed()
                 else if (sample != null) AlertDialog.Builder(this).setTitle("Required tools unavailable")
-                    .setMessage("System versions were unavailable for: ${missing.joinToString()}. " +
-                        "Project PATH may differ. Review before continuing.")
+                    .setMessage("Required tools were missing or unknown on the IDE command PATH: ${missing.joinToString()}. " +
+                        "Executable behavior remains unverified. Review before continuing.")
                     .setNegativeButton("Stop", null).setPositiveButton("Continue once") { _, _ ->
                         if (taskLaunchEpoch == epoch && projectRoot.absolutePath == root && activeTaskName == null &&
                             !isFinishing && !isDestroyed) proceed()

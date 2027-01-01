@@ -391,3 +391,7 @@ Before editing, inspect git status, worktrees, remote state, active claims and t
 ## Refresh managed runtime helper — 2027-01-01
 - Existing installations only apply managed rootfs assets through Installer, which is gated by the runtime marker. Bumped runtime install revision 16 to 17 so an app update refreshes the helper containing the new tool-version operation. The installer preserves the existing Ubuntu rootfs and user data while refreshing PRoot and managed glue.
 - Android upgrade and physical device validation remain required. git diff --check passed.
+
+## Project command PATH readiness — 2027-01-01
+- Branch feature/project-path-tool-readiness follows #435. The bounded helper now records name presence on the IDE command PATH without executing PATH-resolved tools or retaining paths. Required-tool checks use this observation. System versions remain separate and legacy observations have unknown PATH state.
+- Python helper suite passed 4 tests and git diff --check passed. Kotlin tests cover legacy and new observations and persistence. Android CI required.

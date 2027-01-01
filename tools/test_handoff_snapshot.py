@@ -15,9 +15,12 @@ class SnapshotTests(unittest.TestCase):
         run = subprocess.run([sys.executable, "-I", str(HELPER), "--tool-versions"],
                              cwd=self.repo, capture_output=True, check=True)
         prefix, payload = run.stdout.decode().strip().split(" ", 1)
-        self.assertEqual("CV_TOOL_VERSIONS_1", prefix)
-        versions = json.loads(payload)
+        self.assertEqual("CV_TOOL_VERSIONS_2", prefix)
+        observation = json.loads(payload)
+        versions = observation["versions"]
         self.assertEqual({"python", "git", "node", "go", "cargo", "rustc", "java"}, set(versions))
+        self.assertEqual(set(versions), set(observation["path"]))
+        self.assertTrue(all(value is None or isinstance(value, bool) for value in observation["path"].values()))
         import re
         self.assertTrue(all(value is None or re.fullmatch(r"[0-9]{1,5}[.][0-9]{1,5}(?:[.][0-9]{1,5})?", value)
                             for value in versions.values()))

@@ -57,6 +57,7 @@ def git(*args, limit=LIMIT):
 def tool_versions():
     # Fixed system locations, isolated working directory and environment. Never return raw output.
     import json
+    import shutil
     probes = {"git": ("git", "--version"), "node": ("node", "--version"),
               "go": ("go", "version"), "cargo": ("cargo", "--version"),
               "rustc": ("rustc", "--version"), "java": ("java", "-version")}
@@ -78,7 +79,11 @@ def tool_versions():
             except (OSError, ValueError, subprocess.SubprocessError):
                 pass
             break
-    print("CV_TOOL_VERSIONS_1", json.dumps(versions, separators=(",", ":")))
+    # Resolve names in the inherited project PATH without executing those files or returning paths.
+    search_path = os.environ.get("PATH")
+    presence = {name: bool(shutil.which("python3" if name == "python" else name, path=search_path)) if search_path else None
+                for name in versions}
+    print("CV_TOOL_VERSIONS_2", json.dumps({"versions": versions, "path": presence}, separators=(",", ":")))
 
 
 def digest(data):
