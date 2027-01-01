@@ -69,6 +69,7 @@ import dev.clydevibe.term.TaskOverrideHistory
 import dev.clydevibe.term.TaskDecisionLog
 import dev.clydevibe.term.PortableTaskMetadata
 import dev.clydevibe.term.TaskRecoveryBundle
+import dev.clydevibe.term.CheckpointRecoveryDrill
 import dev.clydevibe.term.TaskIntake
 import dev.clydevibe.term.TaskReadiness
 import dev.clydevibe.term.TaskInboxStore
@@ -4189,6 +4190,42 @@ jobs:
             }.show()
     }
 
+    private fun showCheckpointRecoveryDrill() {
+        val svc = service ?: return
+        val retained = ProviderFailoverState.retainedCheckpoints(
+            handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null)).values.sortedByDescending { it.savedAtMs }
+        if (retained.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("Checkpoint recovery drill")
+                .setMessage("No retained checkpoints are available. Save an owner-reviewed handoff preview first.")
+                .setPositiveButton("Back") { _, _ -> showAgentOperationsCenter() }.show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Select checkpoint for isolated review")
+            .setItems(retained.map { checkpoint ->
+                "${checkpoint.sourceKind?.displayName ?: "Unknown provider"} · " +
+                    AgentTaskHealth.labelAge(checkpoint.savedAtMs, System.currentTimeMillis()) + " · " +
+                    checkpoint.fields[ProviderFailoverCheckpoint.Field.GOAL].orEmpty().take(100)
+            }.toTypedArray()) { _, index ->
+                val selected = retained[index]
+                val current = ProviderFailoverState.checkpointForTask(
+                    handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null), selected.taskId)
+                val live = svc.sessions.filter { it.taskTitle != null && !it.userClosed }.mapNotNull {
+                    AgentTaskIdentity.create(svc.stableSessionProfileId(it), it.taskUpdatedAtMs)
+                }.toSet()
+                val saved = svc.recoveryProfiles().filter { it.taskTitle != null }.mapNotNull {
+                    AgentTaskIdentity.create(it.id, it.taskUpdatedAtMs)
+                }.toSet()
+                val preview = CheckpointRecoveryDrill.open(selected, current, live, saved, System.currentTimeMillis())
+                if (preview == null) {
+                    Toast.makeText(this, "Checkpoint changed or invalid. Select again.", Toast.LENGTH_LONG).show()
+                    showCheckpointRecoveryDrill()
+                } else AlertDialog.Builder(this).setTitle("Recovery drill · isolated review")
+                    .setView(taskMetadataReviewView(CheckpointRecoveryDrill.describe(preview)))
+                    .setNegativeButton("Back") { _, _ -> showCheckpointRecoveryDrill() }
+                    .setPositiveButton("Close preview") { _, _ -> showAgentOperationsCenter() }.show()
+            }.setNegativeButton("Back") { _, _ -> showAgentOperationsCenter() }.show()
+    }
+
     private fun editTaskAttention() {
         val prefs = dev.clydevibe.service.TaskAttentionPreferences(this)
         val saved = prefs.load()
@@ -5417,6 +5454,15 @@ jobs:
             setTextColor(0xff8bd5ff.toInt())
             isFocusable = true
             setOnClickListener { dialog?.dismiss(); showTaskBoard() }
+        })
+        panel.addView(TextView(this).apply {
+            text = "Checkpoint recovery drill"
+            textSize = 13f
+            minHeight = (48 * dp).toInt()
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(0xff8bd5ff.toInt())
+            isFocusable = true
+            setOnClickListener { dialog?.dismiss(); showCheckpointRecoveryDrill() }
         })
         panel.addView(TextView(this).apply {
             text = "Task attention notifications"
