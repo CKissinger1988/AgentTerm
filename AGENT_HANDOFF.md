@@ -121,7 +121,7 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Preview source mapping audit
 
-- PR #385, branch fix/source-map-position-audit follows #384; exact head 2282a7d5cd60becddedee3f3ffd68406a551101b, CI 53162935413 in progress. Claim: SourceMapV3Mapping.kt, PreviewSourceNavigation.kt, targeted mapping tests, roadmap and this handoff.
+- PR #385, branch fix/source-map-position-audit follows #384; exact head 2282a7d5cd60becddedee3f3ffd68406a551101b, CI 53162935413 passed, merged 84d464b613efa49296fbbd0ff4315c477c9663fa with exact tree 1a20962b93d5d20db9d8c68f8905f70bf9ec0a2b verified on main. Released claim: SourceMapV3Mapping.kt, PreviewSourceNavigation.kt, targeted mapping tests, roadmap and this handoff.
 - Generated-only segments now clear earlier mappings rather than falsely attributing unmapped output to source. Reject integer overflow, negative and ambiguous generated positions, invalid cumulative source/name/line/column indices, malformed delimiters and nonnumeric version fields. All local map reads are bounded throughout and require stable regular files. Existing guarded source and index-section resolution remains in place.
 - Added focused tests for unmapped spans, malformed and overflowing mappings. Diff check passed; exact Android CI required. General rendered preview coordinate mapping and hardware acceptance remain open.
 
@@ -140,10 +140,17 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Project snapshot and manifest reader audit
 
-- Branch fix/project-snapshot-audit follows #387. Claim: SnapshotRestorePreview.kt, ProjectIdeActivity.kt, ProjectIntelligence.kt, focused snapshot tests, roadmap and this handoff.
+- PR #388, branch fix/project-snapshot-audit follows #387; exact head 46fde8b821a818b063b09eea9b3abeb9e65f4598, CI 53163542657 in progress. Claim: SnapshotRestorePreview.kt, ProjectIdeActivity.kt, ProjectIntelligence.kt, focused snapshot tests, roadmap and this handoff.
 - Snapshot creation rejects linked project/storage ancestors and storage within the project, checks storage identity, refuses existing archive/sidecar paths, clears inherited TAR_OPTIONS, and publishes archive and advisory metadata using exclusive same-filesystem links (never overwrites). Restore rejects linked parent ancestors and checks parent identity before extraction and promotion. Completion failures now honestly instruct inspection before retrying; a crash after promotion can leave a valid destination. Metadata reads are bounded through the actual read. Not a guarantee against concurrent malicious directory replacement; pause other workspace writers.
 - Project intelligence run-target and dependency scans now use bounded stable regular-file reads rather than size check followed by unbounded readText.
 - Extracted exact embedded Python host fixture passed normal creation/restoration, archive and sidecar collisions, linked storage/restore parent and nested storage rejection. Added Android unit test coverage; diff check passed. Exact Android CI and PRoot/device acceptance required. A completed archive may lack advisory metadata if interrupted between exclusive publications; no replay or automatic deletion.
+
+## Roadmap implementation: workspace resource context
+
+- Branch feature/workspace-resource-context follows #388. Claim: WorkspaceResourceContext.kt, MainActivity.kt, ProjectIdeActivity.kt, focused tests, roadmap and this handoff.
+- Read-only Android host context shows actual filesystem free/total, system RAM available/total, Android low-memory flag and kernel CPU pressure (10-second some stall) when exposed. CPU data is read directly by Android, never from synthetic Ubuntu /proc mounts. Restricted/missing values remain unavailable; no process inspection or root permission.
+- Agent Operations Center and IDE build/test expose current readings; IDE-managed task runs retain before/after samples within exact existing private run records and display context in failure triage and run details. Historical records migrate without invented readings. Explicitly distinguish host-wide instantaneous samples from individual provider consumption, peaks and cause of failure. No background polling, network, or logs.
+- Deterministic tests cover bounded CPU parsing, unavailable data, strict numeric storage, invalid inputs and retained record round-trip. Diff check passed; exact Android CI required. Per-agent resources, active sampling, baseline comparison and Galaxy validation remain required.
 
 ## Handoff procedure
 
