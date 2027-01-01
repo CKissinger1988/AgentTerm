@@ -5385,6 +5385,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             if (entry.workflowLink != null) addView(actionItem("Workflow execution evidence") { showWorkflowEvidence(entry) })
+            addView(actionItem("Cross-task diagnostic graph") { showCrossTaskDiagnosticGraph() })
             if (links.isNotEmpty()) addView(actionItem("Compare linked runs (${links.size})") {
                 val runs = links.map { history[it] }
                 val labels = runs.mapIndexed { position, run ->
@@ -5415,6 +5416,49 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 }.setNegativeButton("Close", null).show()
         }
         builder.show()
+    }
+
+    private fun showCrossTaskDiagnosticGraph() {
+        val root = projectRoot
+        val history = taskHistory.toList()
+        val progress = AlertDialog.Builder(this).setTitle("Comparing retained task logs")
+            .setMessage("Looking for exact shared diagnostic clues. No tasks are running.")
+            .setNegativeButton("Cancel", null).show()
+        Thread {
+            val graph = CrossTaskDiagnosticGraph.graph(history.map {
+                CrossTaskDiagnosticGraph.Run(it.id, it.task, it.status, it.exitCode, it.output)
+            })
+            val message = graph.render()
+            runOnUiThread {
+                if (isFinishing || isDestroyed || !progress.isShowing) return@runOnUiThread
+                progress.dismiss()
+                if (projectRoot != root || taskHistory.toList() != history) {
+                    Toast.makeText(this, "Task history changed. Open the graph again.", Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                val report = TextView(this).apply {
+                    text = message
+                    setTextIsSelectable(true)
+                    textSize = 12f
+                    typeface = Typeface.MONOSPACE
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Cross-task diagnostic graph")
+                    .setView(ScrollView(this).apply { addView(report) })
+                    .setNegativeButton("Close", null)
+                if (graph.runs.isNotEmpty()) dialog.setPositiveButton("Inspect run") { _, _ ->
+                    val labels = graph.runs.mapIndexed { index, run -> "${index + 1}. ${WorkflowRecipe.label(run.task)} · ${run.id.take(8)}" }
+                    AlertDialog.Builder(this).setTitle("Inspect retained failure")
+                        .setItems(labels.toTypedArray()) { _, index ->
+                            val selected = history.singleOrNull { it.id == graph.runs[index].id }
+                            if (selected != null && projectRoot == root && taskHistory.count { it.id == selected.id } == 1 &&
+                                taskHistory.any { it == selected }) showTaskLogTriage(selected)
+                            else Toast.makeText(this, "Run is no longer retained or changed.", Toast.LENGTH_LONG).show()
+                        }.setNegativeButton("Back", null).show()
+                }
+                dialog.show()
+            }
+        }.start()
     }
 
     private fun copyTaskDiagnosis(failed: TaskHistoryEntry) {
