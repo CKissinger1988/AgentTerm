@@ -164,4 +164,25 @@ class VoiceCommandRouterTest {
         assertNull(VoiceCommandRouter.wakeTail("I said hey Clyde yesterday"))
         assertNull(VoiceCommandRouter.wakeTail("Hey Clydebot"))
     }
+    @Test fun agentNavigationIsExactAndDoesNotRouteMutations() {
+        val routes = mapOf("open task board" to "task_board", "show task inbox" to "task_inbox",
+            "show provider status" to "provider_status", "open failover rehearsal" to "failover_simulation",
+            "open agent center" to "agent_center")
+        val handoffs = dev.clydevibe.ui.ExternalLaunchReview.VoiceHandoffs()
+        routes.forEach { (phrase, route) ->
+            val action = VoiceCommandRouter.parse("Hey Clyde, $phrase")
+            assertEquals(route, VoiceCommandRouter.agentNavigationRoute(action))
+            assertNull(VoiceCommandRouter.ideRoute(action))
+            val token = handoffs.issue(route, 100)
+            org.junit.Assert.assertNotNull(token)
+            org.junit.Assert.assertTrue(handoffs.consume(token, route, 101))
+            org.junit.Assert.assertFalse(handoffs.consume(token, route, 102))
+        }
+        for (phrase in listOf("submit task", "prepare task", "override deadline", "refresh provider status",
+                "run failover now", "delete task", "dictate open task inbox", "open task inbox and dispatch")) {
+            assertNull(VoiceCommandRouter.agentNavigationRoute(VoiceCommandRouter.parse(phrase)))
+        }
+        val token = handoffs.issue("task_inbox", 100)
+        org.junit.Assert.assertFalse(handoffs.consume(token, "new_shell", 101))
+    }
 }

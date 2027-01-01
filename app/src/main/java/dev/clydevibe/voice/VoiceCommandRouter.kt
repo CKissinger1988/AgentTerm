@@ -3,7 +3,7 @@ package dev.clydevibe.voice
 /** Allow-listed voice actions; unrecognized speech remains ordinary dictation. */
 object VoiceCommandRouter {
     enum class Action {
-        OPEN_IDE, OPEN_OBD, OPEN_ANDROID_DEVICE, OPEN_AGENT_CENTER, OPEN_DATABASE_WORKBENCH, OPEN_API_WORKBENCH, OPEN_ENVIRONMENT_WORKBENCH, OPEN_LINUX_DESKTOP, OPEN_SPLIT_TERMINAL, START_ANDROID_LOGCAT_STREAM, STOP_ANDROID_LOGCAT_STREAM, OPEN_EXTERNAL_DEVICES, OPEN_SETTINGS, SHOW_SHORTCUTS,
+        OPEN_IDE, OPEN_OBD, OPEN_ANDROID_DEVICE, OPEN_AGENT_CENTER, OPEN_TASK_BOARD, OPEN_TASK_INBOX, OPEN_PROVIDER_STATUS, OPEN_FAILOVER_SIMULATION, OPEN_DATABASE_WORKBENCH, OPEN_API_WORKBENCH, OPEN_ENVIRONMENT_WORKBENCH, OPEN_LINUX_DESKTOP, OPEN_SPLIT_TERMINAL, START_ANDROID_LOGCAT_STREAM, STOP_ANDROID_LOGCAT_STREAM, OPEN_EXTERNAL_DEVICES, OPEN_SETTINGS, SHOW_SHORTCUTS,
         NEW_OPENCODE, NEW_CODEX, NEW_CLAUDE, NEW_GROK, NEW_FREEBUFF, NEW_SHELL, BUILD_HELP, TEST_HELP, STOP_LISTENING,
         READ_LIVE_DATA, READ_VIN, READ_READINESS, READ_STORED_CODES, READ_PENDING_CODES,
         READ_PERMANENT_CODES, CLEAR_CODES, START_DATA_LOG, STOP_DATA_LOG, START_LIVE_MONITOR, STOP_LIVE_MONITOR, OPEN_CALIBRATION, DISCOVER_SUPPORTED_PIDS, READ_FREEZE_FRAME,
@@ -15,6 +15,16 @@ object VoiceCommandRouter {
     }
 
     /** The same stable project route is used by terminal, wake and push-to-talk input. */
+    /** Global navigation only; these routes must not start provider or task operations. */
+    internal fun agentNavigationRoute(action: Action?): String? = when (action) {
+        Action.OPEN_AGENT_CENTER -> "agent_center"
+        Action.OPEN_TASK_BOARD -> "task_board"
+        Action.OPEN_TASK_INBOX -> "task_inbox"
+        Action.OPEN_PROVIDER_STATUS -> "provider_status"
+        Action.OPEN_FAILOVER_SIMULATION -> "failover_simulation"
+        else -> null
+    }
+
     fun ideRoute(action: Action?): String? = when (action) {
         Action.OPEN_COMMAND_PALETTE -> "command_palette"
         Action.OPEN_PROJECT_FILES -> "files"
@@ -179,6 +189,10 @@ object VoiceCommandRouter {
             text in setOf("open environment workbench", "show environment workbench", "open toolchains", "manage developer tools", "check linux environment", "open remote workbench", "open remote development", "browse remote project") -> Action.OPEN_ENVIRONMENT_WORKBENCH
             text in setOf("open linux desktop", "show linux desktop", "start lxqt", "open lxqt", "open lxqt desktop", "launch desktop") -> Action.OPEN_LINUX_DESKTOP
             text in setOf("split terminal", "open split terminal", "show split terminal", "open second terminal", "show second terminal", "split terminals") -> Action.OPEN_SPLIT_TERMINAL
+            text in setOf("open task board", "show task board", "show agent task board") -> Action.OPEN_TASK_BOARD
+            text in setOf("open task inbox", "show task inbox", "show queued requests") -> Action.OPEN_TASK_INBOX
+            text in setOf("open provider status", "show provider status", "open local provider status") -> Action.OPEN_PROVIDER_STATUS
+            text in setOf("open failover simulation", "show failover rehearsal", "open failover rehearsal") -> Action.OPEN_FAILOVER_SIMULATION
             text in setOf("open agent center", "show agent center", "open agent operations center", "show agent operations", "open vibe coding command center") -> Action.OPEN_AGENT_CENTER
             text in setOf("open android device testing", "show android devices", "open device testing", "show device panel", "open adb devices") -> Action.OPEN_ANDROID_DEVICE
             text in setOf("start logcat stream", "stream android logcat", "start live logcat", "start device logcat", "stream device logs") -> Action.START_ANDROID_LOGCAT_STREAM

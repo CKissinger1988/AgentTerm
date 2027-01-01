@@ -8,6 +8,7 @@ import android.content.Intent
 import android.widget.Toast
 import dev.clydevibe.MainActivity
 import dev.clydevibe.ui.KeyboardShortcutBindings
+import dev.clydevibe.ui.ExternalLaunchReview
 import dev.clydevibe.env.AgentProfileStore
 import dev.clydevibe.env.AppEnv
 import dev.clydevibe.env.SessionKind
@@ -58,7 +59,14 @@ internal class WorkbenchWakeNavigation(private val activity: Activity, private v
                         .putExtra(ProjectIdeActivity.EXTRA_VOICE_TEXT, tail)
                 }
             }
-            val target = when (action) {
+            val agentRoute = VoiceCommandRouter.agentNavigationRoute(action)
+            val target = if (agentRoute != null) {
+                Intent(activity, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra(ExternalLaunchReview.EXTRA_VOICE_ACTION, agentRoute)
+                    .putExtra(ExternalLaunchReview.EXTRA_INTERNAL_VOICE_TOKEN,
+                        ExternalLaunchReview.voiceHandoffs.issue(agentRoute, android.os.SystemClock.elapsedRealtime()))
+            } else when (action) {
                 VoiceCommandRouter.Action.OPEN_IDE -> ide()
                 VoiceCommandRouter.Action.OPEN_ENVIRONMENT_WORKBENCH -> path?.let { Intent(activity, EnvironmentWorkbenchActivity::class.java).putExtra(EnvironmentWorkbenchActivity.EXTRA_PROJECT, it) }
                 VoiceCommandRouter.Action.OPEN_API_WORKBENCH -> projectPath?.let { Intent(activity, ApiWorkbenchActivity::class.java).putExtra(ApiWorkbenchActivity.EXTRA_PROJECT, it) }
@@ -66,8 +74,6 @@ internal class WorkbenchWakeNavigation(private val activity: Activity, private v
                 VoiceCommandRouter.Action.OPEN_LINUX_DESKTOP -> Intent(activity, LinuxDesktopActivity::class.java)
                 VoiceCommandRouter.Action.OPEN_OBD -> Intent(activity, ObdWorkbenchActivity::class.java)
                 VoiceCommandRouter.Action.OPEN_CALIBRATION -> Intent(activity, CalibrationWorkbenchActivity::class.java)
-                VoiceCommandRouter.Action.OPEN_AGENT_CENTER -> Intent(activity, MainActivity::class.java)
-                    .putExtra(ProjectIdeActivity.EXTRA_OPEN_COMMAND_CENTER, true)
                 VoiceCommandRouter.Action.NEW_SHELL -> path?.let { session(SessionKind.SHELL, it) }
                 VoiceCommandRouter.Action.NEW_CODEX -> path?.let { session(SessionKind.CODEX, it) }
                 VoiceCommandRouter.Action.NEW_CLAUDE -> path?.let { session(SessionKind.CLAUDE, it) }

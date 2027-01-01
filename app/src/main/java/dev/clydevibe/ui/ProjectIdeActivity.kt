@@ -315,6 +315,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     /** Wake and push-to-talk share one router; recognized commands never become editor text. */
     private fun handleEditorVoiceText(spoken: String): Boolean {
         val action = VoiceCommandRouter.parse(spoken)
+        VoiceCommandRouter.agentNavigationRoute(action)?.let {
+            dispatchMainVoiceAction(it)
+            return false
+        }
         VoiceCommandRouter.ideRoute(action)?.let { route ->
             runVoiceIdeAction(route, spoken)
             return false
@@ -331,7 +335,6 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             VoiceCommandRouter.Action.OPEN_SPLIT_TERMINAL -> showSplitTerminalDock()
             VoiceCommandRouter.Action.OPEN_OBD -> startActivity(Intent(this, ObdWorkbenchActivity::class.java))
             VoiceCommandRouter.Action.OPEN_CALIBRATION -> startActivity(Intent(this, dev.clydevibe.obd.CalibrationWorkbenchActivity::class.java))
-            VoiceCommandRouter.Action.OPEN_AGENT_CENTER -> dispatchMainVoiceAction("agent_center")
             VoiceCommandRouter.Action.OPEN_EXTERNAL_DEVICES -> dispatchMainVoiceAction("external_devices")
             VoiceCommandRouter.Action.OPEN_SETTINGS -> dispatchMainVoiceAction("settings")
             VoiceCommandRouter.Action.SHOW_SHORTCUTS -> dispatchMainVoiceAction("shortcuts")
