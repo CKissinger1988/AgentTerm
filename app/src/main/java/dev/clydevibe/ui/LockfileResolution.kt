@@ -23,7 +23,25 @@ internal object LockfileResolution {
         GO("Go", "go.mod", "go.sum",
             "GOWORK=off GOTOOLCHAIN=local go mod tidy", listOf("go.work", "go.work.sum")),
         UV("uv", "pyproject.toml", "uv.lock",
-            "uv lock --no-build", listOf("uv.toml", ".python-version"))
+            "uv lock --no-build", listOf("uv.toml", ".python-version")),
+        POETRY("Poetry", "pyproject.toml", "poetry.lock",
+            "case \"\$(poetry --no-plugins --version)\" in \"Poetry (version 2.\"*) poetry --no-plugins -C \"\$PWD\" lock ;; " +
+                "\"Poetry (version 1.8.\"*) poetry --no-plugins -C \"\$PWD\" lock --no-update ;; *) echo 'Supported Poetry versions: 1.8 or 2.x'; exit 2 ;; esac",
+            listOf("poetry.toml", ".python-version", "uv.lock", "pdm.lock")),
+        PDM("PDM", "pyproject.toml", "pdm.lock",
+            "pdm lock -p \"\$PWD\" -L \"\$PWD/pdm.lock\" --skip=:all",
+            listOf("pdm.toml", ".pdm-python", ".python-version", "poetry.lock", "uv.lock")),
+        PIPENV("Pipenv", "Pipfile", "Pipfile.lock",
+            "PIPENV_PIPFILE=\"\$PWD/Pipfile\" PIPENV_DONT_LOAD_ENV=1 pipenv lock",
+            listOf(".python-version")),
+        YARN("Yarn Modern", "package.json", "yarn.lock",
+            "case \"\$(YARN_IGNORE_PATH=1 yarn --version)\" in [2-9].*) YARN_IGNORE_PATH=1 YARN_ENABLE_IMMUTABLE_INSTALLS=false yarn install --mode=update-lockfile ;; " +
+                "*) echo 'Yarn Modern 2–9 required'; exit 2 ;; esac",
+            listOf(".yarnrc.yml", ".yarnrc", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "bun.lock", "bun.lockb")),
+        BUN("Bun", "package.json", "bun.lock",
+            "case \"\$(bun --version)\" in 1.[2-9].*|1.[1-9][0-9].*|[2-9].*) bun install --lockfile-only --ignore-scripts ;; " +
+                "*) echo 'Supported Bun versions: 1.2–1.99 or 2–9'; exit 2 ;; esac",
+            listOf("bunfig.toml", ".npmrc", "bun.lockb", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock"))
     }
 
     data class Snapshot(val root: String, val ecosystem: Ecosystem, val files: Map<String, String?>)
@@ -36,6 +54,8 @@ internal object LockfileResolution {
         if (ecosystem != Ecosystem.COMPOSER) {
             val ancestorMarkers = when (ecosystem) {
                 Ecosystem.PNPM -> listOf("package.json", "pnpm-workspace.yaml")
+                Ecosystem.YARN -> listOf("package.json", "yarn.lock", ".yarnrc.yml")
+                Ecosystem.BUN -> listOf("package.json", "bun.lock", "bun.lockb", "bunfig.toml")
                 Ecosystem.DENO -> listOf("deno.json", "deno.jsonc")
                 Ecosystem.GO -> listOf("go.mod", "go.work")
                 else -> listOf(ecosystem.manifest)
@@ -62,6 +82,8 @@ internal object LockfileResolution {
         if (ecosystem == Ecosystem.NPM) require(ecosystem.config.drop(1).all { files[it] == null })
         if (ecosystem == Ecosystem.PNPM) require(ecosystem.config.drop(4).all { files[it] == null })
         if (ecosystem == Ecosystem.DENO) require(files["deno.jsonc"] == null)
+        if (ecosystem == Ecosystem.YARN || ecosystem == Ecosystem.BUN) require(ecosystem.config.drop(2).all { files[it] == null })
+        if (ecosystem == Ecosystem.POETRY || ecosystem == Ecosystem.PDM) require(ecosystem.config.takeLast(2).all { files[it] == null })
         Snapshot(root.path, ecosystem, files)
     }.getOrNull()
 
@@ -75,6 +97,11 @@ internal object LockfileResolution {
             Ecosystem.GO -> "go mod tidy may update both go.mod and go.sum and download modules."
             Ecosystem.PNPM -> "pnpm may also update package.json. Lifecycle scripts and pnpmfile hooks are disabled."
             Ecosystem.UV -> "uv blocks source distribution builds where supported. First-party or editable build backends may still execute code."
+            Ecosystem.POETRY -> "Poetry 1.8/2.x locks without syncing dependencies; source metadata resolution may execute build backends."
+            Ecosystem.PDM -> "PDM locks without syncing and skips documented hooks. Source metadata may execute build backends."
+            Ecosystem.PIPENV -> "Pipenv may create a virtual environment and execute source metadata build backends. Project dotenv loading is disabled."
+            Ecosystem.YARN -> "Yarn Modern update-lockfile skips linking and building packages. Project plugins and registry configuration can still execute code or affect resolution."
+            Ecosystem.BUN -> "Bun 1.2+ generates a text lockfile without writing node_modules; package cache and network access may occur. Lifecycle scripts are disabled."
             else -> "The command requests lockfile generation without dependency installation or build scripts."
         })
         append("Project configuration and tool behavior can affect the result. Review resulting Git changes.")
