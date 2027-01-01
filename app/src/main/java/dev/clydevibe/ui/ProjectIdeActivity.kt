@@ -138,6 +138,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var activeTaskStartedAt = 0L
     private var activeTaskResources: WorkspaceResourceContext.Sample? = null
     private var activeTaskCommandDigest: String? = null
+    private var activeTaskEnvironment: RunEnvironmentObservation.Sample? = null
     private var budgetRunner: ProjectCommandRunner? = null
     private var environmentRunner: ProjectCommandRunner? = null
     private var activeTaskReproductionOf: String? = null
@@ -3976,6 +3977,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }, LinearLayout.LayoutParams(-1, dp(36)))
         root.addView(actionItem("Regression watch") { showRegressionWatch() }, LinearLayout.LayoutParams(-1, dp(36)))
         root.addView(actionItem("Workflow change budget") { editWorkflowChangeBudget() }, LinearLayout.LayoutParams(-1, dp(36)))
+        root.addView(actionItem("Tool capture settings") { editRunToolCapture() }, LinearLayout.LayoutParams(-1, dp(36)))
         root.addView(label("Recent runs", 11f, 0xff91a4b8.toInt()).apply {
             setPadding(dp(10), dp(4), dp(10), dp(2))
         })
@@ -4905,6 +4907,55 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun budgetPrefs() = getSharedPreferences("workflow_change_budget", MODE_PRIVATE)
     private fun budgetRaw() = budgetPrefs().getString(projectRoot.absolutePath, null)
 
+    private fun runToolCaptureEnabled() = getSharedPreferences("run_tool_capture", MODE_PRIVATE)
+        .getBoolean(projectRoot.absolutePath, false)
+
+    private fun editRunToolCapture() {
+        val root = projectRoot.absolutePath
+        val enabled = runToolCaptureEnabled()
+        AlertDialog.Builder(this).setTitle("Tool capture for this project")
+            .setMessage("Capture fixed system tool versions before each IDE task and attach the timestamped result to run history. " +
+                "This adds a short preflight. Project PATH, environment variables and command output are not recorded. " +
+                "Currently ${if (enabled) "enabled" else "disabled"}.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton(if (enabled) "Disable" else "Enable") { _, _ ->
+                getSharedPreferences("run_tool_capture", MODE_PRIVATE).edit().putBoolean(root, !enabled).apply()
+            }.show()
+    }
+
+    private fun captureBeforeRun(callback: (RunEnvironmentObservation.Sample?) -> Unit) {
+        environmentRunner?.close()
+        val runner = ProjectCommandRunner(env, projectRoot)
+        environmentRunner = runner
+        val progress = AlertDialog.Builder(this).setTitle("Capturing system tool versions")
+            .setMessage("Preparing the requested task after the tool check.")
+            .setNegativeButton("Cancel", null).create()
+        progress.setOnDismissListener {
+            if (environmentRunner === runner) {
+                environmentRunner = null
+                runner.close()
+                taskStatus?.text = "Task cancelled before launch."
+            }
+        }
+        progress.show()
+        val output = StringBuilder()
+        var overflow = false
+        runner.run("/usr/bin/python3 -I /usr/local/bin/clydevibe-handoff-snapshot --tool-versions",
+            object : ProjectCommandRunner.Listener {
+                override fun onOutput(text: String) {
+                    if (output.length + text.length > 1024) overflow = true else if (!overflow) output.append(text)
+                }
+                override fun onFinished(exitCode: Int?, error: String?) {
+                    if (environmentRunner !== runner) return
+                    environmentRunner = null
+                    runner.close()
+                    progress.dismiss()
+                    if (!isFinishing && !isDestroyed) callback(if (exitCode == 0 && error == null && !overflow)
+                        RunEnvironmentObservation.parse(output.toString(), System.currentTimeMillis()) else null)
+                }
+            })
+    }
+
     private fun editWorkflowChangeBudget() {
         val raw = budgetRaw()
         val current = WorkflowChangeBudget.decode(raw)
@@ -5012,7 +5063,30 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         task: String, reproductionOf: String? = null,
         repair: TaskReproductionPolicy.RepairIdentity? = null, verificationPrefix: String? = null,
         recipeCursor: WorkflowRecipe.Cursor? = null, budgetChecked: Boolean = false,
+        environmentChecked: Boolean = false, environment: RunEnvironmentObservation.Sample? = null,
     ) {
+        if (!environmentChecked && runToolCaptureEnabled()) {
+            if (activeTaskName != null) {
+                taskStatus?.text = "Stop the current task before capturing tool versions."
+                return
+            }
+            val epoch = ++taskLaunchEpoch
+            val root = projectRoot.absolutePath
+            captureBeforeRun { sample ->
+                if (taskLaunchEpoch != epoch || projectRoot.absolutePath != root || activeTaskName != null ||
+                    isFinishing || isDestroyed) return@captureBeforeRun
+                fun proceed() = launchProjectCommand(task, reproductionOf, repair, verificationPrefix, recipeCursor,
+                    environmentChecked = true, environment = sample)
+                if (sample != null) proceed()
+                else AlertDialog.Builder(this).setTitle("Tool capture unavailable")
+                    .setMessage("The current system versions could not be captured. Continue this run without tool evidence?")
+                    .setNegativeButton("Stop", null).setPositiveButton("Continue") { _, _ ->
+                        if (taskLaunchEpoch == epoch && projectRoot.absolutePath == root && activeTaskName == null &&
+                            !isFinishing && !isDestroyed) proceed()
+                    }.show()
+            }
+            return
+        }
         if (recipeCursor != null && !budgetChecked) {
             val raw = budgetRaw()
             val config = WorkflowChangeBudget.decode(raw)
@@ -5022,7 +5096,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             }
             if (config.enabled) {
                 checkRecipeBudget(recipeCursor, raw, config) {
-                    launchProjectCommand(task, reproductionOf, repair, verificationPrefix, recipeCursor, budgetChecked = true)
+                    launchProjectCommand(task, reproductionOf, repair, verificationPrefix, recipeCursor,
+                        budgetChecked = true, environmentChecked = true, environment = environment)
                 }
                 return
             }
@@ -5039,6 +5114,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         activeTaskStartedAt = System.currentTimeMillis()
         activeTaskResources = runCatching { WorkspaceResourceContext.collect(this, projectRoot) }.getOrNull()
         activeTaskCommandDigest = TaskRegressionWatch.commandDigest(command)
+        activeTaskEnvironment = environment
         activeTaskOutput = TaskLogTriage.Capture()
         taskStatus?.text = recipeCursor?.let { "Running ${it.display} · ${WorkflowRecipe.label(task)}" } ?: "Running ${task.replaceFirstChar { it.uppercase() }}…"
         taskOutput?.text = ""
@@ -5124,6 +5200,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             resourcesBefore = activeTaskResources,
             resourcesAfter = runCatching { WorkspaceResourceContext.collect(this, projectRoot) }.getOrNull(),
             commandDigest = activeTaskCommandDigest,
+            environment = activeTaskEnvironment,
         ))
         while (taskHistory.size > 8) taskHistory.removeAt(taskHistory.lastIndex)
         activeTaskName = null
@@ -5133,6 +5210,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         activeTaskStartedAt = 0L
         activeTaskResources = null
         activeTaskCommandDigest = null
+        activeTaskEnvironment = null
         activeTaskOutput = TaskLogTriage.Capture()
         saveTaskHistory()
         renderTaskHistory()

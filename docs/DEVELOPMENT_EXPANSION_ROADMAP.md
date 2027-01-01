@@ -704,3 +704,5 @@ One agent works at a time unless the owner explicitly authorizes concurrent work
 
 ### Progress — current tool observations for retained runs
 The IDE task history can attach an owner-reviewed, timestamped observation of system Python, Git, Node, Go, Cargo, Rust and Java versions. Probes use fixed system locations and retain numeric versions only. This is a current observation, and the project PATH and historical run environment may differ. Build-time capture, broader toolchain selection and nonsecret build target settings remain required for the full environment snapshot.
+
+An optional per-project setting now captures the fixed system tool versions before each IDE task and attaches the observation to its retained result. The owner can cancel preflight or explicitly continue after capture failure. These observations exclude project PATH and nonsecret build target settings, which remain to be implemented.
