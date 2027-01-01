@@ -748,3 +748,7 @@ Opt-in run environment observations can retain and compare bounded, typed declar
 ### Progress — artifact-linked prerequisite readiness
 
 Queued tasks can opt into artifact verification for every direct prerequisite. Preparation requires the latest attached receipt for each prerequisite and a newly selected file matching its size and SHA-256. Checks expire after five minutes and exact receipts are rechecked against the queue before paste. Completion and explicit dependency override rules remain in force. A missing receipt, failed file check or changed queue stops preparation. The selected file is checked at that moment only, and source session identity remains owner-reported. No file content is stored or submitted. Portable task metadata preserves the requirement without exporting evidence; repeated tasks retain the setting. Android CI and device acceptance remain required.
+
+### Progress — task template approval decisions
+
+Reusable task templates now record bounded, ordered owner approval and rejection decisions. Rejection requires a nonsecret reason and leaves the checkpoint pending. The first approval permits preparation, and later checkpoints require a confirmed terminal paste before review. Completion requires every checkpoint and a prepared task. Requeue resets approvals and history for the next attempt, and editing task text also resets them. Legacy unfinished tasks with later approvals require fresh review. No template step executes automatically. Android CI and device acceptance remain required.

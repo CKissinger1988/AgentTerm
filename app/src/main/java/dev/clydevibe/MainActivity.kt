@@ -5378,17 +5378,56 @@ jobs:
         val progress = entry.template ?: return
         val steps = progress.template.steps
         val next = steps.getOrNull(progress.approved.size)
-        AlertDialog.Builder(this).setTitle("Task template checkpoints")
-            .setMessage(steps.mapIndexed { index, step ->
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), 0, (16 * dp).toInt(), 0)
+        }
+        panel.addView(TextView(this).apply {
+            text = steps.mapIndexed { index, step ->
                 (if (index < progress.approved.size) "Approved · " else "Pending · ") + step
-            }.joinToString("\n") + "\n\nApprove the first checkpoint to permit task preparation. Later approvals record your review. No step runs automatically.")
+            }.joinToString("\n") + "\n\nDecision history\n" + progress.decisions.joinToString("\n") { decision ->
+                val status = if (decision.approved) "Approved" else "Rejected"
+                "$status · ${steps[decision.step]} · ${java.util.Date(decision.at)}" +
+                    (decision.note?.let { " · $it" } ?: "")
+            }.ifEmpty { "No recorded decisions." } +
+                "\n\nThe first approval permits preparation. Later checkpoints require a confirmed paste to the terminal. All checkpoints must be approved before completion. Requeue resets template approvals. No step runs automatically."
+        })
+        val note = EditText(this).apply {
+            hint = "Review note (required for rejection)"
+            isSaveEnabled = false
+            setSingleLine(true)
+        }
+        val editable = next != null && entry.state !in setOf(TaskInbox.State.PREPARING, TaskInbox.State.COMPLETE) &&
+            progress.decisions.size < TaskTemplates.MAX_DECISIONS &&
+            (if (progress.approved.isEmpty()) entry.state == TaskInbox.State.QUEUED else entry.state == TaskInbox.State.PREPARED)
+        if (editable) panel.addView(note)
+        else if (next != null && progress.decisions.size >= TaskTemplates.MAX_DECISIONS) panel.addView(TextView(this).apply {
+            text = "Decision history is full. Requeue if needed, then reapply the template to reset its checkpoints."
+        })
+        val dialog = AlertDialog.Builder(this).setTitle("Task template checkpoints")
+            .setView(android.widget.ScrollView(this).apply { addView(panel) })
             .setNegativeButton("Back") { _, _ -> showTaskInbox() }
-            .also { if (next != null) it.setPositiveButton("Approve: $next") { _, _ ->
-                val updated = TaskInbox.approveTemplateStep(entry, progress, System.currentTimeMillis())
+            .also { if (editable) {
+                it.setPositiveButton("Approve") { _, _ -> }
+                it.setNeutralButton("Reject") { _, _ -> }
+            } }.show()
+        if (editable) {
+            fun decide(approved: Boolean) {
+                val text = note.text.toString().trim().takeIf { it.isNotEmpty() }
+                if ((text != null && (text.length > TaskTemplates.MAX_NOTE || !TaskInbox.validText(text))) ||
+                    (!approved && text == null)) {
+                    note.error = "Enter a bounded nonsecret review note."
+                    return
+                }
+                val updated = TaskInbox.decideTemplateStep(entry, progress, approved, text, System.currentTimeMillis())
                 if (updated == null || !updateInbox(entry, updated))
                     Toast.makeText(this, "Task changed; review again.", Toast.LENGTH_LONG).show()
+                dialog.dismiss()
                 showTaskInbox()
-            } }.show()
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { decide(true) }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { decide(false) }
+        }
     }
 
     private fun selectTaskTemplate(entry: TaskInbox.Entry) {
@@ -5559,7 +5598,7 @@ jobs:
                 } else if (entry.state in setOf(TaskInbox.State.PREPARED, TaskInbox.State.UNCONFIRMED)) {
                     action("Return to queue") {
                         AlertDialog.Builder(this).setTitle("Queue again?")
-                            .setMessage("The previous text may already be in the CLI or submitted by you. Inspect it before retrying.")
+                            .setMessage("The previous text may already be in the CLI or submitted by you. Inspect it before retrying. Template approvals will reset.")
                             .setNegativeButton("Back") { _, _ -> showTaskInbox() }
                             .setPositiveButton("Queue again") { _, _ ->
                                 TaskInbox.requeue(entry, System.currentTimeMillis())?.let { updateInbox(entry, it) }

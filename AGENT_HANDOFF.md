@@ -485,3 +485,7 @@ Before editing, inspect git status, worktrees, remote state, active claims and t
 ## Remote/local text comparison — 2027-01-01
 - Branch feature/remote-local-text-comparison follows #453. Complete eligible remote previews can be compared with the exact same relative path under the current canonical local project. Local read is bounded, strict UTF-8, no-follow and stability checked; exact digests and a bounded line comparison with full-text toggle are shown. No remote refresh, transfer, synchronization or write occurs.
 - Focused tests cover differences, symlink, truncated preview and invalid UTF-8. git diff --check passed; Android CI and authorized SSH/DeX acceptance required.
+## Task template approval decisions — 2027-01-01
+- Branch feature/task-template-approval-history follows 7cc632db. Added explicit rejection with required nonsecret reason and bounded ordered decision history. First approval gates preparation; later reviews require confirmed PTY paste. Requeue and task-text edits reset approvals, while recurring tasks continue to start with fresh approvals.
+- Legacy unfinished later approvals are reduced to the first checkpoint on load, requiring fresh review. Completed legacy tasks remain unchanged. No template commands are run automatically.
+- Added focused tests for rejection, sequencing, legacy migration, bounded history and repeat behavior. git diff --check passed. Gradle wrapper distribution unavailable in this environment; exact-head Android CI and device acceptance remain required.
