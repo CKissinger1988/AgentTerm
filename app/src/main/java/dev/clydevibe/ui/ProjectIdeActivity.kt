@@ -194,6 +194,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val resourcesAfter: WorkspaceResourceContext.Sample? = null,
         val commandDigest: String? = null,
         val environment: RunEnvironmentObservation.Sample? = null,
+        val environmentAfter: RunEnvironmentObservation.Sample? = null,
     )
 
     private val terminalConnection = object : ServiceConnection {
@@ -5664,6 +5665,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     resourcesAfter = WorkspaceResourceContext.decode(item.optJSONObject("resourcesAfter")),
                     commandDigest = (item.opt("commandDigest") as? String)?.takeIf { it.matches(Regex("[0-9a-f]{64}")) },
                     environment = RunEnvironmentObservation.decode(item.optJSONObject("environment")),
+                    environmentAfter = RunEnvironmentObservation.decode(item.optJSONObject("environmentAfter")),
                 )
             }
         }
@@ -5683,6 +5685,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 entry.resourcesAfter?.let { put("resourcesAfter", WorkspaceResourceContext.encode(it)) }
                 entry.commandDigest?.let { put("commandDigest", it) }
                 entry.environment?.let { put("environment", RunEnvironmentObservation.encode(it)) }
+                entry.environmentAfter?.let { put("environmentAfter", RunEnvironmentObservation.encode(it)) }
                 put("startedAt", entry.startedAt)
                 put("durationMs", entry.durationMs)
                 if (entry.exitCode == null) put("exitCode", JSONObject.NULL) else put("exitCode", entry.exitCode)
@@ -5878,26 +5881,39 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     private fun reviewRunEnvironment(entry: TaskHistoryEntry) {
         val dialog = AlertDialog.Builder(this).setTitle("Run tool observations")
-            .setMessage((entry.environment?.let(RunEnvironmentObservation::describe) ?: "No tool observation attached.") +
+            .setMessage("Run-associated observation\n" +
+                (entry.environment?.let(RunEnvironmentObservation::describe) ?: "None") +
+                "\n\nLater observation\n" + (entry.environmentAfter?.let(RunEnvironmentObservation::describe) ?: "None") +
                 "\n\nCapture current system versions for Python, Git, Node, Go, Cargo, Rust and Java? " +
                 "This runs fixed version commands outside the project and may take several seconds. " +
-                "The observation is made now and does not verify the environment of the earlier run.")
+                "The observation is made now and does not verify the environment of the earlier run. " +
+                "Saving replaces only the later observation.")
             .setNegativeButton("Close", null).setPositiveButton("Capture now") { _, _ ->
                 captureRunEnvironment(entry)
             }.also { builder ->
-                if (entry.environment != null && taskHistory.any { it.id != entry.id && it.environment != null }) {
+                if ((entry.environment != null || entry.environmentAfter != null) &&
+                    (entry.environment != null && entry.environmentAfter != null ||
+                        taskHistory.any { it.id != entry.id && (it.environment != null || it.environmentAfter != null) })) {
                     builder.setNeutralButton("Compare") { _, _ -> compareRunEnvironments(entry) }
                 }
             }.show()
     }
 
     private fun compareRunEnvironments(entry: TaskHistoryEntry) {
-        val current = entry.environment ?: return
-        val candidates = taskHistory.filter { it.id != entry.id && it.environment != null }
+        val current = entry.environment ?: entry.environmentAfter ?: return
+        val candidates = buildList {
+            if (entry.environment != null && entry.environmentAfter != null)
+                add("This run · later observation" to entry.environmentAfter)
+            taskHistory.filter { it.id != entry.id }.forEach { run ->
+                val label = "${run.task} · ${android.text.format.DateFormat.format("MM-dd HH:mm", run.startedAt)}"
+                run.environment?.let { add("$label · run-associated" to it) }
+                run.environmentAfter?.let { add("$label · later" to it) }
+            }
+        }
         if (candidates.isEmpty()) return
         AlertDialog.Builder(this).setTitle("Choose another observation")
-            .setItems(candidates.map { "${it.task} · ${android.text.format.DateFormat.format("MM-dd HH:mm", it.startedAt)}" }.toTypedArray()) { _, index ->
-                val other = candidates[index].environment ?: return@setItems
+            .setItems(candidates.map { it.first }.toTypedArray()) { _, index ->
+                val other = candidates[index].second
                 AlertDialog.Builder(this).setTitle("Tool version comparison")
                     .setMessage(RunEnvironmentObservation.compare(other, current))
                     .setPositiveButton("Close", null).show()
@@ -5942,10 +5958,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     }
                     AlertDialog.Builder(this@ProjectIdeActivity).setTitle("Review current tool observation")
                         .setMessage(RunEnvironmentObservation.describe(sample))
-                        .setNegativeButton("Discard", null).setPositiveButton("Attach to run") { _, _ ->
+                        .setNegativeButton("Discard", null).setPositiveButton("Save later observation") { _, _ ->
                             val current = taskHistory.indexOf(entry)
                             if (current >= 0 && projectRoot.absolutePath == root) {
-                                taskHistory[current] = entry.copy(environment = sample)
+                                taskHistory[current] = entry.copy(environmentAfter = sample)
                                 saveTaskHistory()
                                 renderTaskHistory()
                             }

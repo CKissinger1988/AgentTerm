@@ -383,3 +383,7 @@ Before editing, inspect git status, worktrees, remote state, active claims and t
 ## Required system tools — 2027-01-01
 - Branch feature/required-tool-readiness follows #432. Owners can select required system tools per project. A preflight observes fixed system versions and asks before continuing when a required version is unavailable. Project PATH may differ.
 - Added a focused missing-tool policy test. git diff --check passed. Android CI required.
+
+## Preserve run observations — 2027-01-01
+- Read-only review found manual capture could overwrite a pre-run observation. Branch fix/preserve-run-environment-evidence stores later observations separately and makes replacement of the later slot explicit. Comparison can include both observations from the same run.
+- Legacy run-associated observations remain readable. git diff --check passed. Android CI required.
