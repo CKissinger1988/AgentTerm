@@ -200,14 +200,20 @@ class CalibrationWorkbenchActivity : Activity() {
 
     private fun selectTableFile() {
         val files = listOfNotNull(original?.let { "Original" to it }, modified?.let { "Modified" to it })
+        val a = original
+        val b = modified
+        val canCompare = a != null && b != null && a.info.firmwareRecord == null && b.info.firmwareRecord == null
+        val labels = files.map { "${it.first} · ${it.second.displayName}" } +
+            if (canCompare) listOf("Compare both using the same raw layout") else emptyList()
         AlertDialog.Builder(this).setTitle("Select imported image")
-            .setItems(files.map { "${it.first} · ${it.second.displayName}" }.toTypedArray()) { _, index ->
-                files.getOrNull(index)?.second?.let(::configureRawTable)
+            .setItems(labels.toTypedArray()) { _, index ->
+                if (index == files.size && canCompare && a != null && b != null) configureRawTable(a, b)
+                else files.getOrNull(index)?.second?.let { configureRawTable(it) }
             }.setNegativeButton("Cancel", null).show()
     }
 
-    private fun configureRawTable(selected: SelectedFile) {
-        if (selected.info.firmwareRecord != null) {
+    private fun configureRawTable(selected: SelectedFile, comparison: SelectedFile? = null) {
+        if (selected.info.firmwareRecord != null || comparison?.info?.firmwareRecord != null) {
             status.text = "Raw numeric tables require a binary image, not an Intel HEX or S-record container."
             return
         }
@@ -242,7 +248,8 @@ class CalibrationWorkbenchActivity : Activity() {
                     return@setOnClickListener
                 }
                 dialog.dismiss()
-                inspectRawTable(selected, spec)
+                if (comparison == null) inspectRawTable(selected, spec)
+                else compareRawTables(selected, comparison, spec)
             }
         }
         dialog.show()
@@ -254,6 +261,10 @@ class CalibrationWorkbenchActivity : Activity() {
             val result = runCatching { CalibrationRawTable.inspect(selected.file, selected.info.sha256, spec) }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
+                if (selected !== original && selected !== modified) {
+                    status.text = "Imported image changed. Select it again."
+                    return@runOnUiThread
+                }
                 result.onSuccess { table ->
                     val report = buildString {
                         appendLine("RAW NUMERIC TABLE · unscaled")
@@ -272,6 +283,7 @@ class CalibrationWorkbenchActivity : Activity() {
                     AlertDialog.Builder(this).setTitle("Raw table · read-only")
                         .setView(ScrollView(this).apply { addView(HorizontalScrollView(this@CalibrationWorkbenchActivity).apply { addView(view) }) })
                         .setNegativeButton("Close", null)
+                        .setNeutralButton("Heatmap") { _, _ -> showRawHeatmap(table.values, report, "Raw values") }
                         .setPositiveButton("Add to report") { _, _ ->
                             details.text = details.text.toString() + "\n\n" + report
                         }.show()
@@ -279,6 +291,85 @@ class CalibrationWorkbenchActivity : Activity() {
                 }.onFailure { status.text = "Raw table unavailable: ${it.message ?: "invalid image or layout"}" }
             }
         }
+    }
+
+    private fun compareRawTables(a: SelectedFile, b: SelectedFile, spec: CalibrationRawTable.Spec) {
+        status.text = "Verifying both image digests and decoding the same raw layout…"
+        worker.execute {
+            val result = runCatching {
+                val before = CalibrationRawTable.inspect(a.file, a.info.sha256, spec)
+                val after = CalibrationRawTable.inspect(b.file, b.info.sha256, spec)
+                CalibrationTableSummary.compare(before, after)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (original !== a || modified !== b) {
+                    status.text = "Imported images changed. Select the layout again."
+                    return@runOnUiThread
+                }
+                result.onSuccess { comparison ->
+                    val report = buildString {
+                        appendLine("RAW NUMERIC DELTAS · modified minus original")
+                        appendLine("Original SHA-256: ${a.info.sha256}")
+                        appendLine("Modified SHA-256: ${b.info.sha256}")
+                        appendLine("File offset: 0x${spec.offset.toString(16).uppercase()} · ${spec.encoding.title} · ${spec.rows} × ${spec.columns}")
+                        appendLine("${comparison.changed}/${comparison.total} raw cells changed. Range: ${comparison.range.low} to ${comparison.range.high}.")
+                        appendLine("Same byte layout only; no units, map identity, inferred thresholds or verified programming addresses.")
+                        comparison.deltas.forEachIndexed { index, row ->
+                            appendLine("0x%08X  ".format(spec.offset + index.toLong() * spec.columns * spec.encoding.bytes) +
+                                row.joinToString(" ") { "%12d".format(it) })
+                        }
+                    }
+                    val view = TextView(this).apply {
+                        text = report; textSize = 11f; typeface = android.graphics.Typeface.MONOSPACE
+                        setTextIsSelectable(true); setPadding(dp(12), dp(10), dp(12), dp(10))
+                    }
+                    AlertDialog.Builder(this).setTitle("Raw table comparison · read-only")
+                        .setView(ScrollView(this).apply { addView(HorizontalScrollView(this@CalibrationWorkbenchActivity).apply { addView(view) }) })
+                        .setNegativeButton("Close", null)
+                        .setNeutralButton("Heatmap") { _, _ -> showRawHeatmap(comparison.deltas, report, "Raw deltas") }
+                        .setPositiveButton("Add to report") { _, _ -> details.text = details.text.toString() + "\n\n" + report }
+                        .show()
+                    status.text = "Compared two digest-matched raw layouts."
+                }.onFailure { status.text = "Raw table comparison unavailable: ${it.message ?: "invalid image or layout"}" }
+            }
+        }
+    }
+
+    private fun showRawHeatmap(values: List<List<Long>>, report: String, title: String) {
+        val range = CalibrationTableSummary.range(values)
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        body.addView(TextView(this).apply {
+            text = "Raw range: ${range.low} to ${range.high}. Dark to light represents numeric order only, not safety or recommended values. Row/column indexes are one-based."
+            textSize = 12f
+        })
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        values.forEachIndexed { r, row ->
+            grid.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                row.forEachIndexed { c, value ->
+                    val intensity = (65 + range.fraction(value) * 180).toInt()
+                    addView(TextView(this@CalibrationWorkbenchActivity).apply {
+                        text = "${r + 1}:${c + 1}\n$value"
+                        textSize = 11f
+                        typeface = android.graphics.Typeface.MONOSPACE
+                        gravity = android.view.Gravity.CENTER
+                        setTextColor(if (intensity > 117) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+                        setBackgroundColor(android.graphics.Color.rgb(intensity, intensity, intensity))
+                        contentDescription = "Row ${r + 1}, column ${c + 1}, raw value $value"
+                    }, LinearLayout.LayoutParams(dp(126), dp(56)).apply { setMargins(dp(1), dp(1), dp(1), dp(1)) })
+                }
+            })
+        }
+        body.addView(HorizontalScrollView(this).apply { addView(grid) })
+        AlertDialog.Builder(this).setTitle("$title · heatmap")
+            .setView(ScrollView(this).apply { addView(body) })
+            .setNegativeButton("Close", null)
+            .setPositiveButton("Add to report") { _, _ -> details.text = details.text.toString() + "\n\n" + report }
+            .show()
     }
 
     private fun compareImages() {
