@@ -39,7 +39,8 @@ internal object TaskInbox {
             TaskArtifactReceipt.valid(it) && it.at in entry.createdAt..entry.updatedAt
         } && entry.independentReviews.size <= 8 && entry.independentReviews.all { review ->
             IndependentReview.valid(review) && review.at in entry.createdAt..entry.updatedAt &&
-                entry.criteria.any { it.evidence?.digest == review.fingerprint }
+                (entry.criteria.any { it.evidence?.digest == review.fingerprint } ||
+                    entry.artifacts.any { it.digest == review.fingerprint })
         } && (entry.repeat == null || entry.schedule.earliest != null) && validText(entry.text) &&
         TaskAcceptance.validAll(entry.criteria, entry.evidenceProject) && TaskWorkWindow.valid(entry.schedule) &&
         TaskDecisionLog.validAll(entry.decisions, entry.createdAt, entry.updatedAt) &&
@@ -125,7 +126,8 @@ internal object TaskInbox {
         if (entry.state != State.QUEUED || entry.criteria.none { it.id == id }) return null
         return entry.copy(criteria = entry.criteria.filterNot { it.id == id },
             independentReviews = entry.independentReviews.filter { review ->
-                entry.criteria.any { it.id != id && it.evidence?.digest == review.fingerprint }
+                entry.artifacts.any { it.digest == review.fingerprint } ||
+                    entry.criteria.any { it.id != id && it.evidence?.digest == review.fingerprint }
             }, updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid)
     }
 
@@ -144,7 +146,8 @@ internal object TaskInbox {
         val linked = TaskAcceptance.link(criterion, evidence) ?: return null
         return entry.copy(criteria = entry.criteria.map { if (it.id == id) linked else it },
             independentReviews = entry.independentReviews.filter { review ->
-                entry.criteria.any { it.id != id && it.evidence?.digest == review.fingerprint } || linked.evidence?.digest == review.fingerprint
+                entry.artifacts.any { it.digest == review.fingerprint } ||
+                    entry.criteria.any { it.id != id && it.evidence?.digest == review.fingerprint } || linked.evidence?.digest == review.fingerprint
             },
             evidenceProject = evidence.project, updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid)
     }
@@ -152,7 +155,8 @@ internal object TaskInbox {
     fun addIndependentReview(entry: Entry, review: IndependentReview.Record): Entry? {
         if (entry.state == State.PREPARING || entry.independentReviews.size >= 8 ||
             !IndependentReview.valid(review) || review.at < entry.updatedAt ||
-            entry.criteria.none { it.evidence?.digest == review.fingerprint }) return null
+            entry.criteria.none { it.evidence?.digest == review.fingerprint } &&
+                entry.artifacts.none { it.digest == review.fingerprint }) return null
         return entry.copy(independentReviews = entry.independentReviews + review, updatedAt = review.at).takeIf(::valid)
     }
 
@@ -171,7 +175,9 @@ internal object TaskInbox {
     fun removeArtifact(entry: Entry, expected: TaskArtifactReceipt.Receipt, now: Long): Entry? {
         if (entry.state == State.PREPARING || entry.artifacts.count { it == expected } != 1) return null
         return entry.copy(artifacts = entry.artifacts.filterNot { it == expected },
-            updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid)
+            independentReviews = entry.independentReviews.filter { review ->
+                review.fingerprint != expected.digest || entry.criteria.any { it.evidence?.digest == expected.digest }
+            }, updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid)
     }
 
     fun create(text: String, priority: Priority, now: Long): Entry? =

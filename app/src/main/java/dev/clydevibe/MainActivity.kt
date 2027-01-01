@@ -5187,14 +5187,15 @@ jobs:
     }
 
     private fun recordIndependentReview(entry: TaskInbox.Entry) {
-        val evidence = entry.criteria.mapNotNull { it.evidence }.distinctBy { it.digest }
+        val evidence = (entry.criteria.mapNotNull { it.evidence?.let { e -> e.digest to e.task } } +
+            entry.artifacts.map { it.digest to it.kind.name }).distinctBy { it.first }
         if (evidence.isEmpty()) {
             Toast.makeText(this, "Link retained evidence to a criterion first.", Toast.LENGTH_LONG).show()
             showTaskInbox()
             return
         }
         AlertDialog.Builder(this).setTitle("Select reviewed evidence")
-            .setItems(evidence.map { "${it.task} · ${it.digest.take(12)}" }.toTypedArray()) { _, index ->
+            .setItems(evidence.map { "${it.second} · ${it.first.take(12)}" }.toTypedArray()) { _, index ->
                 val selected = evidence[index]
                 val providers = ProviderOrder.defaults
                 AlertDialog.Builder(this).setTitle("Identify author provider")
@@ -5203,7 +5204,7 @@ jobs:
                         val reviewers = providers.filter { it != author }
                         AlertDialog.Builder(this).setTitle("Identify reviewer provider")
                             .setItems(reviewers.map { it.displayName }.toTypedArray()) { _, reviewerIndex ->
-                                editIndependentReview(entry, selected.digest, author, reviewers[reviewerIndex])
+                                editIndependentReview(entry, selected.first, author, reviewers[reviewerIndex])
                             }.setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
                     }.setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
             }.setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
