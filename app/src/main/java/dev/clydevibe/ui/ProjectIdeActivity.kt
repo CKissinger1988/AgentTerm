@@ -2504,6 +2504,245 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun previewRubygemMutation(request: RubyGemfileMutation.Request) =
         previewDependencyManifestPatch("Gemfile", RubyGemfileMutation.previewCommand(request), "Python and Git")
 
+    private fun showPubspecDependencyMutation() {
+        if (!repairReady()) return
+        val sections = PubspecDependencyMutation.sections
+        AlertDialog.Builder(this).setTitle("Review pubspec.yaml dependency change")
+            .setItems(arrayOf("Add or change exact version", "Remove dependency declaration")) { _, index ->
+                val action = if (index == 0) PubspecDependencyMutation.Action.SET else PubspecDependencyMutation.Action.REMOVE
+                val section = android.widget.Spinner(this).apply {
+                    adapter = android.widget.ArrayAdapter(this@ProjectIdeActivity, android.R.layout.simple_spinner_dropdown_item, sections)
+                }
+                val name = EditText(this).apply {
+                    hint = "Package name (e.g. http)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact version (e.g. 1.2.2)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(section); addView(name)
+                    if (action == PubspecDependencyMutation.Action.SET) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare pubspec.yaml change")
+                    .setMessage("Prepare a diff on a private pubspec.yaml copy. Only exact hosted versions in dependencies or dev_dependencies can be changed. Caret ranges, SDK, path, and git declarations are refused. No pub, dart, or flutter command runs, and pubspec.lock is not changed.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = PubspecDependencyMutation.validate(sections[section.selectedItemPosition], name.text.toString().trim(), action,
+                            if (action == PubspecDependencyMutation.Action.SET) version.text.toString().trim() else null)
+                        if (request == null) name.error = "Enter a lowercase package name and, for changes, an exact version."
+                        else if (repairReady()) {
+                            dialog.dismiss()
+                            previewPubspecDependencyMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewPubspecDependencyMutation(request: PubspecDependencyMutation.Request) =
+        previewDependencyManifestPatch("pubspec.yaml", PubspecDependencyMutation.previewCommand(request), "Python and Git")
+
+    private fun showNuGetDependencyMutation() {
+        if (!repairReady()) return
+        AlertDialog.Builder(this).setTitle("Review NuGet PackageReference change")
+            .setItems(arrayOf("Add or change exact version", "Remove PackageReference")) { _, index ->
+                val action = if (index == 0) NuGetDependencyMutation.Action.SET else NuGetDependencyMutation.Action.REMOVE
+                val name = EditText(this).apply {
+                    hint = "Package id (e.g. Newtonsoft.Json)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(128))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact version (e.g. 13.0.3)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(name)
+                    if (action == NuGetDependencyMutation.Action.SET) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare csproj change")
+                    .setMessage("Edit one PackageReference in the single root csproj on a private snapshot. Exact literal versions only. Ranges, MSBuild properties, conditioned references, duplicate package ids, and Directory.Packages.props are refused. No dotnet or NuGet command runs, and packages.lock.json is not changed.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = NuGetDependencyMutation.validate(name.text.toString().trim(), action,
+                            if (action == NuGetDependencyMutation.Action.SET) version.text.toString().trim() else null)
+                        if (request == null) name.error = "Enter a package id and, for changes, an exact version."
+                        else if (repairReady()) {
+                            dialog.dismiss()
+                            previewNuGetDependencyMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewNuGetDependencyMutation(request: NuGetDependencyMutation.Request) =
+        previewDependencyManifestPatch(NuGetDependencyMutation.MANIFEST, NuGetDependencyMutation.previewCommand(request), "Python and Git")
+
+    private fun showDenoDependencyMutation() {
+        if (!repairReady()) return
+        AlertDialog.Builder(this).setTitle("Review deno.json import change")
+            .setItems(arrayOf("Change exact import version", "Add exact import", "Remove import")) { _, index ->
+                val action = when (index) {
+                    0 -> DenoDependencyMutation.Action.SET
+                    1 -> DenoDependencyMutation.Action.ADD
+                    else -> DenoDependencyMutation.Action.REMOVE
+                }
+                val alias = EditText(this).apply {
+                    hint = "Import alias (e.g. fast-check)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(214))
+                }
+                val registry = android.widget.Spinner(this).apply {
+                    adapter = android.widget.ArrayAdapter(this@ProjectIdeActivity, android.R.layout.simple_spinner_dropdown_item, DenoDependencyMutation.registries)
+                }
+                val packageName = EditText(this).apply {
+                    hint = "Package name (e.g. typescript)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(128))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact version (e.g. 5.8.3)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(alias)
+                    if (action == DenoDependencyMutation.Action.ADD) {
+                        addView(registry)
+                        addView(packageName)
+                    }
+                    if (action != DenoDependencyMutation.Action.REMOVE) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare deno.json change")
+                    .setMessage("Edit one imports entry on a private deno.json copy. Only exact npm: and jsr: versions can be changed or removed. Ranges, URLs, path maps, deno.jsonc, workspaces, and external import maps are refused. No deno command runs, and deno.lock is not changed.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = DenoDependencyMutation.validate(
+                            alias.text.toString().trim(),
+                            action,
+                            if (action == DenoDependencyMutation.Action.ADD) DenoDependencyMutation.registries[registry.selectedItemPosition] else null,
+                            if (action == DenoDependencyMutation.Action.ADD) packageName.text.toString().trim() else null,
+                            if (action == DenoDependencyMutation.Action.REMOVE) null else version.text.toString().trim(),
+                        )
+                        if (request == null) alias.error = "Enter a valid import alias and, when required, an exact version."
+                        else if (repairReady()) {
+                            dialog.dismiss()
+                            previewDenoDependencyMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewDenoDependencyMutation(request: DenoDependencyMutation.Request) =
+        previewDependencyManifestPatch("deno.json", DenoDependencyMutation.previewCommand(request), "Python and Git")
+
+    private fun showMixDependencyMutation() {
+        if (!repairReady()) return
+        AlertDialog.Builder(this).setTitle("Review mix.exs dependency change")
+            .setItems(arrayOf("Add or change exact version", "Remove dependency declaration")) { _, index ->
+                val action = if (index == 0) MixDependencyMutation.Action.SET else MixDependencyMutation.Action.REMOVE
+                val name = EditText(this).apply {
+                    hint = "Dependency name (e.g. jason)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact version (e.g. 1.4.4)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(name)
+                    if (action == MixDependencyMutation.Action.SET) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare mix.exs change")
+                    .setMessage("Edit one exact Mix dependency tuple on a private mix.exs copy. Supported forms are {:name, \"1.2.3\"} and {:name, \"== 1.2.3\"}. Ranges, options, git, and path dependencies are refused. No mix command runs, and mix.lock is not changed.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = MixDependencyMutation.validate(name.text.toString().trim(), action,
+                            if (action == MixDependencyMutation.Action.SET) version.text.toString().trim() else null)
+                        if (request == null) name.error = "Enter a lowercase dependency name and, for changes, an exact version."
+                        else if (repairReady()) {
+                            dialog.dismiss()
+                            previewMixDependencyMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewMixDependencyMutation(request: MixDependencyMutation.Request) =
+        previewDependencyManifestPatch("mix.exs", MixDependencyMutation.previewCommand(request), "Python and Git")
+
+    private fun showCrystalDependencyMutation() {
+        if (!repairReady()) return
+        val sections = CrystalDependencyMutation.sections
+        AlertDialog.Builder(this).setTitle("Review shard.yml dependency change")
+            .setItems(arrayOf("Change exact version", "Remove shard declaration")) { _, index ->
+                val action = if (index == 0) CrystalDependencyMutation.Action.SET else CrystalDependencyMutation.Action.REMOVE
+                val section = android.widget.Spinner(this).apply {
+                    adapter = android.widget.ArrayAdapter(this@ProjectIdeActivity, android.R.layout.simple_spinner_dropdown_item, sections)
+                }
+                val name = EditText(this).apply {
+                    hint = "Shard name (e.g. radix)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact version (e.g. 0.4.1)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(section); addView(name)
+                    if (action == CrystalDependencyMutation.Action.SET) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare shard.yml change")
+                    .setMessage("Change or remove one existing shard with an exact version on a private shard.yml copy. Range versions are refused. Adding a shard requires a source and is not prepared here. No shards command runs, and shard.lock is not changed.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = CrystalDependencyMutation.validate(sections[section.selectedItemPosition], name.text.toString().trim(), action,
+                            if (action == CrystalDependencyMutation.Action.SET) version.text.toString().trim() else null)
+                        if (request == null) name.error = "Enter a shard name and, for changes, an exact version."
+                        else if (repairReady()) {
+                            dialog.dismiss()
+                            previewCrystalDependencyMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewCrystalDependencyMutation(request: CrystalDependencyMutation.Request) =
+        previewDependencyManifestPatch("shard.yml", CrystalDependencyMutation.previewCommand(request), "Python and Git")
+
     private fun showPipfileDependencyMutation() {
         if (!repairReady()) return
         AlertDialog.Builder(this).setTitle("Review Pipfile declaration change")
@@ -2594,7 +2833,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     /** Dependency flows pass the same single-file, bounded Git patch and explicit review gate. */
     private fun previewDependencyManifestPatch(manifest: String, command: String, toolLabel: String) {
-        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Pipfile", "pyproject.toml", "Gemfile", "Cargo.toml", "composer.json", "pom.xml", GradleVersionCatalogMutation.PATH))
+        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Pipfile", "pyproject.toml", "Gemfile", "Cargo.toml", "composer.json", "pom.xml", "pubspec.yaml", "deno.json", "mix.exs", "shard.yml", NuGetDependencyMutation.MANIFEST, GradleVersionCatalogMutation.PATH))
         val dialog = AlertDialog.Builder(this).setTitle("Preparing private manifest diff")
             .setMessage("Preparing a private $manifest snapshot. No packages are installed or downloaded.")
             .setCancelable(false).show()
@@ -2608,7 +2847,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 if (isFinishing || isDestroyed) return
                 dialog.dismiss()
                 val patch = if (exitCode == 0 && error == null) ReviewedRepairPatch.parse(output.toString()).getOrNull() else null
-                if (patch == null || patch.paths != listOf(manifest) ||
+                val pathAccepted = if (manifest == NuGetDependencyMutation.MANIFEST) {
+                    patch?.paths?.singleOrNull()?.let(NuGetDependencyMutation::acceptsPatchPath) == true
+                } else patch?.paths == listOf(manifest)
+                if (patch == null || !pathAccepted ||
                     patch.changes.singleOrNull()?.operation != ReviewedRepairPatch.Operation.MODIFY) {
                     Toast.makeText(this@ProjectIdeActivity,
                         "No bounded $manifest diff was prepared. Check $toolLabel and Git availability and the declaration.", Toast.LENGTH_LONG).show()
@@ -5586,6 +5828,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Review Maven dependency change" to { showMavenDependencyMutation() },
             "Review Composer dependency change" to { showComposerDependencyMutation() },
             "Review Gemfile gem change" to { showRubygemMutation() },
+            "Review pubspec.yaml dependency change" to { showPubspecDependencyMutation() },
+            "Review NuGet PackageReference change" to { showNuGetDependencyMutation() },
+            "Review deno.json import change" to { showDenoDependencyMutation() },
+            "Review mix.exs dependency change" to { showMixDependencyMutation() },
+            "Review shard.yml dependency change" to { showCrystalDependencyMutation() },
             "Review Pipfile dependency change" to { showPipfileDependencyMutation() },
             "Review pyproject.toml dependency change" to { showPyprojectDependencyMutation() },
             "Inspect Go dependency checksum records" to { showGoChecksumInventory() },

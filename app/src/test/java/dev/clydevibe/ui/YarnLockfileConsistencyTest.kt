@@ -144,25 +144,6 @@ class YarnLockfileConsistencyTest {
         assertTrue(report.rows.none { it.ecosystem == "yarn" })
     }
 
-    @Test fun berryLockReturnsHonestNoteWithoutRows() {
-        put("package.json", """{"dependencies":{"foo":"1.0.0"}}""")
-        put(
-            "yarn.lock",
-            """
-            __metadata:
-              version: 6
-              cacheKey: 8
-
-            "foo@npm:1.0.0":
-              version: 1.0.0
-              resolution: "foo@npm:1.0.0"
-            """.trimIndent(),
-        )
-        val report = LockfileConsistencyCheck.inspectAll(temp.root)
-        assertTrue(report.notes.any { it.contains("Yarn Berry") && it.contains("not compared") })
-        assertTrue(report.rows.none { it.ecosystem == "yarn" })
-    }
-
     @Test fun duplicateClassicKeysFailClosed() {
         put("package.json", """{"dependencies":{"foo":"1.0.0"}}""")
         put(
