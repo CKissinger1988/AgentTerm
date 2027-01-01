@@ -25,6 +25,8 @@ internal object AgentActivityJournal {
         val runtimeMs: Long? = null,
         val processId: Int? = null,
         val processRunning: Boolean? = null,
+        /** Linux `/proc/<pid>/stat` starttime in clock ticks after boot; not wall-clock time. */
+        val processStartTicks: Long? = null,
     )
 
     fun isAgent(kind: SessionKind): Boolean = kind != SessionKind.SHELL
@@ -32,10 +34,12 @@ internal object AgentActivityJournal {
     fun append(history: List<Event>, event: Event): List<Event> {
         if (!isAgent(event.kind) || event.atMs <= 0L) return history.take(MAX_EVENTS)
         val processId = event.processId?.takeIf { it > 0 }
+        val processStartTicks = event.processStartTicks?.takeIf { it > 0L }.takeIf { processId != null }
         val sanitized = event.copy(
             profileId = event.profileId?.takeIf { profilePattern.matches(it) },
             processId = processId,
             processRunning = event.processRunning.takeIf { processId != null },
+            processStartTicks = processStartTicks,
         )
         return (listOf(sanitized) + history).take(MAX_EVENTS)
     }
@@ -58,13 +62,15 @@ internal object AgentActivityJournal {
             event.taskState?.name ?: "-", event.exitCode?.toString() ?: "-",
             event.runtimeMs?.toString() ?: "-",
             event.processId?.takeIf { it > 0 }?.toString() ?: "-",
-            when (event.processRunning) { true -> "1"; false -> "0"; null -> "-" }).joinToString("\t")
+            when (event.processRunning) { true -> "1"; false -> "0"; null -> "-" },
+            event.processStartTicks?.takeIf { it > 0L }?.toString() ?: "-",
+        ).joinToString("\t")
     }
 
     fun decode(text: String): List<Event> = text.lineSequence().take(MAX_EVENTS).mapNotNull { line ->
         runCatching {
             val fields = line.split('\t')
-            require(fields.size == 8 || fields.size == 10)
+            require(fields.size == 8 || fields.size == 10 || fields.size == 11)
             val time = fields[0].toLong()
             val kind = SessionKind.valueOf(fields[1])
             val type = Type.valueOf(fields[2])
@@ -74,15 +80,21 @@ internal object AgentActivityJournal {
             val state = fields[5].takeUnless { it == "-" }?.let { AgentTaskState.valueOf(it) }
             val exit = fields[6].takeUnless { it == "-" }?.toInt()
             val runtime = fields[7].takeUnless { it == "-" }?.toLong()?.also { require(it >= 0) }
-            val processId = if (fields.size == 10) fields[8].takeUnless { it == "-" }?.toInt()?.also { require(it > 0) } else null
-            val processRunning = if (fields.size == 10) when (fields[9]) {
+            val processId = if (fields.size >= 10) {
+                fields[8].takeUnless { it == "-" }?.toInt()?.also { require(it > 0) }
+            } else null
+            val processRunning = if (fields.size >= 10) when (fields[9]) {
                 "-" -> null
                 "1" -> true
                 "0" -> false
                 else -> error("process state")
             } else null
+            val processStartTicks = if (fields.size == 11) {
+                fields[10].takeUnless { it == "-" }?.toLong()?.also { require(it > 0L) }
+            } else null
             require(processRunning == null || processId != null)
-            Event(time, kind, type, sessionId, profile, state, exit, runtime, processId, processRunning)
+            require(processStartTicks == null || processId != null)
+            Event(time, kind, type, sessionId, profile, state, exit, runtime, processId, processRunning, processStartTicks)
         }.getOrNull()
     }.toList()
 }

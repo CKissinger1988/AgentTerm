@@ -60,4 +60,21 @@ class AgentActivityJournalTest {
         assertTrue(AgentActivityJournal.decode("7\tCODEX\tSTARTED\t1\tprofile-1\t-\t-\t-\t-\t1").isEmpty())
         assertTrue(AgentActivityJournal.decode("7\tCODEX\tSTARTED\t1\tprofile-1\t-\t-\t-\t12\tmaybe").isEmpty())
     }
+
+    @Test fun encodesDecodesStartTicksAndDropsMalformedEleventhField() {
+        val withTicks = event(10).copy(processId = 77, processRunning = true, processStartTicks = 4242L)
+        val encoded = AgentActivityJournal.encode(listOf(withTicks))
+        assertEquals(listOf(withTicks), AgentActivityJournal.decode(encoded))
+        assertTrue(encoded.endsWith("4242"))
+        val tenField = "8\tCODEX\tEXITED\t1\tprofile-1\t-\t0\t1000\t77\t0"
+        assertNull(AgentActivityJournal.decode(tenField).first().processStartTicks)
+        val validNeighbor = event(11)
+        val badTicks = "9\tCODEX\tSTARTED\t1\tprofile-1\t-\t-\t-\t77\t1\t0"
+        val good = AgentActivityJournal.encode(listOf(validNeighbor))
+        assertEquals(listOf(validNeighbor), AgentActivityJournal.decode("$badTicks\n$good"))
+        val noPidTicks = AgentActivityJournal.append(
+            emptyList(), event(4).copy(processId = null, processStartTicks = 99L),
+        )
+        assertNull(noPidTicks.first().processStartTicks)
+    }
 }

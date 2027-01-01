@@ -3661,6 +3661,7 @@ jobs:
                     event.runtimeMs?.let { append(" · ${it / 1000}s elapsed") }
                     event.processId?.let { append(" · pid $it") }
                     event.processRunning?.let { append(if (it) " · process running" else " · process ended") }
+                    event.processStartTicks?.let { append(" · start ticks $it") }
                     appendLine()
                     appendLine()
                 }

@@ -24,6 +24,7 @@ import dev.clydevibe.term.WorkspaceNamePolicy
 import dev.clydevibe.term.PendingProfileTransfer
 import dev.clydevibe.term.PortableWorkspaceProfiles
 import dev.clydevibe.term.AgentActivityJournal
+import dev.clydevibe.term.ProcStatStartTicks
 import dev.clydevibe.term.SessionRecoveryPolicy
 import dev.clydevibe.term.TerminalBookmark
 import dev.clydevibe.term.TerminalBookmarkRules
@@ -99,10 +100,11 @@ class TerminalService : Service(), TerminalSession.Listener {
     ) {
         val now = System.currentTimeMillis()
         val processId = session.observedProcessId.takeIf { it > 0 }
+        val processStartTicks = processId?.let { ProcStatStartTicks.readForPid(it) }
         recordAgentEvent(AgentActivityJournal.Event(
             now, session.kind, type, session.id, sessionProfileIds[session], session.taskState,
             exitCode, if (exitCode != null) (now - session.startedAtMs).coerceAtLeast(0L) else null,
-            processId, processId?.let { session.isRunning },
+            processId, processId?.let { session.isRunning }, processStartTicks,
         ))
     }
 
