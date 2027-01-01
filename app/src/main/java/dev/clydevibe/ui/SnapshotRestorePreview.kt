@@ -87,7 +87,9 @@ def show_metadata(path, expected):
         with os.fdopen(fd, 'rb') as source:
             info = os.fstat(source.fileno())
             require(stat.S_ISREG(info.st_mode) and info.st_size <= 4096, 'Invalid metadata')
-            meta = json.load(source)
+            raw = source.read(4097)
+            require(len(raw) <= 4096 and len(raw) == info.st_size, 'Changed or oversized metadata')
+            meta = json.loads(raw)
         require(meta.get('sha256') == expected and meta.get('version') == 1, 'Metadata mismatch')
         print('Recorded provenance (advisory, not authenticated):')
         for field in ('created', 'branch', 'commit', 'task'):
@@ -129,8 +131,14 @@ def main():
                 name = os.path.basename(target_abs)
                 require(parent and name not in ('', '.', '..') and not os.path.lexists(target_abs),
                         'Restore destination unavailable')
-                require(os.path.isdir(parent) and not os.path.islink(parent),
-                        'Restore parent must be a real directory')
+                require(os.path.isdir(parent) and os.path.realpath(parent) == parent,
+                        'Restore parent must be a real directory without linked ancestors')
+                initial_parent = os.stat(parent, follow_symlinks=False)
+                def check_parent():
+                    current = os.stat(parent, follow_symlinks=False)
+                    require(os.path.realpath(parent) == parent and
+                            (current.st_dev, current.st_ino) == (initial_parent.st_dev, initial_parent.st_ino),
+                            'Restore parent changed')
                 staging = None
                 try:
                     for attempt in range(8):
@@ -144,12 +152,15 @@ def main():
                     require(staging is not None, 'Unable to create restore staging directory')
                     regular = [m for m in members if not (m.issym() or m.islnk())]
                     links = [m for m in members if m.issym() or m.islnk()]
+                    check_parent()
                     archive.extractall(path=staging, members=regular + links, filter='data')
                     require(digest(source) == before, 'Archive changed during extraction')
+                    check_parent()
                     rename_noreplace(staging, target_abs)
                     staging = None
                 finally:
                     if staging and os.path.lexists(staging):
+                        check_parent()
                         shutil.rmtree(staging)
 
 try:
@@ -160,11 +171,25 @@ except Exception as error:
 """.trimIndent()
 
     private val creator = """
-import datetime, hashlib, json, os, subprocess, sys, tempfile
+import datetime, hashlib, json, os, stat, subprocess, sys, tempfile
 
 project, archive, task = sys.argv[1:]
+project, archive = os.path.abspath(project), os.path.abspath(archive)
 directory = os.path.dirname(archive)
+if os.path.realpath(project) != project or not os.path.isdir(project) or os.path.realpath(directory) != directory:
+    raise ValueError('Snapshot project or storage path is linked or unavailable')
+if os.path.commonpath([project, directory]) == project:
+    raise ValueError('Snapshot storage cannot be inside the project')
 os.makedirs(directory, mode=0o700, exist_ok=True)
+parent = os.stat(directory, follow_symlinks=False)
+def check_parent():
+    current = os.stat(directory, follow_symlinks=False)
+    if (os.path.realpath(directory) != directory or not stat.S_ISDIR(current.st_mode) or
+            (current.st_dev, current.st_ino) != (parent.st_dev, parent.st_ino)):
+        raise ValueError('Snapshot storage changed')
+check_parent()
+if os.path.lexists(archive) or os.path.lexists(archive + '.json'):
+    raise FileExistsError('Snapshot or metadata destination already exists')
 def git_value(*args):
     try:
         return subprocess.check_output(['git', '-C', project, *args],
@@ -178,9 +203,13 @@ fd, temporary = tempfile.mkstemp(prefix='.snapshot-', dir=directory)
 os.close(fd)
 metadata = None
 try:
-    subprocess.run(['tar', "--exclude=.git", "--exclude=node_modules", "--exclude=build",
+    check_parent()
+    tar_env = dict(os.environ)
+    tar_env.pop('TAR_OPTIONS', None)
+    subprocess.run(['/usr/bin/tar', "--exclude=.git", "--exclude=node_modules", "--exclude=build",
         "--exclude=.gradle", "--exclude=.cxx", "--exclude=.clydevibe/snapshots",
-        '-czf', temporary, '-C', project, '.'], check=True)
+        '-czf', temporary, '-C', project, '.'], check=True, env=tar_env)
+    check_parent()
     if os.path.getsize(temporary) > 4 * 1024**3:
         raise ValueError('Archive exceeds 4 GiB')
     with open(temporary, 'rb') as source:
@@ -191,11 +220,15 @@ try:
     with os.fdopen(fd, 'w') as output:
         json.dump(dict(version=1, sha256=digest, created=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                        branch=branch, commit=commit, task=task[:250]), output)
-    os.replace(metadata, archive + '.json')
-    os.replace(temporary, archive)
+    check_parent()
+    # Exclusive same-filesystem publication; never replace a pre-existing archive or sidecar.
+    # An interruption between these steps can leave a valid archive without advisory metadata.
+    os.link(temporary, archive, follow_symlinks=False)
+    os.link(metadata, archive + '.json', follow_symlinks=False)
 finally:
     for path in (temporary, metadata):
-        if path and os.path.exists(path):
+        if path and os.path.lexists(path):
+            check_parent()
             os.unlink(path)
 """.trimIndent()
 

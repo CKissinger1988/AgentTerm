@@ -630,6 +630,8 @@ See [AGENT_HANDOFF.md](../AGENT_HANDOFF.md) for the active handoff, tested scope
 
 **Dependencies and acceptance:** follow Phase 14 provider integration and Phase 15 provider operations. Add deterministic tests for health classification, routing evidence, snapshot comparisons, offline queue state and global pause behavior. Validate persistent sessions and task board layout on phone and DeX. Owner-run hardware testing remains required. Keep this scope proposed until implemented and verified.
 
+**Additional audit:** checkpoint snapshot creation now refuses existing archive/sidecar paths, linked storage ancestors and storage inside the project; exclusive publication preserves existing files. Restore refuses linked parent ancestry and rechecks parent identity before promotion. Manifest scans use bounded stable reads. Host fixtures pass; Android runtime acceptance remains required. Interrupted completion is reported as unconfirmed rather than claiming no destination exists.
+
 ### Phase 17 — Task dependencies, artifacts and parallel work
 **Partial Alpha implementation:** inbox prerequisites, owner-reported completion, blocked/ready indicators and review-bound override reasons. Exact graph and blocker validation prevent preparation when prerequisites are unresolved unless the owner explicitly overrides. Artifact-linked readiness and other items below remain required.
 - Task dependencies that record prerequisite tasks, readiness and blocked reasons. Prevent automatic dispatch or retry while required outputs remain unavailable, and let the owner override with a recorded decision.

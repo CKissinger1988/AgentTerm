@@ -3445,7 +3445,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 snapshotBusy = false
                 if (isFinishing || isDestroyed) return
                 if (error != null || exitCode != 0) {
-                    appendTo(gitDiffText, "\nSnapshot failed: ${error ?: "exit $exitCode"}\n")
+                    appendTo(gitDiffText, "\nSnapshot failed or completion was unconfirmed: ${error ?: "exit $exitCode"}. Check the snapshot list before retrying.\n")
                     return
                 }
                 gitDiffText?.text = "Snapshot created: ${archive.name} · ${archive.length() / 1024} KB"
@@ -3569,7 +3569,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                             if (error != null || exitCode != 0) {
                                 AlertDialog.Builder(this@ProjectIdeActivity)
                                     .setTitle("Snapshot restore failed")
-                                    .setMessage("The archive check or extraction failed. The destination at $targetLinux was not created.")
+                                    .setMessage("The archive check, extraction or completion receipt failed. Inspect $targetLinux before retrying. A completed promotion may have occurred just before interruption; no automatic cleanup of the destination was attempted.")
                                     .setPositiveButton("Close", null).show()
                                 return
                             }

@@ -134,9 +134,16 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: task and provider voice navigation
 
-- Branch feature/voice-task-navigation follows #386. Claim: MainActivity.kt, ProjectIdeActivity.kt, ObdWorkbenchActivity.kt, VoiceCommandRouter.kt, WorkbenchWakeNavigation.kt, ExternalLaunchReview.kt, focused router tests, README, roadmap and this handoff.
+- PR #387, branch feature/voice-task-navigation follows #386; exact head 34450689345e1b27a6d5c9990336cc5ba898f78e, CI 53163343511 in progress. Claim: MainActivity.kt, ProjectIdeActivity.kt, ObdWorkbenchActivity.kt, VoiceCommandRouter.kt, WorkbenchWakeNavigation.kt, ExternalLaunchReview.kt, focused router tests, README, roadmap and this handoff.
 - Explicit read-only phrases open the task board, task inbox, local provider status or synthetic failover rehearsal from the terminal, project editor, OBD and supported secondary workbenches. Internal handoffs use existing one-time exact-operation tokens; external requests retain foreground review. Provider status via speech waits for the Refresh button rather than starting a helper. No task edits, submission, CLI launch, failover or vehicle operations added to these routes.
 - Router tests cover exact phrases, recognized navigation vs dictation, token expiration/replay domain (new routes), and refusal to route mutation commands. Diff check passed; Android CI required. System Google Assistant integration and Galaxy speech/DeX acceptance remain open.
+
+## Project snapshot and manifest reader audit
+
+- Branch fix/project-snapshot-audit follows #387. Claim: SnapshotRestorePreview.kt, ProjectIdeActivity.kt, ProjectIntelligence.kt, focused snapshot tests, roadmap and this handoff.
+- Snapshot creation rejects linked project/storage ancestors and storage within the project, checks storage identity, refuses existing archive/sidecar paths, clears inherited TAR_OPTIONS, and publishes archive and advisory metadata using exclusive same-filesystem links (never overwrites). Restore rejects linked parent ancestors and checks parent identity before extraction and promotion. Completion failures now honestly instruct inspection before retrying; a crash after promotion can leave a valid destination. Metadata reads are bounded through the actual read. Not a guarantee against concurrent malicious directory replacement; pause other workspace writers.
+- Project intelligence run-target and dependency scans now use bounded stable regular-file reads rather than size check followed by unbounded readText.
+- Extracted exact embedded Python host fixture passed normal creation/restoration, archive and sidecar collisions, linked storage/restore parent and nested storage rejection. Added Android unit test coverage; diff check passed. Exact Android CI and PRoot/device acceptance required. A completed archive may lack advisory metadata if interrupted between exclusive publications; no replay or automatic deletion.
 
 ## Handoff procedure
 
