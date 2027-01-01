@@ -710,3 +710,5 @@ An optional per-project setting now captures the fixed system tool versions befo
 Tool observations can also include a per-project owner-declared target label for Android debug, Android release, Linux native or web. The label is contextual and does not verify or change the actual build command.
 
 Project owners can select required system tools for IDE preflight. Missing system versions trigger an explicit continue-or-stop decision. This check does not establish project PATH resolution, provider sign-in or remote service availability.
+
+Required-tool preflight now checks executable name presence on the IDE command PATH without executing those resolved files or retaining paths. Presence does not verify tool behavior. Historical observations without PATH data remain unknown.

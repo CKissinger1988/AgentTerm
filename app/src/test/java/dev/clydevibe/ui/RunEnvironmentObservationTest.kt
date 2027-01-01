@@ -36,8 +36,13 @@ class RunEnvironmentObservationTest {
     }
 
     @Test fun missingRequiredToolsRemainUnknown() {
-        val sample = RunEnvironmentObservation.parse(output, 100)!!
+        val legacy = RunEnvironmentObservation.parse(output, 100)!!
+        assertEquals(setOf("git"), RunEnvironmentObservation.missingRequired(setOf("git"), legacy))
+        val versions = output.substringAfter(" ")
+        val path = """{"python":true,"git":true,"node":false,"go":null,"cargo":null,"rustc":null,"java":null}"""
+        val sample = RunEnvironmentObservation.parse("""CV_TOOL_VERSIONS_2 {"versions":$versions,"path":$path}""", 100)!!
         assertEquals(setOf("node"), RunEnvironmentObservation.missingRequired(setOf("git", "node"), sample))
         assertEquals(setOf("git", "node"), RunEnvironmentObservation.missingRequired(setOf("git", "node"), null))
+        assertEquals(sample, RunEnvironmentObservation.decode(RunEnvironmentObservation.encode(sample)))
     }
 }
