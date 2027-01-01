@@ -61,6 +61,7 @@ import dev.clydevibe.term.ProviderFailoverSimulation
 import dev.clydevibe.term.AgentTaskIdentity
 import dev.clydevibe.term.AgentTaskHealth
 import dev.clydevibe.term.AgentActivityJournal
+import dev.clydevibe.term.AgentProfileRules
 import dev.clydevibe.term.HandoffGitSnapshot
 import dev.clydevibe.term.ProviderLocalStatus
 import dev.clydevibe.term.TaskProviderVersions
@@ -2632,13 +2633,19 @@ jobs:
                     5 -> SessionKind.SHELL
                     else -> SessionKind.OPENCODE
                 }
+                val modelValue = model.text.toString().trim()
+                AgentProfileRules.modelError(kind, modelValue)?.let { message ->
+                    model.error = message
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
                 env.defaultSessionKind = kind.name
                 env.autoUpdate = autoUpdates.isChecked
                 val profile = AgentProfile(
                     name = name,
                     agent = kind.name,
                     projectPath = pathValue,
-                    model = model.text.toString().trim(),
+                    model = modelValue,
                     instructions = instructions.text.toString().trim(),
                 )
                 agentProfiles.save(profile)
@@ -3976,10 +3983,11 @@ jobs:
             .setNegativeButton("Close", null).show()
     }
 
-    private fun showAgentActivityTimeline() {
+    private fun showAgentActivityTimeline(handoffOutcomesOnly: Boolean = false) {
         val svc = service ?: return
         val kinds = SessionKind.values().filter { dev.clydevibe.term.AgentActivityJournal.isAgent(it) }
         val types = dev.clydevibe.term.AgentActivityJournal.Type.values()
+            .let { all -> if (handoffOutcomesOnly) all.filter { it in AgentActivityJournal.HANDOFF_OUTCOMES }.toTypedArray() else all }
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
@@ -3988,7 +3996,13 @@ jobs:
             adapter = android.widget.ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, labels)
         }
         val kindFilter = spinner(listOf("All agents") + kinds.map { it.label })
-        val typeFilter = spinner(listOf("All activity") + types.map { it.label })
+        val typeFilter = spinner(listOf(if (handoffOutcomesOnly) "All handoff outcomes" else "All activity") + types.map { it.label })
+        if (handoffOutcomesOnly) panel.addView(TextView(this).apply {
+            text = "Local review-tab creation and cooldown outcomes only. A created tab does not establish CLI authentication, task execution or successful recovery."
+            textSize = 12f
+            setTextColor(0xFFB8C6D6.toInt())
+            setPadding(0, 0, 0, (8 * dp).toInt())
+        })
         val identity = EditText(this).apply {
             hint = "Session, profile prefix or exact task lineage"
             setSingleLine(true)
@@ -4013,20 +4027,25 @@ jobs:
             .coerceAtLeast((120 * dp).toInt())
         panel.addView(android.widget.ScrollView(this).apply { addView(view) }, LinearLayout.LayoutParams(-1, listHeight))
         val dialog = AlertDialog.Builder(this)
-            .setTitle("Agent activity timeline")
+            .setTitle(if (handoffOutcomesOnly) "Recent handoffs" else "Agent activity timeline")
             .setView(panel)
             .setPositiveButton("Close", null)
             .setNeutralButton("Clear history", null)
             .create()
         fun refresh() {
-            val events = svc.agentActivityEvents()
+            val events = if (handoffOutcomesOnly) {
+                AgentActivityJournal.handoffOutcomes(svc.agentActivityEvents())
+            } else svc.agentActivityEvents()
             val filtered = dev.clydevibe.term.AgentActivityJournal.filter(
                 events, kinds.getOrNull(kindFilter.selectedItemPosition - 1),
                 types.getOrNull(typeFilter.selectedItemPosition - 1), identity.text.toString(),
             )
             count.text = "${filtered.size} of ${events.size} events · newest recorded first · PTY observations and owner-reviewed categories are not provider progress"
             view.text = buildString {
-                if (events.isEmpty()) appendLine("No agent activity recorded yet.")
+                if (events.isEmpty()) appendLine(
+                    if (handoffOutcomesOnly) "No reviewed handoffs recorded on this device."
+                    else "No agent activity recorded yet."
+                )
                 else if (filtered.isEmpty()) appendLine("No events match these filters.")
                 filtered.forEach { event ->
                     appendLine("${android.text.format.DateFormat.format("yyyy-MM-dd HH:mm:ss", event.atMs)} · ${event.kind.label.uppercase()}")
@@ -6230,6 +6249,16 @@ jobs:
             isFocusable = true
             setOnClickListener { dialog?.dismiss(); showAgentActivityTimeline() }
         })
+        panel.addView(TextView(this).apply {
+            text = "Recent handoffs"
+            textSize = 12f
+            setTextColor(0xff8bd5ff.toInt())
+            minHeight = (40 * dp).toInt()
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { dialog?.dismiss(); showAgentActivityTimeline(handoffOutcomesOnly = true) }
+        })
         val dispatch = TextView(this).apply {
             text = "Dispatch one task to selected agents  →"
             textSize = 12f
@@ -7123,7 +7152,7 @@ jobs:
         val name = field("Profile name", existing?.name.orEmpty())
         val agent = field("Agent: ${SessionKind.menuOrder.joinToString { it.name }}", existing?.agent ?: "OPENCODE")
         val project = field("Absolute project folder (e.g. /root/projects/app)", existing?.projectPath ?: "/root")
-        val model = field("Model (optional; choose Grok and FreeBuff models inside the CLI)", existing?.model.orEmpty())
+        val model = field("Model (optional; Grok, FreeBuff and Shell use CLI defaults)", existing?.model.orEmpty())
         val instructions = field("Persistent project instructions", existing?.instructions.orEmpty(), true)
         AlertDialog.Builder(this)
             .setTitle(if (existing == null) "Create agent profile" else "Edit agent profile")
@@ -7138,8 +7167,10 @@ jobs:
                     Toast.makeText(this, "Enter a name, a supported agent and an absolute project path.", Toast.LENGTH_LONG).show()
                     return@setPositiveButton
                 }
-                if (agentName in setOf("GROK", "FREEBUFF") && model.text.isNotBlank()) {
-                    Toast.makeText(this, "Choose the model inside this CLI. Leave the model field blank.", Toast.LENGTH_LONG).show()
+                val modelValue = model.text.toString().trim()
+                AgentProfileRules.modelError(SessionKind.fromPreference(agentName), modelValue)?.let { message ->
+                    model.error = message
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                     return@setPositiveButton
                 }
                 val profile = AgentProfile(
@@ -7147,7 +7178,7 @@ jobs:
                     name = profileName,
                     agent = agentName,
                     projectPath = projectPath,
-                    model = model.text.toString().trim(),
+                    model = modelValue,
                     instructions = instructions.text.toString(),
                 )
                 agentProfiles.save(profile)

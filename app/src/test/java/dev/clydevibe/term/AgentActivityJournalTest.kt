@@ -101,6 +101,23 @@ class AgentActivityJournalTest {
         assertNull(AgentActivityJournal.decode(dashTicks).first().processStartTicks)
     }
 
+    @Test fun handoffOutcomesKeepOnlyReviewTabAndCooldownEvents() {
+        val approved = event(5).copy(type = AgentActivityJournal.Type.HANDOFF_APPROVED)
+        val opened = event(4).copy(type = AgentActivityJournal.Type.HANDOFF_OPENED)
+        val failed = event(3).copy(type = AgentActivityJournal.Type.HANDOFF_FAILED)
+        val received = event(2).copy(type = AgentActivityJournal.Type.HANDOFF_RECEIVED)
+        val cooldown = event(1).copy(type = AgentActivityJournal.Type.COOLDOWN_RECORDED)
+        val history = listOf(approved, event(9), opened, event(8).copy(type = AgentActivityJournal.Type.CHECKPOINT_SAVED),
+            failed, event(7).copy(type = AgentActivityJournal.Type.STARTED), received, cooldown,
+            event(6).copy(type = AgentActivityJournal.Type.EXITED))
+        val outcomes = listOf(approved, opened, failed, received, cooldown)
+        assertEquals(outcomes, AgentActivityJournal.handoffOutcomes(history))
+        assertEquals(outcomes, AgentActivityJournal.decode(AgentActivityJournal.encode(history))
+            .let(AgentActivityJournal::handoffOutcomes))
+        assertEquals(listOf(failed), AgentActivityJournal.filter(
+            AgentActivityJournal.handoffOutcomes(history), null, AgentActivityJournal.Type.HANDOFF_FAILED, ""))
+    }
+
     @Test fun linkedHandoffEventsRoundTripFilterAndRejectMalformedLinks() {
         val lineage = "profile:profile-1:100"
         val link = AgentActivityJournal.TaskLink("profile:profile-2:101", lineage, SessionKind.OPENCODE,
