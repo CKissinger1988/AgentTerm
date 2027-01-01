@@ -202,10 +202,17 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: advisory readiness at task preparation
 
-- Branch feature/task-readiness follows #396. Claim: TaskReadiness.kt, MainActivity.kt, focused tests, roadmap and this handoff.
+- PR #397, branch feature/task-readiness follows #396; exact head 1c5687c17d3f00d3fa568754145749c710e6ea81, CI 53170293667 in progress. Claim: TaskReadiness.kt, MainActivity.kt, focused tests, roadmap and this handoff.
 - Selecting a running destination for a queued task initiates existing bounded read-only local Git and provider inventory checks, plus Android network validation and configured-directory free space. Review explicitly reports missing/dirtied Git, storage, local command presence/architecture/version, remote uncertainty, and unknown required tools, provider sign-in/quota/model/service reachability. No provider invocation, credential read, network probe or remote command is introduced.
 - Destination identity now binds the exact session ID, kind, workspace, configured directory, observed PTY PID/start evidence and remote metadata; changed identity/clock or observations older than five minutes require renewed review. Existing dependency, schedule, exact queue validation and no-Enter PTY preparation remain unchanged. Warnings remain advisory to the owner, not proof of readiness.
 - Focused tests cover identity, expiry, clock rollback, changed directory/remote flag, dirty Git and unknown remote conditions. Diff check passed; exact Android CI and device/runtime acceptance required. Actual provider sign-in checks, task-specific tool requirements, and continuous environment measurements remain required.
+
+## Roadmap implementation: opt-in task attention alerts
+
+- Branch feature/task-attention-notifications follows #397. Claim: TaskAttentionPolicy.kt, TaskAttentionPreferences.kt, TerminalService.kt, MainActivity.kt, focused tests, roadmap and handoff.
+- Optional Android notification routing for owner-marked blocked, review, old/unknown metadata and unavailable process events. Individual opt-ins default off; explicit local-time quiet window supports midnight crossing. Existing Task board continues showing all attention states and no new wake lock, scheduled job, service launch, provider call or execution authority is introduced.
+- A minute-scale check while the existing foreground terminal service is alive deduplicates delivered exact profile/revision/event identities in private preferences. New events during quiet hours defer until eligible; resolved events and disabled routes cancel old alerts. The Android alert is generic and contains no task/project/provider/terminal text; tapping opens ClydeVibe for manual review via Agent operations → Task board. Android settings and lifecycle may prevent delivery; no stall, provider progress, background execution or DeX-specific presentation claim.
+- Tests cover event mapping, opt-in default, local and overnight window boundaries, invalid times, quiet deferral, deduplication and resolution. Diff check passed; exact Android CI required. Pending owner-decision/receipt routing, explicit DeX routing and actual device notification acceptance remain required.
 
 ## Handoff procedure
 

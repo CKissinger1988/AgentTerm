@@ -4165,6 +4165,60 @@ jobs:
             }.show()
     }
 
+    private fun editTaskAttention() {
+        val prefs = dev.clydevibe.service.TaskAttentionPreferences(this)
+        val saved = prefs.load()
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+        }
+        panel.addView(TextView(this).apply {
+            text = "Android alerts are optional and contain no task, project or provider text. " +
+                "The Task board remains available. Alerts are checked while the terminal service runs; " +
+                "old metadata is not proof of a stalled agent. Android may delay or suppress alerts."
+        })
+        val choices = dev.clydevibe.term.TaskAttentionPolicy.Event.entries.map { event ->
+            event to CheckBox(this).apply { text = event.label; isChecked = event in saved.events; panel.addView(this) }
+        }
+        val start = EditText(this).apply {
+            hint = "Quiet start (HH:mm, local time)"
+            contentDescription = "Quiet hours start"
+            setSingleLine(true)
+            setText(dev.clydevibe.term.TaskAttentionPolicy.formatMinute(saved.quietStart))
+        }
+        val end = EditText(this).apply {
+            hint = "Quiet end (HH:mm, local time)"
+            contentDescription = "Quiet hours end"
+            setSingleLine(true)
+            setText(dev.clydevibe.term.TaskAttentionPolicy.formatMinute(saved.quietEnd))
+        }
+        panel.addView(start)
+        panel.addView(end)
+        panel.addView(TextView(this).apply { text = "Leave both blank for no quiet hours. Overnight windows are supported." })
+        val dialog = AlertDialog.Builder(this).setTitle("Task attention notifications")
+            .setView(ScrollView(this).apply { addView(panel) })
+            .setNegativeButton("Back") { _, _ -> showAgentOperationsCenter() }
+            .setPositiveButton("Save", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val a = start.text.toString().trim()
+                val b = end.text.toString().trim()
+                val from = dev.clydevibe.term.TaskAttentionPolicy.parseMinute(a)
+                val to = dev.clydevibe.term.TaskAttentionPolicy.parseMinute(b)
+                if (!(a.isEmpty() && b.isEmpty()) && (from == null || to == null || from == to)) {
+                    end.error = "Enter two distinct times in 24-hour HH:mm format, or leave both blank"
+                    return@setOnClickListener
+                }
+                val events = choices.filter { it.second.isChecked }.map { it.first }.toSet()
+                prefs.save(dev.clydevibe.term.TaskAttentionPolicy.Settings(events, from, to))
+                service?.refreshTaskAttention()
+                dialog.dismiss()
+                if (events.isNotEmpty()) requestNotificationPermissionIfNeeded()
+            }
+        }
+        dialog.show()
+    }
+
     private fun showTaskBoard() {
         val svc = service ?: return
         data class TaskRow(
@@ -5266,6 +5320,15 @@ jobs:
             setTextColor(0xff8bd5ff.toInt())
             isFocusable = true
             setOnClickListener { dialog?.dismiss(); showTaskBoard() }
+        })
+        panel.addView(TextView(this).apply {
+            text = "Task attention notifications"
+            textSize = 13f
+            minHeight = (48 * dp).toInt()
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(0xff8bd5ff.toInt())
+            isFocusable = true
+            setOnClickListener { dialog?.dismiss(); editTaskAttention() }
         })
         panel.addView(TextView(this).apply {
             text = "Workspace resources"
