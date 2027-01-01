@@ -715,7 +715,7 @@ class EnvironmentWorkbenchActivity : Activity() {
         }
         val dialog = AlertDialog.Builder(this).setTitle("Retrieve remote file")
             .setMessage("Host: ${profile.displayName}\nRemote path: ${profile.remotePath.trimEnd('/')}/${segments.joinToString("/")}\n\n" +
-                "Reviewed size: ${preview.size} bytes\nSHA-256: ${preview.sha256}\n\nSaves only bytes matching this reviewed identity into this project's .clydevibe/remote-artifacts folder. Existing files are never overwritten; this does not establish provenance or executable safety.")
+                "Reviewed size: ${preview.size} bytes\nSHA-256: ${preview.sha256}\n\nSaves only bytes matching this reviewed identity into this project's .clydevibe/remote-artifacts folder. A successful save also writes a local advisory provenance record. Existing files are never overwritten; this does not establish authenticated build provenance or executable safety.")
             .setView(name).setNegativeButton("Cancel", null).setPositiveButton("Retrieve", null).create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -781,7 +781,12 @@ class EnvironmentWorkbenchActivity : Activity() {
                     val saved = if (transfer.sha256 != preview.sha256 || transfer.size != preview.size ||
                         !RemoteArtifactTransfer.projectCurrent(reviewedRoot))
                         Result.failure(IllegalStateException("Artifact or project changed after review. Inspect again."))
-                    else RemoteArtifactTransfer.save(reviewedRoot, requestedName, transfer)
+                    else RemoteArtifactTransfer.save(reviewedRoot, requestedName, transfer, RemoteArtifactTransfer.Provenance(
+                        segments.joinToString("/"),
+                        RemoteTaskRecipePolicy.projectBinding(reviewedRoot.canonicalPath),
+                        RemoteTaskRecipePolicy.profileBinding(profile),
+                        System.currentTimeMillis(),
+                    ))
                     runOnUiThread {
                         if (isFinishing || isDestroyed) return@runOnUiThread
                         saved.fold(onSuccess = { file ->
@@ -793,7 +798,7 @@ class EnvironmentWorkbenchActivity : Activity() {
                                 text = "Local path: ${file.relativeTo(projectRoot).invariantSeparatorsPath}\n" +
                                     "Source: ${profile.displayName}:${profile.remotePath.trimEnd('/')}/${segments.joinToString("/")}\n" +
                                     "Size: ${transfer.size} bytes\nSHA-256: ${transfer.sha256}\n\n" +
-                                    "The saved file was written without overwriting and its local digest matches the remote digest. Retrieval does not verify trust, build provenance or executable safety."
+                                    "The saved file was written without overwriting and its local digest matches the remote digest. A local provenance record names the reviewed remote path, digest, project binding and SSH profile binding. That record is advisory and does not verify trust, authenticated build provenance or executable safety."
                             }
                             val receipt = AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle("Remote file retrieved")
                                 .setView(ScrollView(this@EnvironmentWorkbenchActivity).apply { addView(report) })
