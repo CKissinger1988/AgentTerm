@@ -62,6 +62,8 @@ clydevibe-android device disconnect
 
 Device captures are stored under `.clydevibe/device-tests/` in the current project. A capture saves a timestamped logcat snapshot and screenshot and appends a per-project history row. Logcat can contain personal information, access tokens, URLs, and application data; inspect and redact it before sharing or committing. The bridge does not silently install, launch, clear logs, or choose among multiple connected devices.
 
+In the IDE device history log viewer, **Crash clues** re-reads the saved capture after the same safety checks and lists bounded, redacted fatal/runtime/ANR/process-death line clues. A filled application ID keeps only clues that mention that exact package nearby. These are pattern matches only — not a verified root cause, not new instrumentation, and not UI or hardware acceptance.
+
 This is an ADB command-line workflow, not an Android emulator or a hardware-device farm. USB availability depends on Android host permissions and whether the USB device is exposed to the Linux environment. Wireless debugging requires the target's pairing approval and reachable network. The bridge does not bypass Android authorization or signing checks.
 
 The CLI terminal and all coding agents remain available throughout Android project work.
