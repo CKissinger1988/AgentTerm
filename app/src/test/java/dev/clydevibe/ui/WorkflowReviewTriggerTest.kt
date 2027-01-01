@@ -52,5 +52,14 @@ class WorkflowReviewTriggerTest {
         val any = WorkflowReviewTrigger.Trigger(WorkflowReviewTrigger.Kind.TASK_FAILURE)
         assertTrue(any.afterTask("bundle", 2, null, true, 100).isDue(100))
         assertFalse(any.afterTask("other", 1, null, true, 100).isDue(100))
+        val anySuccess = WorkflowReviewTrigger.Trigger(WorkflowReviewTrigger.Kind.TASK_SUCCESS)
+        assertTrue(anySuccess.afterTask("bundle", 0, null, true, 100).isDue(100))
+        assertTrue(anySuccess.afterTask("build", 0, null, true, 100).isDue(100))
+        assertFalse(anySuccess.afterTask("test", 1, null, true, 100).isDue(100))
+        assertFalse(anySuccess.afterTask("other", 0, null, true, 100).isDue(100))
+        assertEquals(anySuccess, anySuccess.afterTask("bundle", 0, null, false, 100))
+        assertEquals(anySuccess, anySuccess.afterTask("bundle", 0, "Cancelled", true, 100))
+        assertEquals(anySuccess, WorkflowReviewTrigger.restore("TASK_SUCCESS", null))
+        assertEquals(anySuccess, anySuccess.afterTask("bundle", 0, null, true, 100).acknowledge())
     }
 }
