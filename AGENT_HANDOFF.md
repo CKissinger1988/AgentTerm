@@ -134,7 +134,7 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: task and provider voice navigation
 
-- PR #387, branch feature/voice-task-navigation follows #386; exact head 34450689345e1b27a6d5c9990336cc5ba898f78e, CI 53163343511 in progress. Claim: MainActivity.kt, ProjectIdeActivity.kt, ObdWorkbenchActivity.kt, VoiceCommandRouter.kt, WorkbenchWakeNavigation.kt, ExternalLaunchReview.kt, focused router tests, README, roadmap and this handoff.
+- PR #387, branch feature/voice-task-navigation follows #386; exact head 34450689345e1b27a6d5c9990336cc5ba898f78e, CI 53163343511 passed, merged 53df2635da6842643d44a24f238faa3bd029e06a with exact tree 92609a448ec8c659bc3fffe34ebbb6f07669652f verified on main. Released claim: MainActivity.kt, ProjectIdeActivity.kt, ObdWorkbenchActivity.kt, VoiceCommandRouter.kt, WorkbenchWakeNavigation.kt, ExternalLaunchReview.kt, focused router tests, README, roadmap and this handoff.
 - Explicit read-only phrases open the task board, task inbox, local provider status or synthetic failover rehearsal from the terminal, project editor, OBD and supported secondary workbenches. Internal handoffs use existing one-time exact-operation tokens; external requests retain foreground review. Provider status via speech waits for the Refresh button rather than starting a helper. No task edits, submission, CLI launch, failover or vehicle operations added to these routes.
 - Router tests cover exact phrases, recognized navigation vs dictation, token expiration/replay domain (new routes), and refusal to route mutation commands. Diff check passed; Android CI required. System Google Assistant integration and Galaxy speech/DeX acceptance remain open.
 
@@ -161,10 +161,17 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: workflow recipe dry run
 
-- Branch feature/workflow-dry-run follows #390. Claim: WorkflowRecipePreview.kt, ProjectIdeActivity.kt, focused dry-run tests, roadmap and this handoff.
+- PR #391, branch feature/workflow-dry-run follows #390; exact head ea557f727cbb3b55783d22cd0773cced28bfbe12, CI 53164190346 in progress. Claim: WorkflowRecipePreview.kt, ProjectIdeActivity.kt, focused dry-run tests, roadmap and this handoff.
 - Separate no-execution preview in existing workflow recipes displays exact runner wrapper commands, ordered approvals, current project, busy/dirty states, no AI provider dispatch, and bounded known manifest/directory presence observations. Never reads script contents or executes commands. Explicitly identifies indirect tool, file, network and script effects as unknown.
 - Manual recipe launch reviews the same preview and rejects changed recipe or observed file presence/state before execution. Existing wrapper command strings moved unchanged to the shared preview object; arming and subsequent execution policies preserved. No claim of atomic project state or exhaustive write prediction.
 - Focused fixture tests cover exact wrappers, approval gates, no script execution or modification, linked candidate path refusal and changed observed presence. Diff check passed; exact Android CI required. General automation/agent plans, predicted writes and change budgets remain required.
+
+## Roadmap implementation: private owner decision log
+
+- Branch feature/task-decision-log follows #391. Claim: TaskDecisionLog.kt, TaskInbox.kt, MainActivity.kt, focused tests, roadmap and this handoff.
+- Task inbox entries now retain up to 16 bounded owner-authored decision or constraint notes, separately from generated summaries and acceptance evidence. Each has an exact UUID, creation and edit timestamps, explicit edit/removal and no automatic instructions or agent submission. Preparation preview shows the notes separately from the exact pasted text, and stale dialogs are rejected by exact-entry compare-and-replace.
+- Legacy tasks migrate without notes. Reject recognized secrets, control characters, oversized notes, invalid timestamps, duplicate IDs and mutation during incomplete PTY preparation. Notes persist across task text edits; owner chooses if they remain relevant. Completed tasks permit explicit note maintenance without altering acceptance evidence.
+- Focused tests cover exact edit/removal identity, timestamps, round-trip, bounds, secrets, clock rollback and in-flight preparation. Diff check passed; exact Android CI required. Automatic override-event history, export filtering and Galaxy acceptance remain required.
 
 ## Handoff procedure
 

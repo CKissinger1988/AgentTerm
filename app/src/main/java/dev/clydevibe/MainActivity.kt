@@ -64,6 +64,7 @@ import dev.clydevibe.term.HandoffGitSnapshot
 import dev.clydevibe.term.ProviderLocalStatus
 import dev.clydevibe.term.TaskInbox
 import dev.clydevibe.term.TaskWorkWindow
+import dev.clydevibe.term.TaskDecisionLog
 import dev.clydevibe.term.TaskInboxStore
 import dev.clydevibe.term.TaskAcceptance
 import dev.clydevibe.term.TerminalBookmarkRules
@@ -4257,6 +4258,80 @@ jobs:
         }
     }
 
+    private fun showInboxDecisionLog(entry: TaskInbox.Entry) {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Owner decisions and constraints")
+            .setView(ScrollView(this).apply { addView(panel) })
+            .setPositiveButton("Back") { _, _ -> showTaskInbox() }.create()
+        panel.addView(TextView(this).apply {
+            text = "Private owner notes. Kept separately from agent summaries; not automatically sent to the agent."
+        })
+        fun reload(next: TaskInbox.Entry?) {
+            dialog.dismiss()
+            if (next == null || !updateInbox(entry, next)) {
+                Toast.makeText(this, "Invalid note or task changed. Review the task again.", Toast.LENGTH_LONG).show()
+                showTaskInbox()
+            } else showInboxDecisionLog(next)
+        }
+        fun edit(note: TaskDecisionLog.Note?) {
+            val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding((16 * dp).toInt(), 0, (16 * dp).toInt(), 0) }
+            val kinds = TaskDecisionLog.Kind.entries
+            val kind = Spinner(this).apply {
+                contentDescription = "Owner note type"
+                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, kinds.map { it.name.lowercase() })
+                setSelection(kinds.indexOf(note?.kind ?: TaskDecisionLog.Kind.DECISION))
+            }
+            val input = EditText(this).apply {
+                hint = "Owner note (no credentials)"
+                setSingleLine(true)
+                filters = arrayOf(android.text.InputFilter.LengthFilter(TaskDecisionLog.MAX_NOTE_LENGTH))
+                isSaveEnabled = false
+                setText(note?.text.orEmpty())
+            }
+            form.addView(kind); form.addView(input)
+            val editor = AlertDialog.Builder(this).setTitle(if (note == null) "Add owner note" else "Edit owner note")
+                .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Save", null).show()
+            editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value = input.text.toString().trim()
+                if (!TaskInbox.validText(value)) {
+                    Toast.makeText(this, "Enter a nonsecret, single-line owner note.", Toast.LENGTH_LONG).show()
+                } else {
+                    editor.dismiss()
+                    reload(TaskInbox.updateDecision(entry, note, kinds[kind.selectedItemPosition], value, System.currentTimeMillis()))
+                }
+            }
+        }
+        if (entry.decisions.isEmpty()) panel.addView(TextView(this).apply { text = "No owner notes." })
+        entry.decisions.sortedBy { it.createdAt }.forEach { note ->
+            panel.addView(TextView(this).apply {
+                text = "${note.kind.name.lowercase()} · " +
+                    java.text.DateFormat.getDateTimeInstance().format(java.util.Date(note.createdAt)) +
+                    (if (note.updatedAt != note.createdAt) " · edited " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(note.updatedAt)) else "") +
+                    "\n${note.text}"
+                setPadding(0, (10 * dp).toInt(), 0, (4 * dp).toInt())
+            })
+            if (entry.state != TaskInbox.State.PREPARING) {
+                panel.addView(Button(this).apply { text = "Edit note"; setOnClickListener { edit(note) } })
+                panel.addView(Button(this).apply {
+                    text = "Remove note"
+                    setOnClickListener {
+                        AlertDialog.Builder(this@MainActivity).setTitle("Remove owner note?")
+                            .setMessage("This removes only the selected private note, not agent or project history.")
+                            .setNegativeButton("Cancel", null).setPositiveButton("Remove") { _, _ ->
+                                reload(TaskInbox.removeDecision(entry, note, System.currentTimeMillis()))
+                            }.show()
+                    }
+                })
+            }
+        }
+        if (entry.state != TaskInbox.State.PREPARING && entry.decisions.size < TaskDecisionLog.MAX_NOTES)
+            panel.addView(Button(this).apply { text = "Add decision or constraint"; setOnClickListener { edit(null) } })
+        dialog.show()
+    }
+
     private fun showInboxCriteria(entry: TaskInbox.Entry) {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -4502,6 +4577,8 @@ jobs:
                 AlertDialog.Builder(this).setTitle("Review queued request")
                     .setMessage("${entry.text}\n\nAcceptance criteria: " +
                         entry.criteria.joinToString("; ") { it.description }.ifEmpty { "None defined" } +
+                        (if (entry.decisions.isEmpty()) "" else "\n\nOwner notes (not included in paste):\n" +
+                            entry.decisions.joinToString("\n") { "${it.kind.name.lowercase()}: ${it.text}" }) +
                         "\n\n" + (overrideReason?.let { "Reviewed dependency override: $it\n\n" } ?: "") +
                         (windowReason?.let { "Reviewed window override: $it\n\n" } ?: "") +
                         timingSummary(entry, timing).let { if (it.isBlank()) "" else "$it\n\n" } + "Destination: ${target.kind.displayName} · ${target.workspaceName}\nMake sure the CLI is ready for text. ClydeVibe will paste this exact line into the PTY without pressing Enter. Only you can submit it.")
@@ -4581,6 +4658,7 @@ jobs:
                             upstream.forEach { appendLine("← ${it.text.take(80)} · ${it.state.name.lowercase()}") }
                         }
                         downstream.forEach { appendLine("→ ${it.text.take(80)}") }
+                        if (entry.decisions.isNotEmpty()) appendLine("Owner decisions and constraints: ${entry.decisions.size}")
                         if (entry.criteria.isNotEmpty()) appendLine("Accepted criteria: ${entry.criteria.count { it.verdict == TaskAcceptance.Verdict.OWNER_ACCEPTED }}/${entry.criteria.size}")
                         entry.lastOverride?.let { append("Last recorded override (${AgentTaskHealth.labelAge(it.atMs, System.currentTimeMillis())}): ${it.reason}") }
                     }
@@ -4590,6 +4668,7 @@ jobs:
                     panel.addView(Button(this).apply { text = label; setOnClickListener { dialog.dismiss(); handler() } })
                 }
                 action("Acceptance criteria") { showInboxCriteria(entry) }
+                action("Owner decision log") { showInboxDecisionLog(entry) }
                 if (entry.state == TaskInbox.State.QUEUED) {
                     action("Edit request") { editInboxEntry(entry) }
                     action("Set prerequisites") { editInboxDependencies(entry, entries) }
