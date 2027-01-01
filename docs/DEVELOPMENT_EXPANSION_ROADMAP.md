@@ -775,3 +775,4 @@ The SSH workbench offers an owner-approved read-only connection check using exis
 
 ### Progress — merged branch cleanup
 The Git branch dialog can now explicitly remove a selected merged managed-agent branch ref. Confirmation includes exact target and source commits; a clean checkout, ancestry and no attached worktree are required. A Git ref transaction checks both commit identities. Branch configuration is retained, and concurrent external Git clients should remain idle.
+Successful SSH checks now retain a local history of up to eight observations per exact profile and 32 overall. The history shows timestamped presence and compares adjacent checks for that profile only. Owners can clear the selected profile's history. Failed checks do not replace successful observations. Records contain a hashed profile identity and presence flags, without raw responses or credentials.

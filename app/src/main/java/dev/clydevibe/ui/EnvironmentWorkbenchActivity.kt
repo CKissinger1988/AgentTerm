@@ -200,8 +200,11 @@ class EnvironmentWorkbenchActivity : Activity() {
         remoteActions.addView(action("Saved profiles") { showSavedRemoteProfiles() }, LinearLayout.LayoutParams(0, dp(38), 1f))
         remoteActions.addView(action("SSH key help") { showRemoteKeyHelp() }, LinearLayout.LayoutParams(0, dp(38), 1f))
         remoteControls.addView(remoteActions)
-        remoteControls.addView(action("Check SSH connection") { showRemoteConnectionCheck(readRemoteProfile()) },
-            LinearLayout.LayoutParams(-1, dp(38)))
+        remoteControls.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(action("Check SSH connection") { showRemoteConnectionCheck(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(38), 1f))
+            addView(action("SSH check history") { showRemoteConnectionHistory(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(38), 1f))
+        })
 
         val pushActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         pushActions.addView(action("Preview push") { runRemoteSync(readRemoteProfile(), RemoteSyncDirection.PUSH, preview = true) },
@@ -391,6 +394,62 @@ class EnvironmentWorkbenchActivity : Activity() {
         return session
     }
 
+    private fun connectionHistory(): List<RemoteConnectionHistory.Record>? =
+        getSharedPreferences("remote_connection_checks", MODE_PRIVATE).getString("records", "").orEmpty()
+            .let(RemoteConnectionHistory::decode)
+
+    private fun saveConnectionHistory(records: List<RemoteConnectionHistory.Record>): Boolean =
+        getSharedPreferences("remote_connection_checks", MODE_PRIVATE).edit()
+            .putString("records", RemoteConnectionHistory.encode(records)).commit()
+
+    private fun showRemoteConnectionHistory(profile: RemoteSshProfile?) {
+        if (profile == null) return
+        val binding = RemoteTaskRecipePolicy.profileBinding(profile)
+        val history = connectionHistory()
+        if (history == null) {
+            Toast.makeText(this, "Stored SSH history is invalid and was preserved.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val records = RemoteConnectionHistory.forDestination(history, binding)
+        if (records.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("SSH check history · ${profile.displayName}")
+                .setMessage("No successful checks retained for this profile.")
+                .setPositiveButton("Close", null).show()
+            return
+        }
+        fun describe(record: RemoteConnectionHistory.Record): String {
+            val e = record.evidence
+            val date = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(record.atMs))
+            fun presence(value: Boolean) = if (value) "present" else "not found"
+            return "$date · directory ${presence(e.directory)}, Git ${presence(e.git)}, " +
+                "Bash ${presence(e.bash)}, rsync ${presence(e.rsync)}"
+        }
+        AlertDialog.Builder(this).setTitle("SSH check history · ${profile.displayName}")
+            .setItems(records.map(::describe).toTypedArray()) { _, index ->
+                val record = records[index]
+                val older = records.getOrNull(index + 1)
+                AlertDialog.Builder(this).setTitle("Recorded SSH check")
+                    .setMessage(describe(record) + "\n\n" + when {
+                        older == null -> "No earlier retained check for comparison."
+                        older.evidence == record.evidence -> "No presence change from the preceding check."
+                        else -> "Presence differs from the preceding check.\n" + describe(older)
+                    } + "\n\nHistorical evidence only. Run a check for current state.")
+                    .setPositiveButton("Close", null)
+                    .setNegativeButton("Back") { _, _ -> showRemoteConnectionHistory(profile) }.show()
+            }
+            .setNeutralButton("Clear history") { _, _ ->
+                AlertDialog.Builder(this).setTitle("Clear saved SSH checks?")
+                    .setMessage("Remove only local observations for this profile.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Clear") { _, _ ->
+                        val latest = connectionHistory()
+                        if (latest != history || !saveConnectionHistory(history.filterNot { it.binding == binding }))
+                            Toast.makeText(this, "History changed or storage failed. Review again.", Toast.LENGTH_LONG).show()
+                    }.show()
+            }
+            .setNegativeButton("Close", null).show()
+    }
+
     private fun showRemoteConnectionCheck(profile: RemoteSshProfile?) {
         if (profile == null) return
         if (!File(env.rootfs, "usr/bin/ssh").isFile) {
@@ -423,12 +482,24 @@ class EnvironmentWorkbenchActivity : Activity() {
                         progress.dismiss()
                         val evidence = RemoteConnectionProbe.parse(output.toString(), exitCode, error, overflow)
                         fun presence(value: Boolean) = if (value) "present" else "not found"
+                        val binding = RemoteTaskRecipePolicy.profileBinding(profile)
+                        val history = connectionHistory()
+                        val previous = RemoteConnectionHistory.forDestination(history.orEmpty(), binding).firstOrNull()
+                        val saved = evidence != null && history != null &&
+                            saveConnectionHistory(RemoteConnectionHistory.update(history,
+                                RemoteConnectionHistory.Record(binding, System.currentTimeMillis(), evidence)))
                         val message = if (evidence == null) {
                             "Connection or probe result unavailable. Check network access, SSH host trust and key authentication in an interactive SSH session. No remote state was verified."
                         } else {
                             "Project directory: ${presence(evidence.directory)}\nGit: ${presence(evidence.git)}" +
                                 "\nBash: ${presence(evidence.bash)}\nRsync: ${presence(evidence.rsync)}" +
-                                "\n\nTool presence does not verify versions or build readiness."
+                                "\n\nTool presence does not verify versions or build readiness." +
+                                when {
+                                    !saved -> "\nCheck not retained; history unavailable or storage failed."
+                                    previous == null -> "\nFirst successful check retained locally."
+                                    previous.evidence == evidence -> "\nNo change from the previous successful check."
+                                    else -> "\nPresence changed since the previous successful check."
+                                }
                         }
                         val result = AlertDialog.Builder(this@EnvironmentWorkbenchActivity)
                             .setTitle("SSH check · ${profile.displayName}").setMessage(message)
