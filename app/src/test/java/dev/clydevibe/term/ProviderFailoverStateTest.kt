@@ -128,4 +128,40 @@ class ProviderFailoverStateTest {
         assertFalse(restored.isCurrent("session-1:revision-7", 1_300L, 300L))
         assertNull(stored.restore("session-1:revision-8", selectedAt, 300L))
     }
+
+    @Test fun retainedCheckpointsMigrateAndStayBoundToExactRevision() {
+        val first = ProviderFailoverCheckpoint.create("source:1", 50, mapOf(
+            ProviderFailoverCheckpoint.Field.GOAL to "Goal",
+            ProviderFailoverCheckpoint.Field.DIRECTIONS to "Keep existing features",
+            ProviderFailoverCheckpoint.Field.COMPLETED to "Unit tests",
+            ProviderFailoverCheckpoint.Field.FILES to "README.md",
+            ProviderFailoverCheckpoint.Field.NEXT to "Review",
+        ))
+        val legacy = ProviderFailoverState.encodeCheckpoint(first, SessionKind.CODEX)
+        val copy = ProviderFailoverCheckpoint.create("target:2", first.savedAtMs, first.preview())
+        val history = ProviderFailoverState.recordCheckpoint(legacy, copy, SessionKind.CODEX)
+        assertEquals(first.preview(), ProviderFailoverState.checkpointForTask(history, "source:1")!!.fields)
+        assertEquals(first.preview(), ProviderFailoverState.checkpointForTask(history, "target:2")!!.fields)
+        assertNull(ProviderFailoverState.checkpointForTask(history, "target:3"))
+        assertEquals(50L, ProviderFailoverState.checkpointForTask(history, "target:2")!!.savedAtMs)
+        val cleared = ProviderFailoverState.removeCheckpoint(history, "target:2")
+        assertNull(ProviderFailoverState.checkpointForTask(cleared, "target:2"))
+        assertNotNull(ProviderFailoverState.checkpointForTask(cleared, "source:1"))
+    }
+
+    @Test fun checkpointRetentionIsBoundedAndDuplicateIdentityFailsClosed() {
+        var history: String? = null
+        for (i in 1..33) {
+            val checkpoint = ProviderFailoverCheckpoint.create("task:$i", i.toLong(),
+                mapOf(ProviderFailoverCheckpoint.Field.GOAL to "Goal $i"))
+            history = ProviderFailoverState.recordCheckpoint(history, checkpoint, SessionKind.CLAUDE)
+        }
+        assertEquals(32, ProviderFailoverState.retainedCheckpoints(history).size)
+        assertNull(ProviderFailoverState.checkpointForTask(history, "task:1"))
+        assertNotNull(ProviderFailoverState.checkpointForTask(history, "task:33"))
+        val one = ProviderFailoverState.encodeCheckpoint(
+            ProviderFailoverCheckpoint.create("dup", 1, mapOf(ProviderFailoverCheckpoint.Field.GOAL to "x")),
+            SessionKind.CODEX)
+        assertTrue(ProviderFailoverState.retainedCheckpoints("{\"checkpoints\":[$one,$one]}").isEmpty())
+    }
 }

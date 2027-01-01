@@ -3731,7 +3731,8 @@ jobs:
 
     private fun saveHandoffCheckpoint(lineageId: String, sourceKind: SessionKind, checkpoint: ProviderFailoverCheckpoint, attempted: Set<SessionKind> = emptySet()) {
         handoffPreferences.edit()
-            .putString(ProviderFailoverState.KEY_CHECKPOINT, ProviderFailoverState.encodeCheckpoint(checkpoint, sourceKind))
+            .putString(ProviderFailoverState.KEY_CHECKPOINT, ProviderFailoverState.recordCheckpoint(
+                handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null), checkpoint, sourceKind))
             .putString(ProviderFailoverState.KEY_ATTEMPTED, ProviderFailoverState.recordAttempts(
                 handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null), lineageId, attempted))
             .apply()
@@ -3867,8 +3868,8 @@ jobs:
                     return@setItems
                 }
                 // Restore at selection time, not when the provider picker opened.
-                val stored = ProviderFailoverState.decodeCheckpoint(
-                    handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null),
+                val stored = ProviderFailoverState.checkpointForTask(
+                    handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null), taskId,
                 )?.restore(taskId, selectedAtMs, 300_000L)
                 val storedFields = stored?.preview().orEmpty()
                 val form = LinearLayout(this).apply {
@@ -3888,7 +3889,10 @@ jobs:
                 }
                 val suggestedFailure = source.recentFailureClassForReview()?.name?.lowercase().orEmpty()
                 val goal = field("Task", storedFields[ProviderFailoverCheckpoint.Field.GOAL] ?: title)
-                val summary = field("Completed work, blockers and next step", storedFields[ProviderFailoverCheckpoint.Field.NEXT] ?: notes)
+                val directions = field("Owner decisions / constraints (optional)", storedFields[ProviderFailoverCheckpoint.Field.DIRECTIONS].orEmpty())
+                val completed = field("Completed steps (optional)", storedFields[ProviderFailoverCheckpoint.Field.COMPLETED].orEmpty())
+                val changedFiles = field("Changed files (owner notes, optional)", storedFields[ProviderFailoverCheckpoint.Field.FILES].orEmpty())
+                val summary = field("Next step and blockers", storedFields[ProviderFailoverCheckpoint.Field.NEXT] ?: notes)
                 val failure = field("Failure category hint: $suggestedFailure · enter details (optional)", storedFields[ProviderFailoverCheckpoint.Field.FAILURE].orEmpty())
                 val editor = AlertDialog.Builder(this)
                     .setTitle("Edit handoff")
@@ -3914,6 +3918,9 @@ jobs:
                     val checkpoint = runCatching {
                         ProviderFailoverCheckpoint.create(taskId, stored?.savedAtMs ?: previewNowMs, buildMap {
                             put(ProviderFailoverCheckpoint.Field.GOAL, goal.text.toString())
+                            put(ProviderFailoverCheckpoint.Field.DIRECTIONS, directions.text.toString())
+                            put(ProviderFailoverCheckpoint.Field.COMPLETED, completed.text.toString())
+                            put(ProviderFailoverCheckpoint.Field.FILES, changedFiles.text.toString())
                             put(ProviderFailoverCheckpoint.Field.NEXT, summary.text.toString())
                             if (failureText.isNotEmpty()) put(ProviderFailoverCheckpoint.Field.FAILURE, failureText)
                         })
@@ -3921,7 +3928,6 @@ jobs:
                     val fields = checkpoint?.preview().orEmpty()
                     val task = fields[ProviderFailoverCheckpoint.Field.GOAL].orEmpty()
                     val note = fields[ProviderFailoverCheckpoint.Field.NEXT].orEmpty()
-                    val failureNote = fields[ProviderFailoverCheckpoint.Field.FAILURE].orEmpty()
                     if (checkpoint == null || task.length !in 1..160 || note.length > 500) {
                         Toast.makeText(this, "Enter a task up to 160 characters and notes up to 500.", Toast.LENGTH_LONG).show()
                         return@setOnClickListener
@@ -3929,10 +3935,11 @@ jobs:
                     // Persist redacted checkpoint for this task so review survives interruption.
                     saveHandoffCheckpoint(lineageId, source.kind, checkpoint,
                         ProviderFailoverState.decodeAttempted(handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null), lineageId))
-                    val failureLine = if (failureNote.isNotEmpty()) "Failure (${failureClass.name.lowercase()}): $failureNote\n\n" else ""
+                    val previewText = renderCheckpoint(checkpoint) +
+                        if (failureText.isNotEmpty()) "\n\nReviewed failure category: ${failureClass.name.lowercase()}" else ""
                     AlertDialog.Builder(this)
                         .setTitle("Open ${kind.displayName} for review?")
-                        .setMessage("$task\n\n$failureLine$note\n\nThe original session stays unchanged. The new task will be marked Needs review. No prompt or command is sent automatically.")
+                        .setMessage("$previewText\n\nThe original session stays unchanged. The new task will be marked Needs review, with this redacted checkpoint available privately. No prompt or command is sent automatically.")
                         .setNegativeButton("Edit", null)
                         .setPositiveButton("Open tab") { _, _ ->
                             val svc = service
@@ -3957,7 +3964,15 @@ jobs:
                                 } else {
                                     // Only a successfully created target tab is counted as an attempted provider.
                                     saveHandoffCheckpoint(lineageId, source.kind, checkpoint, attempted + kind)
-                                    svc.updateAgentTask(target, task, AgentTaskState.NEEDS_REVIEW, note, inheritedLineageId = lineageId)
+                                    if (svc.updateAgentTask(target, task, AgentTaskState.NEEDS_REVIEW, note, inheritedLineageId = lineageId)) {
+                                        AgentTaskIdentity.create(svc.stableSessionProfileId(target), target.taskUpdatedAtMs)?.let { targetId ->
+                                            val copy = ProviderFailoverCheckpoint.create(targetId, checkpoint.savedAtMs, checkpoint.preview())
+                                            handoffPreferences.edit().putString(ProviderFailoverState.KEY_CHECKPOINT,
+                                                ProviderFailoverState.recordCheckpoint(
+                                                    handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null), copy, source.kind))
+                                                .apply()
+                                        }
+                                    }
                                     editor.dismiss()
                                     current = target
                                     attachCurrent()
@@ -3966,6 +3981,48 @@ jobs:
                         }.show()
                 }
             }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun renderCheckpoint(checkpoint: ProviderFailoverCheckpoint): String =
+        checkpoint.preview().entries.joinToString("\n\n") { (field, value) ->
+            val label = when (field) {
+                ProviderFailoverCheckpoint.Field.GOAL -> "Goal"
+                ProviderFailoverCheckpoint.Field.DIRECTIONS -> "Owner decisions / constraints"
+                ProviderFailoverCheckpoint.Field.COMPLETED -> "Completed steps"
+                ProviderFailoverCheckpoint.Field.FILES -> "Changed files (owner notes)"
+                ProviderFailoverCheckpoint.Field.FAILURE -> "Failure"
+                ProviderFailoverCheckpoint.Field.NEXT -> "Next step / blockers"
+            }
+            "$label:\n$value"
+        }
+
+    private fun viewTaskCheckpoint(target: TerminalSession) {
+        val svc = service ?: return
+        val id = AgentTaskIdentity.create(svc.stableSessionProfileId(target), target.taskUpdatedAtMs) ?: return
+        val stored = ProviderFailoverState.checkpointForTask(
+            handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null), id)
+        if (stored == null) {
+            Toast.makeText(this, "No checkpoint for this exact task revision.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val checkpoint = ProviderFailoverCheckpoint.create(id, stored.savedAtMs, stored.fields)
+        val age = AgentTaskHealth.labelAge(stored.savedAtMs, System.currentTimeMillis())
+        AlertDialog.Builder(this).setTitle("Retained checkpoint · $age")
+            .setMessage(renderCheckpoint(checkpoint) + "\n\nOwner-reviewed notes, not verified project state. Stale notes are for inspection only.")
+            .setNegativeButton("Back") { _, _ -> showAgentOperationsCenter() }
+            .setNeutralButton("Clear checkpoint") { _, _ ->
+                AlertDialog.Builder(this).setTitle("Clear this checkpoint?")
+                    .setMessage("Only this exact task revision's saved notes will be removed.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Clear") { _, _ ->
+                        if (AgentTaskIdentity.create(svc.stableSessionProfileId(target), target.taskUpdatedAtMs) == id) {
+                            handoffPreferences.edit().putString(ProviderFailoverState.KEY_CHECKPOINT,
+                                ProviderFailoverState.removeCheckpoint(
+                                    handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null), id)).apply()
+                        }
+                        showAgentOperationsCenter()
+                    }.show()
+            }.show()
     }
 
     private fun showTaskBoard() {
@@ -4002,7 +4059,8 @@ jobs:
                     item.taskUpdatedAtMs, AgentTaskIdentity.create(svc.stableSessionProfileId(item), item.taskUpdatedAtMs),
                     svc.taskLineageId(item), item)
             }
-            val stored = ProviderFailoverState.decodeCheckpoint(handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null))
+            val checkpoints = ProviderFailoverState.retainedCheckpoints(
+                handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null))
             val attempts = handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null)
             var displayed = 0
             (live + pending).filter { it.state != AgentTaskState.IDLE }.sortedByDescending { it.updated }.forEach { row ->
@@ -4012,7 +4070,7 @@ jobs:
                 val selection = filters[filter.selectedItemPosition.coerceIn(filters.indices)]
                 if (selection != "All tasks" && !(selection == "Needs attention" && (signal.attention || owners.size > 1)) &&
                     selection != row.state.displayLabel) return@forEach
-                val sameTask = stored?.takeIf { it.taskId == row.revision }
+                val sameTask = row.revision?.let { checkpoints[it] }
                 val history = row.lineage?.let { ProviderFailoverState.decodeAttempted(attempts, it) }.orEmpty()
                 val checkpoint = sameTask?.let {
                     "${AgentTaskHealth.labelAge(it.savedAtMs, now)}" +
@@ -4352,6 +4410,7 @@ jobs:
                         menu.menu.add("Review with another agent").isEnabled = target.taskTitle != null &&
                             !target.userClosed && target.taskState != AgentTaskState.COMPLETE &&
                             service?.taskLineageId(target)?.let { handoffTargets(target.kind, it).isNotEmpty() } == true
+                        menu.menu.add("View saved checkpoint").isEnabled = target.taskTitle != null
                         menu.menu.add("Update task state").isEnabled = target.taskTitle != null
                         menu.menu.add("Claim task").isEnabled = target.taskTitle != null &&
                             target.taskState !in setOf(AgentTaskState.IDLE, AgentTaskState.COMPLETE, AgentTaskState.IN_PROGRESS) && target.isRunning
@@ -4432,6 +4491,11 @@ jobs:
                                             showAgentOperationsCenter()
                                         }
                                         .show()
+                                    true
+                                }
+                                "View saved checkpoint" -> {
+                                    dialog?.dismiss()
+                                    viewTaskCheckpoint(target)
                                     true
                                 }
                                 "Update task state" -> {

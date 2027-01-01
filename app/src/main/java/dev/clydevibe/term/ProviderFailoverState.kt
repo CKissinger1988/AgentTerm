@@ -139,8 +139,57 @@ internal object ProviderFailoverState {
         }
     }
 
+    private const val MAX_CHECKPOINTS = 32
+    private const val MAX_CHECKPOINT_STORAGE = 2_000_000
+
+    private fun checkpointHistory(value: String?): LinkedHashMap<String, StoredCheckpoint> {
+        val history = linkedMapOf<String, StoredCheckpoint>()
+        if (value.isNullOrBlank() || value.length > MAX_CHECKPOINT_STORAGE) return history
+        val root = runCatching { JSONObject(value) }.getOrNull() ?: return history
+        val rows = root.optJSONArray("checkpoints")
+        if (rows == null) {
+            decodeCheckpoint(value)?.let { history[it.taskId] = it }
+        } else if (rows.length() <= MAX_CHECKPOINTS) {
+            for (index in 0 until rows.length()) {
+                val row = rows.optJSONObject(index) ?: continue
+                decodeCheckpoint(row.toString())?.let {
+                    if (history.put(it.taskId, it) != null) return linkedMapOf()
+                }
+            }
+        }
+        return history
+    }
+
+    fun retainedCheckpoints(value: String?): Map<String, StoredCheckpoint> = checkpointHistory(value)
+
+    fun checkpointForTask(value: String?, taskId: String?): StoredCheckpoint? =
+        taskId?.let { checkpointHistory(value)[it] }
+
+    private fun encodeHistory(history: Map<String, StoredCheckpoint>): String {
+        val rows = org.json.JSONArray()
+        for (entry in history.values.toList().takeLast(MAX_CHECKPOINTS)) {
+            val provider = entry.sourceKind ?: continue
+            val checkpoint = runCatching {
+                ProviderFailoverCheckpoint.create(entry.taskId, entry.savedAtMs, entry.fields)
+            }.getOrNull() ?: continue
+            rows.put(JSONObject(encodeCheckpoint(checkpoint, provider)))
+        }
+        return JSONObject().put("checkpoints", rows).toString()
+    }
+
+    fun recordCheckpoint(value: String?, checkpoint: ProviderFailoverCheckpoint, kind: SessionKind): String {
+        require(kind in ProviderOrder.defaults)
+        val history = checkpointHistory(value)
+        history.remove(checkpoint.taskId)
+        history[checkpoint.taskId] = StoredCheckpoint(checkpoint.taskId, checkpoint.savedAtMs, kind, checkpoint.preview())
+        return encodeHistory(history)
+    }
+
+    fun removeCheckpoint(value: String?, taskId: String): String =
+        encodeHistory(checkpointHistory(value).apply { remove(taskId) })
+
     fun decodeCheckpoint(value: String?): StoredCheckpoint? {
-        if (value.isNullOrBlank()) return null
+        if (value.isNullOrBlank() || value.length > MAX_CHECKPOINT_STORAGE) return null
         val obj = runCatching { JSONObject(value) }.getOrNull() ?: return null
         val taskId = obj.optString("taskId").takeIf { it.isNotBlank() } ?: return null
         val savedAtMs = obj.optLong("savedAtMs", -1L).takeIf { it >= 0 } ?: return null
@@ -151,7 +200,7 @@ internal object ProviderFailoverState {
             val text = fieldsObj.optString(field.name)
             if (text.isNotBlank()) fields[field] = text
         }
-        if (fields.isEmpty()) return null
-        return StoredCheckpoint(taskId, savedAtMs, source, fields)
+        val safe = runCatching { ProviderFailoverCheckpoint.create(taskId, savedAtMs, fields) }.getOrNull() ?: return null
+        return StoredCheckpoint(taskId, savedAtMs, source, safe.preview())
     }
 }
