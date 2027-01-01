@@ -313,7 +313,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Secondary workbenches can also open the repair-patch review dialog for the current canonical project. The spoken command only opens that review surface. Checking or applying a patch still requires the existing IDE confirmation, and secondary panels do not apply patches.
 
-**Remaining:** validated offline model availability for supported devices/languages, dedicated wake-word model, deeper context-specific commands in secondary panels beyond repair-patch review, and Galaxy battery/DeX acceptance testing.
+- Secondary workbenches can open the current-file find dialog, refresh the Git changes panel, and move to the next or previous already open editor tab. Find only opens the dialog; searching and selecting text still require the dialog confirmation. Tab changes use the existing unsaved-file prompt and do not save automatically. Git refresh runs the same read-only `git status` display already used by the changes view. Secondary panels still do not show the terminal dock, because opening it can start a shell, and they still do not close tabs, toggle split layout, load a preview URL, save, build, or apply a patch.
+
+**Remaining:** validated offline model availability for supported devices/languages, dedicated wake-word model, further secondary-panel commands that would start a shell, close a tab, change layout, or mutate project data, and Galaxy battery/DeX acceptance testing.
 
 ### Phase 12 — OBD / OBD-II vehicle workbench
 **Implemented foundation**
