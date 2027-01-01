@@ -11,6 +11,14 @@ internal object TaskArtifactReceipt {
     data class Receipt(val kind: Kind, val sourceSession: String, val digest: String, val bytes: Int, val at: Long)
     fun valid(r: Receipt) = r.sourceSession.length <= 100 && TaskInbox.validText(r.sourceSession) &&
         r.digest.matches(Regex("[a-f0-9]{64}")) && r.bytes in 1..MAX_BYTES && r.at > 0
+
+    /** Checks the remaining stream against a valid receipt. The caller owns the stream. */
+    fun verify(input: InputStream, receipt: Receipt): Boolean {
+        if (!valid(receipt)) return false
+        val (digest, bytes) = fingerprint(input) ?: return false
+        return bytes == receipt.bytes && digest == receipt.digest
+    }
+
     fun fingerprint(input: InputStream): Pair<String, Int>? = runCatching {
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(8192)

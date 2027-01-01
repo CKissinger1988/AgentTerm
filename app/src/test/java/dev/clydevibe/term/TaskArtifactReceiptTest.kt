@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TaskArtifactReceiptTest {
+    @Test fun verifiesOnlyMatchingValidReceipts() {
+        val bytes = "sample".toByteArray()
+        val fingerprint = TaskArtifactReceipt.fingerprint(bytes.inputStream())!!
+        val receipt = TaskArtifactReceipt.Receipt(TaskArtifactReceipt.Kind.REPORT, "session 1", fingerprint.first, fingerprint.second, 101)
+        assertTrue(TaskArtifactReceipt.verify(bytes.inputStream(), receipt))
+        assertFalse(TaskArtifactReceipt.verify("samplf".toByteArray().inputStream(), receipt))
+        assertFalse(TaskArtifactReceipt.verify(bytes.inputStream(), receipt.copy(bytes = 7)))
+        assertFalse(TaskArtifactReceipt.verify(bytes.inputStream(), receipt.copy(digest = "invalid")))
+        assertFalse(TaskArtifactReceipt.verify(ByteArray(0).inputStream(), receipt))
+        assertFalse(TaskArtifactReceipt.verify(object : java.io.InputStream() {
+            override fun read(): Int = throw java.io.IOException("unavailable")
+        }, receipt))
+    }
+
     @Test fun fingerprintsWithoutRetainingContent() {
         val bytes = "sample".toByteArray()
         val result = TaskArtifactReceipt.fingerprint(bytes.inputStream())!!
