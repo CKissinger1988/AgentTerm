@@ -334,6 +334,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             VoiceCommandRouter.Action.NEW_OPENCODE -> dispatchMainVoiceAction("new_opencode")
             VoiceCommandRouter.Action.NEW_CODEX -> dispatchMainVoiceAction("new_codex")
             VoiceCommandRouter.Action.NEW_CLAUDE -> dispatchMainVoiceAction("new_claude")
+            VoiceCommandRouter.Action.NEW_GROK -> dispatchMainVoiceAction("new_grok")
+            VoiceCommandRouter.Action.NEW_FREEBUFF -> dispatchMainVoiceAction("new_freebuff")
             VoiceCommandRouter.Action.NEW_SHELL -> dispatchMainVoiceAction("new_shell")
             VoiceCommandRouter.Action.DISCOVER_SUPPORTED_PIDS -> openObdFromVoice("pids")
             VoiceCommandRouter.Action.READ_FREEZE_FRAME -> openObdFromVoice("freeze")
@@ -835,7 +837,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         ) { showPanel(WorkspacePanel.PREVIEW) })
         workspaceSidebar.addSection("Agents", "✧", "AI coding agents", sidebarActionPanel(
             "AI coding agents",
-            "Return to the persistent OpenCode, Codex, Claude Code, and shell sessions.",
+            "Return to the persistent OpenCode, Codex, Claude Code, Grok, Freebuff, and shell sessions.",
             "Open agent workspace",
         ) {
             startActivity(Intent().setClassName(this, "dev.clydevibe.MainActivity")
@@ -1907,20 +1909,26 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun showAgentWorktreeActions(worktree: GitWorktree) {
-        val actions = arrayOf("Start OpenCode", "Start Codex", "Start Claude Code",
+        val actions = arrayOf("Start OpenCode", "Start Codex", "Start Claude Code", "Start Grok", "Start Freebuff",
             "Review branch diff", "Merge into current branch", "Remove clean worktree")
         AlertDialog.Builder(this).setTitle(worktree.branch).setItems(actions) { _, which ->
             when (which) {
-                0, 1, 2 -> {
-                    val kind = when (which) { 1 -> SessionKind.CODEX; 2 -> SessionKind.CLAUDE; else -> SessionKind.OPENCODE }
+                0, 1, 2, 3, 4 -> {
+                    val kind = when (which) {
+                        1 -> SessionKind.CODEX
+                        2 -> SessionKind.CLAUDE
+                        3 -> SessionKind.GROK
+                        4 -> SessionKind.FREEBUFF
+                        else -> SessionKind.OPENCODE
+                    }
                     startActivity(SessionLaunchAuthority.authorize(
                         Intent().setClassName(this, "dev.clydevibe.MainActivity"), kind, worktree.path)
                         .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
                     )
                 }
-                3 -> reviewAgentWorktree(worktree)
-                4 -> confirmAgentWorktreeMerge(worktree)
-                5 -> removeAgentWorktree(worktree)
+                5 -> reviewAgentWorktree(worktree)
+                6 -> confirmAgentWorktreeMerge(worktree)
+                7 -> removeAgentWorktree(worktree)
             }
         }.setNegativeButton("Close", null).show()
     }
@@ -2107,13 +2115,15 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                                 .show()
                             return
                         }
-                        val kinds = arrayOf("OpenCode", "Codex", "Claude Code")
+                        val kinds = arrayOf("OpenCode", "Codex", "Claude Code", "Grok", "Freebuff")
                         AlertDialog.Builder(this@ProjectIdeActivity)
                             .setTitle("Start an agent in this worktree")
                             .setItems(kinds) { _, which ->
                                 val kind = when (which) {
                                     1 -> SessionKind.CODEX
                                     2 -> SessionKind.CLAUDE
+                                    3 -> SessionKind.GROK
+                                    4 -> SessionKind.FREEBUFF
                                     else -> SessionKind.OPENCODE
                                 }
                                 startActivity(SessionLaunchAuthority.authorize(

@@ -1,6 +1,6 @@
 # Spoken agent output
 
-The Agent Operations Center exposes an explicit **Speak recent output** action for a running OpenCode, Codex, or Claude CLI session.
+The Agent Operations Center exposes an explicit **Speak recent output** action for a running OpenCode, Codex, Claude Code, Grok, or Freebuff CLI session.
 
 - Speech is user-triggered; agent output is never read aloud automatically.
 - The summary uses at most the latest 10 non-empty terminal lines and 1,000 characters.

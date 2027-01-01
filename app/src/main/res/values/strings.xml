@@ -3,4 +3,6 @@
     <string name="notif_channel">Terminal sessions</string>
     <string name="shortcut_codex">Codex</string>
     <string name="shortcut_opencode">OpenCode</string>
+    <string name="shortcut_grok">Grok</string>
+    <string name="shortcut_freebuff">Freebuff</string>
 </resources>

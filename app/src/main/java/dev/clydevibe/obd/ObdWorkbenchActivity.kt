@@ -373,6 +373,8 @@ class ObdWorkbenchActivity : Activity() {
             VoiceCommandRouter.Action.NEW_OPENCODE -> dispatchMainVoiceAction("new_opencode")
             VoiceCommandRouter.Action.NEW_CODEX -> dispatchMainVoiceAction("new_codex")
             VoiceCommandRouter.Action.NEW_CLAUDE -> dispatchMainVoiceAction("new_claude")
+            VoiceCommandRouter.Action.NEW_GROK -> dispatchMainVoiceAction("new_grok")
+            VoiceCommandRouter.Action.NEW_FREEBUFF -> dispatchMainVoiceAction("new_freebuff")
             VoiceCommandRouter.Action.NEW_SHELL -> dispatchMainVoiceAction("new_shell")
             VoiceCommandRouter.Action.DISCOVER_SUPPORTED_PIDS -> runVoiceVehicleAction("pids")
             VoiceCommandRouter.Action.READ_FREEZE_FRAME -> runVoiceVehicleAction("freeze")

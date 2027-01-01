@@ -71,6 +71,8 @@ internal class WorkbenchWakeNavigation(private val activity: Activity, private v
                 VoiceCommandRouter.Action.NEW_SHELL -> path?.let { session(SessionKind.SHELL, it) }
                 VoiceCommandRouter.Action.NEW_CODEX -> path?.let { session(SessionKind.CODEX, it) }
                 VoiceCommandRouter.Action.NEW_CLAUDE -> path?.let { session(SessionKind.CLAUDE, it) }
+                VoiceCommandRouter.Action.NEW_GROK -> path?.let { session(SessionKind.GROK, it) }
+                VoiceCommandRouter.Action.NEW_FREEBUFF -> path?.let { session(SessionKind.FREEBUFF, it) }
                 VoiceCommandRouter.Action.NEW_OPENCODE -> path?.let { session(SessionKind.OPENCODE, it) }
                 else -> if (ideRoute != null) ide() else null
             }

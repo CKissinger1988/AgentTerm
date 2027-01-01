@@ -463,6 +463,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             "new_opencode" -> openSession(SessionKind.OPENCODE)
             "new_codex" -> openSession(SessionKind.CODEX)
             "new_claude" -> openSession(SessionKind.CLAUDE)
+            "new_grok" -> openSession(SessionKind.GROK)
+            "new_freebuff" -> openSession(SessionKind.FREEBUFF)
             "new_shell" -> openSession(SessionKind.SHELL)
             "obd_live" -> openObdVoiceAction("live")
             "obd_vin" -> openObdVoiceAction("vin")
@@ -739,6 +741,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             VoiceCommandRouter.Action.NEW_OPENCODE -> { VoiceFeedback.speak(this, "Starting a new OpenCode session."); openSession(SessionKind.OPENCODE); false }
             VoiceCommandRouter.Action.NEW_CODEX -> { VoiceFeedback.speak(this, "Starting a new Codex session."); openSession(SessionKind.CODEX); false }
             VoiceCommandRouter.Action.NEW_CLAUDE -> { VoiceFeedback.speak(this, "Starting a new Claude Code session."); openSession(SessionKind.CLAUDE); false }
+            VoiceCommandRouter.Action.NEW_GROK -> { VoiceFeedback.speak(this, "Starting a new Grok session."); openSession(SessionKind.GROK); false }
+            VoiceCommandRouter.Action.NEW_FREEBUFF -> { VoiceFeedback.speak(this, "Starting a new Freebuff session."); openSession(SessionKind.FREEBUFF); false }
             VoiceCommandRouter.Action.NEW_SHELL -> { VoiceFeedback.speak(this, "Starting a new shell session."); openSession(SessionKind.SHELL); false }
             VoiceCommandRouter.Action.DISCOVER_SUPPORTED_PIDS -> { openObdVoiceAction("pids"); false }
             VoiceCommandRouter.Action.READ_FREEZE_FRAME -> { openObdVoiceAction("freeze"); false }
@@ -2278,7 +2282,7 @@ jobs:
         })
         val agent = android.widget.Spinner(this).apply {
             adapter = android.widget.ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
-                arrayOf("OpenCode 2 (recommended)", "Codex CLI", "Claude Code CLI", "Shell only"))
+                arrayOf("OpenCode 2 (recommended)", "Codex CLI", "Claude Code CLI", "Grok CLI", "Freebuff CLI", "Shell only"))
             setSelection(0)
         }
         panel.addView(agent, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -2345,7 +2349,9 @@ jobs:
                 val kind = when (agent.selectedItemPosition) {
                     1 -> SessionKind.CODEX
                     2 -> SessionKind.CLAUDE
-                    3 -> SessionKind.SHELL
+                    3 -> SessionKind.GROK
+                    4 -> SessionKind.FREEBUFF
+                    5 -> SessionKind.SHELL
                     else -> SessionKind.OPENCODE
                 }
                 env.defaultSessionKind = kind.name
@@ -3128,13 +3134,13 @@ jobs:
         }
 
         section("AI context", "Reduce prompt usage by summarizing older conversation history.")
-        row("Compact active agent chat", "Send /compact to the current OpenCode, Codex or Claude Code session. This asks the agent to summarize older context and continue with a smaller history.") {
+        row("Compact active agent chat", "Send /compact to the current OpenCode, Codex, Claude Code, Grok or Freebuff session. This asks the agent to summarize older context and continue with a smaller history.") {
             when (current?.kind) {
-                SessionKind.OPENCODE, SessionKind.CODEX, SessionKind.CLAUDE -> {
+                SessionKind.OPENCODE, SessionKind.CODEX, SessionKind.CLAUDE, SessionKind.GROK, SessionKind.FREEBUFF -> {
                     termView.sendRaw("/compact\r")
                     Toast.makeText(this, "Context compaction requested", Toast.LENGTH_SHORT).show()
                 }
-                else -> Toast.makeText(this, "Open an OpenCode, Codex or Claude Code chat first.", Toast.LENGTH_LONG).show()
+                else -> Toast.makeText(this, "Open an OpenCode, Codex, Claude Code, Grok or Freebuff chat first.", Toast.LENGTH_LONG).show()
             }
         }
 
@@ -3261,13 +3267,15 @@ jobs:
         if (session == null) {
             AlertDialog.Builder(this)
                 .setTitle("Vibe coding")
-                .setItems(arrayOf("Agent operations center", "Open OpenCode", "Open Codex", "Open Claude", "Multi-agent dispatch")) { _, which ->
+                .setItems(arrayOf("Agent operations center", "Open OpenCode", "Open Codex", "Open Claude", "Open Grok", "Open Freebuff", "Multi-agent dispatch")) { _, which ->
                     when (which) {
                         0 -> showAgentOperationsCenter()
                         1 -> openSession(SessionKind.OPENCODE)
                         2 -> openSession(SessionKind.CODEX)
                         3 -> openSession(SessionKind.CLAUDE)
-                        4 -> showMultiAgentDispatchDialog()
+                        4 -> openSession(SessionKind.GROK)
+                        5 -> openSession(SessionKind.FREEBUFF)
+                        6 -> showMultiAgentDispatchDialog()
                     }
                 }
                 .setNegativeButton("Cancel", null)
@@ -4073,7 +4081,7 @@ jobs:
         panel.addView(header)
         if (sessions.isEmpty()) {
             panel.addView(TextView(this).apply {
-                text = "No agent sessions yet. Start OpenCode, Codex, or Claude above. Sessions continue running in the background when you leave this screen."
+                text = "No agent sessions yet. Start OpenCode, Codex, Claude, Grok, or Freebuff above. Sessions continue running in the background when you leave this screen."
                 textSize = 12f
                 setTextColor(0xffa9b8c9.toInt())
                 setPadding(0, (8 * dp).toInt(), 0, (12 * dp).toInt())
@@ -4799,7 +4807,7 @@ jobs:
         val name = field("Profile name", existing?.name.orEmpty())
         val agent = field("Agent: ${SessionKind.menuOrder.joinToString { it.name }}", existing?.agent ?: "OPENCODE")
         val project = field("Absolute project folder (e.g. /root/projects/app)", existing?.projectPath ?: "/root")
-        val model = field("Model (optional)", existing?.model.orEmpty())
+        val model = field("Model (optional; choose Grok and FreeBuff models inside the CLI)", existing?.model.orEmpty())
         val instructions = field("Persistent project instructions", existing?.instructions.orEmpty(), true)
         AlertDialog.Builder(this)
             .setTitle(if (existing == null) "Create agent profile" else "Edit agent profile")
@@ -5043,7 +5051,7 @@ jobs:
     private fun confirmReset() {
         AlertDialog.Builder(this)
             .setTitle("Reset Linux environment?")
-            .setMessage("This closes all tabs and deletes everything inside the Linux environment, including your projects in /root and any logins for Codex or OpenCode. It re-downloads Linux afterwards.")
+            .setMessage("This closes all tabs and deletes everything inside the Linux environment, including your projects in /root and any agent sign-ins. It re-downloads Linux afterwards.")
             .setPositiveButton("Delete and reinstall") { _, _ ->
                 service?.sessions?.toList()?.forEach { it.kill() }
                 current = null

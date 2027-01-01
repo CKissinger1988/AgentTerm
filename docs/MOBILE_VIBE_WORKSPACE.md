@@ -4,7 +4,7 @@
 
 ClydeVibe is a mobile-first, DeX-primary vibe-coding environment. It is not a conventional IDE adapted to a phone. The product should make directing AI coding agents, iterating on a project, and validating the result the shortest path through the interface.
 
-The interactive Linux CLI remains a first-class surface. OpenCode, Codex, Claude Code, and a plain shell must remain directly accessible. The native workspace complements the CLI; it must never replace, sandbox away, or silently hide the terminal.
+The interactive Linux CLI remains a first-class surface. OpenCode, Codex, Claude Code, Grok, Freebuff, and a plain shell must remain directly accessible. The native workspace complements the CLI; it must never replace, sandbox away, or silently hide the terminal.
 
 ## Primary DeX workspace
 
@@ -24,7 +24,7 @@ Phone layout is an adaptive presentation of the same capabilities: bottom naviga
 ## Vibe-coding capabilities to preserve and grow
 
 ### Agent workspace
-- Keep OpenCode, Codex CLI, Claude Code CLI, and shell as selectable agent/session types.
+- Keep OpenCode, Codex CLI, Claude Code CLI, Grok, Freebuff, and shell as selectable agent/session types.
 - Keep agent conversations and terminal sessions persistent across navigation and app backgrounding.
 - Add task briefs with project context, scoped instructions, and explicit approval points.
 - Support multiple concurrent sessions, agent handoff/delegation, and side-by-side result comparison where supported by the underlying CLIs.
@@ -67,14 +67,14 @@ PR #38 is merged. Post-merge CI #423 built ClydeVibe 1.0.3 debug and release APK
 
 - The DeX workspace opens on a dashboard showing the active project, agent profile, live session counts, Git branch/change counts, Linux environment status, and saved workspaces.
 - Saved profiles can be selected directly from the dashboard to switch projects and open the native workspace.
-- The Linux health check runs inside the Ubuntu PRoot environment and reports Ubuntu version, Git/GitHub CLI, Node/npm, Python, OpenCode, Codex, Claude Code, ClydeVibe test tooling, and available storage.
+- The Linux health check runs inside the Ubuntu PRoot environment and reports Ubuntu version, Git/GitHub CLI, Node/npm, Python, OpenCode, Codex, Claude Code, Grok, Freebuff, ClydeVibe test tooling, and available storage.
 - The dashboard provides direct actions for the project IDE, agent command center, new agent session, Git refresh, Linux diagnostics, and environment settings.
 - Health checks use the existing project command runner and do not replace or terminate persistent CLI sessions.
 
 ## Implementation status
 
 1. **DeX interaction foundation and workspace shell — implemented:** compact flat actions, collapsible activity rail, command palette, keyboard shortcuts, resizable terminal dock, and adaptive phone layout.
-2. **Agent workspace — implemented foundation:** persistent OpenCode, Codex, Claude, and shell sessions remain first-class; multi-agent dispatch sends a shared task to selected running sessions without replacing their CLI processes.
+2. **Agent workspace — implemented foundation:** persistent OpenCode, Codex, Claude, Grok, Freebuff, and shell sessions remain first-class; multi-agent dispatch sends a shared task to selected running sessions without replacing their CLI processes.
 3. **Build and test manager — implemented foundation:** live output, stop/cancel, persisted run history, artifact discovery, APK package metadata, and Android installer handoff.
 4. **Full Git workflow — implemented:** stage/unstage, commit, branch switching/creation, pull/push, diffs, checkpoints, GitHub PR list/create/checkout, and unresolved conflict inspection.
 5. **Workspace dashboard and Linux environment — implemented foundation:** saved workspaces, live session/Git status, Ubuntu/toolchain health checks, storage visibility, offline project templates, and per-project snapshot/restore.
@@ -141,7 +141,7 @@ Persistent test and stable signing secrets remain intentionally unconfigured. CI
 ## Multi-agent dispatch (PR #41; merged, CI #431 passed)
 
 - The AI command center can open a multi-agent dispatch panel.
-- Select one or more currently running OpenCode, Codex, or Claude sessions and send them the same task prompt.
+- Select one or more currently running OpenCode, Codex, Claude, Grok, or Freebuff sessions and send them the same task prompt.
 - Start additional persistent agent sessions directly from the dispatch panel.
 - Dispatch uses each existing terminal session; it does not replace, close, or merge their independent contexts.
 - Session tabs remain the place to inspect and compare each agent's output.
