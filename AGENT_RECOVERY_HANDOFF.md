@@ -1,5 +1,29 @@
 # ClydeVibe — Agent Recovery Handoff
-Updated: 2026-12-31
+Updated: 2027-01-01
+
+## Active lead · 2027-01-01 03:09 UTC
+
+**Owner direction** — Continue delegation until 2027-01-01 06:13 UTC (01:13 Eastern). Then Codex personally audits all other agent and model work on ClydeVibe except Grok contributions. Separate mixed authorship and flag uncertain attribution. Do not review Grok work as part of that audit.
+
+**Codex coordinates and updates handoffs only. OpenCode is paused.** This supersedes the temporary lead transfer below. Do not resume autonomous edits or replay work. The owner wants usage conserved and a single-agent fallback ready.
+
+- Primary workspace is `~/ClydeVibe-OpenCode`, branch `codex/provider-handoff-alpha`. Preserve the divergent `~/ClydeVibe` checkout and archive branch. No reset, merge, release, installation or device actions.
+- Last green GitHub source baseline is `56c46149`, [CI 53072162142](https://github.com/CKissinger1988/ClydeVibe/actions/runs/53072162142). OpenCode pushed checkpoint and cooldown work at `75ae20e6`. Its CI is unverified. It also left local changes in MainActivity, TerminalSession, ProviderFailoverPolicy and its test. A private backup of that source diff is at `~/.local/state/clyde-recovery/20270101-0309-opencode.patch`. Do not apply it over existing changes.
+- Codex owns these notes. Review found an unbounded stored cooldown and false quota matches on ordinary plan or billing text. Both reviewers released the State and Policy fixes and tests. verify_only is running one focused build. OpenCode stays paused. Codex resumes implementation after the owner reset on 2027-01-01 at 01:13 Eastern (06:13 UTC).
+- Single-agent recovery: check status, worktrees, HEAD and the local diff first. Read this section and latest recovery log before older instructions. Resolve confirmed issues in isolated changes, start with focused provider tests using lab-build, preserve manual review and never persist raw terminal output. Record findings, changed files, verification and the next safe step before relinquishing ownership.
+
+## Temporary lead transfer · 2027-01-01 UTC
+
+[OpenCode takeover guide](docs/OPENCODE_HANDOFF.md) covers all four agents, verification and the next task. Use `~/ClydeVibe-OpenCode` on `codex/provider-handoff-alpha`. Codex has released the files. Check current claims before editing. The archived local checkout contains older evidence and must stay separate.
+
+## Provider handoff Alpha · 2027-01-01 UTC
+
+Branch `codex/provider-handoff-alpha` is based on `a635105`. See [the handoff guide](README.md#agent-handoffs-in-alpha) and [Phase 14 onward](docs/DEVELOPMENT_EXPANSION_ROADMAP.md#phase-14--unified-agent-providers-and-quota-continuation).
+
+- Added Grok and FreeBuff session choices, single-launch profiles, task tracking, manual handoff previews and saved destination preferences. Optional CLI installation stays off by default.
+- Fixed artifact traversal on Termux using directory handles that preserve no-follow checks. The regression test rejects symlinked directories.
+- Local integration passed 522 JVM tests with zero failures and two skips, covering the Go preview and remote text writer host fixtures. The debug Alpha APK passed v2 signature, ZIP, ARM64 ELF and PRoot packaging checks. Debug signing does not establish upgrade compatibility.
+- Next verify CI and owner-run phone and DeX interaction, including keyboard order controls, preview cancellation, stale edits and missing CLIs. Live quota detection, automatic retries, persistent checkpoint ownership and provider authentication remain open. No merge, release or device installation is part of this push.
 
 ## Current lead checkpoint — 2026-12-31
 
@@ -58,3 +82,109 @@ Local shell helper suite passed repeatedly, including the complete combined tree
 CI built test APKs. No new update publication or physical acceptance is claimed. Prior repository signing-secret check found a complete stable-secret name set but only the test keystore secret, not test password/alias secrets; actual keys and certificates were not verified. Do not expose credentials. All builds remain Alpha.
 
 Next, verify combined main CI and continue independent debugging and process evidence, workflow/smoke automation, dependency resolution, remote orchestration, voice/model integration and validated vehicle/device capabilities per the full roadmap. Preserve all existing features. CSS preview lexical regression fix merged in #223; it is deliberately not a full CSS parser. Actual Galaxy/DeX, USB, SSH, notification, vehicle and signed-update acceptance remain explicitly unverified.
+
+### DeX provider integration continuation — 2027-01-01
+
+Owner requested Grok and FreeBuff as ClydeVibe providers, plus quota failover with task continuation. Current uncommitted slice adds GROK/FREEBUFF session kinds, labels and profile validation, and adds npm installs for both CLIs to RootfsConfigurator. Exact package names and Ubuntu/ARM64 support are not verified. Automatic quota detection, checkpoint transfer, retry UI and provider authentication remain unimplemented. Existing app task metadata and recovery state are available in TerminalSession/TerminalService. Next inspect package metadata and provisioning constraints, implement durable explicit failover/retry policy and UI, preserve ordinary sessions and profile migration, add focused unit tests, run lab-build and report unavailable toolchain blockers honestly. Do not claim physical DeX testing.
+
+### Product ideas added — 2027-01-01
+
+Owner requested the proposed provider-operations feature set be added to the roadmap. Phase 15 now covers provider status, editable failover policy, cooldowns and history, reviewable private checkpoints, single task ownership, stale-state checks, retry choices, setup diagnostics, owner-started visual testing controls, error classification, handoff preview and usage-aware model selection. These are proposed requirements, not implemented behavior. Phase 14 remains in progress. Continue provider validation and integration first, then implement and verify roadmap scope without marking unbuilt work complete.
+
+### Further roadmap ideas added — 2027-01-01
+
+Phase 16 now records proposed task health, shared task board, capability matching, handoff rehearsal, recovery snapshots, offline queue, failover simulation and workspace-wide pause/resume. These depend on Phase 14 and Phase 15 and are not implemented.
+
+### Phase 17 ideas added — 2027-01-01
+
+Added proposed task dependencies, provenance-bound artifacts, regression watch, resource monitoring, provider version history, task templates with approval points, conflict-aware worktrees and inspectable handoff restore points. These follow Phases 14–16 and remain unimplemented.
+
+### Phase 18 ideas added — 2027-01-01
+
+Added proposed task acceptance criteria, evidence-linked completion, independent cross-provider review, long-task notifications, owner decision log, usage and time summary, provider health history, and reviewed workspace portability. These follow Phases 14–17 and are not implemented.
+
+### Phase 19 ideas added — 2027-01-01
+
+Added proposed task inbox, scheduled work windows, deadlines and priority, reviewed cross-device metadata sync, workspace profiles, handoff timeline, isolated recovery drill and accessibility review. These follow Phases 14–18 and remain unimplemented.
+
+### Phase 20 ideas added — 2027-01-01
+
+Added proposed dependency graph, automation dry run, change budgets, build environment snapshots, reviewed branch lifecycle, notification routing, project readiness checks and recovery bundle export. These follow Phases 14–19 and remain unimplemented.
+
+### Organization requirement added — 2027-01-01
+
+Added a cross-phase progressive workspace UX requirement. New capabilities should fit Work, Agents and Activity, with advanced controls revealed in context, consistent states and one clear primary action. Avoid duplicate or placeholder navigation. Usability and accessibility validation are required alongside feature behavior.
+
+2027-01-01 00:36 Codex | Claim new provider failover policy and dedicated unit tests only. Avoid MainActivity, RootfsConfigurator and SessionKind shared with concurrent Grok work.
+
+### Concurrent agent handoff rule — 2027-01-01
+
+All four agents are expected to document claims, milestones, low-usage continuation state, checks and release in shared recovery documentation. Check for file ownership before editing. Use a bounded task checkpoint for resumable context, and exclude credentials, private screen content and raw transcripts.
+
+2027-01-01 00:38 Codex | Claim new ProviderFailoverCheckpoint.kt and its unit test only. Service integration remains separate. No overlap with Grok-owned SessionKind, MainActivity or RootfsConfigurator.
+
+2027-01-01 01:14 UTC Codex | Resume 00:38 claim for ProviderFailoverCheckpoint.kt and ProviderFailoverCheckpointTest.kt only.
+
+2027-01-01 01:15 UTC Codex | Claim Phase 14 evidence line in roadmap for focused test results.
+
+2027-01-01 01:15 UTC Codex | Released provider policy, checkpoint, associated tests and roadmap evidence. ProviderFailoverCheckpoint.kt and ProviderFailoverCheckpointTest.kt added. Offline lab-build :app:testDebugUnitTest filtered to ProviderFailover* passed 8/8. In-memory only, 8192 UTF-8 note bytes, existing DebugAssist redaction, task and expiry checks. Next reconcile divergent local tree before service integration and owner review UI. No live provider or device testing.
+
+2027-01-01 01:16 UTC Codex | Coordinating delegation. Grok reserved RootfsConfigurator.kt optional provider provisioning. OpenCode reserved ProviderFailoverPolicy.kt and ProviderFailoverPolicyTest.kt for routing. FreeBuff read-only checkpoint review. Codex owns build, checkpoint model/test and evidence. No UI.
+
+2027-01-01 01:17 UTC Grok | Claim RootfsConfigurator.kt only. Make optional Grok/FreeBuff install and missing binary non-fatal to existing bootstrap; report failures honestly. No package-identity guesses, installs, builds, device tests, commits or shared checkpoint. Codex owns verification.
+
+2027-01-01 01:18 UTC Grok | Released RootfsConfigurator.kt. Required Codex/Claude/OpenCode bootstrap path restored. Optional Grok/FreeBuff npm install uses the previously recorded unverified names @xai-org/grok-cli and freebuff; install failure or missing grok/freebuff binary now logs and continues so setup.done can still be written. No new package identities, host installs, builds, device tests or commits. Codex owns verification.
+
+2027-01-01 01:19 UTC Codex | Claim released RootfsConfigurator.kt for default-off optional installs pending identity checks. FreeBuff review complete, URI user info redaction and regression added.
+
+2027-01-01 01:19 UTC Codex | OpenCode local run stopped after reads without edits. Taking over ProviderFailoverPolicy.kt, its test and Phase 14 evidence.
+
+2027-01-01 01:20 UTC Codex | Released all delegated slice files. Grok setup change reviewed and gated via CLYDEVIBE_INSTALL_OPTIONAL_PROVIDERS=1 pending package verification. sh -n and four mocked paths passed. FreeBuff database URL issue fixed in checkpoint with regression. Lead excluded shell and rejected duplicate routing. Offline lab-build ProviderFailover* passed 11/11. No real installs, providers in app, or UI tested. Preserve divergent main and existing edits. Next verify package identities and reconcile before integration.
+
+2027-01-01 01:21 UTC Codex | Claim MainActivity, SessionKind, setup, integration snapshot and docs. Journal delegated separately. No device.
+
+2027-01-01 01:22 UTC Codex | Claim AgentActivityJournal.kt and AgentActivityJournalTest.kt only. Add Grok and FreeBuff journal support while preserving existing agent behavior; no builds, checkpoint, UI or commits. Recovery handoff shared append only.
+
+2027-01-01 01:23 UTC Codex | Released AgentActivityJournal.kt and AgentActivityJournalTest.kt. Journal agent-kind check now explicitly accepts Codex, Claude, OpenCode, Grok and FreeBuff; regression test covers Grok/FreeBuff retention, encoding/decoding and filtering. Scoped git diff --check passed. No build or test execution, as directed; lead owns verification.
+
+2027-01-01 01:23 UTC Codex | Extend launch integration claim to TerminalService, LaunchBuilder and SessionKindTest.
+
+2027-01-01 01:24 UTC Codex | Claim AppEnv runtime marker to refresh managed login scripts on upgrade. Added reviewed metadata handoff in Agent Operations.
+
+2027-01-01 01:29 UTC Codex | Full combined suite 513 passed, two skipped, one failure. Claim RemoteArtifactTransfer.kt and test for Termux-compatible directory traversal with unchanged no-follow constraints. Android denies read-open on / but permits O_PATH.
+
+2027-01-01 01:32 UTC Codex | Released provider and integration claims. Agent Operations handoff opens a fresh Needs review tab with owner-previewed metadata only. Menu, shortcuts, defaults, journal, profiles, dispatch, TerminalService and managed login updated. Corrected npm bin mappings and pinned optional installs. Fixed Termux directory traversal via O_PATH with no-follow and symlink regression. No device interaction.
+
+Integration evidence — Private snapshot from git merge-tree --write-tree HEAD origin/main (7dc0dce and a635105), archived and overlaid with working source changes using three-way file merges. No branch merge. Offline lab-build with -Dorg.gradle.jvmargs="-Xmx1400m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process, :app:testDebugUnitTest then :app:assembleDebug separately after combined daemon exit. Final 516 tests, 514 passed, 0 failed, 2 skipped (realWriterRejectsStaleAndAliasedFiles and actualGoPreviewCreatesOnlyReviewableManifestPatch). Shell helpers passed under lab Java shim, three managed scripts passed syntax checks and four mocked optional setup cases passed. Local app/build/outputs/clyde-fit/ClydeVibe-1.0.3-alpha.30400-debug.apk SHA-256 dbcbe88bc8b3dcdd6dd57a9067699943565414bac198fd1f68bf94b9cdc21df8 verified v2 debug signature, ZIP, ARM64 ELF, PRoot and upstream resize asset. Host strip tool could not strip JNI, packaged as supplied. Next reconcile shared edits via reviewed branch and CI, check signing compatibility before owner-run hardware tests, verify Ubuntu CLI execution and implement remaining continuity controls. No automatic handoff, physical acceptance, stable signing or release.
+
+2027-01-01 01:36 UTC Codex | Claim MainActivity.kt, ProviderOrder.kt, integration build and docs for saved provider order and pause. Test delegated separately.
+
+2027-01-01 01:37 UTC Codex | Claim only app/src/test/java/dev/clydevibe/term/ProviderOrderTest.kt for ProviderOrder defaults, encode/decode validation and target rotation. No source, build, device or commits. Lead owns verification.
+
+2027-01-01 01:38 UTC Codex | Delegated test run stopped after claim only. Lead takes over ProviderOrderTest.kt. Combined debug APK assembled.
+
+2027-01-01 01:39 UTC Codex | Correction: delegated test file arrived during takeover. Preserved its seven tests, adapted to JUnit and extended invalid-order coverage.
+
+2027-01-01 01:41 UTC Codex | Released MainActivity, ProviderOrder, ProviderOrderTest and docs. Local order, exclusions, pause, reset and final destination recheck for manual handoffs. Isolated a635105 integration focused provider tests and full lab-build passed (522 passed, 0 failures, 2 skips for Go preview and remote text writer). Verified APK v2, ARM64 ELF, PRoot, resize asset and ZIP in app/build/outputs/clyde-fit/ClydeVibe-1.0.3-alpha.30400-handoff-debug.apk SHA-256 8f404621a1a1edcd74e8c31f0c8ea69a9e1bf8e6e1479d982de2896864ee3e11. No device, CLI or CI acceptance. Next verify owner-controlled handoff UI and implement quota evidence with cooldown and review before retries. No automatic replay or merge.
+
+2027-01-01 01:47 UTC Codex | Claim README, roadmap and handoffs for provider review branch publication. Preserve unrelated files and shared main.
+
+2027-01-01 01:48 UTC Codex | Released docs. Pushed and verified codex/provider-handoff-alpha at 03f64e895ac07324a257e5ceb99dff94f2d3afe9 from a635105. All 270 app/src files match tested snapshot. Original working changes remain on divergent main. Avoid reapplying them over this branch. Untracked SECURITY.md excluded. No PR, merge, device or release.
+
+2027-01-01 01:53 UTC Codex | Claim handoff docs, README, signing guidance and temporary OpenCode workspace setup. No device.
+
+2027-01-01 01:54 UTC Codex | Released all files for temporary OpenCode lead. Verified GitHub 56c4614 and archive 690902e. Clean ~/ClydeVibe-OpenCode. Non-release CI 53072162142 requested. No merge, release or UI. Read docs/OPENCODE_HANDOFF.md there.
+
+2027-01-01 03:09 UTC Codex | Claim recovery and lead handoffs only. OpenCode interrupted. Two read-only audits delegated. Application files frozen pending review.
+
+2027-01-01 03:11 UTC Codex | Owner requests continued delegation until 06:13 UTC reset. audit_tail reviews output privacy and audit_state reviews task binding read-only. verify_only owns focused build. No UI.
+
+2027-01-01 03:28 UTC Codex | Focused verification: verify_only passed 28 provider/session tests, 0 failures or skips. This run includes cooldown boundary and policy tests. Source-only working changes from the delegated fixes remain uncommitted; newest MainActivity privacy/expiry diff still requires independent review. Previous green remote CI is only for 56c46149.
+2027-01-01 03:29 UTC Codex | verify_only reviewed latest source diff. No concrete regression found. The just completed 28-test build preceded final MainActivity privacy and expiry patch. One focused rebuild assigned, no broader build.
+2027-01-01 03:30 UTC Codex | verify_only latest-source rerun failed at compileDebugKotlin before tests. MainActivity lines 3926, 3931 call through nullable svc. Prior 28-test result is stale for current source. Await targeted nullable guard correction and one focused rerun. No active delegated agent remains.
+2027-01-01 03:23 UTC Codex | Owner requires continuous roadmap progress. Delegated two read-only Phase 14-15 gap reviews outside files reserved by prior source owners. Codex source remains paused until reset.
+2027-01-01 03:24 UTC Codex | Delegated concrete Phase 14 fixes: stable identity based on persistent session profile UUID plus task revision (audit_state owns service accessor/new identity helper/test; lead retains MainActivity) and bidi control rejection for checkpoint notes (audit_tail owns checkpoint source/test). No builds until both release.
+2027-01-01 03:31 UTC Codex | Fixed nullable service guard and imported AgentTaskIdentity. Focused provider/session tests now pass 32/32, 0 failures/skips, including stable profile UUID, persisted cooldown, bidi rejection, expiry/source revalidation, session kind and provider order. Initial reruns caught missing import and a bad expected assertion, both corrected. No APK, CI, device or merge.
+
+2027-01-01 03:32 UTC Codex | Owner asks to delegate roadmap reviews to best available FreeBuff model and prepare reset audit. FreeBuff 0.2.40 is present, but `freebuff doctor` reports the Freebuff API did not answer in time and npm registry unavailable. Active %3 agent pane has no visible dispatch prompt. No FreeBuff model selection or new delegated task could be verified. Do not report tasks assigned until connectivity/model is confirmed.
+2027-01-01 03:34 UTC Codex | Repeat FreeBuff read-only diagnostics. API and npm registry still timeout. No provider model can be established or task assigned. Latest source changes are uncommitted in OpenCode tree, diff --check passes, focused 32 tests passed. Remote CI still only green for 56c46149. No other agents currently active. At reset prioritize full non-Grok audit and single integrated verification after code-review fixes.

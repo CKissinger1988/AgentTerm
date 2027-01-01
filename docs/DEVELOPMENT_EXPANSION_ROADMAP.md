@@ -376,3 +376,116 @@ A phase is not complete merely because its documentation or UI entry point exist
 - Per-session private runtime directory, removed after supervised shutdown, without changing the permissions of an inherited runtime directory. OpenCode provisioning uses bounded download and execution retries with ELF64 architecture, version execution and PATH-shadow checks.
 
 **Remaining acceptance:** user-run physical Galaxy DeX checks for keyboard/mouse input, resizing, multi-window behavior, and sustained desktop stability. CI does not replace hardware acceptance.
+
+### Phase 14 — Unified agent providers and quota continuation
+
+See the [temporary OpenCode handoff](OPENCODE_HANDOFF.md) for tested scope, open acceptance checks and the next quota and cooldown work.
+
+**Alpha integration in progress**
+- Add Grok and FreeBuff CLI providers alongside OpenCode, Codex, Claude Code and shell. Preserve existing profile records and persistent terminal sessions during migration.
+- Install and verify supported provider builds in Ubuntu/PRoot on Android ARM64, including upgrades and sign-in recovery. Keep each CLI available as a normal interactive session.
+- Add user-controlled automatic failover across configured providers and available models after a provider reports quota exhaustion. Distinguish quota errors from network, authentication, tool and task failures. Show the selected provider, model and reason for switching, with controls to pause, resume and select priority.
+- Carry the active task summary, user directions, completed steps and unresolved failure context into a replacement session. Preserve a checkpoint before retry, check current workspace state, and avoid repeating completed or irreversible operations. Let the user review and resume work. Do not claim task resumption until observed.
+- Keep credentials in each provider’s supported authentication store. Exclude tokens and private screen content from checkpoints, diagnostics and logs.
+- Include providers in Agent Operations Center, profiles, task states, activity evidence, DeX session controls and visual app testing workflows. Keep provider sessions persistent and visible.
+- Verify package identity, signatures or checksums where available, architecture, CLI execution, login prompts, MCP tool availability, model image understanding, explicit quota failover, checkpoint transfer, retry behavior, session persistence and failure handling. Add regression tests and Android/ARM64 validation. Owner-run Galaxy DeX acceptance is required.
+
+**Local integration evidence, 2027-01-01** — Grok and FreeBuff are available in tab creation, saved defaults, keyboard launches, profile editing, Agent Operations, dispatch and activity history. Profiles launch once in the selected project. Choose the model inside these two CLIs. The optional Ubuntu installer uses npm registry entries [@xai-official/grok 1.0.122](https://www.npmjs.com/package/@xai-official/grok/v/1.0.122) and [freebuff 0.2.40](https://www.npmjs.com/package/freebuff/v/0.2.40). It stays off unless CLYDEVIBE_INSTALL_OPTIONAL_PROVIDERS=1. Four simulated setup paths passed. Registry bin names were checked. Artifact authenticity, Linux ARM64 execution in ClydeVibe, sign-in and MCP remain unverified.
+
+**Manual continuity** — In Agent Operations, choose “Review with another agent” for an unfinished task. Edit the task title and note, review the redacted preview, then open a separate tab with local Needs review metadata. The original session stays unchanged. No prompt is sent and no process is resumed. Handoff order in Agent Operations saves eligible destinations and their order locally. Pause blocks manual handoffs while keeping the order. The picker starts after the current agent, wraps once and excludes the source and shell. Live quota detection, automatic routing, full checkpoint persistence, ownership, retry controls, workspace checks and hardware acceptance remain open. See AGENT_RECOVERY_HANDOFF.md for scoped verification.
+
+### Phase 15 — Provider operations and continuity improvements
+**Partial Alpha implementation** — Manual provider selection, saved order, exclusions, pause and reviewed task metadata are implemented. Automatic switching and full checkpoint recovery remain open.
+- Provider status panel with sign-in and connectivity checks, reported quota or model availability where providers expose it, timestamps, and manual refresh. Do not infer remaining quota when an API does not expose it.
+- Editable failover order, preferred models, provider-switch and model-switch policy, pause-and-ask option, switch reason, cooldown after failure, and visible retry history.
+- Reviewable task continuity checkpoint containing goal, user decisions, completed steps, changed files and next action. Let the owner edit or exclude context before handoff. Keep checkpoints private to the device by default and bounded in size.
+- Single active owner per task, with explicit claim and release. Before resuming, inspect current Git diff, active sessions and checkpoint age. Flag conflicts and stale checkpoints for review.
+- Recovery choices for resume, retry last step or start fresh. Record attempt outcome without replaying successful or irreversible work. Allow the owner to mark task completion and clear checkpoint data.
+- Provider setup assistant for install, architecture and version checks, sign-in instructions and actionable diagnostics. Preserve provider-owned authentication flows and avoid exposing credentials.
+- Owner-started visual test controls with clear active state, screenshot preview, provider action log, stop control and explicit display selection. Do not start app tests without owner initiation.
+- Failure classification for quota, authentication, network, service outage and tool/runtime errors. Only quota and configured model-availability failures trigger automatic failover by default. Other categories show a targeted recovery action.
+- Handoff preview that displays the exact checkpoint fields and lets the owner redact or remove them before transfer.
+- Usage-aware model selection that prefers configured free or lower-cost models for routine work, supports manual overrides, and makes provider-reported costs and model assumptions visible.
+
+**Dependencies and acceptance:** deliver after Phase 14 has verified provider installs, supported authentication, persistent sessions, quota signals and basic checkpoint continuation. Add unit coverage for provider error classification, failover order, cooldown, checkpoint redaction and stale-task protection. Verify on Android ARM64 and owner-run Galaxy DeX. Keep this phase proposed until each behavior has working implementation and validation evidence.
+
+### Phase 16 — Task health, routing and recovery controls
+**Proposed scope, not implemented**
+- Task-level health signals for last useful activity, progress, blocked state and suspected stalls. Keep stalled-session detection distinct from provider quota exhaustion and avoid treating terminal output volume as proof of agent progress.
+- Shared task board across persistent sessions, showing owner, provider, checkpoint age, state and handoff history. Support filtering and direct navigation to the session without restarting its PTY.
+- Provider capability matching for visual, Android, research and coding tasks. Base recommendations on verified provider/model capabilities, show the routing reason, and allow owner override.
+- Handoff rehearsal in a temporary session with a reviewable checkpoint, so the owner can correct missing or inaccurate context before retrying the active task. Clearly separate rehearsal output from the original task.
+- Recovery snapshots at each handoff with Git revision and changed-file summary. Compare current state with the checkpoint before any replacement agent acts, and surface changes that need review.
+- Offline request queue that stores work locally during connectivity loss and asks before dispatching when connectivity returns. Show queue age and allow edit, dispatch or discard.
+- Failover simulation using synthetic quota, network and provider errors. Do not consume model usage, alter live sessions or touch project files during simulation.
+- Workspace-wide pause and resume for automatic switches and retries. On resume, present pending work and stale checkpoints for review.
+
+**Dependencies and acceptance:** follow Phase 14 provider integration and Phase 15 provider operations. Add deterministic tests for health classification, routing evidence, snapshot comparisons, offline queue state and global pause behavior. Validate persistent sessions and task board layout on phone and DeX. Owner-run hardware testing remains required. Keep this scope proposed until implemented and verified.
+
+### Phase 17 — Task dependencies, artifacts and parallel work
+**Proposed scope, not implemented**
+- Task dependencies that record prerequisite tasks, readiness and blocked reasons. Prevent automatic dispatch or retry while required outputs remain unavailable, and let the owner override with a recorded decision.
+- Shared task artifacts for reviewed patches, build and test reports, and selected screenshots. Bind each artifact to its source session and task checkpoint. Keep sensitive content excluded unless the owner explicitly selects it.
+- Regression watch that compares focused build and test results with a recorded task baseline. Report changed outcomes and environment differences without claiming causation.
+- Workspace resource monitor for available storage, memory and CPU pressure. Connect resource readings to build and agent failures as context, without treating correlation as root cause.
+- Provider change log for CLI and model versions associated with each task, with timestamps and upgrade events. Avoid recording credentials or prompt contents.
+- Reusable task templates for inspect, implement, focused test and independent review flows. Each template defines explicit approval points and records completed steps.
+- Conflict-aware parallel work that identifies overlapping changed files and offers isolated Git worktrees for independent tasks. Preserve existing sessions and require review before applying or merging worktree changes.
+- Handoff restore points that let the owner inspect earlier checkpoint and patch states, compare them with the current workspace, and explicitly restore a selected state. Never silently discard newer work.
+
+**Dependencies and acceptance:** follow Phases 14 through 16. Add tests for dependency readiness, artifact provenance, baseline comparisons, resource reporting, version history, template approval gates, file overlap and restore preflight. Validate worktree and recovery behavior on Android ARM64 and owner-run Galaxy DeX. Keep this phase proposed until implementation and verification evidence exist.
+
+### Phase 18 — Acceptance criteria, evidence and portability
+**Proposed scope, not implemented**
+- Task acceptance criteria defined before dispatch, with per-criterion evidence state and owner review for criteria that still need verification.
+- Evidence-linked completion that connects result claims to a build, test, reviewed diff or selected screenshot, including timestamp and source session. Distinguish generated summaries from observed evidence.
+- Independent cross-provider review of a patch or task result, with separate reviewer findings and a comparison against the author summary. Preserve the original patch and require owner review before applying changes.
+- Long-running task notifications for stalls, blocked state, review readiness and pending owner decisions. Keep the session available and allow notification controls to be configured.
+- Decision log that stores owner-provided decisions and constraints separately from generated checkpoint summaries, with timestamps and explicit edit or removal.
+- Task time and usage summary with elapsed time and provider-reported usage when available. Label estimates, missing fields and provider-specific limits clearly.
+- Provider health history for connection failures, quota events and successful recovery, with retention controls and no credential or prompt capture.
+- Workspace portability check that identifies which task settings, instructions and artifacts can move to another device. Preview and explicitly approve each export before sharing it.
+
+**Dependencies and acceptance:** follow Phases 14 through 17. Add tests for criteria evidence state, artifact provenance, independent review separation, notification transitions, decision-log persistence, usage-data labeling, health-history retention and export filtering. Verify Android lifecycle behavior, offline operation and owner-run Galaxy DeX notifications and review flows. Keep this phase proposed until implemented and validated.
+
+### Phase 19 — Task intake, scheduling and workspace profiles
+**Proposed scope, not implemented**
+- Task inbox for requests captured from ClydeVibe, terminal handoff and shared notes. Review, edit, prioritize, dispatch or discard each item explicitly.
+- Scheduled work windows that control when queued tasks may start, pause or retry. Show the next run time, allow manual override and require review before dispatching stale tasks.
+- Deadline and priority tracking with clear blocked and at-risk states. Do not infer deadlines or silently change priority.
+- Cross-device sync for explicitly selected task metadata. Keep project files and credentials local unless the owner explicitly includes them. Show destination and export contents before sync.
+- Workspace profiles that save layout, preferred agents, failover order and project-specific tool settings, with preview and compatibility checks before applying.
+- Chronological session handoff timeline for agent switches, checkpoints, retries and owner decisions, linked to existing activity evidence.
+- Recovery drill that restores a selected checkpoint into an isolated preview session without modifying the active workspace or replaying commands.
+- Accessibility review for DeX controls, task status and handoff dialogs, including keyboard navigation, screen-reader labels, focus order, contrast and larger text.
+
+**Dependencies and acceptance:** follow Phases 14 through 18. Add tests for inbox state transitions, schedule boundaries and timezone changes, deadline status, sync filtering, workspace profile compatibility, timeline ordering, isolated recovery and accessibility semantics. Validate offline and Android lifecycle behavior, plus owner-run Galaxy DeX keyboard, mouse and assistive-technology flows. Keep this phase proposed until implemented and verified.
+
+### Phase 20 — Workflow preview, change limits and recovery bundles
+**Proposed scope, not implemented**
+- Task dependency graph showing blockers, downstream work and the reason a task cannot start. Keep manual dependency overrides visible in task history.
+- Automation dry run that previews providers, commands, files and approval points before execution. Do not execute commands or alter project state during preview.
+- Owner-configurable change budget for files, lines and project areas. Pause for review when a limit is reached and show the measured changes before continuing.
+- Build environment snapshot for tool versions, relevant nonsecret environment settings and build target, linked to task and result evidence. Exclude credentials and redact sensitive values.
+- Task branch lifecycle with explicit branch creation, review, merge and cleanup steps. Never merge or delete a branch without owner confirmation and a clean identity check.
+- Notification routing that lets the owner choose which task events appear in ClydeVibe, Android notifications or the DeX workspace. Preserve quiet-hours and per-event controls.
+- Project readiness checks for Git state, available storage, required tools and provider sign-in before dispatch. Report each check and allow review of warnings.
+- Recovery bundle export containing reviewed task metadata, selected checkpoints and evidence. Preview contents and destination, exclude credentials, and require explicit confirmation before writing or sharing.
+
+**Dependencies and acceptance:** follow Phases 14 through 19. Add tests for dependency graph consistency, dry-run nonmutation, change-budget boundaries, environment redaction, branch identity and confirmation, notification routing, readiness diagnostics and recovery-bundle filtering. Verify interrupted export recovery and owner-run Galaxy DeX workflows. Keep this phase proposed until implemented and validated.
+
+### Cross-phase product organization requirement — Progressive workspace UX
+**Required for all provider, task and automation phases; not yet implemented for this proposed scope**
+- Keep the primary screen centered on the current project and active task. Show only the next useful action for setup, dispatch, review or recovery.
+- Group capabilities into a small number of clear destinations: Work for projects and tasks, Agents for providers and sessions, and Activity for handoffs, results and history. Keep DeX panes compact and preserve the terminal as a first-class surface.
+- Reveal advanced failover rules, model preferences, schedules, change budgets, dependency graphs and portability controls only from the relevant task or workspace context. Use sensible defaults and progressive disclosure rather than placing every option on one screen.
+- Use consistent names and state labels across phone and DeX. Distinguish suggested, running, blocked, awaiting owner, needs review and complete states. Show one primary action and keep secondary actions grouped.
+- Explain provider and automation decisions in plain language at the point they occur. Keep detailed diagnostics and event history available on demand. Avoid duplicate controls in the dashboard, settings and agent command center.
+- Provide first-run guidance and contextual help without blocking existing projects or terminal sessions. Allow the user to dismiss guidance and find it again from Help.
+- Organize roadmap delivery into user-facing slices. Do not expose placeholder entries for unimplemented capabilities or mark a phase complete based on navigation and labels alone. Test information hierarchy, keyboard access, focus, text scaling and phone/DeX layouts with representative active, blocked and recovery states.
+
+This is a cross-phase usability constraint. It does not add a new primary destination for every roadmap phase. Before adding UI, map each capability to an existing destination and document why a new destination is necessary.
+
+### Concurrent agent continuity requirement — 2027-01-01
+
+Codex, Grok, OpenCode and FreeBuff must keep shared documentation current while working concurrently. Before taking ownership, read the repository instructions and latest recovery handoff, inspect Git status, and append a short dated claim naming the files and task. Never claim files already owned by another agent. At meaningful milestones, record changed files, focused checks and outcomes. When usage is low or a provider is nearing its limit, immediately record current status, exact next step, unresolved failures and any work that must not be repeated. Before ending a slice, append tested results and release the claim. Store task context in the designated private checkpoint when available. Never record credentials, tokens, private screenshots or raw terminal transcripts. Each agent should reuse the same handoff and checkpoint conventions so another provider can resume without guesswork.

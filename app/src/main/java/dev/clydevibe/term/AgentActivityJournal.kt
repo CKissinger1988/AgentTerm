@@ -25,7 +25,11 @@ internal object AgentActivityJournal {
         val runtimeMs: Long? = null,
     )
 
-    fun isAgent(kind: SessionKind): Boolean = kind != SessionKind.SHELL
+    fun isAgent(kind: SessionKind): Boolean = when (kind) {
+        SessionKind.CODEX, SessionKind.CLAUDE, SessionKind.OPENCODE,
+        SessionKind.GROK, SessionKind.FREEBUFF -> true
+        SessionKind.SHELL -> false
+    }
 
     fun append(history: List<Event>, event: Event): List<Event> {
         if (!isAgent(event.kind) || event.atMs <= 0L) return history.take(MAX_EVENTS)

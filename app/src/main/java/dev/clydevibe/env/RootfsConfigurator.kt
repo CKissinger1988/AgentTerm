@@ -19,7 +19,7 @@ object AptConfig {
  * created if missing.
  */
 object RootfsConfigurator {
-    const val CONFIG_VERSION = 4
+    const val CONFIG_VERSION = 5
 
     fun apply(env: AppEnv) {
         env.tmpDir.mkdirs()
@@ -128,7 +128,7 @@ if [ ! -f /root/.clydevibe/setup.done ] && [ -z "${'$'}CLYDEVIBE_SETUP_RUNNING" 
     export CLYDEVIBE_SETUP_RUNNING=1
     clydevibe-setup || echo "clydevibe: setup did not finish - run 'clydevibe-setup' to retry."
     unset CLYDEVIBE_SETUP_RUNNING
-    if [ -f /root/.clydevibe/setup.done ] && [ -x /bin/bash ] && [ -z "${'$'}BASH_VERSION" ]; then
+    if [ -f /root/.clydevibe/setup.done ] && [ -x /bin/bash ] && [ -z "${'$'}BASH_VERSION" ] && [ -z "${'$'}CLYDEVIBE_DIRECT_LAUNCH" ]; then
         export SHELL=/bin/bash
         exec /bin/bash -l
     fi
@@ -241,6 +241,31 @@ npm uninstall -g opencode-ai @opencode/cli 2>/dev/null || true
 retry npm install -g --no-audit --no-fund @openai/codex@latest
 retry npm install -g --no-audit --no-fund @anthropic-ai/claude-code@latest
 command -v claude >/dev/null 2>&1 || { echo "Claude Code verification failed" >&2; exit 1; }
+# Optional providers: Ubuntu/PRoot runtime support is unverified.
+# Install or missing-binary failures must not abort the existing bootstrap.
+if [ "${'$'}{CLYDEVIBE_INSTALL_OPTIONAL_PROVIDERS:-0}" = 1 ]; then
+    say "Optional Grok and FreeBuff CLIs (optional Linux ARM64 builds)"
+    if retry npm install -g --no-audit --no-fund @xai-official/grok@1.0.122; then
+        if command -v grok >/dev/null 2>&1; then
+            say "Grok CLI is available"
+        else
+            echo "Grok CLI install finished but the grok binary is missing; optional provider skipped." >&2
+        fi
+    else
+        echo "Grok CLI install failed; optional provider skipped. Existing bootstrap continues." >&2
+    fi
+    if retry npm install -g --no-audit --no-fund freebuff@0.2.40; then
+        if command -v freebuff >/dev/null 2>&1; then
+            say "FreeBuff CLI is available"
+        else
+            echo "FreeBuff CLI install finished but the freebuff binary is missing; optional provider skipped." >&2
+        fi
+    else
+        echo "FreeBuff CLI install failed; optional provider skipped. Existing bootstrap continues." >&2
+    fi
+else
+    say "Skipping optional Grok and FreeBuff packages"
+fi
 clydevibe-opencode install
 mkdir -p /root/.clydevibe /root/.agents/skills /root/.config/opencode
 date > /root/.clydevibe/setup.done
