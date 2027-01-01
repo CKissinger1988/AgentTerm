@@ -478,6 +478,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Remote folder browsing supports explicitly reviewed new bounded UTF-8 text file creation. Host-side no-follow directory traversal, exclusive temporary creation and no-overwrite link publication preserve existing paths. A failed or disconnected result is uncertain and requires inspection; no automatic retry or execution occurs.
 
+- Full eligible remote text previews can be compared against a bounded, stable, non-aliased local counterpart under the current project. The comparison displays both digests and exact changed-line evidence with full-text toggle; it does not recheck remote contents or perform synchronization.
+
 **Remaining:** cross-device recipe transfer acceptance, further portability/reconnect workflows beyond on-device rebind/copy, stronger artifact provenance beyond advisory retrieval records, and broader remote editor capabilities; live-network acceptance requires an authorized SSH host.
 
 ### Phase 10 — Voice coding and “Hey Clyde”

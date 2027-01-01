@@ -512,6 +512,7 @@ class EnvironmentWorkbenchActivity : Activity() {
                         if (canEdit || canRetrieve || (tasks.isNotEmpty() && folder != null)) builder.setNeutralButton("File actions") { _, _ ->
                             val options = mutableListOf<Pair<String, () -> Unit>>()
                             if (canEdit) options += "Edit remote text…" to { editRemoteText(profile, segments, preview) }
+                            if (canEdit) options += "Compare local counterpart…" to { compareLocalRemoteText(segments, preview) }
                             if (canRetrieve) options += "Retrieve file…" to { promptRemoteArtifactRetrieval(profile, segments) }
                             if (tasks.isNotEmpty() && folder != null) options += "Declared tasks" to { showRemoteTaskSuggestions(folder, tasks) }
                             AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle(segments.last())
@@ -1128,6 +1129,49 @@ class EnvironmentWorkbenchActivity : Activity() {
         }
         return getSharedPreferences("remote_edit_peer_review", MODE_PRIVATE)
             .edit().putString(RemoteEditPeerReview.receiptKey(projectPath, receipt.identity), item.toString()).commit()
+    }
+
+    private fun compareLocalRemoteText(segments: List<String>, preview: RemoteReadBrowser.Preview) {
+        val root = projectRoot
+        val progress = AlertDialog.Builder(this).setTitle("Comparing local counterpart")
+            .setMessage("Reading the bounded local file. No remote connection or write is made.")
+            .setNegativeButton("Cancel", null).show()
+        Thread {
+            val result = runCatching { RemoteLocalTextComparison.compare(root, segments, preview) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || !progress.isShowing) return@runOnUiThread
+                progress.dismiss()
+                if (root != projectRoot || !RemoteArtifactTransfer.projectCurrent(root)) return@runOnUiThread
+                result.fold(onSuccess = { comparison ->
+                    val header = "Path: ${segments.joinToString("/")}\nLocal SHA-256: ${comparison.localDigest}\n" +
+                        "Loaded remote preview SHA-256: ${comparison.remoteDigest}\n\n"
+                    val report = TextView(this).apply {
+                        text = header + if (comparison.localDigest == comparison.remoteDigest) "Observed bytes match."
+                            else "${comparison.lines.removed} local lines removed · ${comparison.lines.added} remote lines added\n" + comparison.lines.text
+                        textSize = 12f
+                        typeface = Typeface.MONOSPACE
+                        setTextIsSelectable(true)
+                    }
+                    val body = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(CheckBox(this@EnvironmentWorkbenchActivity).apply {
+                            text = "Show full local and remote text"
+                            setOnCheckedChangeListener { _, checked ->
+                                report.text = header + if (checked) "LOCAL\n${comparison.local}\n\nREMOTE PREVIEW\n${comparison.remote}"
+                                    else if (comparison.localDigest == comparison.remoteDigest) "Observed bytes match."
+                                    else "${comparison.lines.removed} local lines removed · ${comparison.lines.added} remote lines added\n" + comparison.lines.text
+                            }
+                        })
+                        addView(report)
+                    }
+                    AlertDialog.Builder(this).setTitle("Local ↔ remote text comparison")
+                        .setMessage("Read-only, point-in-time local observation against the already loaded remote preview. This does not recheck the server or synchronize files.")
+                        .setView(ScrollView(this).apply { addView(body) }).setPositiveButton("Close", null).show()
+                }, onFailure = {
+                    Toast.makeText(this, "Local counterpart is missing, changed, redirected, or not bounded UTF-8 text.", Toast.LENGTH_LONG).show()
+                })
+            }
+        }.start()
     }
 
     private fun createRemoteText(profile: RemoteSshProfile, directory: List<String>) {
