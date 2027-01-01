@@ -305,6 +305,11 @@ One agent at a time. Preserve all existing functionality and complete every mand
 - #415 and #416 passed CI 53185097797 and 53185232642. #416 merged as 883e067d50bdbe689e93004b5606f7e6bb00e8e3.
 - Branch feature/recovery-artifacts adds opt-in artifact fingerprints and owner-reported independent review records to reviewed recovery bundles. No original file content is exported. Existing exact-queue checks cover these records. Focused test added; Android CI required.
 
+## Receipt verification
+- #417 passed CI 53186149171 and merged as 9826d0b2c0d84b78344236d9b5ee7670e9b97d66.
+- Branch feature/receipt-ui includes delegated bounded stream verification and focused tests. The receipt viewer lets the owner select a file and compare its size and SHA-256 without retaining file contents. Source identity remains owner-reported.
+- Android CI required.
+
 ## Handoff procedure
 
 Before editing, inspect git status, worktrees, remote state, active claims and this document. Record exact branch/commit, PR and CI states, changes, checks, limitations and next action at each milestone. Never store credentials, private screen content or raw transcripts. Quota hints cannot authorize automatic prompt submission or retries. Verify optional provider package provenance and ARM64 compatibility before expanding provisioning.

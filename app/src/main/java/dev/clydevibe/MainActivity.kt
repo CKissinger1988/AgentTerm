@@ -121,6 +121,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         const val REQUEST_EXPORT_TASKS = 12
         const val REQUEST_IMPORT_TASKS = 13
         const val REQUEST_TASK_ARTIFACT = 14
+        const val REQUEST_VERIFY_ARTIFACT = 15
     }
 
     private val localDictation = OnDeviceDictation(this)
@@ -530,6 +531,21 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     @Deprecated("Uses the system package installer permission activity")
+    private var pendingReceiptVerification: TaskArtifactReceipt.Receipt? = null
+
+    private fun verifyArtifactReceipt(receipt: TaskArtifactReceipt.Receipt) {
+        pendingReceiptVerification = receipt
+        runCatching {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }, REQUEST_VERIFY_ARTIFACT)
+        }.onFailure {
+            pendingReceiptVerification = null
+            Toast.makeText(this, "Document picker unavailable.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private data class ArtifactSelection(val entry: TaskInbox.Entry, val kind: TaskArtifactReceipt.Kind, val source: String)
     private var pendingArtifact: ArtifactSelection? = null
 
@@ -561,6 +577,23 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_VERIFY_ARTIFACT) {
+            val receipt = pendingReceiptVerification
+            pendingReceiptVerification = null
+            val uri = data?.data
+            if (resultCode == RESULT_OK && receipt != null && uri != null) Thread {
+                val matches = runCatching {
+                    contentResolver.openInputStream(uri)?.use { TaskArtifactReceipt.verify(it, receipt) } == true
+                }.getOrDefault(false)
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) AlertDialog.Builder(this).setTitle("Artifact verification")
+                        .setMessage(if (matches) "File size and SHA-256 match the saved receipt. Source identity remains owner-reported."
+                            else "The file could not be verified against the saved receipt.")
+                        .setPositiveButton("Close") { _, _ -> showTaskInbox() }.show()
+                }
+            }.start()
+            return
+        }
         if (requestCode == REQUEST_TASK_ARTIFACT) {
             val selection = pendingArtifact
             pendingArtifact = null
@@ -5293,6 +5326,7 @@ jobs:
                             AlertDialog.Builder(this).setTitle("Artifact receipt")
                                 .setMessage("${receipt.kind} · ${receipt.bytes} bytes\nSource: ${receipt.sourceSession}\nSHA-256: ${receipt.digest}")
                                 .setNegativeButton("Back") { _, _ -> showTaskInbox() }
+                                .setPositiveButton("Verify file") { _, _ -> verifyArtifactReceipt(receipt) }
                                 .setNeutralButton("Remove") { _, _ ->
                                     AlertDialog.Builder(this).setTitle("Remove receipt?")
                                         .setMessage("Only the local fingerprint record is removed.")
