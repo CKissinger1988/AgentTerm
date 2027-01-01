@@ -21,9 +21,9 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Provider audit follow-up
 
-- PR #369, branch fix/provider-attempt-history (based on exact contents of PR #368), remote head 4c54a3fb79b11263ab7baab941e2dac68b927ea7, CI 53101232731 in progress. Claim: MainActivity.kt, ProviderFailoverState.kt, ProviderFailoverStateTest.kt, roadmap and this handoff.
+- PR #369, branch fix/provider-attempt-history (based on exact contents of PR #368), remote head 4c54a3fb79b11263ab7baab941e2dac68b927ea7, CI 53101232731 passed; merged as fdb5d2f41036e9a2fe67b95590e139ab7048ec86 after local merge-tree matched exact tested tree c476d16c7f48300ce0c5b5a16a14be28b340741d. Released claim: MainActivity.kt, ProviderFailoverState.kt, ProviderFailoverStateTest.kt, roadmap and this handoff.
 - Found handoff eligibility failed to record the selected target after provider launch, permitting repeated launches for the same source task. Switching between tasks also replaced the single persisted attempt record. Record successful target creation, preserve the source attempt, migrate legacy single-task state into a bounded 32-task history, and test separate task isolation, migration and bounded retention. Failed target creation remains eligible for an explicit retry. Cross-session task lineage and live quota acceptance remain unfinished.
-- Local diff check passed; run exact CI before integration; parent #368 merged; verify exact combined tree before merge. Continue the broader audit afterwards.
+- Local diff check and exact Android CI passed; parent #368 already merged. Continue the broader audit afterwards.
 
 ## Repair and preview evidence audit
 
@@ -34,9 +34,15 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Profile instruction file audit
 
-- Branch fix/profile-instruction-files follows #370. Claim: MainActivity.kt, AppEnv.kt, RootfsConfigurator.kt, clydevibe-profile-instructions.py, test_profile_instructions.py, tools/test-scripts.sh, README, roadmap and this handoff.
+- PR #371, branch fix/profile-instruction-files follows #370; exact remote head 2add2573c6381bdebacd4b7d1b5cbf3be9baf230, CI 53101887067 in progress. Claim: MainActivity.kt, AppEnv.kt, RootfsConfigurator.kt, clydevibe-profile-instructions.py, test_profile_instructions.py, tools/test-scripts.sh, README, roadmap and this handoff.
 - Found profile launch could truncate user content after an unmatched managed instruction marker, follow a linked metadata directory/file, and continue after a failed edit. Replace the shell redirections with a bounded Python helper that validates complete marker pairs in all files, uses no-follow directory handles and regular-file checks, stages sibling temporary files and revalidates originals before atomic replacement, retains user bytes and modes outside only the managed block, and stops launch on failure. Managed runtime revision 13 refreshes helper without replacing Ubuntu. Correct README Grok model argument claim.
 - Four focused host tests pass (user-content retention, repeated launch, malformed marker, linked directory/file, reserved marker). Entire local shell helper suite passed, including these four focused tests. Exact Android CI remains required. Device runtime compatibility has not been demonstrated. Keep prior PR merges in tested parent order.
+
+## Provider task lineage audit
+
+- Branch fix/provider-task-lineage follows #371. Claim: MainActivity.kt, TerminalService.kt, TerminalSession.kt, AgentTaskIdentity.kt and focused tests, this handoff and roadmap.
+- The attempted-provider history was keyed to the source session revision. An explicitly handed-off task or a same-title state/notes edit received a new revision and could revisit already-attempted providers. Persist a separate bounded lineage ID through explicit handoff and recovery, keep preview receipts bound to the exact source revision and state, and retain attempts across same-title updates. Clearing the task or assigning a different title starts new lineage. Existing records fall back to their original profile/revision identity.
+- Added deterministic lineage, malformed-value, attempt-cycle and unrelated-task tests. Diff check passed; exact Android CI required. This does not automatically run, halt, or dispatch agents; source and target PTYs and owner review remain unchanged.
 
 ## Handoff procedure
 

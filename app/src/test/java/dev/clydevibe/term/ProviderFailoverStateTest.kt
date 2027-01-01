@@ -61,6 +61,19 @@ class ProviderFailoverStateTest {
             ProviderFailoverState.decodeAttempted(updated, "first")))
     }
 
+    @Test fun nextProviderCannotRepeatAcrossRecipientTaskLineage() {
+        val original = AgentTaskIdentity.create("source", 100L)!!
+        val stored = ProviderFailoverState.recordAttempts(null, original, setOf(SessionKind.OPENCODE, SessionKind.CODEX))
+        val received = AgentTaskIdentity.forUpdate(null, null, "Continue work", "recipient", 101L, original)!!
+        val order = listOf(SessionKind.CODEX, SessionKind.OPENCODE, SessionKind.CLAUDE)
+            .map { ProviderFailoverPolicy.Provider(it) }
+        assertEquals(SessionKind.CLAUDE, ProviderFailoverPolicy.next(
+            order, SessionKind.CODEX, 1_000L, ProviderFailoverState.decodeAttempted(stored, received)))
+        val unrelated = AgentTaskIdentity.forUpdate(received, "Continue work", "Unrelated", "recipient", 102L)!!
+        assertEquals(SessionKind.OPENCODE, ProviderFailoverPolicy.next(
+            order, SessionKind.CODEX, 1_000L, ProviderFailoverState.decodeAttempted(stored, unrelated)))
+    }
+
     @Test fun attemptHistoryIsBoundedAndDoesNotAcceptMalformedKinds() {
         var history: String? = null
         for (i in 1..33) {
