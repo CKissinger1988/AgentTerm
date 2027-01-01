@@ -54,7 +54,14 @@ internal object LockfileResolution {
             "case \"\$(conan --version)\" in \"Conan version 2.\"*) conan lock create conanfile.txt --lockfile-out=\"\$PWD/conan.lock\" ;; " +
                 "*) echo 'Conan 2.x required'; exit 2 ;; esac", listOf("conanfile.py")),
         TERRAFORM("Terraform providers", "main.tf", ".terraform.lock.hcl",
-            "terraform -chdir=\"\$PWD\" providers lock")
+            "terraform -chdir=\"\$PWD\" providers lock"),
+        DART("Dart pub", "pubspec.yaml", "pubspec.lock",
+            "dart pub get --no-precompile --no-example", listOf("pubspec_overrides.yaml")),
+        FLUTTER("Flutter pub", "pubspec.yaml", "pubspec.lock",
+            "flutter pub get", listOf("pubspec_overrides.yaml")),
+        HELM("Helm chart dependencies", "Chart.yaml", "Chart.lock",
+            "helm dependency update \"\$PWD\"", listOf("requirements.yaml", "requirements.lock")),
+        NIMBLE("Nimble", "*.nimble", "nimble.lock", "nimble lock")
     }
 
     data class Snapshot(val root: String, val ecosystem: Ecosystem, val files: Map<String, String?>)
@@ -73,32 +80,42 @@ internal object LockfileResolution {
                 Ecosystem.GO -> listOf("go.mod", "go.work")
                 Ecosystem.BUNDLER -> listOf("Gemfile", "gems.rb")
                 Ecosystem.CONAN_PY, Ecosystem.CONAN_TXT -> listOf("conanfile.py", "conanfile.txt")
-                Ecosystem.TERRAFORM -> emptyList()
+                Ecosystem.TERRAFORM, Ecosystem.HELM -> emptyList()
+                Ecosystem.DART, Ecosystem.FLUTTER -> listOf("pubspec.yaml", "pubspec_overrides.yaml")
+                Ecosystem.NIMBLE -> emptyList()
                 else -> listOf(ecosystem.manifest)
             }
             var parent = if (root == boundary) null else root.parentFile
             while (parent != null) {
                 val directory = parent
                 require(ancestorMarkers.all { Files.notExists(File(directory, it).toPath(), LinkOption.NOFOLLOW_LINKS) })
+                if (ecosystem == Ecosystem.NIMBLE) {
+                    Files.newDirectoryStream(directory.toPath()).use { stream ->
+                        var entries = 0
+                        for (entry in stream) require(++entries <= 2000 && !entry.fileName.toString().endsWith(".nimble"))
+                    }
+                }
                 parent = if (parent == boundary) null else parent.parentFile
             }
         }
-        val manifests = if (ecosystem == Ecosystem.TERRAFORM) {
-            // Terraform has no fixed manifest filename. Include each root .tf/.tf.json
-            // source under a bounded directory walk; do not follow aliases.
+        val manifests = if (ecosystem == Ecosystem.TERRAFORM || ecosystem == Ecosystem.NIMBLE) {
+            // Both ecosystems allow varying root manifest names. Bounded directory walk;
+            // do not follow aliases, and reject ambiguous Nimble manifests.
             val candidates = mutableListOf<String>()
             var entries = 0
             Files.newDirectoryStream(root.toPath()).use { stream ->
                 for (entry in stream) {
                     require(++entries <= 2000)
                     val name = entry.fileName.toString()
-                    if (name.endsWith(".tf") || name.endsWith(".tf.json")) {
+                    val matches = if (ecosystem == Ecosystem.TERRAFORM) name.endsWith(".tf") || name.endsWith(".tf.json")
+                        else name.endsWith(".nimble")
+                    if (matches) {
                         require(name.matches(Regex("[A-Za-z0-9._-]{1,255}")) && candidates.size < 128)
                         candidates += name
                     }
                 }
             }
-            candidates.sorted().also { require(it.isNotEmpty()) }
+            candidates.sorted().also { require(it.isNotEmpty() && (ecosystem != Ecosystem.NIMBLE || it.size == 1)) }
         } else listOf(ecosystem.manifest)
         val paths = manifests + ecosystem.lockfile + ecosystem.config
         var totalTerraformBytes = 0L
@@ -125,6 +142,7 @@ internal object LockfileResolution {
         if (ecosystem == Ecosystem.POETRY || ecosystem == Ecosystem.PDM) require(ecosystem.config.takeLast(2).all { files[it] == null })
         if (ecosystem == Ecosystem.BUNDLER) require(ecosystem.config.drop(1).all { files[it] == null })
         if (ecosystem == Ecosystem.CONAN_PY || ecosystem == Ecosystem.CONAN_TXT) require(ecosystem.config.all { files[it] == null })
+        if (ecosystem == Ecosystem.HELM) require(ecosystem.config.all { files[it] == null })
         Snapshot(root.path, ecosystem, files)
     }.getOrNull()
 
@@ -147,6 +165,10 @@ internal object LockfileResolution {
             Ecosystem.SHARDS -> "Shards resolves the lock without installing dependencies; Git sources and cache or network access may be used."
             Ecosystem.CONAN_PY, Ecosystem.CONAN_TXT -> "Conan 2 locks the dependency graph without building or installing binaries, but may fetch and execute Python recipes, using active profiles and settings."
             Ecosystem.TERRAFORM -> "Terraform locks provider checksums, not module versions or infrastructure plans. It may contact registries and download provider data; initialized modules and CLI settings can affect resolution."
+            Ecosystem.DART -> "Dart pub get resolves dependencies and writes pubspec.lock, .dart_tool/package_config.json and caches. Precompilation and automatic example resolution are disabled."
+            Ecosystem.FLUTTER -> "Flutter pub get resolves and downloads packages, and may write generated project metadata, package configuration and SDK caches. This is not lockfile-only."
+            Ecosystem.HELM -> "Helm dependency update downloads charts into charts/, may refresh repository indexes, and writes Chart.lock. This is not lockfile-only and does not install a chart into a cluster."
+            Ecosystem.NIMBLE -> "Nimble lock resolves dependency versions and can use network and caches. Nimble manifests are executable Nim code and may run during evaluation."
             else -> "The command requests lockfile generation without dependency installation or build scripts."
         })
         append("Project configuration and tool behavior can affect the result. Review resulting Git changes.")
