@@ -62,6 +62,7 @@ import dev.clydevibe.term.AgentTaskIdentity
 import dev.clydevibe.term.AgentTaskHealth
 import dev.clydevibe.term.HandoffGitSnapshot
 import dev.clydevibe.term.ProviderLocalStatus
+import dev.clydevibe.term.TaskInbox
 import dev.clydevibe.term.TerminalBookmarkRules
 import dev.clydevibe.term.TerminalSession
 import dev.clydevibe.term.SessionActivityFormatter
@@ -4199,6 +4200,182 @@ jobs:
             .setPositiveButton("Back") { _, _ -> showAgentOperationsCenter() }.show()
     }
 
+    private val inboxPrefs by lazy { getSharedPreferences("task_inbox", MODE_PRIVATE) }
+    private val inboxAttempts = mutableSetOf<String>()
+
+    private fun updateInbox(expected: TaskInbox.Entry?, replacement: TaskInbox.Entry?): Boolean {
+        val entries = TaskInbox.decode(inboxPrefs.getString("entries", null)) ?: return false
+        val updated = if (expected == null) {
+            if (replacement == null || entries.size >= TaskInbox.MAX_ITEMS) return false
+            entries + replacement
+        } else {
+            if (entries.none { it == expected }) return false
+            entries.mapNotNull { if (it.id == expected.id) replacement else it }
+        }
+        return runCatching { inboxPrefs.edit().putString("entries", TaskInbox.encode(updated)).commit() }.getOrDefault(false)
+    }
+
+    private fun editInboxEntry(entry: TaskInbox.Entry?) {
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+        }
+        val task = EditText(this).apply {
+            hint = "One-line task request (no credentials)"
+            setSingleLine(true)
+            isSaveEnabled = false
+            setText(entry?.text.orEmpty())
+        }
+        val priorities = TaskInbox.Priority.entries
+        val priority = Spinner(this).apply {
+            contentDescription = "Task priority"
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                priorities.map { it.name.lowercase() })
+            setSelection(priorities.indexOf(entry?.priority ?: TaskInbox.Priority.NORMAL))
+        }
+        form.addView(task)
+        form.addView(priority)
+        val editor = AlertDialog.Builder(this).setTitle(if (entry == null) "New queued task" else "Edit queued task")
+            .setView(form).setNegativeButton("Back") { _, _ -> showTaskInbox() }
+            .setPositiveButton("Save", null).show()
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val now = System.currentTimeMillis()
+            val text = task.text.toString().trim()
+            val selected = priorities[priority.selectedItemPosition]
+            val next = if (entry == null) TaskInbox.create(text, selected, now) else TaskInbox.edit(entry, text, selected, now)
+            if (next == null || !updateInbox(entry, next)) {
+                Toast.makeText(this, "Request not saved. Use up to 4,000 single-line characters without credentials; check queue capacity.", Toast.LENGTH_LONG).show()
+            } else {
+                editor.dismiss()
+                showTaskInbox()
+            }
+        }
+    }
+
+    private fun prepareInboxEntry(entry: TaskInbox.Entry) {
+        val svc = service ?: return
+        val agents = svc.sessions.filter { it.kind != SessionKind.SHELL && it.isRunning && !it.userClosed }
+        if (agents.isEmpty()) {
+            Toast.makeText(this, "Open and prepare a native agent CLI first.", Toast.LENGTH_LONG).show()
+            showTaskInbox()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Choose destination (no submission)")
+            .setItems(agents.map { "${it.kind.displayName} · ${it.workspaceName} · ${it.displayTitle}" }.toTypedArray()) { _, index ->
+                val target = agents[index]
+                AlertDialog.Builder(this).setTitle("Review queued request")
+                    .setMessage("${entry.text}\n\nDestination: ${target.kind.displayName} · ${target.workspaceName}\nMake sure the CLI is ready for text. ClydeVibe will paste this exact line into the PTY without pressing Enter. Only you can submit it.")
+                    .setNegativeButton("Back") { _, _ -> showTaskInbox() }
+                    .setPositiveButton("Paste for review") { _, _ ->
+                        val next = TaskInbox.prepare(entry, target.kind, System.currentTimeMillis())
+                        if (target !in svc.sessions || !target.isRunning || target.userClosed || next == null || !updateInbox(entry, next)) {
+                            Toast.makeText(this, "Queue or destination changed. Nothing was pasted.", Toast.LENGTH_LONG).show()
+                            showTaskInbox()
+                        } else {
+                            val attempt = next.attempt!!
+                            inboxAttempts.add(attempt)
+                            current = target
+                            attachCurrent()
+                            target.pasteWithTransportReceipt(next.text) { delivered ->
+                                inboxAttempts.remove(attempt)
+                                val receipt = TaskInbox.receipt(next, attempt, delivered, System.currentTimeMillis())
+                                val saved = receipt != null && updateInbox(next, receipt)
+                                if (!isFinishing && !isDestroyed) {
+                                    Toast.makeText(this, when {
+                                        !saved -> "Paste outcome could not be saved; inspect terminal and queue before retrying."
+                                        delivered -> "Text reached PTY, not submitted. Review it and press Enter yourself."
+                                        else -> "Paste not confirmed. Inspect terminal before retrying; delivery may have occurred."
+                                    }, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    }.show()
+            }.setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
+    }
+
+    private fun showTaskInbox() {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+        }
+        val connection = TextView(this)
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        fun refreshConnection() {
+            val validated = runCatching {
+                cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+            }.getOrDefault(false)
+            connection.text = if (validated) "Android network validated. Review queued requests before preparing; provider connectivity is unverified."
+                else "Android network not validated. Save requests locally; nothing dispatches automatically."
+        }
+        panel.addView(connection)
+        val entries = TaskInbox.decode(inboxPrefs.getString("entries", null))
+        val dialog = AlertDialog.Builder(this).setTitle("Task inbox")
+            .setView(ScrollView(this).apply { addView(panel) })
+            .setPositiveButton("Back") { _, _ -> showAgentOperationsCenter() }.create()
+        panel.addView(Button(this).apply {
+            text = "New request"
+            isEnabled = entries != null && entries.size < TaskInbox.MAX_ITEMS
+            setOnClickListener { dialog.dismiss(); editInboxEntry(null) }
+        })
+        if (entries == null) {
+            panel.addView(TextView(this).apply { text = "Stored queue could not be decoded. Existing data is preserved." })
+        } else {
+            if (entries.isEmpty()) panel.addView(TextView(this).apply { text = "No queued requests." })
+            entries.sortedWith(compareByDescending<TaskInbox.Entry> { it.priority.ordinal }.thenBy { it.createdAt }).forEach { entry ->
+                panel.addView(TextView(this).apply {
+                    text = "${entry.priority.name.lowercase()} · ${entry.state.name.lowercase()} · added ${AgentTaskHealth.labelAge(entry.createdAt, System.currentTimeMillis())}\n${entry.text}"
+                    setPadding(0, (10 * dp).toInt(), 0, (4 * dp).toInt())
+                })
+                fun action(label: String, handler: () -> Unit) {
+                    panel.addView(Button(this).apply { text = label; setOnClickListener { dialog.dismiss(); handler() } })
+                }
+                if (entry.state == TaskInbox.State.QUEUED) {
+                    action("Edit request") { editInboxEntry(entry) }
+                    action("Review & prepare") { prepareInboxEntry(entry) }
+                } else if (entry.state == TaskInbox.State.PREPARING && entry.attempt?.let { it !in inboxAttempts } == true) {
+                    action("Resolve interrupted preparation") {
+                        AlertDialog.Builder(this).setTitle("Delivery may have occurred")
+                            .setMessage("Inspect the destination terminal before retrying. Record this attempt as unconfirmed?")
+                            .setNegativeButton("Back") { _, _ -> showTaskInbox() }
+                            .setPositiveButton("Mark unconfirmed") { _, _ ->
+                                val next = TaskInbox.receipt(entry, entry.attempt!!, false, System.currentTimeMillis())
+                                if (next != null) updateInbox(entry, next)
+                                showTaskInbox()
+                            }.show()
+                    }
+                } else if (entry.state in setOf(TaskInbox.State.PREPARED, TaskInbox.State.UNCONFIRMED)) {
+                    action("Return to queue") {
+                        AlertDialog.Builder(this).setTitle("Queue again?")
+                            .setMessage("The previous text may already be in the CLI or submitted by you. Inspect it before retrying.")
+                            .setNegativeButton("Back") { _, _ -> showTaskInbox() }
+                            .setPositiveButton("Queue again") { _, _ ->
+                                TaskInbox.requeue(entry, System.currentTimeMillis())?.let { updateInbox(entry, it) }
+                                showTaskInbox()
+                            }.show()
+                    }
+                }
+                if (entry.state != TaskInbox.State.PREPARING) action("Discard request") {
+                    AlertDialog.Builder(this).setTitle("Discard saved request?")
+                        .setMessage("Remove only the local queue entry, not terminal text or project work.")
+                        .setNegativeButton("Back") { _, _ -> showTaskInbox() }
+                        .setPositiveButton("Discard") { _, _ -> updateInbox(entry, null); showTaskInbox() }.show()
+                }
+            }
+        }
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: android.net.Network, capabilities: android.net.NetworkCapabilities) {
+                runOnUiThread { if (dialog.isShowing) refreshConnection() }
+            }
+            override fun onLost(network: android.net.Network) {
+                runOnUiThread { if (dialog.isShowing) refreshConnection() }
+            }
+        }
+        dialog.setOnDismissListener { runCatching { cm.unregisterNetworkCallback(callback) } }
+        dialog.show()
+        refreshConnection()
+        runCatching { cm.registerDefaultNetworkCallback(callback) }
+    }
+
     private fun showProviderLocalStatus() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -4446,6 +4623,15 @@ jobs:
             setTextColor(0xff8bd5ff.toInt())
             isFocusable = true
             setOnClickListener { dialog?.dismiss(); showProviderLocalStatus() }
+        })
+        panel.addView(TextView(this).apply {
+            text = "Task inbox"
+            textSize = 13f
+            minHeight = (48 * dp).toInt()
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(0xff8bd5ff.toInt())
+            isFocusable = true
+            setOnClickListener { dialog?.dismiss(); showTaskInbox() }
         })
         panel.addView(TextView(this).apply {
             text = "Task board"

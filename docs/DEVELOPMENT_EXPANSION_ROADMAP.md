@@ -621,7 +621,7 @@ See [AGENT_HANDOFF.md](../AGENT_HANDOFF.md) for the active handoff, tested scope
 - Provider capability matching for visual, Android, research and coding tasks. Base recommendations on verified provider/model capabilities, show the routing reason, and allow owner override.
 - Handoff rehearsal in a temporary session with a reviewable checkpoint, so the owner can correct missing or inaccurate context before retrying the active task. Clearly separate rehearsal output from the original task.
 - Recovery snapshots at each handoff with Git revision and changed-file summary. Initial read-only Alpha implementation captures HEAD, changed-path count and bounded status/tracked/staged fingerprints, stores them with exact-revision checkpoint metadata, compares both retained and rechecked state before opening a reviewed target, and flags changes. It does not store whole patches or untracked contents; full restore/recovery evidence remains open.
-- Offline request queue that stores work locally during connectivity loss and asks before dispatching when connectivity returns. Show queue age and allow edit, dispatch or discard.
+- Offline request queue stores bounded owner-authored requests privately, shows queue age/priority and Android network-validation status while visible, and permits review, edit, explicit preparation or discard. Preparation pastes reviewed one-line text to a selected running CLI with no Enter and distinguishes local transport from submission. Interrupted/unconfirmed attempts require explicit review before retry; no automatic dispatch. Background connectivity notification and submitted-task receipts remain required.
 - Failover simulation using synthetic quota, network and provider errors. Do not consume model usage, alter live sessions or touch project files during simulation.
 - Workspace-wide pause and resume for automatic switches and retries. On resume, present pending work and stale checkpoints for review.
 
@@ -654,7 +654,7 @@ See [AGENT_HANDOFF.md](../AGENT_HANDOFF.md) for the active handoff, tested scope
 **Dependencies and acceptance:** follow Phases 14 through 17. Add tests for criteria evidence state, artifact provenance, independent review separation, notification transitions, decision-log persistence, usage-data labeling, health-history retention and export filtering. Verify Android lifecycle behavior, offline operation and owner-run Galaxy DeX notifications and review flows. Keep this phase proposed until implemented and validated.
 
 ### Phase 19 — Task intake, scheduling and workspace profiles
-**Proposed scope, not implemented**
+**Partial Alpha implementation:** the private offline task inbox under Phase 16 supports owner-captured requests, manual priority, editing, exact review, preparation or discard. Terminal/shared-note intake, deadlines, scheduling, sync and additional items below remain required.
 - Task inbox for requests captured from ClydeVibe, terminal handoff and shared notes. Review, edit, prioritize, dispatch or discard each item explicitly.
 - Scheduled work windows that control when queued tasks may start, pause or retry. Show the next run time, allow manual override and require review before dispatching stale tasks.
 - Deadline and priority tracking with clear blocked and at-risk states. Do not infer deadlines or silently change priority.
