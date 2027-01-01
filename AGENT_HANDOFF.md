@@ -221,10 +221,17 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: linked handoff activity timeline
 
-- Branch feature/handoff-timeline follows #399. Claim: AgentActivityJournal.kt, TerminalService.kt, MainActivity.kt, focused tests, roadmap and handoff.
+- PR #400, branch feature/handoff-timeline follows #399; exact head 0abfbda2b9ddc9d53bc2d040cc42dc4c389953f3. Claim: AgentActivityJournal.kt, TerminalService.kt, MainActivity.kt, focused tests, roadmap and handoff.
 - Existing bounded private metadata activity journal records newly saved previews, explicit launch approval, launch failure/creation, linked destination review, quota cooldown decision and exact checkpoint clear, with task revision, lineage, peer provider and optional owner-reviewed failure category. Updated tracked task revisions also link to lineage. Existing 8/10/11-field events remain readable; linked rows use validated optional fields without storing notes, paths, commands, prompt or terminal text.
 - Existing activity screen filters by either provider, exact task revision/lineage, session number or profile prefix and shows newest recorded events. It distinguishes reviewed failure category from proof of provider health and tab creation from actual execution. Older attempts have no fabricated timestamps. Clear checkpoint now compares exact retained checkpoint contents as well as task identity before deletion.
 - Added round-trip, lineage/peer filtering and malformed link tests; existing legacy journal tests retained. Diff check passed; exact CI required. No provider-reported success/usage, inbox decision cross-link, persistent checkpoint version history, separate independent reviewer or device acceptance claimed.
+
+## Roadmap implementation: reviewed recovery bundle export
+
+- Branch feature/task-recovery-bundle follows #400. Claim: TaskRecoveryBundle.kt, MainActivity.kt, focused tests, roadmap and handoff.
+- Select 1–16 task requests with complete prerequisites, optional owner decisions, up to 16 separately chosen retained checkpoints, and up to 32 separately chosen linked runner evidence records. No inferred association of checkpoint with inbox task. Evidence includes recorded project/run fingerprints, timestamps, status, and owner verdict, not runner output, reviewer notes, raw diffs or screenshots. Checkpoint notes are re-filtered by existing redaction and include validated optional Git fingerprints, not project contents or session identity.
+- Separate export-only JSON format has no import or execution path. Shows complete unencrypted contents and explicitly asks owner to remove sensitive free-form details. Existing SAF destination and second confirm recheck exact queue and selected checkpoints before writing; cancelled/recreated review writes nothing, failed/partial write reports inspection needed. Existing portable metadata export/import unchanged except shared exact review guard and destination wording.
+- Tests cover selected/unselected records, no session/task identity or authority, invalid selection, checkpoint change and recognized secret redaction. Diff check passed; exact CI required. Full recovery isolation, richer evidence, encrypted/cloud storage, interrupted write recovery and device acceptance remain required.
 
 ## Handoff procedure
 
