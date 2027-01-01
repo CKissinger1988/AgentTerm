@@ -59,6 +59,7 @@ import dev.clydevibe.term.ProviderFailoverPolicy
 import dev.clydevibe.term.ProviderFailoverState
 import dev.clydevibe.term.ProviderFailoverSimulation
 import dev.clydevibe.term.AgentTaskIdentity
+import dev.clydevibe.term.AgentTaskHealth
 import dev.clydevibe.term.TerminalBookmarkRules
 import dev.clydevibe.term.TerminalSession
 import dev.clydevibe.term.SessionActivityFormatter
@@ -3967,6 +3968,101 @@ jobs:
             }.setNegativeButton("Cancel", null).show()
     }
 
+    private fun showTaskBoard() {
+        val svc = service ?: return
+        data class TaskRow(
+            val title: String, val provider: SessionKind, val workspace: String, val assigned: String,
+            val state: AgentTaskState, val updated: Long, val revision: String?, val lineage: String?,
+            val session: TerminalSession?,
+        )
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+        }
+        val filters = listOf("All tasks", "Needs attention") + AgentTaskState.entries.filter { it != AgentTaskState.IDLE }.map { it.displayLabel }
+        val filter = Spinner(this).apply {
+            contentDescription = "Filter task board"
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, filters)
+        }
+        panel.addView(filter)
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        panel.addView(rows)
+        var dialog: AlertDialog? = null
+        fun render() {
+            rows.removeAllViews()
+            val now = System.currentTimeMillis()
+            val pending = svc.recoveryProfiles().mapNotNull { item ->
+                val title = item.taskTitle ?: return@mapNotNull null
+                TaskRow(title, item.kind, item.workspace, "Saved session · ${item.name}", item.taskState,
+                    item.taskUpdatedAtMs, AgentTaskIdentity.create(item.id, item.taskUpdatedAtMs), item.taskLineageId, null)
+            }
+            val live = svc.sessions.mapNotNull { item ->
+                val title = item.taskTitle ?: return@mapNotNull null
+                TaskRow(title, item.kind, item.workspaceName, "Session #${item.id} · ${item.displayTitle}", item.taskState,
+                    item.taskUpdatedAtMs, AgentTaskIdentity.create(svc.stableSessionProfileId(item), item.taskUpdatedAtMs),
+                    svc.taskLineageId(item), item)
+            }
+            val stored = ProviderFailoverState.decodeCheckpoint(handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null))
+            val attempts = handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null)
+            var displayed = 0
+            (live + pending).filter { it.state != AgentTaskState.IDLE }.sortedByDescending { it.updated }.forEach { row ->
+                val available = row.session?.let { it.isRunning && !it.userClosed } == true
+                val signal = AgentTaskHealth.evaluate(row.state, available, row.updated, now)
+                val selection = filters[filter.selectedItemPosition.coerceIn(filters.indices)]
+                if (selection != "All tasks" && !(selection == "Needs attention" && signal.attention) &&
+                    selection != row.state.displayLabel) return@forEach
+                val sameTask = stored?.takeIf { it.taskId == row.revision }
+                val history = row.lineage?.let { ProviderFailoverState.decodeAttempted(attempts, it) }.orEmpty()
+                val checkpoint = sameTask?.let {
+                    "${AgentTaskHealth.labelAge(it.savedAtMs, now)}" +
+                        if (row.revision?.let { id -> it.restore(id, now, 300_000L) } == null) " · not current" else ""
+                } ?: "No matching retained checkpoint"
+                rows.addView(TextView(this).apply {
+                    text = buildString {
+                        appendLine(row.title)
+                        appendLine("${row.provider.displayName} · ${row.workspace} · ${row.assigned}")
+                        appendLine(signal.label)
+                        appendLine("Task update: ${AgentTaskHealth.labelAge(row.updated, now)}")
+                        appendLine("Checkpoint: $checkpoint")
+                        append("Retained attempted providers: " + history.joinToString(", ") { it.displayName }.ifEmpty { "None" })
+                        if (row.session == null) append("\nOpen recovery list")
+                    }
+                    minHeight = (64 * dp).toInt()
+                    setPadding(0, (10 * dp).toInt(), 0, (10 * dp).toInt())
+                    isFocusable = true
+                    isClickable = true
+                    setOnClickListener {
+                        val target = row.session
+                        if (target == null) {
+                            dialog?.dismiss()
+                            showRecoveryProfiles()
+                        } else if (target in svc.sessions && target.isRunning && !target.userClosed) {
+                            current = target
+                            attachCurrent()
+                            dialog?.dismiss()
+                        } else {
+                            Toast.makeText(this@MainActivity, "Session no longer running. Refresh the task board.", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                })
+                displayed++
+            }
+            if (displayed == 0) rows.addView(TextView(this).apply { text = "No matching tasks." })
+        }
+        filter.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) = render()
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        }
+        panel.addView(Button(this).apply { text = "Refresh"; setOnClickListener { render() } })
+        panel.addView(TextView(this).apply {
+            text = "Task updates are owner-declared, not proof of progress. Session assignment is not exclusive ownership; provider attempts are retained names, not a full timeline."
+        })
+        render()
+        dialog = AlertDialog.Builder(this).setTitle("Task board")
+            .setView(ScrollView(this).apply { addView(panel) })
+            .setPositiveButton("Back") { _, _ -> showAgentOperationsCenter() }.show()
+    }
+
     private fun showFailoverSimulation() {
         val order = ProviderOrder.decode(handoffPreferences.getString(ProviderFailoverState.KEY_ORDER, null))
         val kinds = ProviderOrder.defaults
@@ -4121,6 +4217,15 @@ jobs:
             setTextColor(0xff9be7c4.toInt())
             isFocusable = true
             setOnClickListener { dialog?.dismiss(); editHandoffOrder() }
+        })
+        panel.addView(TextView(this).apply {
+            text = "Task board"
+            textSize = 13f
+            minHeight = (48 * dp).toInt()
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(0xff8bd5ff.toInt())
+            isFocusable = true
+            setOnClickListener { dialog?.dismiss(); showTaskBoard() }
         })
         panel.addView(TextView(this).apply {
             text = "Failover simulation"

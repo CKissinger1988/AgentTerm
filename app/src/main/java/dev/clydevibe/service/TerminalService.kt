@@ -294,7 +294,9 @@ class TerminalService : Service(), TerminalSession.Listener {
     }
 
     data class RecoveryProfile(val id: String, val kind: SessionKind, val name: String, val workspace: String, val needsRemoteReconnect: Boolean, val remoteProjectPath: String? = null, val manualLaunchRequired: Boolean = false, val workingDirectory: String = "/root",
-        val remoteProfileBinding: String? = null, val cols: Int = 80, val rows: Int = 24)
+        val remoteProfileBinding: String? = null, val cols: Int = 80, val rows: Int = 24,
+        val taskTitle: String? = null, val taskState: AgentTaskState = AgentTaskState.IDLE,
+        val taskUpdatedAtMs: Long = 0L, val taskLineageId: String? = null)
 
     private fun savedProfiles(): List<JSONObject> =
         (workspacePrefs.getStringSet("session_profiles", emptySet()) ?: emptySet())
@@ -310,7 +312,11 @@ class TerminalService : Service(), TerminalSession.Listener {
             profile.optString("remoteProjectPath").takeIf { it.isNotBlank() },
             profile.optBoolean("manualLaunchRequired", false), profile.optString("workingDirectory", "/root"),
             profile.optString("remoteProfileBinding").takeIf { it.matches(Regex("[a-f0-9]{64}")) },
-            profile.optInt("cols", 80).coerceIn(20, 300), profile.optInt("rows", 24).coerceIn(5, 200))
+            profile.optInt("cols", 80).coerceIn(20, 300), profile.optInt("rows", 24).coerceIn(5, 200),
+            profile.optString("taskTitle").take(160).takeIf { it.isNotBlank() },
+            AgentTaskState.fromStored(profile.optString("taskState")),
+            profile.optLong("taskUpdatedAtMs", 0L).coerceAtLeast(0L),
+            AgentTaskIdentity.lineage(profile.optString("taskLineageId"), id, profile.optLong("taskUpdatedAtMs", 0L)))
     }
 
     /** Saved launch metadata that is not attached to any current PTY. */
