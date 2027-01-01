@@ -137,4 +137,25 @@ class LockfileResolutionTest {
         Files.createSymbolicLink(File(root, "alias.tf").toPath(), File(root, "new.tf").toPath())
         assertNull(LockfileResolution.inspect(root, terraform, root))
     }
+
+    @Test fun reviewsPubHelmAndUniqueNimbleManifestWithEffects() {
+        val root = folder.root.canonicalFile
+        File(root, "pubspec.yaml").writeText("name: demo")
+        val dart = LockfileResolution.inspect(root, LockfileResolution.Ecosystem.DART, root)!!
+        assertTrue(dart.ecosystem.command.contains("--no-precompile --no-example"))
+        assertTrue(LockfileResolution.describe(dart).contains("package_config.json"))
+        val flutter = LockfileResolution.inspect(root, LockfileResolution.Ecosystem.FLUTTER, root)!!
+        assertTrue(LockfileResolution.describe(flutter).contains("not lockfile-only"))
+        File(root, "Chart.yaml").writeText("name: demo")
+        val helm = LockfileResolution.inspect(root, LockfileResolution.Ecosystem.HELM, root)!!
+        assertTrue(LockfileResolution.describe(helm).contains("downloads charts"))
+        File(root, "requirements.yaml").writeText("dependencies: []")
+        assertNull(LockfileResolution.inspect(root, LockfileResolution.Ecosystem.HELM, root))
+        File(root, "demo.nimble").writeText("version = \"1.0.0\"")
+        val nimble = LockfileResolution.inspect(root, LockfileResolution.Ecosystem.NIMBLE, root)!!
+        assertEquals("nimble lock", nimble.ecosystem.command)
+        assertTrue(nimble.files.containsKey("demo.nimble"))
+        File(root, "other.nimble").writeText("version = \"1.0.0\"")
+        assertNull(LockfileResolution.inspect(root, LockfileResolution.Ecosystem.NIMBLE, root))
+    }
 }
