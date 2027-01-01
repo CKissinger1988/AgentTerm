@@ -1157,12 +1157,21 @@ class EnvironmentWorkbenchActivity : Activity() {
             return
         }
         val key = RemoteTaskRecipeKey.get()
+        val currentRecords = readRemoteRecipes()
+        val liveSource = currentRecords?.singleOrNull { it.id == source.id }
+        if (currentRecords == null || liveSource == null || liveSource != source) {
+            Toast.makeText(this, "Saved recipe data changed or could not be read safely. Nothing was written.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val liveCommands = runCatching {
+            if (replaceSourceInSameStore) RemoteTaskRecipePolicy.decryptForRebind(liveSource, currentBinding, latestProfile, key)
+            else RemoteTaskRecipePolicy.decrypt(liveSource, currentBinding, latestProfile, key)
+        }.getOrNull()
+        if (liveCommands == null || liveCommands != validated) {
+            Toast.makeText(this, "Recipe authentication failed or the reviewed commands changed. Nothing was written.", Toast.LENGTH_LONG).show()
+            return
+        }
         val updated = if (replaceSourceInSameStore) {
-            val currentRecords = readRemoteRecipes()
-            if (currentRecords == null || currentRecords.none { it.id == source.id }) {
-                Toast.makeText(this, "Saved recipe data could not be read safely. Nothing was written.", Toast.LENGTH_LONG).show()
-                return
-            }
             RemoteTaskRecipePolicy.rebind(
                 currentRecords, source.id, source.name, destinationBinding, latestProfile, validated,
                 System.currentTimeMillis(), key,
