@@ -1,14 +1,12 @@
 # Temporary OpenCode lead handoff
 
-2027-01-01 UTC · ClydeVibe Alpha · Android ARM64, Galaxy and DeX
+## FreeBuff takeover · 2027-01-01 UTC
 
-## Start here
+The owner will paste the [temporary lead brief](FREEBUFF_HANDOFF.md) into the interactive FreeBuff CLI. This supersedes earlier delegation instructions. OpenCode is paused. Codex will audit contributions after the reset, excluding Grok.
 
-Use the clean worktree at `~/ClydeVibe-OpenCode` on `codex/provider-handoff-alpha`. The shared `~/ClydeVibe` checkout is divergent and contains earlier versions of the same changes. Leave it intact. The snapshot on `archive/clydevibe-local-20270101` preserves history for recovery only. Its old status and merge claims are superseded by this branch.
+The integrated provider fixes passed 32 focused tests. Full local JVM results were 532 passed, 2 skipped, zero failures. Check the latest GitHub Actions result before merging. No live CLI or device acceptance is claimed.
 
-1. Read the applicable shared instructions, [AGENTS.md](../AGENTS.md), [recovery log](../AGENT_RECOVERY_HANDOFF.md), [Codex handoff](CODEX_HANDOFF.md) and [roadmap](DEVELOPMENT_EXPANSION_ROADMAP.md). Check `git status -sb`, `git worktree list`, fetch origin and compare HEAD with the remote branch. Inspect any newer commits before proceeding.
-2. Check lab ownership and any matching private checkpoint. Claim only free files in the recovery log. Keep one lead and one writer per file. In a lab tmux session update the private checkpoint from this worktree. Never copy credentials, raw terminal history or private screen content.
-3. Check GitHub Actions for the exact head. Use the Android CI workflow on this branch with stable publication disabled if no run exists. Investigate failures first. Do not merge or publish a release during the temporary handoff.
+## Historical notes
 
 ## Work inventory
 

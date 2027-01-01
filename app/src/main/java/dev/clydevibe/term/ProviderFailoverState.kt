@@ -37,8 +37,17 @@ internal object ProviderFailoverState {
         }
     }
 
-    fun activeCooldowns(values: List<Cooldown>, nowMs: Long): List<Cooldown> =
-        values.filter { it.kind != SessionKind.SHELL && it.untilMs > nowMs }
+    fun activeCooldowns(values: List<Cooldown>, nowMs: Long): List<Cooldown> {
+        // Persisted wall-clock expiries can be stale after clock rollback or
+        // corrupted. Keep a cooldown only within its maximum possible horizon;
+        // otherwise fail open instead of locking a provider out indefinitely.
+        if (nowMs < 0) return emptyList()
+        return values.filter {
+            it.kind != SessionKind.SHELL &&
+                it.untilMs > nowMs &&
+                it.untilMs - nowMs <= MAX_COOLDOWN_MS
+        }
+    }
 
     fun cooldownUntil(values: List<Cooldown>, kind: SessionKind, nowMs: Long): Long? =
         activeCooldowns(values, nowMs).firstOrNull { it.kind == kind }?.untilMs

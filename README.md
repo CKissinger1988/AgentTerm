@@ -198,7 +198,7 @@ Tap the **✦** button in the terminal toolbar while an OpenCode or Codex sessio
 
 ## Agent handoffs in Alpha
 
-For development coordination see the [temporary OpenCode lead handoff](docs/OPENCODE_HANDOFF.md).
+For development coordination see the [temporary FreeBuff lead handoff](docs/FREEBUFF_HANDOFF.md).
 
 Open **Agent Operations → Handoff order** to choose which agents can receive a task. Use the arrows to reorder them, then select **Save**. Suggestions start after the current agent and wrap to the top. **Pause handoffs** keeps the saved order. **Reset** restores the default selection when you save.
 

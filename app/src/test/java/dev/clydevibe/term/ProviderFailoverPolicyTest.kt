@@ -13,6 +13,18 @@ class ProviderFailoverPolicyTest {
             ProviderFailoverPolicy.classify("You have exceeded the usage limit"))
         assertEquals(ProviderFailoverPolicy.FailureClass.QUOTA,
             ProviderFailoverPolicy.classify("Insufficient quota"))
+        assertEquals(ProviderFailoverPolicy.FailureClass.QUOTA,
+            ProviderFailoverPolicy.classify("429 Too Many Requests: rate limit"))
+        assertEquals(ProviderFailoverPolicy.FailureClass.QUOTA,
+            ProviderFailoverPolicy.classify("billing limit reached for plan"))
+        assertEquals(ProviderFailoverPolicy.FailureClass.QUOTA,
+            ProviderFailoverPolicy.classify("Your plan limit has been exceeded"))
+        assertEquals(ProviderFailoverPolicy.FailureClass.QUOTA,
+            ProviderFailoverPolicy.classify("You have reached the billing limit"))
+        assertEquals(ProviderFailoverPolicy.FailureClass.UNKNOWN,
+            ProviderFailoverPolicy.classify("The plan limit is described in the docs"))
+        assertEquals(ProviderFailoverPolicy.FailureClass.UNKNOWN,
+            ProviderFailoverPolicy.classify("Billing limit options are available"))
         assertEquals(ProviderFailoverPolicy.FailureClass.AUTHENTICATION,
             ProviderFailoverPolicy.classify("Authentication required"))
         assertEquals(ProviderFailoverPolicy.FailureClass.NETWORK,

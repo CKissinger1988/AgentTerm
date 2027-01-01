@@ -57,6 +57,7 @@ import dev.clydevibe.term.ProviderOrder
 import dev.clydevibe.term.ProviderFailoverCheckpoint
 import dev.clydevibe.term.ProviderFailoverPolicy
 import dev.clydevibe.term.ProviderFailoverState
+import dev.clydevibe.term.AgentTaskIdentity
 import dev.clydevibe.term.TerminalBookmarkRules
 import dev.clydevibe.term.TerminalSession
 import dev.clydevibe.term.SessionActivityFormatter
@@ -3804,32 +3805,57 @@ jobs:
             }
     }
 
+    private fun handoffSourceIsCurrent(
+        source: TerminalSession,
+        taskId: String,
+        title: String,
+        notes: String,
+        workspace: String,
+        directory: String,
+    ): Boolean {
+        val svc = service ?: return false
+        val stableId = AgentTaskIdentity.create(svc.stableSessionProfileId(source), source.taskUpdatedAtMs)
+        return source in svc.sessions && !source.userClosed && stableId == taskId &&
+            source.taskTitle == title && source.taskNotes.orEmpty() == notes &&
+            source.workspaceName == workspace && source.workingDirectory == directory
+    }
+
     private fun reviewAgentHandoff(source: TerminalSession) {
         val title = source.taskTitle ?: return
         val revision = source.taskUpdatedAtMs
         val notes = source.taskNotes.orEmpty()
         val workspace = source.workspaceName
         val directory = source.workingDirectory
-        val taskId = "${source.id}:$revision"
+        val taskId = AgentTaskIdentity.create(service?.stableSessionProfileId(source), revision) ?: return
         val now = System.currentTimeMillis()
         val targets = handoffTargets(source.kind, taskId, now)
         if (targets.isEmpty()) {
             editHandoffOrder()
             return
         }
-        val stored = ProviderFailoverState.decodeCheckpoint(handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null))
-            ?.restore(taskId, now, 300_000L)
         AlertDialog.Builder(this)
             .setTitle("Review task with another agent")
             .setItems(targets.map { it.displayName }.toTypedArray()) { _, index ->
                 val kind = targets[index]
+                val selectedAtMs = System.currentTimeMillis()
+                if (!handoffSourceIsCurrent(source, taskId, title, notes, workspace, directory) ||
+                    kind !in handoffTargets(source.kind, taskId, selectedAtMs)) {
+                    Toast.makeText(this, "Task changed or handoff is no longer available. Review again.", Toast.LENGTH_LONG).show()
+                    return@setItems
+                }
+                // Restore at selection time, not when the provider picker opened.
+                val stored = ProviderFailoverState.decodeCheckpoint(
+                    handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null),
+                )?.restore(taskId, selectedAtMs, 300_000L)
+                val storedFields = stored?.preview().orEmpty()
                 val form = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding((18 * dp).toInt(), 0, (18 * dp).toInt(), 0)
                 }
                 form.addView(TextView(this).apply {
                     text = "New ${kind.displayName} tab in $workspace · $directory\n" +
-                        "Review the project changes and stop any active work first. Only the fields below are saved locally. Nothing is typed into either CLI."
+                        "Review the project changes and stop any active work first. Only the fields below are saved locally. Nothing is typed into either CLI.\n" +
+                        "If a failure signal is suggested, it came from a bounded local session tail and must be reviewed; it is never auto-submitted."
                 })
                 fun field(label: String, value: String) = EditText(this).apply {
                     hint = label
@@ -3837,10 +3863,10 @@ jobs:
                     isSaveEnabled = false
                     form.addView(this)
                 }
-                val storedFields = stored?.preview().orEmpty()
+                val suggestedFailure = source.recentFailureClassForReview()?.name?.lowercase().orEmpty()
                 val goal = field("Task", storedFields[ProviderFailoverCheckpoint.Field.GOAL] ?: title)
                 val summary = field("Completed work, blockers and next step", storedFields[ProviderFailoverCheckpoint.Field.NEXT] ?: notes)
-                val failure = field("Failure/quota signal (optional)", storedFields[ProviderFailoverCheckpoint.Field.FAILURE] ?: "")
+                val failure = field("Failure category hint: $suggestedFailure · enter details (optional)", "")
                 val editor = AlertDialog.Builder(this)
                     .setTitle("Edit handoff")
                     .setView(ScrollView(this).apply { addView(form) })
@@ -3848,6 +3874,18 @@ jobs:
                     .setPositiveButton("Preview", null)
                     .show()
                 editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val previewNowMs = System.currentTimeMillis()
+                    if (!handoffSourceIsCurrent(source, taskId, title, notes, workspace, directory) ||
+                        kind !in handoffTargets(source.kind, taskId, previewNowMs)) {
+                        editor.dismiss()
+                        Toast.makeText(this, "Task changed or handoff is no longer available. Review again.", Toast.LENGTH_LONG).show()
+                        return@setOnClickListener
+                    }
+                    if (stored != null && !stored.isCurrent(taskId, previewNowMs, 300_000L)) {
+                        editor.dismiss()
+                        Toast.makeText(this, "Saved checkpoint expired. Reopen the handoff and review fresh notes.", Toast.LENGTH_LONG).show()
+                        return@setOnClickListener
+                    }
                     val failureText = failure.text.toString().trim()
                     val failureClass = ProviderFailoverPolicy.classify(failureText)
                     val checkpoint = runCatching {
@@ -3875,10 +3913,12 @@ jobs:
                         .setNegativeButton("Edit", null)
                         .setPositiveButton("Open tab") { _, _ ->
                             val svc = service
-                            val currentTaskId = "${source.id}:${source.taskUpdatedAtMs}"
-                            if (svc == null || source !in svc.sessions || source.userClosed || kind !in handoffTargets(source.kind, currentTaskId) ||
-                                source.taskTitle != title || source.taskNotes.orEmpty() != notes ||
-                                source.workspaceName != workspace || source.workingDirectory != directory ||
+                            val currentTaskId = svc?.stableSessionProfileId(source)?.let {
+                                AgentTaskIdentity.create(it, source.taskUpdatedAtMs)
+                            }
+                            if (svc == null || currentTaskId == null ||
+                                !handoffSourceIsCurrent(source, currentTaskId, title, notes, workspace, directory) ||
+                                kind !in handoffTargets(source.kind, currentTaskId) ||
                                 !checkpoint.isCurrent(currentTaskId, System.currentTimeMillis(), 300_000L)) {
                                 editor.dismiss()
                                 Toast.makeText(this, "Task changed, cooldown/attempt blocked, or preview expired. Review again.", Toast.LENGTH_LONG).show()

@@ -20,6 +20,28 @@ class ProviderFailoverStateTest {
         assertTrue(ProviderFailoverState.decodeCooldowns("{\"SHELL\":1,\"GROK\":-1}").isEmpty())
     }
 
+    @Test fun persistedCooldownsAreBoundedAndClockRollbackFailsOpen() {
+        val now = 1_000_000L
+        val atLimit = ProviderFailoverState.Cooldown(
+            SessionKind.GROK, now + ProviderFailoverState.MAX_COOLDOWN_MS,
+        )
+        val beyondLimit = ProviderFailoverState.Cooldown(
+            SessionKind.FREEBUFF, now + ProviderFailoverState.MAX_COOLDOWN_MS + 1L,
+        )
+
+        assertEquals(listOf(atLimit), ProviderFailoverState.activeCooldowns(listOf(atLimit), now))
+        assertTrue(ProviderFailoverState.activeCooldowns(listOf(beyondLimit), now).isEmpty())
+        assertTrue(ProviderFailoverState.activeCooldowns(listOf(atLimit), -1L).isEmpty())
+
+        // A wall-clock rollback cannot stretch a persisted expiry beyond the
+        // maximum duration the app itself can create.
+        val rollbackNow = 0L
+        val originallyValid = ProviderFailoverState.Cooldown(
+            SessionKind.GROK, rollbackNow + ProviderFailoverState.MAX_COOLDOWN_MS + 1L,
+        )
+        assertTrue(ProviderFailoverState.activeCooldowns(listOf(originallyValid), rollbackNow).isEmpty())
+    }
+
     @Test fun attemptedProvidersAreBoundToTask() {
         val encoded = ProviderFailoverState.encodeAttempted("task-1", listOf(SessionKind.GROK, SessionKind.FREEBUFF))
         assertEquals(setOf(SessionKind.GROK, SessionKind.FREEBUFF), ProviderFailoverState.decodeAttempted(encoded, "task-1"))
@@ -49,5 +71,24 @@ class ProviderFailoverStateTest {
         assertNotNull(restored)
         assertNull(decoded?.restore("task-2", 150L, 100L))
         assertNull(decoded?.restore("task-1", 250L, 100L))
+    }
+
+    @Test fun checkpointExpiresDuringPickerOrEditorDelayAndKeepsTaskRevisionBinding() {
+        val checkpoint = ProviderFailoverCheckpoint.create(
+            "session-1:revision-7", 1_000L,
+            mapOf(ProviderFailoverCheckpoint.Field.GOAL to "Review the patch"),
+        )
+        val stored = ProviderFailoverState.decodeCheckpoint(
+            ProviderFailoverState.encodeCheckpoint(checkpoint, "session-1:revision-7", 1_000L, SessionKind.CODEX),
+        )
+
+        // It may be restored when the owner selects a provider, but a delay
+        // through the editor must not let preview refresh the saved age.
+        val selectedAt = 1_100L
+        val restored = stored?.restore("session-1:revision-7", selectedAt, 300L)
+        assertNotNull(restored)
+        assertTrue(restored!!.isCurrent("session-1:revision-7", 1_299L, 300L))
+        assertFalse(restored.isCurrent("session-1:revision-7", 1_300L, 300L))
+        assertNull(stored.restore("session-1:revision-8", selectedAt, 300L))
     }
 }

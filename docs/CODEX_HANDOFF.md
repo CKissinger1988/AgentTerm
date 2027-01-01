@@ -1,12 +1,12 @@
 # Codex handoff — ClydeVibe continuation
 
-Date: 2027-01-01
-Application ID: `dev.clydevibe`
-Primary repository: https://github.com/CKissinger1988/ClydeVibe
+## FreeBuff takeover · 2027-01-01 UTC
 
-## Temporary lead transfer · 2027-01-01 UTC
+The owner will paste the [temporary lead brief](FREEBUFF_HANDOFF.md) into the interactive FreeBuff CLI. This supersedes earlier delegation instructions. OpenCode is paused. Codex will audit contributions after the reset, excluding Grok.
 
-[OpenCode takeover guide](OPENCODE_HANDOFF.md) covers all four agents, verification and the next task. Use `~/ClydeVibe-OpenCode` on `codex/provider-handoff-alpha`. Codex has released the files. Check current claims before editing. The archived local checkout contains older evidence and must stay separate.
+The integrated provider fixes passed 32 focused tests. Full local JVM results were 532 passed, 2 skipped, zero failures. Check the latest GitHub Actions result before merging. No live CLI or device acceptance is claimed.
+
+## Historical notes
 
 ## Provider handoff Alpha · 2027-01-01 UTC
 

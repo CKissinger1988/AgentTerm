@@ -172,6 +172,10 @@ class TerminalService : Service(), TerminalSession.Listener {
         persistSessionProfile(session, sessionProfileIds[session] ?: UUID.randomUUID().toString())
     }
 
+    /** Stable persisted profile identity for task/checkpoint binding across fresh PTYs. */
+    fun stableSessionProfileId(session: TerminalSession): String? =
+        if (session in sessions && !session.userClosed) sessionProfileIds[session] else null
+
     /** Add a metadata-only bookmark at the currently visible terminal position. */
     fun addTerminalBookmark(session: TerminalSession, label: String, absoluteLine: Int, lineSerial: Long): Boolean {
         if (session !in sessions || session.emulator.altScreen) return false

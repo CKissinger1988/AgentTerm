@@ -23,6 +23,10 @@ internal class ProviderFailoverCheckpoint private constructor(
 
         // Notes may contain database connection strings or token-only Git URLs.
         private val userInfo = Regex("""([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s?#]+@""")
+        private val bidiFormattingControls = setOf(
+            0x061C, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E,
+            0x2066, 0x2067, 0x2068, 0x2069, 0x206A, 0x206B, 0x206C, 0x206D, 0x206E, 0x206F,
+        )
 
         fun create(taskId: String, savedAtMs: Long, fields: Map<Field, String>): ProviderFailoverCheckpoint {
             require(taskId.isNotBlank() && taskId.length <= 128 && savedAtMs >= 0)
@@ -32,6 +36,9 @@ internal class ProviderFailoverCheckpoint private constructor(
                 val raw = fields[field] ?: continue
                 // Reject oversized notes intact so completed work and safety constraints aren't lost.
                 require(raw.length <= MAX_BYTES)
+                require(raw.none { it.code in bidiFormattingControls }) {
+                    "Checkpoint text contains bidirectional formatting controls."
+                }
                 val withoutUserInfo = userInfo.replace(raw) { it.groupValues[1] + "[REDACTED]@" }
                 val safe = DebugAssist.redact(withoutUserInfo).trim()
                 if (safe.isEmpty()) continue

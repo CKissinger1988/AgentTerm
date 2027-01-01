@@ -40,4 +40,7 @@ class ProviderFailoverCheckpointTest {
 
     @Test(expected = IllegalArgumentException::class)
     fun rejectsEmptySummary() { checkpoint("  ") }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsBidirectionalFormattingControls() { checkpoint("safe\u202Etxt") }
 }

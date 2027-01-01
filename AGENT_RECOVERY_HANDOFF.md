@@ -1,9 +1,12 @@
 # ClydeVibe — Agent Recovery Handoff
-Updated: 2027-01-01 (provider handoff Alpha)
 
-## Temporary lead transfer · 2027-01-01 UTC
+## FreeBuff takeover · 2027-01-01 UTC
 
-[OpenCode takeover guide](docs/OPENCODE_HANDOFF.md) covers all four agents, verification and the next task. Use `~/ClydeVibe-OpenCode` on `codex/provider-handoff-alpha`. Codex has released the files. Check current claims before editing. The archived local checkout contains older evidence and must stay separate.
+The owner will paste the [temporary lead brief](docs/FREEBUFF_HANDOFF.md) into the interactive FreeBuff CLI. This supersedes earlier delegation instructions. OpenCode is paused. Codex will audit contributions after the reset, excluding Grok.
+
+The integrated provider fixes passed 32 focused tests. Full local JVM results were 532 passed, 2 skipped, zero failures. Check the latest GitHub Actions result before merging. No live CLI or device acceptance is claimed.
+
+## Historical notes
 
 ## Provider handoff Alpha · 2027-01-01 UTC
 
@@ -19,6 +22,7 @@ Branch `codex/provider-handoff-alpha` is based on `a635105`. See [the handoff gu
 - Code: added `app/src/main/java/dev/clydevibe/term/ProviderFailoverState.kt` + test; wired `MainActivity` manual handoff to persist redacted task-bound checkpoint fields, attempted-provider set, and quota cooldown (15m default) in `agent_handoffs` prefs. Handoff preview restores saved checkpoint for same task (5m age), accepts optional failure text, classifies via `ProviderFailoverPolicy`, applies cooldown only on explicit QUOTA, excludes attempted providers for task, and never auto-sends prompts/commands. Original session unchanged.
 - Tests (lab-build offline, in-process): `:app:testDebugUnitTest --tests 'dev.clydevibe.term.ProviderFailover*' --tests 'dev.clydevibe.term.ProviderOrderTest' --tests 'dev.clydevibe.env.SessionKindTest'` => BUILD SUCCESSFUL.
 - Not done / next: detect quota signals from real provider session output/exit without scraping arbitrary text as command authority; opt-in automatic retry with visible pause/cooldown/attempt history; pre-resume workspace-state check (git diff/sessions/checkpoint age); single-owner task claim; real Grok/FreeBuff ARM64 Ubuntu/DeX execution + sign-in/MCP verification (not possible here without owner device/provider auth). No device testing, no credentials/signing changes.
+- Follow-up (local, tests passed, pending push): added bounded non-persisted `TerminalSession.recentOutputForReview()` tail and MainActivity handoff suggestion only when classification is non-UNKNOWN; user must review/edit before save/open. Tightened `ProviderFailoverPolicy` quota patterns (429/rate-limit/plan-limit). Focused ProviderFailover*/ProviderOrder/SessionKind tests: BUILD SUCCESSFUL. No auto-submit, no terminal scraping as authority.
 
 ## Previous lead checkpoint — 2026-12-31
 
@@ -87,3 +91,43 @@ CI built test APKs. No new update publication or physical acceptance is claimed.
 Next, verify combined main CI and continue independent debugging and process evidence, workflow/smoke automation, dependency resolution, remote orchestration, voice/model integration and validated vehicle/device capabilities per the full roadmap. Preserve all existing features. CSS preview lexical regression fix merged in #223; it is deliberately not a full CSS parser. Actual Galaxy/DeX, USB, SSH, notification, vehicle and signed-update acceptance remain explicitly unverified.
 
 2027-01-01 02:05 UTC OpenCode | Claim in ~/ClydeVibe-OpenCode: ProviderFailoverState.kt + test, MainActivity handoff persistence/cooldown wiring, roadmap/handoff docs. No other source files. CI 53072162142 passed; no CI failure fix needed.
+
+2027-01-01 03:09 UTC Codex | Claim recovery and lead handoffs only. OpenCode interrupted. Two read-only audits delegated. Application files frozen pending review.
+
+2027-01-01 03:10 UTC audit_tail | Claimed only ProviderFailoverPolicy.kt and ProviderFailoverPolicyTest.kt for the explicit plan/billing quota exhaustion false-positive fix. Updated the policy to require reached/exceeded/exhausted language and added positive and negative classification cases. Released both source files; no build or tests run, lead owns verification. Other dirty files preserved.
+
+2027-01-01 03:12 UTC audit_tail | Claimed only TerminalSession.kt for removing raw terminal output from the handoff suggestion API. Replaced the raw-tail getter with recentFailureClassForReview(), which exposes only a bounded-tail classification enum; the raw tail remains bounded in memory and is not persisted. Released TerminalSession.kt; MainActivity integration and verification are owned by other agents/lead. No build or tests run. Other dirty files preserved.
+
+2027-01-01 03:15 UTC audit_state | Claim ProviderFailoverState.kt + ProviderFailoverStateTest.kt for bounded persisted cooldown decoding; preserve current unrelated source changes. No builds/device/checkpoint/Git writes. Release after focused source diff review.
+
+2027-01-01 03:18 UTC audit_state | Released ProviderFailoverState.kt + ProviderFailoverStateTest.kt. Active cooldowns now accept only future expiries at most 24h away, preserving the exact boundary and failing open for excessive timestamps/negative clock values; added deterministic boundary and rollback coverage. Diff whitespace check passed; no build run.
+
+2027-01-01 03:22 UTC audit_state | Claim MainActivity.kt handoff picker/editor timing and failure-field UI only. Fix stale saved-checkpoint revival and raw terminal-tail prefill; revalidate task/revision at delayed actions. Preserve other MainActivity edits; no builds/commits/device.
+
+2027-01-01 03:26 UTC audit_state | Released MainActivity.kt handoff timing/UI and ProviderFailoverStateTest.kt. Restore now happens after provider selection; task identity/revision and target eligibility are rechecked at selection, preview, and open; expired restored data blocks preview. Failure text stays blank; only a category hint is derived from bounded tail evidence. Added deterministic expiry/revision test. `git diff --check` passed; no build run.
+
+2027-01-01 03:11 UTC Codex | Owner requests continued delegation until 06:13 UTC reset. audit_tail reviews output privacy and audit_state reviews task binding read-only. verify_only owns focused build. No UI.
+
+2027-01-01 03:28 UTC Codex | Focused verification: verify_only passed 28 provider/session tests, 0 failures or skips. This run includes cooldown boundary and policy tests. Source-only working changes from the delegated fixes remain uncommitted; newest MainActivity privacy/expiry diff still requires independent review. Previous green remote CI is only for 56c46149.
+2027-01-01 03:29 UTC Codex | verify_only reviewed latest source diff. No concrete regression found. The just completed 28-test build preceded final MainActivity privacy and expiry patch. One focused rebuild assigned, no broader build.
+2027-01-01 03:30 UTC Codex | verify_only latest-source rerun failed at compileDebugKotlin before tests. MainActivity lines 3926, 3931 call through nullable svc. Prior 28-test result is stale for current source. Await targeted nullable guard correction and one focused rerun. No active delegated agent remains.
+
+2027-01-01 03:24 UTC audit_tail | Claimed/released read-only Phase 14–15 review outside the reserved files. Found ProviderFailoverCheckpoint.create accepts Unicode FORMAT/bidi controls in owner-entered fields, which persist and render in the reviewed handoff; recommend rejecting FORMAT characters at checkpoint creation and covering a bidi-control case. No source/docs changes, build, device or Git writes.
+
+2027-01-01 03:34 UTC audit_state | Claim read-only Phase 14–15 policy audit outside reserved provider/MainActivity/session files. No source edits, builds, device or Git writes; handoff claim/release only.
+
+2027-01-01 03:35 UTC audit_state | Released read-only audit. Found checkpoint task identity is based on transient `TerminalSession.id`, while recovery assigns fresh IDs from `nextId` and persists a separate stable profile UUID; checkpoint restore after process death can therefore miss the same task. Smallest fix: bind checkpoint task ID to the stable session-profile ID plus task revision, and test recovery with changed runtime IDs. No source edits/builds.
+
+2027-01-01 03:37 UTC audit_state | Claim TerminalService stable session-profile ID accessor plus new pure AgentTaskIdentity helper/test. MainActivity remains lead-owned. No build/commit/device; preserve existing changes.
+
+2027-01-01 03:41 UTC audit_state | Released TerminalService stable profile ID accessor and new AgentTaskIdentity helper/test. Stable task IDs are `profile:<persisted profile ID>:<task revision>`; tests cover runtime-ID-independent identity, revision changes and invalid inputs. `git diff --check` passed; no build. MainActivity wiring remains lead-owned and must fail closed if profile ID is unavailable.
+2027-01-01 03:23 UTC Codex | Owner requires continuous roadmap progress. Delegated two read-only Phase 14-15 gap reviews outside files reserved by prior source owners. Codex source remains paused until reset.
+2027-01-01 03:24 UTC Codex | Delegated concrete Phase 14 fixes: stable identity based on persistent session profile UUID plus task revision (audit_state owns service accessor/new identity helper/test; lead retains MainActivity) and bidi control rejection for checkpoint notes (audit_tail owns checkpoint source/test). No builds until both release.
+
+2027-01-01 03:24 UTC audit_tail | Claimed/released only ProviderFailoverCheckpoint.kt and ProviderFailoverCheckpointTest.kt. Rejects bidi formatting/isolation controls in checkpoint fields while leaving other format characters intact; added U+202E regression coverage. No build/test/commit/device run; lead owns verification. Preserved all other working changes.
+2027-01-01 03:31 UTC Codex | Fixed nullable service guard and imported AgentTaskIdentity. Focused provider/session tests now pass 32/32, 0 failures/skips, including stable profile UUID, persisted cooldown, bidi rejection, expiry/source revalidation, session kind and provider order. Initial reruns caught missing import and a bad expected assertion, both corrected. No APK, CI, device or merge.
+
+2027-01-01 03:32 UTC Codex | Owner asks to delegate roadmap reviews to best available FreeBuff model and prepare reset audit. FreeBuff 0.2.40 is present, but `freebuff doctor` reports the Freebuff API did not answer in time and npm registry unavailable. Active %3 agent pane has no visible dispatch prompt. No FreeBuff model selection or new delegated task could be verified. Do not report tasks assigned until connectivity/model is confirmed.
+2027-01-01 03:34 UTC Codex | Repeat FreeBuff read-only diagnostics. API and npm registry still timeout. No provider model can be established or task assigned. Latest source changes are uncommitted in OpenCode tree, diff --check passes, focused 32 tests passed. Remote CI still only green for 56c46149. No other agents currently active. At reset prioritize full non-Grok audit and single integrated verification after code-review fixes.
+
+2027-01-01 03:42 UTC Codex | Claim final documentation and publication of released provider patches. Full local JVM suite passed 532, skipped 2.
