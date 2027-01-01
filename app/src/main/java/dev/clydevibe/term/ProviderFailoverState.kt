@@ -66,15 +66,50 @@ internal object ProviderFailoverState {
         return JSONObject().put("taskId", taskId).put("kinds", deduped.joinToString(",") { it.name }).toString()
     }
 
-    fun decodeAttempted(value: String?, taskId: String): Set<SessionKind> {
-        if (value.isNullOrBlank() || taskId.isBlank()) return emptySet()
-        val obj = runCatching { JSONObject(value) }.getOrNull() ?: return emptySet()
-        if (obj.optString("taskId") != taskId) return emptySet()
-        val raw = obj.optString("kinds")
-        if (raw.isEmpty()) return emptySet()
-        return raw.split(',').mapNotNull { name ->
+    private const val MAX_TASK_ATTEMPTS = 32
+
+    /** Old installs stored a single task. Preserve it when migrating to bounded task history. */
+    private fun decodeAttemptHistory(value: String?): LinkedHashMap<String, String> {
+        val result = linkedMapOf<String, String>()
+        if (value.isNullOrBlank() || value.length > 32_768) return result
+        val obj = runCatching { JSONObject(value) }.getOrNull() ?: return result
+        fun add(id: Any?, kinds: Any?) {
+            if (id !is String || id.isBlank() || id.length > 128 || kinds !is String) return
+            val names = kinds.split(',').filter { it.isNotEmpty() }
+            if (names.any { name -> ProviderOrder.defaults.none { it.name == name } } ||
+                names.distinct().size != names.size) return
+            result[id] = names.joinToString(",")
+        }
+        val tasks = obj.optJSONArray("tasks")
+        if (tasks != null) {
+            if (tasks.length() > MAX_TASK_ATTEMPTS) return result
+            for (i in 0 until tasks.length()) {
+                val row = tasks.optJSONObject(i) ?: continue
+                add(row.opt("taskId"), row.opt("kinds"))
+            }
+        } else {
+            add(obj.opt("taskId"), obj.opt("kinds"))
+        }
+        return result
+    }
+
+    fun decodeAttempted(value: String?, taskId: String): Set<SessionKind> =
+        decodeAttemptHistory(value)[taskId].orEmpty().split(',').mapNotNull { name ->
             ProviderOrder.defaults.find { it.name == name }
         }.toSet()
+
+    /** Update this task only. Switching tasks cannot erase the other task's attempts. */
+    fun recordAttempts(value: String?, taskId: String, kinds: Set<SessionKind>): String {
+        require(taskId.isNotBlank() && taskId.length <= 128 && SessionKind.SHELL !in kinds)
+        val history = decodeAttemptHistory(value)
+        val attempts = decodeAttempted(value, taskId) + kinds
+        history.remove(taskId)
+        history[taskId] = attempts.joinToString(",") { it.name }
+        val tasks = org.json.JSONArray()
+        history.entries.toList().takeLast(MAX_TASK_ATTEMPTS).forEach { (id, names) ->
+            tasks.put(JSONObject().put("taskId", id).put("kinds", names))
+        }
+        return JSONObject().put("tasks", tasks).toString()
     }
 
     fun encodeCheckpoint(

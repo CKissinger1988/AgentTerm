@@ -49,6 +49,30 @@ class ProviderFailoverStateTest {
         assertTrue(ProviderFailoverState.decodeAttempted("{bad", "task-1").isEmpty())
     }
 
+    @Test fun attemptsSurviveOtherTaskUpdatesAndLegacyMigration() {
+        val legacy = ProviderFailoverState.encodeAttempted("first", listOf(SessionKind.CODEX))
+        val second = ProviderFailoverState.recordAttempts(legacy, "second", setOf(SessionKind.CLAUDE))
+        val updated = ProviderFailoverState.recordAttempts(second, "first", setOf(SessionKind.GROK))
+        assertEquals(setOf(SessionKind.CODEX, SessionKind.GROK), ProviderFailoverState.decodeAttempted(updated, "first"))
+        assertEquals(setOf(SessionKind.CLAUDE), ProviderFailoverState.decodeAttempted(updated, "second"))
+        val order = listOf(SessionKind.OPENCODE, SessionKind.CODEX, SessionKind.GROK, SessionKind.FREEBUFF)
+            .map { ProviderFailoverPolicy.Provider(it) }
+        assertEquals(SessionKind.FREEBUFF, ProviderFailoverPolicy.next(order, SessionKind.OPENCODE, 1_000L,
+            ProviderFailoverState.decodeAttempted(updated, "first")))
+    }
+
+    @Test fun attemptHistoryIsBoundedAndDoesNotAcceptMalformedKinds() {
+        var history: String? = null
+        for (i in 1..33) {
+            history = ProviderFailoverState.recordAttempts(history, "task-$i", setOf(SessionKind.CODEX))
+        }
+        assertTrue(ProviderFailoverState.decodeAttempted(history, "task-1").isEmpty())
+        assertEquals(setOf(SessionKind.CODEX), ProviderFailoverState.decodeAttempted(history, "task-2"))
+        assertEquals(setOf(SessionKind.CODEX), ProviderFailoverState.decodeAttempted(history, "task-33"))
+        assertTrue(ProviderFailoverState.decodeAttempted(
+            """{"tasks":[{"taskId":"bad","kinds":"CODEX,SHELL"}]}""", "bad").isEmpty())
+    }
+
     @Test fun checkpointFieldsRoundTripWithoutSecrets() {
         val checkpoint = ProviderFailoverCheckpoint.create("task-1", 100L, mapOf(
             ProviderFailoverCheckpoint.Field.GOAL to "Fix quota",

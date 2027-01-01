@@ -3730,7 +3730,8 @@ jobs:
     private fun saveHandoffCheckpoint(taskId: String, sourceKind: SessionKind, checkpoint: ProviderFailoverCheckpoint, attempted: Set<SessionKind> = emptySet()) {
         handoffPreferences.edit()
             .putString(ProviderFailoverState.KEY_CHECKPOINT, ProviderFailoverState.encodeCheckpoint(checkpoint, sourceKind))
-            .putString(ProviderFailoverState.KEY_ATTEMPTED, ProviderFailoverState.encodeAttempted(taskId, attempted.toList()))
+            .putString(ProviderFailoverState.KEY_ATTEMPTED, ProviderFailoverState.recordAttempts(
+                handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null), taskId, attempted))
             .apply()
     }
 
@@ -3947,6 +3948,8 @@ jobs:
                                 if (target == null) {
                                     Toast.makeText(this, "Could not start the new session.", Toast.LENGTH_LONG).show()
                                 } else {
+                                    // Only a successfully created target tab is counted as an attempted provider.
+                                    saveHandoffCheckpoint(currentTaskId, source.kind, checkpoint, attempted + kind)
                                     svc.updateAgentTask(target, task, AgentTaskState.NEEDS_REVIEW, note)
                                     editor.dismiss()
                                     current = target
