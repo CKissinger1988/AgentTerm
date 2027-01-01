@@ -9,6 +9,10 @@ internal object TaskTemplates {
         INDEPENDENT_REVIEW(listOf("Select evidence", "Obtain independent review", "Compare findings"))
     }
     data class Progress(val template: Template, val approved: List<Long> = emptyList())
+    /** The first checkpoint is the owner's approval to prepare the task. Later checkpoints remain manual. */
+    fun canPrepare(progress: Progress?): Boolean = progress == null || progress.approved.isNotEmpty()
+    fun canComplete(progress: Progress?): Boolean =
+        progress == null || progress.approved.size == progress.template.steps.size
     fun valid(progress: Progress, created: Long, updated: Long): Boolean =
         progress.approved.size <= progress.template.steps.size &&
             progress.approved.all { it in created..updated } &&

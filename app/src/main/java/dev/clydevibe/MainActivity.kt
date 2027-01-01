@@ -4913,6 +4913,11 @@ jobs:
     private fun prepareInboxEntry(entry: TaskInbox.Entry, reviewedBlockers: Set<String> = emptySet(),
                                   overrideReason: String? = null, reviewedTiming: TaskWorkWindow.Review? = null,
                                   windowReason: String? = null) {
+        if (!TaskTemplates.canPrepare(entry.template)) {
+            Toast.makeText(this, "Review the first template checkpoint before preparing.", Toast.LENGTH_LONG).show()
+            reviewTemplateSteps(entry)
+            return
+        }
         val entries = TaskInbox.decode(inboxPrefs.getString("entries", null))
         if (entries == null) {
             Toast.makeText(this, "Stored queue is unavailable.", Toast.LENGTH_LONG).show()
@@ -5273,7 +5278,7 @@ jobs:
         AlertDialog.Builder(this).setTitle("Task template checkpoints")
             .setMessage(steps.mapIndexed { index, step ->
                 (if (index < progress.approved.size) "Approved · " else "Pending · ") + step
-            }.joinToString("\n") + "\n\nApprovals record your review. No step runs automatically.")
+            }.joinToString("\n") + "\n\nApprove the first checkpoint to permit task preparation. Later approvals record your review. No step runs automatically.")
             .setNegativeButton("Back") { _, _ -> showTaskInbox() }
             .also { if (next != null) it.setPositiveButton("Approve: $next") { _, _ ->
                 val updated = TaskInbox.approveTemplateStep(entry, progress, System.currentTimeMillis())
@@ -5449,6 +5454,11 @@ jobs:
                     }
                 }
                 if (entry.state !in setOf(TaskInbox.State.PREPARING, TaskInbox.State.COMPLETE)) action("Record completion") {
+                    if (!TaskTemplates.canComplete(entry.template)) {
+                        Toast.makeText(this, "Review all template checkpoints before completion.", Toast.LENGTH_LONG).show()
+                        reviewTemplateSteps(entry)
+                        return@action
+                    }
                     AlertDialog.Builder(this).setTitle("Mark task complete?")
                         .setMessage("This records your declaration that prerequisite outputs are available. ClydeVibe has not verified build, test or agent evidence.")
                         .setNegativeButton("Back") { _, _ -> showTaskInbox() }

@@ -115,6 +115,7 @@ internal object TaskInbox {
 
     fun complete(entry: Entry, now: Long): Entry? =
         if (entry.state != State.PREPARING && entry.state != State.COMPLETE &&
+            TaskTemplates.canComplete(entry.template) &&
             entry.criteria.all { it.verdict == TaskAcceptance.Verdict.OWNER_ACCEPTED })
             entry.copy(state = State.COMPLETE, updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid) else null
 
@@ -204,7 +205,8 @@ internal object TaskInbox {
     fun prepare(entry: Entry, provider: SessionKind, now: Long, entries: List<Entry> = listOf(entry),
                 reviewedBlockers: Set<String> = emptySet(), overrideReason: String? = null,
                 timingReview: TaskWorkWindow.Review? = null, windowReason: String? = null): Entry? {
-        if (entry.state != State.QUEUED || provider !in ProviderOrder.defaults) return null
+        if (entry.state != State.QUEUED || provider !in ProviderOrder.defaults ||
+            !TaskTemplates.canPrepare(entry.template)) return null
         val blocked = blockers(entries, entry) ?: return null
         if (blocked != reviewedBlockers || (blocked.isNotEmpty() &&
                 (overrideReason == null || overrideReason.length > 500 || !validText(overrideReason)))) return null
