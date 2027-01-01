@@ -212,7 +212,7 @@ class CalibrationWorkbenchActivity : Activity() {
             }.setNegativeButton("Cancel", null).show()
     }
 
-    private fun configureRawTable(selected: SelectedFile, comparison: SelectedFile? = null) {
+    private fun configureRawTable(selected: SelectedFile, comparison: SelectedFile? = null, initial: CalibrationRawTable.Spec? = null) {
         if (selected.info.firmwareRecord != null || comparison?.info?.firmwareRecord != null) {
             status.text = "Raw numeric tables require a binary image, not an Intel HEX or S-record container."
             return
@@ -224,12 +224,13 @@ class CalibrationWorkbenchActivity : Activity() {
             setText(initial)
             filters = arrayOf(android.text.InputFilter.LengthFilter(20))
         }
-        val offset = field("File byte offset (decimal or 0x…)", "")
-        val rows = field("Rows (1–32)", "4")
-        val columns = field("Columns (1–16)", "4")
+        val offset = field("File byte offset (decimal or 0x…)", initial?.offset?.toString().orEmpty())
+        val rows = field("Rows (1–32)", initial?.rows?.toString() ?: "4")
+        val columns = field("Columns (1–16)", initial?.columns?.toString() ?: "4")
         val encoding = Spinner(this).apply {
             adapter = ArrayAdapter(this@CalibrationWorkbenchActivity, android.R.layout.simple_spinner_dropdown_item,
                 options.map { it.title })
+            if (initial != null) setSelection(options.indexOf(initial.encoding))
         }
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -238,8 +239,15 @@ class CalibrationWorkbenchActivity : Activity() {
         }
         val dialog = AlertDialog.Builder(this).setTitle("Define raw table")
             .setMessage("Supply the exact byte offset and layout from your own verified definition. This is an unscaled read-only byte interpretation, not an identified ECU map or programming address.")
-            .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Inspect", null).create()
+            .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Inspect", null)
+            .setNeutralButton("Layouts", null).create()
         dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                val spec = CalibrationRawTable.spec(offset.text.toString(), rows.text.toString(), columns.text.toString(),
+                    options[encoding.selectedItemPosition])
+                dialog.dismiss()
+                manageRawLayouts(selected, comparison, spec)
+            }
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val spec = CalibrationRawTable.spec(offset.text.toString(), rows.text.toString(), columns.text.toString(),
                     options[encoding.selectedItemPosition])
@@ -253,6 +261,67 @@ class CalibrationWorkbenchActivity : Activity() {
             }
         }
         dialog.show()
+    }
+
+    private fun manageRawLayouts(selected: SelectedFile, comparison: SelectedFile?, spec: CalibrationRawTable.Spec?) {
+        val prefs = getSharedPreferences("calibration_raw_layouts", MODE_PRIVATE)
+        fun records() = CalibrationLayoutStore.decode(prefs.getString("records", null))
+        val saved = records()
+        if (saved == null) {
+            status.text = "Stored raw layouts are unavailable and were preserved."
+            return
+        }
+        val image = CalibrationLayoutStore.Image(selected.info.sha256, selected.info.sizeBytes)
+        val other = comparison?.let { CalibrationLayoutStore.Image(it.info.sha256, it.info.sizeBytes) }
+        val matching = CalibrationLayoutStore.matching(saved, image, other)
+        fun back() = configureRawTable(selected, comparison, spec)
+        fun store(next: List<CalibrationLayoutStore.Definition>): Boolean =
+            records() == saved && runCatching { prefs.edit().putString("records", CalibrationLayoutStore.encode(next)).commit() }.getOrDefault(false)
+
+        AlertDialog.Builder(this).setTitle("Saved raw layouts")
+            .setMessage("Layouts are local, owner-defined and bound to the exact imported image or pair. They do not establish map semantics, units, or a valid ECU address.")
+            .setNegativeButton("Back") { _, _ -> back() }
+            .setPositiveButton("Save entered layout") { _, _ ->
+                if (spec == null) {
+                    status.text = "Enter a valid raw layout before saving."
+                    back()
+                } else {
+                    val name = EditText(this).apply { hint = "Nonsecret layout name"; setSingleLine(true); filters = arrayOf(android.text.InputFilter.LengthFilter(80)); isSaveEnabled = false }
+                    AlertDialog.Builder(this).setTitle("Save exact image-bound layout")
+                        .setMessage("Image SHA-256: ${image.sha256}" + (other?.let { "\nComparison SHA-256: ${it.sha256}" } ?: "") +
+                            "\nOffset ${spec.offset}, ${spec.rows} × ${spec.columns}, ${spec.encoding.title}")
+                        .setView(name).setNegativeButton("Back") { _, _ -> back() }
+                        .setPositiveButton("Save") { _, _ ->
+                            val next = CalibrationLayoutStore.add(saved, CalibrationLayoutStore.Definition(name.text.toString().trim(), image, other, spec))
+                            status.text = if (next != null && store(next)) "Raw layout saved." else "Invalid, duplicate, full or changed layout store."
+                            back()
+                        }.show()
+                }
+            }
+            .setNeutralButton("Load / remove") { _, _ ->
+                if (saved.isEmpty()) { status.text = "No retained layouts."; back() }
+                else AlertDialog.Builder(this).setTitle("Choose saved layout")
+                    .setItems(saved.map { "${it.name} · ${it.image.sha256.take(12)}" + if (it in matching) " · exact match" else " · other image" }.toTypedArray()) { _, index ->
+                        val row = saved[index]
+                        val review = AlertDialog.Builder(this).setTitle(row.name)
+                            .setMessage("Image SHA-256: ${row.image.sha256}\nOffset ${row.spec.offset}, ${row.spec.rows} × ${row.spec.columns}, ${row.spec.encoding.title}" +
+                                if (row in matching) "\nExact image binding matches. Inspection still rechecks digest." else "\nDifferent image binding; cannot load here.")
+                            .setNegativeButton("Back") { _, _ -> manageRawLayouts(selected, comparison, spec) }
+                            .setNeutralButton("Remove") { _, _ ->
+                                AlertDialog.Builder(this).setTitle("Remove saved layout?")
+                                    .setMessage("Delete the local definition only. No image is changed.")
+                                    .setNegativeButton("Cancel") { _, _ -> manageRawLayouts(selected, comparison, spec) }
+                                    .setPositiveButton("Remove") { _, _ ->
+                                        status.text = if (store(saved.filterIndexed { i, _ -> i != index })) "Layout removed." else "Layout store changed or could not be saved."
+                                        back()
+                                    }.show()
+                            }
+                        if (row in matching) review.setPositiveButton("Review layout") { _, _ ->
+                            if (records() == saved) configureRawTable(selected, comparison, row.spec) else back()
+                        }
+                        review.show()
+                    }.setNegativeButton("Back") { _, _ -> back() }.show()
+            }.show()
     }
 
     private fun inspectRawTable(selected: SelectedFile, spec: CalibrationRawTable.Spec) {
