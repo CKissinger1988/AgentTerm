@@ -59,6 +59,9 @@ class RemoteArtifactTransferTest {
                 val errors = process.errorStream.bufferedReader().readText()
                 return process.waitFor() to (output + errors)
             }
+            val alias = File(remote, "alias")
+            Files.createSymbolicLink(alias.toPath(), File(remote, "sub").toPath())
+            assertNotEquals(0, fetch(listOf("alias", "artifact.bin"), listOf("--preview")).first)
             val (previewCode, previewOutput) = fetch(listOf("sub", "artifact.bin"), listOf("--preview"))
             assertEquals(previewOutput, 0, previewCode)
             val preview = RemoteArtifactTransfer.parsePreview(previewOutput).getOrThrow()

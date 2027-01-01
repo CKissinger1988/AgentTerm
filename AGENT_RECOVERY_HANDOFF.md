@@ -1,7 +1,16 @@
 # ClydeVibe — Agent Recovery Handoff
-Updated: 2026-12-31 (post-#237 merge + live LXQt resize integration)
+Updated: 2027-01-01 (provider handoff Alpha)
 
-## Current lead checkpoint — 2026-12-31
+## Provider handoff Alpha · 2027-01-01 UTC
+
+Branch `codex/provider-handoff-alpha` is based on `a635105`. See [the handoff guide](README.md#agent-handoffs-in-alpha) and [Phase 14 onward](docs/DEVELOPMENT_EXPANSION_ROADMAP.md#phase-14--unified-agent-providers-and-quota-continuation).
+
+- Added Grok and FreeBuff session choices, single-launch profiles, task tracking, manual handoff previews and saved destination preferences. Optional CLI installation stays off by default.
+- Fixed artifact traversal on Termux using directory handles that preserve no-follow checks. The regression test rejects symlinked directories.
+- Local integration passed 522 JVM tests with zero failures and two skips, covering the Go preview and remote text writer host fixtures. The debug Alpha APK passed v2 signature, ZIP, ARM64 ELF and PRoot packaging checks. Debug signing does not establish upgrade compatibility.
+- Next verify CI and owner-run phone and DeX interaction, including keyboard order controls, preview cancellation, stale edits and missing CLIs. Live quota detection, automatic retries, persistent checkpoint ownership and provider authentication remain open. No merge, release or device installation is part of this push.
+
+## Previous lead checkpoint — 2026-12-31
 
 - Canonical repository: https://github.com/CKissinger1988/ClydeVibe (`CKissinger1988/AgentTerm` redirects here). PR #239 merged to `main` as `2b43a12` after Android CI `53009188190` passed. Chroot smoke printed `VNC_RESIZE_APPLIED: RFB and xdpyinfo confirmed 1300x760` and `VNC_RESIZE_SUPPORTED: RFB and xdpyinfo confirmed 1440x900`. Main push CI `53010151636` was queued after that merge. Last known good merged baseline is now `3545b98`, after #240 and #242. Main CI `53010813767` passed on `3545b98`. Do not treat `2c77ed2` as a good baseline.
 - Recovery branch restores compilation and implements bounded live LXQt resize through `clydevibe-desktop resize` and the packaged RFB helper. Phone scaling is preserved. Sessions are not restarted. Failed live resize falls back to viewer scaling. After merging `2c77ed2` and keeping the compilable bounded RFB implementation, a forced rebuild passed: `sh tools/test-scripts.sh`, 11 RFB probe tests, and `./gradlew --no-daemon -Pclydevibe.prebuiltNative=true testDebugUnitTest assembleRelease --rerun-tasks` with 87 classes / 432 tests / 0 failures. Local APK SHA-256 `73d3b86922b582fb032b4995ac7779d67dbcacbe6a43539bfd6110ba30240d08`, debug signer CN=Android Debug cert SHA-256 `f928f5d48db3fa6b93ef134b9e5e279319f6722bfc13f6b64d167a5f71d7e35f`, Alpha only. Production/test signing secrets are unset in this environment. PR #239 CI was still pending when this checkpoint was written.

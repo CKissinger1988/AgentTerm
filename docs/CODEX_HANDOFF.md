@@ -1,8 +1,17 @@
 # Codex handoff — ClydeVibe continuation
 
-Date: 2026-12-31
+Date: 2027-01-01
 Application ID: `dev.clydevibe`
 Primary repository: https://github.com/CKissinger1988/ClydeVibe
+
+## Provider handoff Alpha · 2027-01-01 UTC
+
+Branch `codex/provider-handoff-alpha` is based on `a635105`. See [the handoff guide](../README.md#agent-handoffs-in-alpha) and [Phase 14 onward](DEVELOPMENT_EXPANSION_ROADMAP.md#phase-14--unified-agent-providers-and-quota-continuation).
+
+- Added Grok and FreeBuff session choices, single-launch profiles, task tracking, manual handoff previews and saved destination preferences. Optional CLI installation stays off by default.
+- Fixed artifact traversal on Termux using directory handles that preserve no-follow checks. The regression test rejects symlinked directories.
+- Local integration passed 522 JVM tests with zero failures and two skips, covering the Go preview and remote text writer host fixtures. The debug Alpha APK passed v2 signature, ZIP, ARM64 ELF and PRoot packaging checks. Debug signing does not establish upgrade compatibility.
+- Next verify CI and owner-run phone and DeX interaction, including keyboard order controls, preview cancellation, stale edits and missing CLIs. Live quota detection, automatic retries, persistent checkpoint ownership and provider authentication remain open. No merge, release or device installation is part of this push.
 
 **Lead recovery and bounded live resize, 2026-12-31** — Fresh fetch found `origin/main` at `2c77ed2` after this session started from `1058d32`. That direct-main commit attempted live noVNC resize by switching the viewer to `resize=remote` and reloading the WebView, but it removed the `package dev.clydevibe.ui` declaration. Main CI `53007961308` failed: `LinuxDesktopActivity` became unresolved and the Android build never produced an APK. Recovery branch `cursor/lxqt-live-resize-dbee` at `41230b4` restores the package declaration and implements bounded live resize with the proven localhost RFB helper: DeX/window geometry is clamped by `DesktopGeometry`, phone layouts keep `1280x720` plus viewer scaling, LXQt/X/PTY sessions are not restarted, and a failed resize falls back to scaling. After merging `2c77ed2` and retaining the compilable bounded RFB implementation, a forced rebuild passed: `sh tools/test-scripts.sh`, 11 RFB probe tests, and `./gradlew --no-daemon -Pclydevibe.prebuiltNative=true testDebugUnitTest assembleRelease --rerun-tasks`: 87 classes, 432 tests, 0 failures. Local APK is debug-signed Alpha `1.0.3-alpha.30400`, SHA-256 `73d3b86922b582fb032b4995ac7779d67dbcacbe6a43539bfd6110ba30240d08`. No Galaxy/DeX, signing, or stable-release acceptance is claimed. PR #239 CI and the real chroot resize smoke remain the merge gate.
 

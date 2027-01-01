@@ -67,6 +67,7 @@ class TerminalService : Service(), TerminalSession.Listener {
     private val completedSessionsLock = Any()
 
     private val workspacePrefs by lazy { getSharedPreferences("terminal_workspaces", MODE_PRIVATE) }
+    private val stagedInstructions = mutableMapOf<TerminalSession, java.io.File>()
     private val sessionProfileIds = mutableMapOf<TerminalSession, String>()
     private val activityPrefs by lazy { getSharedPreferences("agent_activity_journal", MODE_PRIVATE) }
 
@@ -203,7 +204,7 @@ class TerminalService : Service(), TerminalSession.Listener {
         state: AgentTaskState,
         notes: String? = null,
     ) {
-        if (session !in sessions || session.kind !in setOf(SessionKind.OPENCODE, SessionKind.CODEX, SessionKind.CLAUDE)) return
+        if (session !in sessions || !AgentActivityJournal.isAgent(session.kind)) return
         val normalizedTitle = title?.trim()?.take(160)?.takeIf { it.isNotEmpty() }
         if (normalizedTitle == null || state == AgentTaskState.IDLE) {
             session.taskTitle = null
@@ -565,10 +566,21 @@ class TerminalService : Service(), TerminalSession.Listener {
         }
     }
 
-    fun createSession(kind: SessionKind, cols: Int, rows: Int, workingDirectory: String = "/root", restoredProfileId: String? = null, restoredCustomName: String? = null, restoredWorkspaceName: String? = null, remoteLaunchRequiresReview: Boolean = false): TerminalSession? {
+    fun createSession(kind: SessionKind, cols: Int, rows: Int, workingDirectory: String = "/root", restoredProfileId: String? = null, restoredCustomName: String? = null, restoredWorkspaceName: String? = null, remoteLaunchRequiresReview: Boolean = false, profileInstructions: String? = null,
+        profileCommand: ((String) -> String)? = null,
+    ): TerminalSession? {
+        var staged: java.io.File? = null
         val spec = try {
-            LaunchBuilder.build(env, kind, workingDirectory)
+            // Keep private instructions out of process arguments, terminal history and logs.
+            val command = profileCommand?.let { build ->
+                val file = java.io.File.createTempFile("profile-", ".txt", env.tmpDir)
+                staged = file
+                file.writeText(requireNotNull(profileInstructions))
+                build("/dev/shm/${file.name}")
+            }
+            LaunchBuilder.build(env, kind, workingDirectory, command)
         } catch (e: Exception) {
+            staged?.delete()
             Log.e(TAG, "Could not build launch command for $kind", e)
             return null
         }
@@ -578,7 +590,11 @@ class TerminalService : Service(), TerminalSession.Listener {
         s.workspaceName = restoredWorkspaceName ?: "Default"
         s.restoredFromProfile = restoredProfileId != null
         s.remoteLaunchRequiresReview = remoteLaunchRequiresReview
-        if (!s.start()) return null
+        if (!s.start()) {
+            staged?.delete()
+            return null
+        }
+        staged?.let { stagedInstructions[s] = it }
         sessions.add(s)
         // Restore all saved task/bookmark metadata before replacing the persisted profile.
         if (restoredProfileId != null) sessionProfileIds[s] = restoredProfileId
@@ -684,6 +700,7 @@ class TerminalService : Service(), TerminalSession.Listener {
     override fun onSessionOpenUrl(s: TerminalSession, url: String) { dispatchUi { it.onSessionOpenUrl(s, url) } }
 
     override fun onSessionFinished(s: TerminalSession, exitCode: Int) {
+        stagedInstructions.remove(s)?.delete()
         recordAgentEvent(s, if (s.userClosed) AgentActivityJournal.Type.CLOSED else AgentActivityJournal.Type.EXITED, exitCode)
         synchronized(completedSessionsLock) {
             completedSessions[s.id] = CompletedSession(s.startedAtMs, exitCode)

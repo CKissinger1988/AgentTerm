@@ -196,6 +196,18 @@ The responsive layout is based on Android window size and orientation rather tha
 
 Tap the **✦** button in the terminal toolbar while an OpenCode or Codex session is active. Choose a ready-made prompt for feature planning, implementation, debugging, code review, regression tests or project explanation. Review and customize the prompt before sending it. ClydeVibe pastes the complete multi-line prompt into the active agent session; it does not silently submit tasks or run them in the background.
 
+## Agent handoffs in Alpha
+
+Open **Agent Operations → Handoff order** to choose which agents can receive a task. Use the arrows to reorder them, then select **Save**. Suggestions start after the current agent and wrap to the top. **Pause handoffs** keeps the saved order. **Reset** restores the default selection when you save.
+
+1. Check the workspace changes and stop any work that could conflict with the next agent.
+2. Open the session menu for an unfinished task and select **Review with another agent**. Use **Set / edit task** first if the session has no task.
+3. Choose a destination, edit the task and notes, and select **Preview**. Remove any sensitive details before selecting **Open tab**.
+
+The new tab starts in the source session’s launch directory and workspace. ClydeVibe saves the reviewed text as local **Needs review** metadata. The original session stays open. You decide what to send to the new CLI. Automatic quota switching and retry are still under development.
+
+Grok and FreeBuff require their CLIs inside ClydeVibe’s Ubuntu environment. They are optional and skipped by default. Choose the model inside each CLI. Installation, sign-in and end-to-end operation on Galaxy and DeX still need verification.
+
 ## Workflow recipes and review reminders
 
 Open **IDE → ⋮ → Workflow recipes** to build a named, manually started sequence of `build`, `test` and Android bundle tasks. Steps stop on a nonzero or unknown exit, cancellation, or unsaved editor changes. Enable approval gates to confirm each later step in the foreground.
