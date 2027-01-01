@@ -5454,6 +5454,11 @@ jobs:
                     }
                 }
                 if (entry.state !in setOf(TaskInbox.State.PREPARING, TaskInbox.State.COMPLETE)) action("Record completion") {
+                    if (!TaskTemplates.canComplete(entry.template)) {
+                        Toast.makeText(this, "Review all template checkpoints before completion.", Toast.LENGTH_LONG).show()
+                        reviewTemplateSteps(entry)
+                        return@action
+                    }
                     AlertDialog.Builder(this).setTitle("Mark task complete?")
                         .setMessage("This records your declaration that prerequisite outputs are available. ClydeVibe has not verified build, test or agent evidence.")
                         .setNegativeButton("Back") { _, _ -> showTaskInbox() }

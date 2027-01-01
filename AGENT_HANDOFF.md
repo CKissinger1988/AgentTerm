@@ -345,3 +345,4 @@ Before editing, inspect git status, worktrees, remote state, active claims and t
 - Read-only review found preparation bypassed the first template checkpoint and recurring tasks lost template identity. Branch fix/template-dispatch-gates requires first-checkpoint approval before preparation and resets approvals while retaining the template on recurrence. UI explains checkpoint behavior. Added focused tests.
 - Local git diff --check passed. Android SDK and Gradle are unavailable locally. Android CI is required for this branch. Physical device and DeX acceptance remain unverified.
 - Next: verify branch CI, merge, continue mandatory roadmap implementation. Use Luna for read-only reviews and fetching. Keep implementation on the primary model.
+- Follow-up: completion also requires all template checkpoints to be approved. The completion action opens checkpoint review when needed. Added a focused completion test. Re-run Android CI for the updated head.

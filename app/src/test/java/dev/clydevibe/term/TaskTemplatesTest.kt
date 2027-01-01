@@ -5,6 +5,16 @@ import org.junit.Test
 import dev.clydevibe.env.SessionKind
 
 class TaskTemplatesTest {
+    @Test fun completionRequiresAllTemplateCheckpoints() {
+        val entry = TaskInbox.create("Inspect project", TaskInbox.Priority.NORMAL, 100)!!
+        val selected = entry.copy(template = TaskTemplates.Progress(TaskTemplates.Template.INSPECT))
+        val first = TaskInbox.approveTemplateStep(selected, selected.template!!, 110)!!
+        assertNull(TaskInbox.complete(selected, 120))
+        assertNull(TaskInbox.complete(first, 120))
+        val reviewed = TaskInbox.approveTemplateStep(first, first.template!!, 120)!!
+        assertNotNull(TaskInbox.complete(reviewed, 130))
+        assertNotNull(TaskInbox.complete(entry, 130))
+    }
     @Test fun recurringOccurrenceRetainsTemplateWithFreshApprovals() {
         val entry = TaskInbox.create("Inspect project", TaskInbox.Priority.NORMAL, 100)!!
         val selected = entry.copy(template = TaskTemplates.Progress(TaskTemplates.Template.INSPECT))

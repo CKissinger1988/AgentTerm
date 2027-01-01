@@ -115,6 +115,7 @@ internal object TaskInbox {
 
     fun complete(entry: Entry, now: Long): Entry? =
         if (entry.state != State.PREPARING && entry.state != State.COMPLETE &&
+            TaskTemplates.canComplete(entry.template) &&
             entry.criteria.all { it.verdict == TaskAcceptance.Verdict.OWNER_ACCEPTED })
             entry.copy(state = State.COMPLETE, updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid) else null
 
