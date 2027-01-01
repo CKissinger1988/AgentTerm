@@ -1,5 +1,7 @@
 # ClydeVibe agent handoff
 
+**Canonical handoff for ClydeVibe:** this file is the single handoff record; all handoff docs merge here. `~/agent_handoff_current.md`, `docs/CODEX_HANDOFF.md` and `~/projects/dex-lab/HANDOFF.md` are not used for ClydeVibe work.
+
 Updated 2027-01-01 (Codex takeover from OpenCode)
 
 ## Owner direction
@@ -558,3 +560,6 @@ Added read-only project and configured SDK checks, including aapt2 ELF architect
 ### Handoff channel and CI correction — 2027-01-01
 - Owner confirmed dex-lab is no longer used for this project; AGENT_HANDOFF.md is the sole handoff record. Do not append ClydeVibe entries to ~/projects/dex-lab/HANDOFF.md.
 - Main CI run 53209398002 for merge 9c540835 was cancelled when the docs-only commit f32a0b7c superseded it; exact-head PR #472 CI on d3f370a6 remains SUCCESS (runs 53208599055 and 53208594880, 1062 JVM tests passed). Main CI for f32a0b7c is run 53209829241 and must be checked to completion. No physical device, provider sign-in or stable signing acceptance claimed.
+
+### Main CI verified — 2027-01-01
+- Android CI run 53209926902 on main cc5f5fd0 completed SUCCESS (same code tree as PR #472 head d3f370a6). Earlier main runs 53209398002 and 53209829241 were superseded/cancelled by subsequent docs commits, not failures. Current main is clean, synced with origin/main, with zero open PRs before the parallel Phase 16 policy PRs.
