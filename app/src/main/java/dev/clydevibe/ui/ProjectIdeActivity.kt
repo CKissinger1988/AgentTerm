@@ -141,6 +141,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var activeTaskEnvironment: RunEnvironmentObservation.Sample? = null
     private var budgetRunner: ProjectCommandRunner? = null
     private var environmentRunner: ProjectCommandRunner? = null
+    private var resolutionRunner: ProjectCommandRunner? = null
     private var activeTaskReproductionOf: String? = null
     private var activeTaskRepair: TaskReproductionPolicy.RepairIdentity? = null
     private var activeRecipe: WorkflowRecipe.Cursor? = null
@@ -2932,9 +2933,101 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 AlertDialog.Builder(this).setTitle("Lockfile consistency check")
                     .setView(ScrollView(this).apply { addView(details) })
                     .setNegativeButton("Close", null)
+                    .setPositiveButton("Resolve lockfile") { _, _ -> showLockfileResolution() }
                     .setNeutralButton("Refresh") { _, _ -> showLockfileConsistencyCheck() }.show()
             }
         }.start()
+    }
+
+    private fun showLockfileResolution() {
+        if (workflowEditorIsDirty() || activeTaskName != null || resolutionRunner != null) {
+            Toast.makeText(this, "Save editor changes and finish other active tasks first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val ecosystems = LockfileResolution.Ecosystem.entries
+        AlertDialog.Builder(this).setTitle("Resolve a root lockfile")
+            .setItems(ecosystems.map { "${it.label} · ${it.lockfile}" }.toTypedArray()) { _, index ->
+                val root = projectRoot
+                val ecosystem = ecosystems[index]
+                val progress = AlertDialog.Builder(this).setTitle("Reading lockfile inputs")
+                    .setMessage("Checking bounded root files. No command is running.")
+                    .setNegativeButton("Cancel", null).show()
+                Thread {
+                    val snapshot = LockfileResolution.inspect(root, ecosystem, env.rootfs.canonicalFile)
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed || !progress.isShowing) return@runOnUiThread
+                        progress.dismiss()
+                        if (snapshot == null) {
+                            Toast.makeText(this, "Root manifest, lockfile or configuration is unavailable or ambiguous.", Toast.LENGTH_LONG).show()
+                        } else AlertDialog.Builder(this).setTitle("Review lockfile resolution")
+                            .setMessage(LockfileResolution.describe(snapshot))
+                            .setNegativeButton("Cancel", null).setPositiveButton("Resolve") { _, _ ->
+                                recheckAndResolveLockfile(snapshot)
+                            }.show()
+                    }
+                }.start()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun recheckAndResolveLockfile(snapshot: LockfileResolution.Snapshot) {
+        val root = projectRoot
+        val progress = AlertDialog.Builder(this).setTitle("Rechecking lockfile inputs")
+            .setMessage("Validating reviewed root files before launching.")
+            .setNegativeButton("Cancel", null).show()
+        Thread {
+            val current = LockfileResolution.inspect(root, snapshot.ecosystem, env.rootfs.canonicalFile)
+            runOnUiThread {
+                if (isFinishing || isDestroyed || !progress.isShowing) return@runOnUiThread
+                progress.dismiss()
+                if (current != snapshot || projectRoot != root || workflowEditorIsDirty() ||
+                    activeTaskName != null || resolutionRunner != null) {
+                    Toast.makeText(this, "Workspace changed. Review the resolution again.", Toast.LENGTH_LONG).show()
+                } else runLockfileResolution(snapshot)
+            }
+        }.start()
+    }
+
+    private fun runLockfileResolution(snapshot: LockfileResolution.Snapshot) {
+        val root = projectRoot
+        val runner = ProjectCommandRunner(env, root)
+        resolutionRunner = runner
+        val capture = TaskLogTriage.Capture()
+        val progress = AlertDialog.Builder(this).setTitle("Resolving ${snapshot.ecosystem.label} lockfile")
+            .setMessage("The package manager is running. Stopping may leave changed files; review Git afterward.")
+            .setNegativeButton("Stop", null).create()
+        progress.setOnDismissListener {
+            if (resolutionRunner === runner) {
+                resolutionRunner = null
+                runner.close()
+                refreshGitChanges()
+                Toast.makeText(this, "Resolution stopped. Inspect resulting changes before retrying.", Toast.LENGTH_LONG).show()
+            }
+        }
+        progress.show()
+        runner.run(snapshot.ecosystem.command, object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) { capture.append(text) }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (resolutionRunner !== runner) return
+                resolutionRunner = null
+                runner.close()
+                progress.dismiss()
+                if (isFinishing || isDestroyed) return
+                Thread {
+                    val after = LockfileResolution.inspect(root, snapshot.ecosystem, env.rootfs.canonicalFile)
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed || projectRoot != root) return@runOnUiThread
+                        val output = DebugAssist.safeHistoryOutput(capture.snapshot(), error).takeLast(12_000)
+                        AlertDialog.Builder(this@ProjectIdeActivity).setTitle("Lockfile resolution result")
+                            .setMessage("Exit: ${exitCode ?: "unknown"}\n" + LockfileResolution.changes(snapshot, after) +
+                                "\n\n" + output + "\n\nReview all Git changes; other files may also have changed.")
+                            .setNegativeButton("Close", null)
+                            .setPositiveButton("Review changes") { _, _ -> switchPanel(WorkspacePanel.CHANGES); refreshGitChanges() }
+                            .show()
+                        refreshGitChanges()
+                    }
+                }.start()
+            }
+        })
     }
 
     private fun showNpmDependencyAudit() {
@@ -6747,6 +6840,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Workflow recipes" to { showWorkflowRecipes() },
             "Compare npm dependency declarations" to { showNpmDependencyAudit() },
             "Review lockfile consistency" to { showLockfileConsistencyCheck() },
+            "Resolve a root lockfile" to { showLockfileResolution() },
             "Review npm dependency declaration change" to { showNpmDependencyMutation() },
             "Review Python requirements pin change" to { showPythonRequirementMutation() },
             "Review Go dependency declaration change" to { showGoDependencyMutation() },
@@ -7799,6 +7893,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         budgetRunner = null
         environmentRunner?.close()
         environmentRunner = null
+        resolutionRunner?.close()
+        resolutionRunner = null
         if (::taskRunner.isInitialized) taskRunner.close()
         if (::gitRunner.isInitialized) gitRunner.close()
         if (::repairRunner.isInitialized) repairRunner.close()
