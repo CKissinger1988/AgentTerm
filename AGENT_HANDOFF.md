@@ -40,7 +40,7 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Provider task lineage audit
 
-- PR #372, branch fix/provider-task-lineage follows #371; exact head 0e854e3a255d5745b4efc01f0c8167001d6a4cdb, CI 53102142717 in progress. Claim: MainActivity.kt, TerminalService.kt, TerminalSession.kt, AgentTaskIdentity.kt and focused tests, this handoff and roadmap.
+- PR #372, branch fix/provider-task-lineage follows #371; exact head 0e854e3a255d5745b4efc01f0c8167001d6a4cdb, CI 53102142717 passed, merged 3f48b19b5e9269e6c02431b9b18a7c56d04b82ee after exact merge-tree 9862b6d3960165f78edbacd8a903a3e2b103451a check. Released claim: MainActivity.kt, TerminalService.kt, TerminalSession.kt, AgentTaskIdentity.kt and focused tests, this handoff and roadmap.
 - The attempted-provider history was keyed to the source session revision. An explicitly handed-off task or a same-title state/notes edit received a new revision and could revisit already-attempted providers. Persist a separate bounded lineage ID through explicit handoff and recovery, keep preview receipts bound to the exact source revision and state, and retain attempts across same-title updates. Clearing the task or assigning a different title starts new lineage. Existing records fall back to their original profile/revision identity.
 - Added deterministic lineage, malformed-value, attempt-cycle and unrelated-task tests. Diff check passed; exact Android CI required. This does not automatically run, halt, or dispatch agents; source and target PTYs and owner review remain unchanged.
 
@@ -59,9 +59,15 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Runtime download audit
 
-- Branch fix/download-integrity follows #374. Claim: Downloader.kt, DownloaderTest.kt, Installer.kt, AppUpdateManager.kt, roadmap and this handoff.
+- PR #375, branch fix/download-integrity follows #374; exact head 77aa45b2e4c83918d5d5c518bda2458d17b1fe52, CI 53102807651 in progress. Claim: Downloader.kt, DownloaderTest.kt, Installer.kt, AppUpdateManager.kt, roadmap and this handoff.
 - Shared downloader previously published short bodies even with a known content length, wrote into a predictable shared partial path, deleted the destination before promotion, and left partial data on errors. Use HTTPS-only requests including redirects, explicit identity encoding, bounded metadata (8 MiB) and binary payloads (2 GiB), exact known length, unique sibling staging and atomic replacement. Failed transfers clean their own partial and preserve an existing destination. Age out abandoned partials. Existing Ubuntu checksum and APK package/version/signer verification remain unchanged.
 - Focused stream tests cover known/unknown lengths, short/oversized/empty payloads and final progress. Diff check passed; exact CI, actual network and Android runtime acceptance remain required.
+
+## Roadmap implementation: synthetic failover rehearsal
+
+- Branch feature/failover-rehearsal follows #375. Claim: MainActivity.kt, ProviderFailoverSimulation.kt, focused test, roadmap and this handoff.
+- Phase 16 implementation resumes with a read-only failover simulation from Agent Operations Center. It uses the actual default failure classifier and routing rule with synthetic quota/authentication/network/provider/tool/task/unknown inputs, editable simulated pause/attempt/cooldown, and the configured provider order as read-only input. Shows the classification, simulated exclusions, candidate and reason; cannot submit prompts, launch sessions, read live terminal text, write settings or consume provider usage.
+- Deterministic tests cover all synthetic categories, pause, exclusions, exhaustion and invalid order. Diff check passed; exact Android CI and owner acceptance required. This does not implement real automatic switching. Continue the remaining Phase 15/16 provider and task operations, other roadmap phases and independent audit.
 
 ## Handoff procedure
 

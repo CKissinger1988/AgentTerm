@@ -57,6 +57,7 @@ import dev.clydevibe.term.ProviderOrder
 import dev.clydevibe.term.ProviderFailoverCheckpoint
 import dev.clydevibe.term.ProviderFailoverPolicy
 import dev.clydevibe.term.ProviderFailoverState
+import dev.clydevibe.term.ProviderFailoverSimulation
 import dev.clydevibe.term.AgentTaskIdentity
 import dev.clydevibe.term.TerminalBookmarkRules
 import dev.clydevibe.term.TerminalSession
@@ -3966,6 +3967,60 @@ jobs:
             }.setNegativeButton("Cancel", null).show()
     }
 
+    private fun showFailoverSimulation() {
+        val order = ProviderOrder.decode(handoffPreferences.getString(ProviderFailoverState.KEY_ORDER, null))
+        val kinds = ProviderOrder.defaults
+        val scenarios = ProviderFailoverSimulation.Scenario.entries
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+        }
+        fun label(value: String) = TextView(this).apply { text = value }
+        panel.addView(label("Synthetic policy test only. No provider, terminal, project or saved settings will be changed."))
+        panel.addView(label("Configured order: " + order.joinToString(" → ") { it.displayName }.ifEmpty { "None" }))
+        fun picker(title: String, choices: List<String>): Spinner {
+            panel.addView(label(title))
+            return Spinner(this).apply {
+                contentDescription = title
+                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, choices)
+                panel.addView(this)
+            }
+        }
+        val source = picker("Simulated source provider", kinds.map { it.displayName })
+        current?.kind?.let { kind -> kinds.indexOf(kind).takeIf { it >= 0 }?.let { source.setSelection(it) } }
+        val scenario = picker("Synthetic failure", scenarios.map { it.label })
+        fun check(title: String, checked: Boolean = false) = CheckBox(this).apply {
+            text = title
+            isChecked = checked
+            panel.addView(this)
+        }
+        val paused = check("Simulate workspace pause", handoffPreferences.getBoolean(ProviderFailoverState.KEY_PAUSED, false))
+        val attempted = check("Simulate first destination already attempted")
+        val cooling = check("Simulate next eligible destination cooling down")
+        val output = TextView(this).apply { setPadding(0, (12 * dp).toInt(), 0, (8 * dp).toInt()) }
+        panel.addView(Button(this).apply {
+            text = "Simulate"
+            setOnClickListener {
+                val result = ProviderFailoverSimulation.rehearse(
+                    order, kinds[source.selectedItemPosition], scenarios[scenario.selectedItemPosition],
+                    paused.isChecked, attempted.isChecked, cooling.isChecked,
+                )
+                output.text = buildString {
+                    appendLine("Classified: ${result.failure.name.lowercase()}")
+                    result.tried?.let { appendLine("Simulated attempted: ${it.displayName}") }
+                    result.cooling?.let { appendLine("Simulated cooldown: ${it.displayName}") }
+                    appendLine("Suggested destination: ${result.candidate?.displayName ?: "None"}")
+                    append(result.explanation)
+                }
+            }
+        })
+        panel.addView(output)
+        AlertDialog.Builder(this).setTitle("Failover simulation")
+            .setView(ScrollView(this).apply { addView(panel) })
+            .setPositiveButton("Back") { _, _ -> showAgentOperationsCenter() }
+            .show()
+    }
+
     private fun showAgentOperationsCenter() {
         val sessionKinds = SessionKind.menuOrder.filter { it != SessionKind.SHELL }.map { it.displayName to it }
         val panel = LinearLayout(this).apply {
@@ -4066,6 +4121,15 @@ jobs:
             setTextColor(0xff9be7c4.toInt())
             isFocusable = true
             setOnClickListener { dialog?.dismiss(); editHandoffOrder() }
+        })
+        panel.addView(TextView(this).apply {
+            text = "Failover simulation"
+            textSize = 13f
+            minHeight = (48 * dp).toInt()
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(0xff8bd5ff.toInt())
+            isFocusable = true
+            setOnClickListener { dialog?.dismiss(); showFailoverSimulation() }
         })
         val divider = View(this).apply { setBackgroundColor(0xff263443.toInt()) }
         panel.addView(divider, LinearLayout.LayoutParams(-1, (1 * dp).toInt()))
