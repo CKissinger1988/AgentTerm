@@ -1,6 +1,5 @@
 package dev.clydevibe.ui
 
-import dev.clydevibe.env.FileUtil
 import java.io.File
 
 /** Parser and policy for the bounded smoke report emitted after a reviewed smoke command. */
@@ -50,9 +49,9 @@ internal object SmokeReportEvidence {
                     screenshotLines++
                     screenshot = line.removePrefix("Screenshot SHA-256: ").trim()
                 }
-                line == "Install: accepted" -> { installLines++; installAccepted = true }
-                line == "Launch: accepted" -> { launchLines++; launchAccepted = true }
-                line == "Screenshot: captured" -> { capturedLines++; screenshotCaptured = true }
+                line.startsWith("Install:") -> { installLines++; installAccepted = line == "Install: accepted" }
+                line.startsWith("Launch:") -> { launchLines++; launchAccepted = line == "Launch: accepted" }
+                line.startsWith("Screenshot:") -> { capturedLines++; screenshotCaptured = line == "Screenshot: captured" }
             }
         }
         if (reviewedLines != 1 || screenshotLines != 1 || installLines > 1 || launchLines > 1 || capturedLines > 1) return null
@@ -75,22 +74,18 @@ internal object SmokeReportEvidence {
         if (reportPaths.size != 1) return Evaluation(ReleaseLabHistory.Outcome.BLOCKED)
         val relative = projectRelativeReportPath?.takeIf { isConfinedRelative(it) }
             ?: return Evaluation(ReleaseLabHistory.Outcome.BLOCKED)
-        if (reportFile == null || screenshotFile == null ||
-            !isConfinedRegularFile(reportFile) || !isConfinedRegularFile(screenshotFile)
-        ) {
+        if (reportFile == null || screenshotFile == null) {
             return Evaluation(ReleaseLabHistory.Outcome.BLOCKED, relative)
         }
         val readable = runCatching {
-            val size = reportFile.length()
-            if (size !in 1..MAX_REPORT_BYTES) return Evaluation(ReleaseLabHistory.Outcome.BLOCKED, relative)
-            reportFile.readText(Charsets.UTF_8)
+            BoundedCaptureEvidence.read(reportFile, MAX_REPORT_BYTES)
         }.getOrNull() ?: return Evaluation(ReleaseLabHistory.Outcome.BLOCKED, relative)
 
         val fields = parseReport(readable) ?: return Evaluation(ReleaseLabHistory.Outcome.BLOCKED, relative)
         if (fields.reviewedApkDigest != reviewedApkDigest) {
             return Evaluation(ReleaseLabHistory.Outcome.FAIL, relative)
         }
-        val screenshotDigest = runCatching { FileUtil.sha256(screenshotFile) }.getOrNull()
+        val screenshotDigest = runCatching { BoundedCaptureEvidence.digest(screenshotFile, DeviceTestHistory.MAX_CAPTURE_SCREENSHOT_BYTES) }.getOrNull()
             ?: return Evaluation(ReleaseLabHistory.Outcome.BLOCKED, relative)
         if (fields.screenshotDigest != screenshotDigest) {
             return Evaluation(ReleaseLabHistory.Outcome.FAIL, relative)
@@ -109,6 +104,4 @@ internal object SmokeReportEvidence {
         return Evaluation(ReleaseLabHistory.Outcome.PASS, relative)
     }
 
-    private fun isConfinedRegularFile(file: File): Boolean =
-        file.isFile && runCatching { file.canonicalFile }.getOrNull()?.let { it == file } == true
 }

@@ -125,4 +125,13 @@ class SmokeReportEvidenceTest {
         assertFalse(SmokeReportEvidence.isConfinedRelative(".clydevibe/device-tests/./report.log"))
         assertFalse(SmokeReportEvidence.isConfinedRelative(".clydevibe/device-tests//report.log"))
     }
+
+    @Test fun rejectsContradictoryOrDuplicateStatusFields() {
+        val valid = reportText("b".repeat(64))
+        for (line in listOf("Install: failed", "Launch: rejected", "Screenshot: missing", "Install:accepted")) {
+            assertNull(SmokeReportEvidence.parseReport(valid + line + "\n"))
+        }
+        val failed = valid.replace("Install: accepted", "Install: failed")
+        assertFalse(SmokeReportEvidence.parseReport(failed)!!.installAccepted)
+    }
 }

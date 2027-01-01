@@ -410,6 +410,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Implemented next slice:** bounded logcat snapshot capture after a successful reviewed smoke command. Transport success remains install acceptance, launch acceptance, and screenshot capture only; logcat failure does not fail the smoke exit status. The bridge saves at most 5000 `threadtime` lines in a separate project-confined file up to the same 2 MiB device-history log limit, records whether the snapshot was saved in the smoke report, and the IDE verifies exactly one emitted path and SHA-256 against that file before acknowledging the snapshot. The snapshot is transport evidence only and is not diagnosis, UI acceptance, hardware acceptance, or release approval.
 
+**Audit hardening:** reject duplicate or contradictory smoke report statuses, bound capture reads and digests during reading, and reject unknown release evidence sources instead of interpreting them as owner attestations. This only validates existing captured evidence offline.
+
 **Remaining:** additional authorized automated trigger policies beyond reminder-only standalone build, test, and task outcomes, and automatic capture for richer smoke/test workflows.
 
 ### Phase 9 — Remote development

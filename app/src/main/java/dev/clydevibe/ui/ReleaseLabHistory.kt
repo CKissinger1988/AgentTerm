@@ -196,7 +196,7 @@ internal object ReleaseLabHistory {
                     fields[8].takeIf { it.isNotEmpty() }?.let { Outcome.valueOf(it) },
                     completeSigners(fields.getOrNull(9)?.takeIf { it.isNotEmpty() }?.split(',').orEmpty()),
                     fields.getOrNull(10)?.takeIf { it.isNotEmpty() }
-                        ?.let { runCatching { Source.valueOf(it) }.getOrNull() } ?: Source.USER,
+                        ?.let { Source.valueOf(it) } ?: Source.USER,
                     decodeField(fields.getOrNull(11).orEmpty()), fields.getOrNull(12)?.takeIf { it.isNotEmpty() },
                     fields.getOrNull(13)?.takeIf { it.isNotEmpty() }?.let { ScreenshotContentVerifier.Status.valueOf(it) },
                     decodeField(fields.getOrNull(14).orEmpty())).takeIf(::valid)

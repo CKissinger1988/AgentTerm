@@ -192,4 +192,12 @@ class ReleaseLabHistoryTest {
             .all { it.match == ApkReleaseLab.Match.DIFFERENT })
         assertTrue(ReleaseLabHistory.comparePrevious(history, null, "d".repeat(64), listOf(a)).isEmpty())
     }
+
+    @Test fun unknownEvidenceSourceIsNotInterpretedAsUserAttestation() {
+        val manual = record.copy(check = ReleaseLabHistory.Check.PHONE, outcome = ReleaseLabHistory.Outcome.PASS)
+        val encoded = ReleaseLabHistory.encode(listOf(manual))
+        assertTrue(ReleaseLabHistory.decode(encoded.replace("\tUSER\t", "\tUNKNOWN\t")).isEmpty())
+        val legacy = encoded.split('\t').take(9).joinToString("\t")
+        assertEquals(listOf(manual), ReleaseLabHistory.decode(legacy))
+    }
 }
