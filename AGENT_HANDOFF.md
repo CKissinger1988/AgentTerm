@@ -508,3 +508,6 @@ Before editing, inspect git status, worktrees, remote state, active claims and t
 - Added focused tests for identity, changes, malformed records and bounds. git diff --check passed. Android CI and device acceptance remain required; local Gradle distribution unavailable.
 ### Contextual workspace guidance
 Dashboard guidance offers one contextual action from local setup/profile/session state. Dismissal persists and Workspace help restores it without restarting the activity or sessions. Added pure decision tests. Local diff check passed; Android CI and owner-run phone/DeX accessibility checks remain required. No provider or device verification was performed.
+
+### Workspace session stop controls
+Added reviewed multi-selection stop within a terminal workspace, with exact profile/start/workspace recheck and skipped changed sessions. Added policy tests. Diff check passed; Android CI and device acceptance remain required. No running sessions were stopped during development.

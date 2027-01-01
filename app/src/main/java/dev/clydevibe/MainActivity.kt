@@ -3776,6 +3776,7 @@ jobs:
                     } else Toast.makeText(this, "That terminal is no longer running.", Toast.LENGTH_SHORT).show()
                 }.setNegativeButton("Cancel", null).show()
         }
+        if (attached.any { it.isRunning }) option("Stop selected sessions") { showWorkspaceStop(name) }
         if (attached.isNotEmpty()) option("Move selected sessions") { showWorkspaceBulkMove(name) }
         if (group.pending > 0) {
             option("Review pending recovery profiles") { showRecoveryProfiles(name) }
@@ -3800,6 +3801,49 @@ jobs:
         } else AlertDialog.Builder(this).setTitle(name)
             .setItems(actions.map { it.first }.toTypedArray()) { _, index -> actions.getOrNull(index)?.second?.invoke() }
             .setNegativeButton("Back") { _, _ -> showWorkspaceManager() }.show()
+    }
+
+    private fun showWorkspaceStop(name: String) {
+        val svc = service ?: return
+        fun identity(session: TerminalSession): dev.clydevibe.term.WorkspaceStopPolicy.Identity? {
+            if (service !== svc || session !in svc.sessions || session.userClosed) return null
+            val id = svc.stableSessionProfileId(session) ?: return null
+            return dev.clydevibe.term.WorkspaceStopPolicy.Identity(id, session.startedAtMs, session.workspaceName)
+        }
+        val candidates = svc.sessions.filter { it.workspaceName == name && it.isRunning && !it.userClosed }
+            .mapNotNull { session -> identity(session)?.let { session to it } }
+        if (candidates.isEmpty()) {
+            Toast.makeText(this, "No identifiable running sessions in this workspace.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val selected = BooleanArray(candidates.size)
+        AlertDialog.Builder(this).setTitle("Select sessions to stop · $name")
+            .setMultiChoiceItems(candidates.map { (session, _) -> "${session.kind.label} · ${session.displayTitle}" }.toTypedArray(), selected) { _, index, checked ->
+                selected[index] = checked
+            }
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Review") { _, _ ->
+                val targets = candidates.filterIndexed { index, _ -> selected[index] }
+                if (targets.isEmpty()) {
+                    Toast.makeText(this, "No sessions selected.", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                AlertDialog.Builder(this).setTitle("Stop ${targets.size} terminal sessions?")
+                    .setMessage(targets.joinToString("\n") { (session, _) -> "${session.kind.label} · ${session.displayTitle}" } +
+                        "\n\nThis interrupts the selected terminal processes. Unsaved work may be lost. Sessions in other workspaces are left running.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Stop selected") { _, _ ->
+                        val stopped = targets.count { (session, reviewed) ->
+                            val currentIdentity = identity(session)
+                            if (dev.clydevibe.term.WorkspaceStopPolicy.canStop(reviewed, currentIdentity, session.isRunning)) {
+                                svc.closeSession(session)
+                                true
+                            } else false
+                        }
+                        Toast.makeText(this, "Stop requested for $stopped of ${targets.size} sessions. Changed sessions were skipped.", Toast.LENGTH_LONG).show()
+                        showWorkspaceManager()
+                    }.show()
+            }.show()
     }
 
     private fun showWorkspaceBulkMove(name: String) {
