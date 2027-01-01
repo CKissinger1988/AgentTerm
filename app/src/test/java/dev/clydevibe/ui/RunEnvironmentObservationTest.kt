@@ -28,4 +28,10 @@ class RunEnvironmentObservationTest {
         assertTrue(report.contains("Unknown on one or both"))
         assertTrue(report.contains("Same (3.12.1)"))
     }
+
+    @Test fun declaredTargetSurvivesStorage() {
+        val sample = RunEnvironmentObservation.parse(output, 100)!!.copy(target = RunEnvironmentObservation.Target.ANDROID_DEBUG)
+        assertEquals(sample, RunEnvironmentObservation.decode(RunEnvironmentObservation.encode(sample)))
+        assertTrue(RunEnvironmentObservation.describe(sample).contains("android_debug"))
+    }
 }

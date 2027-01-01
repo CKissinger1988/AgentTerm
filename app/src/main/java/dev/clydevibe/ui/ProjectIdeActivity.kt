@@ -4910,20 +4910,42 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun runToolCaptureEnabled() = getSharedPreferences("run_tool_capture", MODE_PRIVATE)
         .getBoolean(projectRoot.absolutePath, false)
 
+    private fun declaredRunTarget(): RunEnvironmentObservation.Target {
+        val raw = getSharedPreferences("run_declared_target", MODE_PRIVATE)
+            .getString(projectRoot.absolutePath, null)
+        return RunEnvironmentObservation.Target.entries.firstOrNull { it.name == raw }
+            ?: RunEnvironmentObservation.Target.UNSPECIFIED
+    }
+
+    private fun selectDeclaredRunTarget() {
+        val root = projectRoot.absolutePath
+        val targets = RunEnvironmentObservation.Target.entries
+        AlertDialog.Builder(this).setTitle("Declare target · label only")
+            .setSingleChoiceItems(targets.map { it.name.lowercase().replace('_', ' ') }.toTypedArray(),
+                targets.indexOf(declaredRunTarget())) { dialog, index ->
+                getSharedPreferences("run_declared_target", MODE_PRIVATE).edit()
+                    .putString(root, targets[index].name).apply()
+                dialog.dismiss()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
     private fun editRunToolCapture() {
         val root = projectRoot.absolutePath
         val enabled = runToolCaptureEnabled()
         AlertDialog.Builder(this).setTitle("Tool capture for this project")
             .setMessage("Capture fixed system tool versions before each IDE task and attach the timestamped result to run history. " +
                 "This adds a short preflight. Project PATH, environment variables and command output are not recorded. " +
+                "The build target label is owner-declared and does not change or verify the command. " +
                 "Currently ${if (enabled) "enabled" else "disabled"}.")
             .setNegativeButton("Cancel", null)
+            .setNeutralButton("Build target") { _, _ -> selectDeclaredRunTarget() }
             .setPositiveButton(if (enabled) "Disable" else "Enable") { _, _ ->
                 getSharedPreferences("run_tool_capture", MODE_PRIVATE).edit().putBoolean(root, !enabled).apply()
             }.show()
     }
 
     private fun captureBeforeRun(callback: (RunEnvironmentObservation.Sample?) -> Unit) {
+        val target = declaredRunTarget()
         environmentRunner?.close()
         val runner = ProjectCommandRunner(env, projectRoot)
         environmentRunner = runner
@@ -4951,7 +4973,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     runner.close()
                     progress.dismiss()
                     if (!isFinishing && !isDestroyed) callback(if (exitCode == 0 && error == null && !overflow)
-                        RunEnvironmentObservation.parse(output.toString(), System.currentTimeMillis()) else null)
+                        RunEnvironmentObservation.parse(output.toString(), System.currentTimeMillis())?.copy(target = target) else null)
                 }
             })
     }
@@ -5859,6 +5881,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun captureRunEnvironment(entry: TaskHistoryEntry) {
         environmentRunner?.close()
         val root = projectRoot.absolutePath
+        val target = declaredRunTarget()
         val runner = ProjectCommandRunner(env, projectRoot)
         environmentRunner = runner
         val progress = AlertDialog.Builder(this).setTitle("Checking system tool versions")
@@ -5885,7 +5908,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     progress.dismiss()
                     if (isFinishing || isDestroyed || projectRoot.absolutePath != root) return
                     val sample = if (exitCode == 0 && error == null && !overflow)
-                        RunEnvironmentObservation.parse(output.toString(), System.currentTimeMillis()) else null
+                        RunEnvironmentObservation.parse(output.toString(), System.currentTimeMillis())?.copy(target = target) else null
                     val index = taskHistory.indexOf(entry)
                     if (sample == null || index < 0) {
                         Toast.makeText(this@ProjectIdeActivity, "Tool observation unavailable or run changed.", Toast.LENGTH_LONG).show()
