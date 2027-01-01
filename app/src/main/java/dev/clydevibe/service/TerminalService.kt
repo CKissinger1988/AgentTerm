@@ -89,6 +89,13 @@ class TerminalService : Service(), TerminalSession.Listener {
                     collect(it.id, it.taskUpdatedAtMs, it.taskState, false)
                 }
             }
+            if (TaskAttentionPolicy.Event.DECISION in settings.events) {
+                dev.clydevibe.term.TaskInboxStore.load(this)?.filter {
+                    TaskAttentionPolicy.awaitsDecision(it.state)
+                }?.forEach {
+                    keys.add("inbox:${it.id}:${it.updatedAt}:${TaskAttentionPolicy.Event.DECISION.name}")
+                }
+            }
             val clock = java.util.Calendar.getInstance()
             val minute = clock.get(java.util.Calendar.HOUR_OF_DAY) * 60 + clock.get(java.util.Calendar.MINUTE)
             // Create the second channel only after explicit opt-in.
@@ -106,7 +113,7 @@ class TerminalService : Service(), TerminalSession.Listener {
                     .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
                 manager.notify(ATTENTION_ID, Notification.Builder(this, ATTENTION_CHANNEL)
                     .setSmallIcon(R.drawable.ic_stat_term).setContentTitle("ClydeVibe task review")
-                    .setContentText("Open Agent operations → Task board to review task metadata.")
+                    .setContentText("Open Agent operations to review task board or inbox.")
                     .setContentIntent(open).setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE)
                     .build())
             }
