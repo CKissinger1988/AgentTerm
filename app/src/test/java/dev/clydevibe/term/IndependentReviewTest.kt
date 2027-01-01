@@ -28,4 +28,16 @@ class IndependentReviewTest {
         assertTrue(removed.independentReviews.isEmpty())
         assertEquals(linked.criteria, removed.criteria)
     }
+    @Test fun artifactReviewIsBoundAndRemovedWithReceipt() {
+        val task = TaskInbox.create("Review patch", TaskInbox.Priority.NORMAL, 100)!!
+        val receipt = TaskArtifactReceipt.Receipt(TaskArtifactReceipt.Kind.PATCH, "session 1", "a".repeat(64), 12, 101)
+        val linked = TaskInbox.addArtifact(task, receipt)!!
+        val review = IndependentReview.Record(SessionKind.CODEX, SessionKind.CLAUDE, receipt.digest,
+            IndependentReview.Verdict.AGREES, "Checked patch", "Matches summary", 102)
+        val reviewed = TaskInbox.addIndependentReview(linked, review)!!
+        assertEquals(reviewed, TaskInbox.decode(TaskInbox.encode(listOf(reviewed)))!!.single())
+        val removed = TaskInbox.removeArtifact(reviewed, receipt, 103)!!
+        assertTrue(removed.independentReviews.isEmpty())
+        assertNull(TaskInbox.addIndependentReview(task, review))
+    }
 }

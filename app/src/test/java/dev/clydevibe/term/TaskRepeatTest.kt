@@ -6,6 +6,40 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TaskRepeatTest {
+    @Test fun weeklyCalendarRepeatAcrossFallBack() {
+        val zone = ZoneId.of("America/New_York")
+        val start = ZonedDateTime.of(2027, 11, 1, 9, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val next = TaskRepeat.next(start, TaskRepeat.Interval.WEEKLY, zone)!!
+        assertEquals(169 * 3600000L, next - start)
+        assertEquals(9, java.time.Instant.ofEpochMilli(next).atZone(zone).hour)
+    }
+
+    @Test fun invalidAndOverflowingTimesAreRejected() {
+        val zone = ZoneId.of("UTC")
+        assertNull(TaskRepeat.next(0, TaskRepeat.Interval.DAILY, zone))
+        assertNull(TaskRepeat.next(Long.MAX_VALUE, TaskRepeat.Interval.WEEKLY, zone))
+        val entry = TaskInbox.create("Review tests", TaskInbox.Priority.NORMAL, 100)!!
+        val scheduled = TaskInbox.changeSchedule(entry, TaskWorkWindow.Schedule(253402300799999L), 110)!!
+        val complete = TaskInbox.complete(scheduled, 150)!!
+        assertNull(TaskRepeat.create(complete, scheduled.schedule.earliest!!, TaskRepeat.Interval.DAILY, zone, 200))
+    }
+
+    @Test fun repeatedAdvanceOnlyConsumesCompletedRules() {
+        val zone = ZoneId.of("UTC")
+        val entry = TaskInbox.create("Review tests", TaskInbox.Priority.NORMAL, 100)!!
+        val scheduled = TaskInbox.changeSchedule(entry, TaskWorkWindow.Schedule(1000, 2000, 3000), 110)!!
+            .copy(repeat = TaskRepeat.Interval.WEEKLY)
+        assertEquals(listOf(scheduled), TaskRepeat.advance(listOf(scheduled), 200, zone))
+        val completed = TaskInbox.complete(scheduled, 150)!!
+        val advanced = TaskRepeat.advance(listOf(completed), 200, zone)
+        val next = advanced.last()
+        val week = 7 * 86400000L
+        assertEquals(TaskWorkWindow.Schedule(1000 + week, 2000 + week, 3000 + week), next.schedule)
+        assertNotEquals(completed.id, next.id)
+        assertEquals(advanced, TaskRepeat.advance(advanced, 201, zone))
+        assertEquals(advanced, TaskRepeat.advance(advanced, 202, zone))
+    }
+
     @Test fun calendarDayPreservesLocalTimeAcrossDst() {
         val zone = ZoneId.of("America/New_York")
         val start = ZonedDateTime.of(2027, 3, 13, 9, 0, 0, 0, zone).toInstant().toEpochMilli()

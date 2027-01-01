@@ -310,6 +310,10 @@ One agent at a time. Preserve all existing functionality and complete every mand
 - Branch feature/receipt-ui includes delegated bounded stream verification and focused tests. The receipt viewer lets the owner select a file and compare its size and SHA-256 without retaining file contents. Source identity remains owner-reported.
 - Android CI required.
 
+## Artifact review binding
+- Branch feature/artifact-review follows #418. Independent review records may now bind selected artifact fingerprints as well as runner evidence. Removing an artifact clears dependent reviews unless the same fingerprint remains linked as runner evidence. Tests cover binding, persistence and removal.
+- Android CI required.
+
 ## Handoff procedure
 
 Before editing, inspect git status, worktrees, remote state, active claims and this document. Record exact branch/commit, PR and CI states, changes, checks, limitations and next action at each milestone. Never store credentials, private screen content or raw transcripts. Quota hints cannot authorize automatic prompt submission or retries. Verify optional provider package provenance and ARM64 compatibility before expanding provisioning.
