@@ -1,6 +1,7 @@
 package dev.clydevibe.term
 
 import dev.clydevibe.env.SessionKind
+import dev.clydevibe.ui.RunEnvironmentObservation
 
 /** Local observations only. Unknown remote/provider facts never manufacture readiness. */
 internal object TaskReadiness {
@@ -10,7 +11,9 @@ internal object TaskReadiness {
                            val remoteProject: String?, val remoteReview: Boolean = false)
     data class Report(val at: Long, val destination: Destination, val git: HandoffGitSnapshot?,
                       val availableBytes: Long?, val networkValidated: Boolean?,
-                      val provider: ProviderLocalStatus.Entry?)
+                      val provider: ProviderLocalStatus.Entry?,
+                      val requiredTools: Set<String> = emptySet(),
+                      val toolPath: Map<String, Boolean?>? = null)
 
     fun current(report: Report, destination: Destination, now: Long): Boolean =
         report.destination == destination && destination.pid > 0 && report.at > 0 &&
@@ -34,7 +37,19 @@ internal object TaskReadiness {
             !report.provider.found -> "Not found in local inventory"
             else -> "Found · ${report.provider.architecture.label} · version ${report.provider.packageVersion ?: "unknown"}"
         })
-        appendLine("Required project tools, provider sign-in, quota, model and service reachability: unknown; verify in CLI.")
+        val required = RunEnvironmentObservation.tools.filter { it in report.requiredTools }
+        if (remote) appendLine("Required project tools: remote state unknown.")
+        else if (required.isEmpty()) appendLine("Required project tools: none configured for the resolved local directory, or directory unavailable.")
+        else {
+            appendLine("Configured required tools (local command PATH):")
+            required.forEach { tool ->
+                appendLine("• $tool: " + when (report.toolPath?.get(tool)) {
+                    true -> "Found"; false -> "Missing"; null -> "Unknown"
+                })
+            }
+            appendLine("The active CLI PATH may differ. Presence does not verify executable behavior.")
+        }
+        appendLine("Provider sign-in, quota, model and service reachability: unknown; verify in CLI.")
         append("These are advisory, point-in-time checks, not dispatch authorization or proof of a clean worktree.")
     }
 }
