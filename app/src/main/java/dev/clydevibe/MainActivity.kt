@@ -106,6 +106,7 @@ import dev.clydevibe.obd.CalibrationWorkbenchActivity
 import dev.clydevibe.voice.HeyClydeWakeService
 import dev.clydevibe.voice.VoiceCommandRouter
 import dev.clydevibe.voice.VoiceRecognitionSettings
+import dev.clydevibe.voice.OnDeviceModelReadiness
 import dev.clydevibe.voice.OnDeviceDictation
 import dev.clydevibe.voice.VoiceFeedback
 
@@ -128,6 +129,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     private val localDictation = OnDeviceDictation(this)
+    private val modelReadiness = OnDeviceModelReadiness(this)
 
     private data class GitOperation(
         val session: TerminalSession,
@@ -820,6 +822,14 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             isChecked = current.onDeviceOnlyDictation
         }
         content.addView(strictDictation)
+        content.addView(Button(this).apply {
+            text = "Check on-device model readiness"
+            setOnClickListener {
+                val tag = VoiceRecognitionSettings.normalizeLanguageTag(language.text.toString())
+                if (tag == null) language.error = "Enter a valid language tag."
+                else modelReadiness.show(VoiceRecognitionSettings.effectiveLanguage(current.copy(languageTag = tag)))
+            }
+        })
         content.addView(label("Voice commands use English phrases. Other supported recognition languages can be used for dictation. Strict dictation requires Android 12+ and an installed on-device model. Saving changes stops an active wake listener; enable it again when ready."))
         VoiceRecognitionSettings.lastWakeError(this)?.let { content.addView(label("Last wake issue: $it")) }
         val dialog = AlertDialog.Builder(this)
@@ -1295,6 +1305,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         externalReviewDialog = null
         pendingExternalCommand = null
         pendingExternalVoice = null
+        modelReadiness.cancel()
         localDictation.cancel()
         service?.let {
             // A replacement Activity may already be bound after configuration recreation.
