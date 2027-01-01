@@ -66,6 +66,7 @@ import dev.clydevibe.term.TaskInbox
 import dev.clydevibe.term.TaskWorkWindow
 import dev.clydevibe.term.TaskOverrideHistory
 import dev.clydevibe.term.TaskDecisionLog
+import dev.clydevibe.term.PortableTaskMetadata
 import dev.clydevibe.term.TaskInboxStore
 import dev.clydevibe.term.TaskAcceptance
 import dev.clydevibe.term.TerminalBookmarkRules
@@ -106,6 +107,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         const val REQUEST_DICTATION_MICROPHONE = 9
         const val REQUEST_EXPORT_WORKSPACE = 10
         const val REQUEST_IMPORT_WORKSPACE = 11
+        const val REQUEST_EXPORT_TASKS = 12
+        const val REQUEST_IMPORT_TASKS = 13
     }
 
     private val localDictation = OnDeviceDictation(this)
@@ -154,6 +157,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var pendingAppUpdateUrl: String? = null
     private var pendingTranscriptExport: String? = null
     private var pendingWorkspaceExport: String? = null
+    private data class TaskExport(val entries: List<TaskInbox.Entry>, val payload: String)
+    private var pendingTaskExport: TaskExport? = null
     private var suppressAutoOpen = false
     private var isDesktopLayout = false
     private var pendingGitOperation: GitOperation? = null
@@ -518,6 +523,45 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     if (!stopped) resumeHeyClydeListener()
                 } else resumeHeyClydeListener()
             } else resumeHeyClydeListener()
+            return
+        }
+        if (requestCode == REQUEST_EXPORT_TASKS) {
+            val reviewed = pendingTaskExport
+            pendingTaskExport = null
+            val destination = data?.data
+            if (resultCode == RESULT_OK && destination != null) {
+                if (reviewed == null || TaskInboxStore.load(this) != reviewed.entries) {
+                    Toast.makeText(this, "Export review expired or queue changed. No data was written.", Toast.LENGTH_LONG).show()
+                } else AlertDialog.Builder(this).setTitle("Write reviewed task metadata?")
+                    .setMessage("Destination: $destination\n\nThe selected document provider may store or sync this unencrypted data. Write the exact reviewed metadata? No project files or session credentials are included.")
+                    .setNegativeButton("Cancel", null).setPositiveButton("Write reviewed file") { _, _ ->
+                        if (TaskInboxStore.load(this) != reviewed.entries) {
+                            Toast.makeText(this, "Queue changed. No data was written.", Toast.LENGTH_LONG).show()
+                        } else Thread {
+                            val saved = runCatching {
+                                contentResolver.openOutputStream(destination, "wt")?.use {
+                                    it.write(reviewed.payload.toByteArray(Charsets.UTF_8))
+                                } ?: error("Document unavailable")
+                            }.isSuccess
+                            runOnUiThread {
+                                if (!isFinishing && !isDestroyed) Toast.makeText(this,
+                                    if (saved) "Reviewed task metadata exported." else "Export failed or incomplete; inspect the document before retrying.", Toast.LENGTH_LONG).show()
+                            }
+                        }.start()
+                    }.show()
+            }
+            return
+        }
+        if (requestCode == REQUEST_IMPORT_TASKS) {
+            val source = data?.data
+            if (resultCode == RESULT_OK && source != null) Thread {
+                val rows = runCatching { contentResolver.openInputStream(source)?.use(PortableTaskMetadata::read) }.getOrNull()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (rows == null) Toast.makeText(this, "Invalid or unsupported task metadata file.", Toast.LENGTH_LONG).show()
+                    else reviewImportedTasks(rows, source.toString())
+                }
+            }.start()
             return
         }
         if (requestCode == REQUEST_EXPORT_WORKSPACE) {
@@ -4659,6 +4703,82 @@ jobs:
             }.setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
     }
 
+    private fun taskMetadataReviewView(payload: String): ScrollView = ScrollView(this).apply {
+        addView(TextView(this@MainActivity).apply {
+            text = payload
+            setTextIsSelectable(true)
+            typeface = Typeface.MONOSPACE
+            setPadding((12 * dp).toInt(), (8 * dp).toInt(), (12 * dp).toInt(), (8 * dp).toInt())
+        })
+    }
+
+    private fun selectTaskExport(entries: List<TaskInbox.Entry>) {
+        if (pendingTaskExport != null) return
+        val eligible = entries.filter { it.state != TaskInbox.State.PREPARING }
+        if (eligible.isEmpty()) {
+            Toast.makeText(this, "No exportable requests.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val selected = BooleanArray(eligible.size)
+        AlertDialog.Builder(this).setTitle("Select up to 16 requests")
+            .setMultiChoiceItems(eligible.map { "${it.priority.name.lowercase()} · ${it.text.take(100)}" }.toTypedArray(), selected) { _, index, checked ->
+                selected[index] = checked
+            }.setNegativeButton("Back") { _, _ -> showTaskInbox() }
+            .setPositiveButton("Review selected tasks") { _, _ ->
+                val ids = eligible.indices.filter { selected[it] }.map { eligible[it].id }.toSet()
+                val notes = android.widget.CheckBox(this).apply { text = "Include private owner decision and constraint notes"; isChecked = false }
+                AlertDialog.Builder(this).setTitle("Portable metadata scope")
+                    .setMessage("Only selected requests, priority, schedule, prerequisite links and acceptance descriptions. Select every prerequisite. All imported requests will be queued again. No provider, run evidence, completion state, original identifiers, override history or project files.")
+                    .setView(notes).setNegativeButton("Back") { _, _ -> showTaskInbox() }
+                    .setPositiveButton("Preview exact file") { _, _ ->
+                        val rows = PortableTaskMetadata.select(entries, ids, notes.isChecked)
+                        val payload = rows?.let { runCatching { PortableTaskMetadata.encode(it) }.getOrNull() }
+                        if (payload == null || TaskInboxStore.load(this) != entries) {
+                            Toast.makeText(this, "Select 1–16 tasks including all prerequisites, within the file limit. Queue must be unchanged.", Toast.LENGTH_LONG).show()
+                            showTaskInbox()
+                        } else AlertDialog.Builder(this).setTitle("Review exact unencrypted export")
+                            .setView(taskMetadataReviewView(payload))
+                            .setNegativeButton("Back") { _, _ -> showTaskInbox() }
+                            .setPositiveButton("Choose destination") { _, _ ->
+                                pendingTaskExport = TaskExport(entries, payload)
+                                runCatching { startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                                    addCategory(Intent.CATEGORY_OPENABLE)
+                                    type = "application/json"
+                                    putExtra(Intent.EXTRA_TITLE, "clydevibe-tasks.json")
+                                }, REQUEST_EXPORT_TASKS) }.onFailure {
+                                    pendingTaskExport = null
+                                    Toast.makeText(this, "Document picker unavailable.", Toast.LENGTH_LONG).show()
+                                }
+                            }.show()
+                    }.show()
+            }.show()
+    }
+
+    private fun openTaskImport() {
+        runCatching { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+        }, REQUEST_IMPORT_TASKS) }.onFailure {
+            Toast.makeText(this, "Document picker unavailable.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun reviewImportedTasks(rows: List<PortableTaskMetadata.Row>, source: String) {
+        val existing = TaskInboxStore.load(this)
+        val payload = runCatching { PortableTaskMetadata.encode(rows) }.getOrNull()
+        if (existing == null || payload == null || existing.size + rows.size > TaskInbox.MAX_ITEMS) {
+            Toast.makeText(this, "Invalid queue, file or insufficient task capacity. Nothing imported.", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Review ${rows.size} new queued requests")
+            .setView(taskMetadataReviewView("Source: $source\n\nAll tasks get new local identities. No agent will start, no request will submit, and no prior review or completion is restored. Re-import creates another copy.\n\n$payload"))
+            .setNegativeButton("Cancel", null).setPositiveButton("Import into queue") { _, _ ->
+                val saved = TaskInboxStore.importQueued(this, existing, rows, System.currentTimeMillis())
+                Toast.makeText(this, if (saved) "New tasks imported into private queue." else "Queue changed or capacity exceeded; nothing imported.", Toast.LENGTH_LONG).show()
+                showTaskInbox()
+            }.show()
+    }
+
     private fun showTaskInbox() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -4678,6 +4798,17 @@ jobs:
         val dialog = AlertDialog.Builder(this).setTitle("Task inbox")
             .setView(ScrollView(this).apply { addView(panel) })
             .setPositiveButton("Back") { _, _ -> showAgentOperationsCenter() }.create()
+        panel.addView(Button(this).apply {
+            text = "Task portability"
+            isEnabled = entries != null
+            setOnClickListener {
+                dialog.dismiss()
+                AlertDialog.Builder(this@MainActivity).setTitle("Task metadata portability")
+                    .setItems(arrayOf("Export selected requests", "Import reviewed file")) { _, index ->
+                        if (index == 0) selectTaskExport(entries.orEmpty()) else openTaskImport()
+                    }.setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
+            }
+        })
         panel.addView(Button(this).apply {
             text = "New request"
             isEnabled = entries != null && entries.size < TaskInbox.MAX_ITEMS
