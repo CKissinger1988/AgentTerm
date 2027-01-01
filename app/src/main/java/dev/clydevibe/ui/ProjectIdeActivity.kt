@@ -1201,7 +1201,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     .setMessage("Device: $selectedSerial\nAPK: ${item.relativePath}\nPackage: $pkg\n" +
                         "SHA-256: ${item.fingerprint.sha256}\n\n" +
                         "Installs the exact reviewed APK on the selected device, requests its launcher, and captures the screen. " +
-                        "Existing app installation may be updated. No logcat is collected. Review the screenshot manually; this is not a release approval.")
+                        "Existing app installation may be updated. After success, a bounded logcat snapshot is saved separately; it is not diagnosis, UI acceptance, or release approval. " +
+                        "Review the screenshot manually; this is not a release approval.")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Run smoke test") { _, _ ->
                         runAndroidDeviceCommand("smoke", item.relativePath, pkg, selectedSerial, item.fingerprint.sha256,
@@ -1341,6 +1342,15 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             if (reportResult != null) runOnUiThread {
                 if (saveReleaseHistory(reportResult) && actionEpoch == deviceActionEpoch && !isFinishing && !isDestroyed) {
                     deviceOutput?.append("\n[Release Lab: recorded smoke report file: ${reportResult.outcome?.label}]")
+                }
+            }
+            val logcatCapture = resolveDeviceTestsCapture(lines, "Smoke logcat: ", SmokeLogcatEvidence.MAX_LOGCAT_BYTES)
+            val logcatEvaluation = SmokeLogcatEvidence.evaluate(
+                commandOutput, logcatCapture?.file, logcatCapture?.relativeProjectPath,
+            )
+            if (logcatEvaluation?.verified == true) runOnUiThread {
+                if (actionEpoch == deviceActionEpoch && !isFinishing && !isDestroyed) {
+                    deviceOutput?.append("\n[Smoke: bounded logcat snapshot verified; not diagnosis or hardware acceptance]")
                 }
             }
         }.start()
