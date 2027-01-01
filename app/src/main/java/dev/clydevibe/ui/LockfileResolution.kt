@@ -41,7 +41,20 @@ internal object LockfileResolution {
         BUN("Bun", "package.json", "bun.lock",
             "case \"\$(bun --version)\" in 1.[2-9].*|1.[1-9][0-9].*|[2-9].*) bun install --lockfile-only --ignore-scripts ;; " +
                 "*) echo 'Supported Bun versions: 1.2–1.99 or 2–9'; exit 2 ;; esac",
-            listOf("bunfig.toml", ".npmrc", "bun.lockb", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock"))
+            listOf("bunfig.toml", ".npmrc", "bun.lockb", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock")),
+        BUNDLER("Bundler", "Gemfile", "Gemfile.lock",
+            "BUNDLE_GEMFILE=\"\$PWD/Gemfile\" BUNDLE_LOCKFILE=\"\$PWD/Gemfile.lock\" bundle lock --lockfile=\"\$PWD/Gemfile.lock\"",
+            listOf(".bundle/config", "gems.rb", "gems.locked")),
+        SHARDS("Crystal Shards", "shard.yml", "shard.lock",
+            "shards lock", listOf("shard.override.yml")),
+        CONAN_PY("Conan (Python recipe)", "conanfile.py", "conan.lock",
+            "case \"\$(conan --version)\" in \"Conan version 2.\"*) conan lock create conanfile.py --lockfile-out=\"\$PWD/conan.lock\" ;; " +
+                "*) echo 'Conan 2.x required'; exit 2 ;; esac", listOf("conanfile.txt")),
+        CONAN_TXT("Conan (text recipe)", "conanfile.txt", "conan.lock",
+            "case \"\$(conan --version)\" in \"Conan version 2.\"*) conan lock create conanfile.txt --lockfile-out=\"\$PWD/conan.lock\" ;; " +
+                "*) echo 'Conan 2.x required'; exit 2 ;; esac", listOf("conanfile.py")),
+        TERRAFORM("Terraform providers", "main.tf", ".terraform.lock.hcl",
+            "terraform -chdir=\"\$PWD\" providers lock")
     }
 
     data class Snapshot(val root: String, val ecosystem: Ecosystem, val files: Map<String, String?>)
@@ -58,6 +71,9 @@ internal object LockfileResolution {
                 Ecosystem.BUN -> listOf("package.json", "bun.lock", "bun.lockb", "bunfig.toml")
                 Ecosystem.DENO -> listOf("deno.json", "deno.jsonc")
                 Ecosystem.GO -> listOf("go.mod", "go.work")
+                Ecosystem.BUNDLER -> listOf("Gemfile", "gems.rb")
+                Ecosystem.CONAN_PY, Ecosystem.CONAN_TXT -> listOf("conanfile.py", "conanfile.txt")
+                Ecosystem.TERRAFORM -> emptyList()
                 else -> listOf(ecosystem.manifest)
             }
             var parent = if (root == boundary) null else root.parentFile
@@ -67,10 +83,33 @@ internal object LockfileResolution {
                 parent = if (parent == boundary) null else parent.parentFile
             }
         }
-        val paths = listOf(ecosystem.manifest, ecosystem.lockfile) + ecosystem.config
+        val manifests = if (ecosystem == Ecosystem.TERRAFORM) {
+            // Terraform has no fixed manifest filename. Include each root .tf/.tf.json
+            // source under a bounded directory walk; do not follow aliases.
+            val candidates = mutableListOf<String>()
+            var entries = 0
+            Files.newDirectoryStream(root.toPath()).use { stream ->
+                for (entry in stream) {
+                    require(++entries <= 2000)
+                    val name = entry.fileName.toString()
+                    if (name.endsWith(".tf") || name.endsWith(".tf.json")) {
+                        require(name.matches(Regex("[A-Za-z0-9._-]{1,255}")) && candidates.size < 128)
+                        candidates += name
+                    }
+                }
+            }
+            candidates.sorted().also { require(it.isNotEmpty()) }
+        } else listOf(ecosystem.manifest)
+        val paths = manifests + ecosystem.lockfile + ecosystem.config
+        var totalTerraformBytes = 0L
         val files = paths.associateWith { relative ->
             val file = File(root, relative)
             require(file.canonicalFile == file.absoluteFile)
+            if (ecosystem == Ecosystem.TERRAFORM && Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                val size = Files.size(file.toPath())
+                require(size in 0..(32L * 1024 * 1024 - totalTerraformBytes))
+                totalTerraformBytes += size
+            }
             if (Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) null
             else if (Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) && Files.size(file.toPath()) == 0L) {
                 require(Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS).use { it.read() } == -1 &&
@@ -78,12 +117,14 @@ internal object LockfileResolution {
                 "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
             } else BoundedCaptureEvidence.digest(file, 16L * 1024 * 1024)
         }
-        require(files[ecosystem.manifest] != null)
+        require(manifests.all { files[it] != null })
         if (ecosystem == Ecosystem.NPM) require(ecosystem.config.drop(1).all { files[it] == null })
         if (ecosystem == Ecosystem.PNPM) require(ecosystem.config.drop(4).all { files[it] == null })
         if (ecosystem == Ecosystem.DENO) require(files["deno.jsonc"] == null)
         if (ecosystem == Ecosystem.YARN || ecosystem == Ecosystem.BUN) require(ecosystem.config.drop(2).all { files[it] == null })
         if (ecosystem == Ecosystem.POETRY || ecosystem == Ecosystem.PDM) require(ecosystem.config.takeLast(2).all { files[it] == null })
+        if (ecosystem == Ecosystem.BUNDLER) require(ecosystem.config.drop(1).all { files[it] == null })
+        if (ecosystem == Ecosystem.CONAN_PY || ecosystem == Ecosystem.CONAN_TXT) require(ecosystem.config.all { files[it] == null })
         Snapshot(root.path, ecosystem, files)
     }.getOrNull()
 
@@ -102,6 +143,10 @@ internal object LockfileResolution {
             Ecosystem.PIPENV -> "Pipenv may create a virtual environment and execute source metadata build backends. Project dotenv loading is disabled."
             Ecosystem.YARN -> "Yarn Modern update-lockfile skips linking and building packages. Project plugins and registry configuration can still execute code or affect resolution."
             Ecosystem.BUN -> "Bun 1.2+ generates a text lockfile without writing node_modules; package cache and network access may occur. Lifecycle scripts are disabled."
+            Ecosystem.BUNDLER -> "Bundler locks without installing gems. Gemfiles and gemspecs are executable Ruby; resolution may execute them and fetch metadata."
+            Ecosystem.SHARDS -> "Shards resolves the lock without installing dependencies; Git sources and cache or network access may be used."
+            Ecosystem.CONAN_PY, Ecosystem.CONAN_TXT -> "Conan 2 locks the dependency graph without building or installing binaries, but may fetch and execute Python recipes, using active profiles and settings."
+            Ecosystem.TERRAFORM -> "Terraform locks provider checksums, not module versions or infrastructure plans. It may contact registries and download provider data; initialized modules and CLI settings can affect resolution."
             else -> "The command requests lockfile generation without dependency installation or build scripts."
         })
         append("Project configuration and tool behavior can affect the result. Review resulting Git changes.")
@@ -110,7 +155,7 @@ internal object LockfileResolution {
     fun changes(before: Snapshot, after: Snapshot?): String {
         if (after == null || before.root != after.root || before.ecosystem != after.ecosystem)
             return "Post-run root file observations unavailable. Inspect Git changes manually."
-        val changed = before.files.keys.filter { before.files[it] != after.files[it] }
+        val changed = (before.files.keys + after.files.keys).filter { before.files[it] != after.files[it] }
         return if (changed.isEmpty()) "No monitored root file fingerprints changed."
         else "Monitored root files changed: " + changed.joinToString()
     }
