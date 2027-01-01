@@ -314,6 +314,16 @@ One agent at a time. Preserve all existing functionality and complete every mand
 - Branch feature/artifact-review follows #418. Independent review records may now bind selected artifact fingerprints as well as runner evidence. Removing an artifact clears dependent reviews unless the same fingerprint remains linked as runner evidence. Tests cover binding, persistence and removal.
 - Android CI required.
 
+## Reviewed provider health events
+- #418 passed CI 53191321202 and merged as ab33ae880b0dd5f66e1217810fc2ab1dabf3cd29. #420 passed CI 53191476738 and merged as 68f9921a2b266efe1e0fb612ec55dfce6c6e8e96; #419 superseded.
+- Branch feature/health-summary records bounded health outcomes from explicitly reviewed handoff failure categories. No raw failure text or credentials are retained. These are owner-reviewed hints and do not verify live provider availability.
+- Android CI required.
+
+## Provider health summaries
+- #418 passed CI 53191321202 and merged as ab33ae880b0dd5f66e1217810fc2ab1dabf3cd29. #420 passed CI 53191476738 and merged as 68f9921a2b266efe1e0fb612ec55dfce6c6e8e96, including #419. #419 superseded.
+- Branch feature/health-summary records explicitly reviewed handoff failure categories and displays bounded owner-reported provider health with stale and unknown states. No raw failure text is stored. Live provider checks remain required.
+- Delegated focused policy tests included. Android CI required.
+
 ## Handoff procedure
 
 Before editing, inspect git status, worktrees, remote state, active claims and this document. Record exact branch/commit, PR and CI states, changes, checks, limitations and next action at each milestone. Never store credentials, private screen content or raw transcripts. Quota hints cannot authorize automatic prompt submission or retries. Verify optional provider package provenance and ARM64 compatibility before expanding provisioning.
