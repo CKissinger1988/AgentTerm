@@ -28,6 +28,7 @@ import dev.clydevibe.term.ProviderFailoverPolicy
 import dev.clydevibe.term.WorkspaceNamePolicy
 import dev.clydevibe.term.PendingProfileTransfer
 import dev.clydevibe.term.PortableWorkspaceProfiles
+import dev.clydevibe.term.WorkspaceProfileCompatibility
 import dev.clydevibe.term.AgentActivityJournal
 import dev.clydevibe.term.AgentTaskIdentity
 import dev.clydevibe.term.AgentTaskOwnership
@@ -455,11 +456,24 @@ class TerminalService : Service(), TerminalSession.Listener {
         })
     }
 
-    /** Append fresh, inactive launch profiles. Existing metadata and processes are untouched. */
-    internal fun importPortableWorkspace(entries: List<PortableWorkspaceProfiles.Entry>, workspace: String, project: String): Boolean {
-        if (!::env.isInitialized || PortableWorkspaceProfiles.encode(entries) == null ||
-            workspaceSummaries().none { it.name == workspace }) return false
-        val directory = SessionRecoveryPolicy.remoteProject(env.rootfs, project) ?: return false
+    internal fun previewPortableWorkspace(
+        entries: List<PortableWorkspaceProfiles.Entry>,
+        workspace: String,
+        project: String,
+    ): WorkspaceProfileCompatibility.Preview? {
+        if (!::env.isInitialized || workspaceSummaries().none { it.name == workspace }) return null
+        val installed = runCatching { env.isInstalled() }.getOrDefault(false)
+        return WorkspaceProfileCompatibility.inspect(entries, workspace, project, env.rootfs, installed)
+    }
+
+    /** Append fresh, inactive launch profiles after rechecking the displayed compatibility. */
+    internal fun importPortableWorkspace(
+        entries: List<PortableWorkspaceProfiles.Entry>,
+        reviewed: WorkspaceProfileCompatibility.Preview,
+    ): Boolean {
+        if (previewPortableWorkspace(entries, reviewed.workspace, reviewed.project) != reviewed) return false
+        val workspace = reviewed.workspace
+        val directory = reviewed.project
         val existing = workspacePrefs.getStringSet("session_profiles", emptySet()).orEmpty().toSet()
         val profiles = PortableWorkspaceProfiles.append(existing, entries, workspace, directory) ?: return false
         val names = savedWorkspaceNames().toMutableSet().apply { add(workspace) }

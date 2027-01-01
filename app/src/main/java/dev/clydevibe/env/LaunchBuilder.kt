@@ -12,7 +12,7 @@ object LaunchBuilder {
         return "[ -f /root/.clydevibe/setup.done ] || { echo 'Ubuntu setup incomplete. Open a shell to retry.'; exit 1; }; $command"
     }
 
-    private const val PATH = "/root/.opencode/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    internal const val PATH = "/root/.opencode/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
     /** Builds the proot command line that drops the user into a login shell inside the Ubuntu rootfs. */
     fun build(env: AppEnv, kind: SessionKind, workingDirectory: String = "/root", profileCommand: String? = null): LaunchSpec {

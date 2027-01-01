@@ -49,4 +49,12 @@ class PortableTaskMetadataTest {
         val decoded = PortableTaskMetadata.decode(PortableTaskMetadata.encode(rows))!!
         assertEquals(TaskRepeat.Interval.WEEKLY, PortableTaskMetadata.instantiate(decoded, 200)!!.single().repeat)
     }
+    @Test fun portableTemplateResetsApprovals() {
+        val entry = TaskInbox.create("Inspect", TaskInbox.Priority.NORMAL, 100)!!
+            .copy(template = TaskTemplates.Progress(TaskTemplates.Template.INSPECT, listOf(101)), updatedAt = 101)
+        val rows = PortableTaskMetadata.select(listOf(entry), setOf(entry.id), false)!!
+        val restored = PortableTaskMetadata.instantiate(PortableTaskMetadata.decode(PortableTaskMetadata.encode(rows))!!, 200)!!.single()
+        assertEquals(TaskTemplates.Template.INSPECT, restored.template!!.template)
+        assertTrue(restored.template!!.approved.isEmpty())
+    }
 }

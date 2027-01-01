@@ -666,7 +666,7 @@ Completed scheduled tasks support an explicit daily or weekly next-occurrence pr
 - Scheduled work windows that control when queued tasks may start, pause or retry. Show the next run time, allow manual override and require review before dispatching stale tasks.
 - Deadline and priority tracking with clear blocked and at-risk states. Do not infer deadlines or silently change priority.
 - Cross-device sync for explicitly selected task metadata. Keep project files and credentials local unless the owner explicitly includes them. Show destination and export contents before sync.
-- Workspace profiles that save layout, preferred agents, failover order and project-specific tool settings, with preview and compatibility checks before applying.
+- Workspace profiles that save layout, preferred agents, failover order and project-specific tool settings, with preview and compatibility checks before applying. Portable terminal-profile imports now preview destination and local runtime, shell, setup and executable availability before writing inactive records. SSH profiles require separate reconnect review. Layout, preferred agents, failover order and project-specific settings remain required.
 - Chronological session handoff timeline for agent switches, checkpoints, retries and owner decisions, linked to existing activity evidence.
 - Recovery drill that restores a selected checkpoint into an isolated preview session without modifying the active workspace or replaying commands.
 - Accessibility review for DeX controls, task status and handoff dialogs, including keyboard navigation, screen-reader labels, focus order, contrast and larger text.
