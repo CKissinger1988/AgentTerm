@@ -89,7 +89,7 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: bounded Git handoff preflight
 
-- PR #380, branch feature/handoff-git-preflight follows #379; exact head b6ad2050747829d6922c064e64a76bd8c651738d, CI 53103868355 in progress. Claim: MainActivity.kt, ProviderFailoverState.kt, AppEnv.kt, RootfsConfigurator.kt, HandoffGitSnapshot.kt, new bundled Python helper and host/unit tests, roadmap and this handoff.
+- PR #380, branch feature/handoff-git-preflight follows #379; exact head b6ad2050747829d6922c064e64a76bd8c651738d, CI 53103868355 passed; merged 3c0d33a7693c6065786e2d5b382bb59f6a2b8f58 after exact merge-tree b610e02f46b16198ba3ac116da78dca0cbd3f491 check. Released claim: MainActivity.kt, ProviderFailoverState.kt, AppEnv.kt, RootfsConfigurator.kt, HandoffGitSnapshot.kt, new bundled Python helper and host/unit tests, roadmap and this handoff.
 - Owner-triggered handoff preview captures read-only Git HEAD, changed-path count and bounded status/unstaged-combined/staged diff fingerprints in the configured project directory. No raw project paths or diff contents emitted or retained. Git helper disables optional locks, filesystem monitor, external diff/textconv and global/system settings; bounds output and subprocess time. Runtime revision 14 refreshes the bundled helper without replacing Ubuntu.
 - Checkpoint history stores capture metadata bound to the exact task revision; copied to reviewed recipient. Preview compares retained snapshot and reports running sessions and tracked owners. Explicit open rechecks snapshot and session/owner state, refuses changed state or expired revision. Non-Git/unavailable capture can only proceed via explicit Open unverified confirmation; it is never represented as verified. Does not prove untracked contents, submodule internals, actual CLI CWD or atomic worktree state.
 - Three host Git fixture tests passed; added to shell helper suite. Focused Kotlin parser/retention tests and diff check added; exact CI and PRoot runtime acceptance required. Additional worktree recovery snapshots and restore drills remain required.
@@ -102,9 +102,16 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: private offline task inbox
 
-- Branch feature/task-inbox follows #381. Claim: MainActivity.kt, TaskInbox.kt and focused tests, roadmap and this handoff.
+- PR #382, branch feature/task-inbox follows #381; exact head 871d1a865cc37c1376d3fb3478c81bcc3c828b04, CI 53104404048 in progress. Claim: MainActivity.kt, TaskInbox.kt and focused tests, roadmap and this handoff.
 - A bounded 64-request local inbox supports owner creation, editing, manual priority, review and discard. Displays Android network validation while visible, queued age, and preparation state; never auto-dispatches upon network change. User chooses a running agent, reviews exact one-line request, then explicitly pastes without Enter or changing clipboard. Provider connectivity remains unknown. Local PTY transport receipt distinguishes prepared, unconfirmed and interrupted; persist preparation state before writing, never auto-replay, require explicit warning/requeue. No task assigned or claimed until user acts.
 - Reject recognized credentials/control characters and oversized requests; preserve malformed stored queue rather than silently overwrite. Private device preferences only; no sync or provider calls. Unit tests cover exact attempt transition, interruption, retry, malformed data and bounded validation. Diff check passed; exact CI required. Deadline scheduling, background connectivity notification, actual submitted-task receipts and cross-device intake remain required.
+
+## Roadmap implementation: task dependencies, visible graph and overrides
+
+- Branch feature/task-dependency-graph follows #382. Claim: TaskInbox.kt, MainActivity.kt, TaskDependencyGraphTest.kt, roadmap and this handoff.
+- Owner can assign prerequisites to queued tasks. Inbox renders upstream/downstream relations, owner-reported prerequisite completion and blocked reasons. Graph validation rejects cycles, self/missing IDs, duplicate IDs and deletion of still-referenced prerequisite tasks. Existing queue records migrate with no dependencies.
+- Preparation requires exact currently reviewed blockers. An incomplete prerequisite is refused unless the owner supplies a bounded nonsecret override reason and reviews the destination and request. Persist decision/attempt/time/blocked IDs before PTY paste, revalidate latest queue, and retain last override as history, not authorization to replay. Explicit completion records owner declaration only; actual artifact evidence-linked completion remains required.
+- Deterministic tests cover cycles, dangling dependencies, blocked preparation, exact override, changed readiness, retained decision and migration. Diff check passed; exact CI required. Future graph visualization, multiple historical override records and task evidence attachment remain required.
 
 ## Handoff procedure
 
