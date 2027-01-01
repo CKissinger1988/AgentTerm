@@ -412,6 +412,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Audit hardening:** reject duplicate or contradictory smoke report statuses, bound capture reads and digests during reading, and reject unknown release evidence sources instead of interpreting them as owner attestations. This only validates existing captured evidence offline.
 
+**Runtime and updater audit:** HTTPS-only bounded downloads reject incomplete known-length bodies, isolate staging files, atomically promote completed transfers and retain an existing destination on transfer failure. Metadata limit 8 MiB and payload limit 2 GiB. Existing Ubuntu checksum and APK signing/version checks remain required.
+
 **Remaining:** additional authorized automated trigger policies beyond reminder-only standalone build, test, and task outcomes, and automatic capture for richer smoke/test workflows.
 
 ### Phase 9 — Remote development

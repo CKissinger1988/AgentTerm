@@ -96,7 +96,7 @@ object AppUpdateManager {
                 // Android may reclaim the cache; otherwise age out old update files.
                 val cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
                 context.cacheDir.listFiles()?.filter { it.name.startsWith("ClydeVibe-update-") &&
-                    (it.name.endsWith(".apk") || it.name.endsWith(".apk.part")) &&
+                    (it.name.endsWith(".apk") || it.name.endsWith(".part")) &&
                     it.lastModified() in 1L until cutoff }?.forEach { it.delete() }
             }
         }, "clydevibe-app-update-download").start()

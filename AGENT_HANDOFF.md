@@ -34,7 +34,7 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Profile instruction file audit
 
-- PR #371, branch fix/profile-instruction-files follows #370; exact remote head 2add2573c6381bdebacd4b7d1b5cbf3be9baf230, CI 53101887067 in progress. Claim: MainActivity.kt, AppEnv.kt, RootfsConfigurator.kt, clydevibe-profile-instructions.py, test_profile_instructions.py, tools/test-scripts.sh, README, roadmap and this handoff.
+- PR #371, branch fix/profile-instruction-files follows #370; exact remote head 2add2573c6381bdebacd4b7d1b5cbf3be9baf230, CI 53101887067 passed, merged a998999719a48e43b4ea06b00f94faff05186aa2 with exact tree 26ee56a234ee695a22ad5e4b35ebc7edfc918071 verified on main. Released claim: MainActivity.kt, AppEnv.kt, RootfsConfigurator.kt, clydevibe-profile-instructions.py, test_profile_instructions.py, tools/test-scripts.sh, README, roadmap and this handoff.
 - Found profile launch could truncate user content after an unmatched managed instruction marker, follow a linked metadata directory/file, and continue after a failed edit. Replace the shell redirections with a bounded Python helper that validates complete marker pairs in all files, uses no-follow directory handles and regular-file checks, stages sibling temporary files and revalidates originals before atomic replacement, retains user bytes and modes outside only the managed block, and stops launch on failure. Managed runtime revision 13 refreshes helper without replacing Ubuntu. Correct README Grok model argument claim.
 - Four focused host tests pass (user-content retention, repeated launch, malformed marker, linked directory/file, reserved marker). Entire local shell helper suite passed, including these four focused tests. Exact Android CI remains required. Device runtime compatibility has not been demonstrated. Keep prior PR merges in tested parent order.
 
@@ -53,9 +53,15 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Release evidence reliability audit
 
-- Branch fix/release-evidence-validation follows #373. Claim: SmokeReportEvidence.kt, SmokeLogcatEvidence.kt, BoundedCaptureEvidence.kt, ReleaseLabHistory.kt and focused tests, roadmap and this handoff.
+- PR #374, branch fix/release-evidence-validation follows #373; exact head 705133f3dc53e3db657169514b7784acd684fcc0, CI 53102647363 in progress. Claim: SmokeReportEvidence.kt, SmokeLogcatEvidence.kt, BoundedCaptureEvidence.kt, ReleaseLabHistory.kt and focused tests, roadmap and this handoff.
 - Report parser counted only affirmative status lines, allowing contradictory failure lines to be ignored. Count all status fields, reject duplicates, and preserve failed statuses. Bound report reads and screenshot/log snapshot hashing throughout the read, reject linked/changed/nonregular captures and require stable size and modification metadata. Unknown evidence source cannot be silently converted to manual owner attestation; older records lacking a source remain readable.
 - No new device or log capture actions; only previously implemented offline evidence validation. Local diff check passed; exact Android CI required.
+
+## Runtime download audit
+
+- Branch fix/download-integrity follows #374. Claim: Downloader.kt, DownloaderTest.kt, Installer.kt, AppUpdateManager.kt, roadmap and this handoff.
+- Shared downloader previously published short bodies even with a known content length, wrote into a predictable shared partial path, deleted the destination before promotion, and left partial data on errors. Use HTTPS-only requests including redirects, explicit identity encoding, bounded metadata (8 MiB) and binary payloads (2 GiB), exact known length, unique sibling staging and atomic replacement. Failed transfers clean their own partial and preserve an existing destination. Age out abandoned partials. Existing Ubuntu checksum and APK package/version/signer verification remain unchanged.
+- Focused stream tests cover known/unknown lengths, short/oversized/empty payloads and final progress. Diff check passed; exact CI, actual network and Android runtime acceptance remain required.
 
 ## Handoff procedure
 
