@@ -11,7 +11,24 @@ internal object AgentActivityJournal {
         STARTED("Session started"), RESTORED("Fresh process restored"),
         TASK_UPDATED("Task metadata updated"), WORKSPACE_MOVED("Workspace changed"),
         EXITED("Session exited"), CLOSED("Session closed"),
-        RECOVERY_FAILED("Recovery launch failed")
+        RECOVERY_FAILED("Recovery launch failed"),
+        CHECKPOINT_SAVED("Owner checkpoint preview saved"), CHECKPOINT_CLEARED("Owner cleared checkpoint"),
+        HANDOFF_APPROVED("Owner approved handoff launch"), HANDOFF_FAILED("Handoff tab launch failed"),
+        HANDOFF_OPENED("Handoff tab created"), HANDOFF_RECEIVED("Handoff task linked for review"),
+        COOLDOWN_RECORDED("Owner-reviewed quota cooldown recorded")
+    }
+
+    data class TaskLink(
+        val revisionId: String,
+        val lineageId: String,
+        val peer: SessionKind? = null,
+        val reviewedFailure: ProviderFailoverPolicy.FailureClass? = null,
+    )
+
+    private fun validLink(link: TaskLink?): TaskLink? = link?.takeIf {
+        AgentTaskIdentity.validLineage(it.revisionId) != null &&
+            AgentTaskIdentity.validLineage(it.lineageId) != null &&
+            (it.peer == null || isAgent(it.peer))
     }
 
     data class Event(
@@ -27,6 +44,7 @@ internal object AgentActivityJournal {
         val processRunning: Boolean? = null,
         /** Linux `/proc/<pid>/stat` starttime in clock ticks after boot; not wall-clock time. */
         val processStartTicks: Long? = null,
+        val taskLink: TaskLink? = null,
     )
 
     fun isAgent(kind: SessionKind): Boolean = when (kind) {
@@ -44,6 +62,7 @@ internal object AgentActivityJournal {
             processId = processId,
             processRunning = event.processRunning.takeIf { processId != null },
             processStartTicks = processStartTicks,
+            taskLink = validLink(event.taskLink),
         )
         return (listOf(sanitized) + history).take(MAX_EVENTS)
     }
@@ -52,15 +71,16 @@ internal object AgentActivityJournal {
     fun filter(history: List<Event>, kind: SessionKind?, type: Type?, identity: String): List<Event> {
         val query = identity.trim().removePrefix("#")
         return history.filter { event ->
-            (kind == null || event.kind == kind) && (type == null || event.type == type) &&
+            (kind == null || event.kind == kind || event.taskLink?.peer == kind) && (type == null || event.type == type) &&
                 (query.isEmpty() || event.sessionId?.toString() == query ||
-                    event.profileId?.startsWith(query, ignoreCase = true) == true)
+                    event.profileId?.startsWith(query, ignoreCase = true) == true ||
+                    event.taskLink?.lineageId == query || event.taskLink?.revisionId == query)
         }
     }
 
     /** Fixed-field encoding keeps malformed records isolated and excludes free-form text. */
     fun encode(events: List<Event>): String = events.take(MAX_EVENTS).joinToString("\n") { event ->
-        listOf(event.atMs.toString(), event.kind.name, event.type.name,
+        val base = listOf(event.atMs.toString(), event.kind.name, event.type.name,
             event.sessionId?.toString() ?: "-",
             event.profileId?.takeIf { profilePattern.matches(it) } ?: "-",
             event.taskState?.name ?: "-", event.exitCode?.toString() ?: "-",
@@ -68,13 +88,16 @@ internal object AgentActivityJournal {
             event.processId?.takeIf { it > 0 }?.toString() ?: "-",
             when (event.processRunning) { true -> "1"; false -> "0"; null -> "-" },
             event.processStartTicks?.takeIf { it > 0L && (event.processId ?: 0) > 0 }?.toString() ?: "-",
-        ).joinToString("\t")
+        )
+        val link = validLink(event.taskLink)
+        (if (link == null) base else base + listOf(link.revisionId, link.lineageId,
+            link.peer?.name ?: "-", link.reviewedFailure?.name ?: "-")).joinToString("\t")
     }
 
     fun decode(text: String): List<Event> = text.lineSequence().take(MAX_EVENTS).mapNotNull { line ->
         runCatching {
             val fields = line.split('\t')
-            require(fields.size == 8 || fields.size == 10 || fields.size == 11)
+            require(fields.size == 8 || fields.size == 10 || fields.size == 11 || fields.size == 15)
             val time = fields[0].toLong()
             val kind = SessionKind.valueOf(fields[1])
             val type = Type.valueOf(fields[2])
@@ -93,12 +116,17 @@ internal object AgentActivityJournal {
                 "0" -> false
                 else -> error("process state")
             } else null
-            val processStartTicks = if (fields.size == 11) {
+            val processStartTicks = if (fields.size >= 11) {
                 fields[10].takeUnless { it == "-" }?.toLong()?.also { require(it > 0L) }
             } else null
             require(processRunning == null || processId != null)
             require(processStartTicks == null || processId != null)
-            Event(time, kind, type, sessionId, profile, state, exit, runtime, processId, processRunning, processStartTicks)
+            val link = if (fields.size == 15) {
+                val peer = fields[13].takeUnless { it == "-" }?.let(SessionKind::valueOf)
+                val failure = fields[14].takeUnless { it == "-" }?.let(ProviderFailoverPolicy.FailureClass::valueOf)
+                requireNotNull(validLink(TaskLink(fields[11], fields[12], peer, failure)))
+            } else null
+            Event(time, kind, type, sessionId, profile, state, exit, runtime, processId, processRunning, processStartTicks, link)
         }.getOrNull()
     }.toList()
 }

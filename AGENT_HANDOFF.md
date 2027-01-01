@@ -216,8 +216,15 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Integration correction: shared-text task intake
 
-- Branch fix/task-intake-build incorporates #396–398 and corrects their shared-text intake compilation failure (Kotlin local text shadows Button.text). The label now explicitly targets the Button; the exact incoming text remains captured by the listener.
+- PR #399, branch fix/task-intake-build, exact head 6c12f9288aabf147331d554da0974ccdec925969, incorporates #396–398 and corrects their shared-text intake compilation failure (Kotlin local text shadows Button.text). The label now explicitly targets the Button; the exact incoming text remains captured by the listener.
 - #395 passed and merged independently. Merge this corrected stack only if its exact complete tree passes Android CI; then close superseded #396–398 with references, preserving all their commits and features. No device acceptance claimed.
+
+## Roadmap implementation: linked handoff activity timeline
+
+- Branch feature/handoff-timeline follows #399. Claim: AgentActivityJournal.kt, TerminalService.kt, MainActivity.kt, focused tests, roadmap and handoff.
+- Existing bounded private metadata activity journal records newly saved previews, explicit launch approval, launch failure/creation, linked destination review, quota cooldown decision and exact checkpoint clear, with task revision, lineage, peer provider and optional owner-reviewed failure category. Updated tracked task revisions also link to lineage. Existing 8/10/11-field events remain readable; linked rows use validated optional fields without storing notes, paths, commands, prompt or terminal text.
+- Existing activity screen filters by either provider, exact task revision/lineage, session number or profile prefix and shows newest recorded events. It distinguishes reviewed failure category from proof of provider health and tab creation from actual execution. Older attempts have no fabricated timestamps. Clear checkpoint now compares exact retained checkpoint contents as well as task identity before deletion.
+- Added round-trip, lineage/peer filtering and malformed link tests; existing legacy journal tests retained. Diff check passed; exact CI required. No provider-reported success/usage, inbox decision cross-link, persistent checkpoint version history, separate independent reviewer or device acceptance claimed.
 
 ## Handoff procedure
 
