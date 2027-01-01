@@ -65,13 +65,13 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: synthetic failover rehearsal
 
-- PR #376, branch feature/failover-rehearsal follows #375; exact head d8a1fe491979ef312b3710ca32eb94391c5ba6e7, CI 53102935613 in progress. Claim: MainActivity.kt, ProviderFailoverSimulation.kt, focused test, roadmap and this handoff.
+- PR #376, branch feature/failover-rehearsal follows #375; exact head d8a1fe491979ef312b3710ca32eb94391c5ba6e7, CI 53102935613 passed, merged 8dd22ddfc582e72f11ca3a0792bbabe6da82d4e4 with exact tree b2d313e8d13ae03a261397f45d4f8c921203af63 verified on main. Released claim: MainActivity.kt, ProviderFailoverSimulation.kt, focused test, roadmap and this handoff.
 - Phase 16 implementation resumes with a read-only failover simulation from Agent Operations Center. It uses the actual default failure classifier and routing rule with synthetic quota/authentication/network/provider/tool/task/unknown inputs, editable simulated pause/attempt/cooldown, and the configured provider order as read-only input. Shows the classification, simulated exclusions, candidate and reason; cannot submit prompts, launch sessions, read live terminal text, write settings or consume provider usage.
 - Deterministic tests cover all synthetic categories, pause, exclusions, exhaustion and invalid order. Diff check passed; exact Android CI and owner acceptance required. This does not implement real automatic switching. Continue the remaining Phase 15/16 provider and task operations, other roadmap phases and independent audit.
 
 ## Roadmap implementation: task health and shared task board
 
-- PR #377, branch feature/task-health-board follows #376; exact head 784b8b7b868edeb46f3498a053d3ac943114171d, CI 53103088621 in progress. Claim: MainActivity.kt, TerminalService.kt, AgentTaskHealth.kt and focused tests, roadmap and this handoff.
+- PR #377, branch feature/task-health-board follows #376; exact head 784b8b7b868edeb46f3498a053d3ac943114171d, CI 53103088621 passed; merged 8dca200be4a54c3bd70cfc3aa103021d9bbafe04 after exact merge-tree b6eb2ad7d30a761810521faad009804f898ae088 check. Released claim: MainActivity.kt, TerminalService.kt, AgentTaskHealth.kt and focused tests, roadmap and this handoff.
 - Agent Operations Center gains a task board spanning current and pending saved agent sessions, filters by owner-declared state/needs attention, navigates to existing running PTYs or the explicit recovery list, and displays assigned session, provider, workspace, task metadata age, exact-revision checkpoint age and retained attempted providers. It does not claim exclusive ownership or a complete handoff timeline.
 - Health classification distinguishes owner-declared states, unavailable processes, invalid timestamps and an old metadata update (30-minute review reminder), without treating terminal volume as progress or inferring quota/stalls from silence. Deterministic tests cover thresholds and clock rollback. Diff check passed; exact CI and hardware acceptance required. Actual progress evidence, explicit ownership claims, chronological handoff trail and automatic stall detection remain required.
 
@@ -83,9 +83,16 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: full owner-reviewed checkpoint fields
 
-- Branch feature/checkpoint-continuity follows #378. Claim: MainActivity.kt, ProviderFailoverState.kt and focused tests, roadmap and this handoff.
+- PR #379, branch feature/checkpoint-continuity follows #378; exact head c38fb5c1af678ba42b26f64ba5d86e74eea48177, CI 53103541301 in progress. Claim: MainActivity.kt, ProviderFailoverState.kt and focused tests, roadmap and this handoff.
 - Handoff editor exposes all six checkpoint fields (goal, owner directions, completed steps, changed-file notes, failure, next step). Empty optional fields are excluded, secret redaction and byte limits retained, and preview displays the exact retained fields before launch. On successful reviewed target creation, the checkpoint is privately copied to the recipient revision without refreshing its original age or submitting a prompt. View or clear a retained checkpoint via session menu.
 - Replace overwritten global checkpoint record with bounded 32-revision history; migrate prior format, reject duplicate identities, keep exact revision and age constraints. Task board reads matching checkpoints across all retained tasks. Tests cover migration, field retention, explicit deletion, expiration, bounded record history and malformed identity. Diff check passed; exact CI required. Changed-file notes remain owner-authored, not Git evidence; preflight and restore snapshots remain required.
+
+## Roadmap implementation: bounded Git handoff preflight
+
+- Branch feature/handoff-git-preflight follows #379. Claim: MainActivity.kt, ProviderFailoverState.kt, AppEnv.kt, RootfsConfigurator.kt, HandoffGitSnapshot.kt, new bundled Python helper and host/unit tests, roadmap and this handoff.
+- Owner-triggered handoff preview captures read-only Git HEAD, changed-path count and bounded status/unstaged-combined/staged diff fingerprints in the configured project directory. No raw project paths or diff contents emitted or retained. Git helper disables optional locks, filesystem monitor, external diff/textconv and global/system settings; bounds output and subprocess time. Runtime revision 14 refreshes the bundled helper without replacing Ubuntu.
+- Checkpoint history stores capture metadata bound to the exact task revision; copied to reviewed recipient. Preview compares retained snapshot and reports running sessions and tracked owners. Explicit open rechecks snapshot and session/owner state, refuses changed state or expired revision. Non-Git/unavailable capture can only proceed via explicit Open unverified confirmation; it is never represented as verified. Does not prove untracked contents, submodule internals, actual CLI CWD or atomic worktree state.
+- Three host Git fixture tests passed; added to shell helper suite. Focused Kotlin parser/retention tests and diff check added; exact CI and PRoot runtime acceptance required. Additional worktree recovery snapshots and restore drills remain required.
 
 ## Handoff procedure
 

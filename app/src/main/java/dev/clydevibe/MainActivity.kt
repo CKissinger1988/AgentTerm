@@ -60,6 +60,7 @@ import dev.clydevibe.term.ProviderFailoverState
 import dev.clydevibe.term.ProviderFailoverSimulation
 import dev.clydevibe.term.AgentTaskIdentity
 import dev.clydevibe.term.AgentTaskHealth
+import dev.clydevibe.term.HandoffGitSnapshot
 import dev.clydevibe.term.TerminalBookmarkRules
 import dev.clydevibe.term.TerminalSession
 import dev.clydevibe.term.SessionActivityFormatter
@@ -155,6 +156,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var dashboardEnvironment: TextView? = null
     private var dashboardSavedProfiles: LinearLayout? = null
     private var dashboardRunner: ProjectCommandRunner? = null
+    private var handoffSnapshotRunner: ProjectCommandRunner? = null
     private var templateRunner: ProjectCommandRunner? = null
 
     private val dp get() = resources.displayMetrics.density
@@ -1131,6 +1133,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
         dashboardRunner?.close()
         dashboardRunner = null
+        handoffSnapshotRunner?.close()
+        handoffSnapshotRunner = null
         templateRunner?.close()
         templateRunner = null
         try { unbindService(connection) } catch (_: IllegalArgumentException) {}
@@ -3729,10 +3733,11 @@ jobs:
         return result.toList()
     }
 
-    private fun saveHandoffCheckpoint(lineageId: String, sourceKind: SessionKind, checkpoint: ProviderFailoverCheckpoint, attempted: Set<SessionKind> = emptySet()) {
+    private fun saveHandoffCheckpoint(lineageId: String, sourceKind: SessionKind, checkpoint: ProviderFailoverCheckpoint, attempted: Set<SessionKind> = emptySet(),
+                                      snapshot: HandoffGitSnapshot? = null) {
         handoffPreferences.edit()
             .putString(ProviderFailoverState.KEY_CHECKPOINT, ProviderFailoverState.recordCheckpoint(
-                handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null), checkpoint, sourceKind))
+                handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null), checkpoint, sourceKind, snapshot))
             .putString(ProviderFailoverState.KEY_ATTEMPTED, ProviderFailoverState.recordAttempts(
                 handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null), lineageId, attempted))
             .apply()
@@ -3842,6 +3847,41 @@ jobs:
             source.workspaceName == workspace && source.workingDirectory == directory
     }
 
+    private fun captureHandoffGit(directory: String, result: (HandoffGitSnapshot?) -> Unit) {
+        val resolved = runCatching { LinuxWorkingDirectory.resolve(env.rootfs, directory) }.getOrNull()
+        if (resolved == null) { result(null); return }
+        handoffSnapshotRunner?.close()
+        val runner = ProjectCommandRunner(env, File(env.rootfs, resolved.trimStart('/')))
+        handoffSnapshotRunner = runner
+        val progress = AlertDialog.Builder(this).setTitle("Inspecting configured project directory")
+            .setMessage("Read-only Git status and bounded diff fingerprints.")
+            .setNegativeButton("Cancel", null).create()
+        progress.setOnDismissListener {
+            if (handoffSnapshotRunner === runner) {
+                handoffSnapshotRunner = null
+                runner.close()
+            }
+        }
+        progress.show()
+        val output = StringBuilder()
+        var overflow = false
+        runner.run("/usr/bin/python3 -I /usr/local/bin/clydevibe-handoff-snapshot", object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) {
+                if (output.length + text.length > 512) overflow = true
+                else if (!overflow) output.append(text)
+            }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (handoffSnapshotRunner !== runner) return
+                handoffSnapshotRunner = null
+                runner.close()
+                progress.dismiss()
+                if (!isFinishing && !isDestroyed) {
+                    result(if (!overflow && exitCode == 0 && error == null) HandoffGitSnapshot.parse(output.toString()) else null)
+                }
+            }
+        })
+    }
+
     private fun reviewAgentHandoff(source: TerminalSession) {
         val title = source.taskTitle ?: return
         val revision = source.taskUpdatedAtMs
@@ -3932,53 +3972,78 @@ jobs:
                         Toast.makeText(this, "Enter a task up to 160 characters and notes up to 500.", Toast.LENGTH_LONG).show()
                         return@setOnClickListener
                     }
-                    // Persist redacted checkpoint for this task so review survives interruption.
-                    saveHandoffCheckpoint(lineageId, source.kind, checkpoint,
-                        ProviderFailoverState.decodeAttempted(handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null), lineageId))
-                    val previewText = renderCheckpoint(checkpoint) +
-                        if (failureText.isNotEmpty()) "\n\nReviewed failure category: ${failureClass.name.lowercase()}" else ""
-                    AlertDialog.Builder(this)
-                        .setTitle("Open ${kind.displayName} for review?")
-                        .setMessage("$previewText\n\nThe original session stays unchanged. The new task will be marked Needs review, with this redacted checkpoint available privately. No prompt or command is sent automatically.")
-                        .setNegativeButton("Edit", null)
-                        .setPositiveButton("Open tab") { _, _ ->
-                            val svc = service
-                            val currentTaskId = svc?.stableSessionProfileId(source)?.let {
-                                AgentTaskIdentity.create(it, source.taskUpdatedAtMs)
-                            }
-                            if (svc == null || currentTaskId == null ||
-                                !handoffSourceIsCurrent(source, taskId, lineageId, title, state, notes, workspace, directory) ||
-                                kind !in handoffTargets(source.kind, lineageId) ||
-                                !checkpoint.isCurrent(currentTaskId, System.currentTimeMillis(), 300_000L)) {
-                                editor.dismiss()
-                                Toast.makeText(this, "Task changed, cooldown/attempt blocked, or preview expired. Review again.", Toast.LENGTH_LONG).show()
-                            } else {
-                                val attempted = ProviderFailoverState.decodeAttempted(
-                                    handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null), lineageId) + source.kind
-                                saveHandoffCheckpoint(lineageId, source.kind, checkpoint, attempted)
-                                if (failureClass == ProviderFailoverPolicy.FailureClass.QUOTA) recordHandoffCooldown(source.kind)
-                                val target = svc.createSession(kind, termView.gridCols, termView.gridRows,
-                                    directory, restoredWorkspaceName = workspace)
-                                if (target == null) {
-                                    Toast.makeText(this, "Could not start the new session.", Toast.LENGTH_LONG).show()
-                                } else {
-                                    // Only a successfully created target tab is counted as an attempted provider.
-                                    saveHandoffCheckpoint(lineageId, source.kind, checkpoint, attempted + kind)
-                                    if (svc.updateAgentTask(target, task, AgentTaskState.NEEDS_REVIEW, note, inheritedLineageId = lineageId)) {
-                                        AgentTaskIdentity.create(svc.stableSessionProfileId(target), target.taskUpdatedAtMs)?.let { targetId ->
-                                            val copy = ProviderFailoverCheckpoint.create(targetId, checkpoint.savedAtMs, checkpoint.preview())
-                                            handoffPreferences.edit().putString(ProviderFailoverState.KEY_CHECKPOINT,
-                                                ProviderFailoverState.recordCheckpoint(
-                                                    handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null), copy, source.kind))
-                                                .apply()
+                    captureHandoffGit(directory) initial@{ snapshot ->
+                        if (!editor.isShowing || !handoffSourceIsCurrent(source, taskId, lineageId, title, state, notes, workspace, directory) ||
+                            !checkpoint.isCurrent(taskId, System.currentTimeMillis(), 300_000L)) {
+                            Toast.makeText(this, "Task or preview changed during Git inspection. Review again.", Toast.LENGTH_LONG).show()
+                            return@initial
+                        }
+                        val activeOwners = service?.activeTaskOwners(lineageId).orEmpty()
+                        fun activeWorkspaceSessions() = service?.sessions.orEmpty()
+                            .filter { it.workspaceName == workspace && it.isRunning && !it.userClosed }
+                            .map { it.id }.toSet()
+                        val activeWorkspace = activeWorkspaceSessions()
+                        val previousSnapshot = ProviderFailoverState.checkpointForTask(
+                            handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null), taskId)?.snapshot
+                        // Persist redacted checkpoint for this task so review survives interruption.
+                        saveHandoffCheckpoint(lineageId, source.kind, checkpoint,
+                            ProviderFailoverState.decodeAttempted(handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null), lineageId), snapshot)
+                        val previewText = renderCheckpoint(checkpoint) +
+                            if (failureText.isNotEmpty()) "\n\nReviewed failure category: ${failureClass.name.lowercase()}" else ""
+                        AlertDialog.Builder(this)
+                            .setTitle("Open ${kind.displayName} for review?")
+                            .setMessage("$previewText\n\nGit preflight (configured directory):\n" +
+                                (snapshot?.describe() ?: "Unavailable; no Git state verified. Proceed only after your own review.") +
+                                (if (previousSnapshot != null && previousSnapshot != snapshot) "\nChanged or unavailable since the retained checkpoint." else "") +
+                                "\nActive tracked owners: ${activeOwners.size}; running sessions in workspace: ${activeWorkspace.size}. Verify stopped work before continuing." +
+                                "\nUntracked contents, submodule internals and native CLI commands are not attested.\n\nThe original session stays unchanged. The new task will be marked Needs review, with this redacted checkpoint available privately. No prompt or command is sent automatically.")
+                            .setNegativeButton("Edit", null)
+                            .setPositiveButton(if (snapshot == null) "Open unverified" else "Recheck & open") { _, _ ->
+                                captureHandoffGit(directory) finalCheck@{ latest ->
+                                    if (!editor.isShowing || latest != snapshot || service?.activeTaskOwners(lineageId).orEmpty() != activeOwners ||
+                                        activeWorkspaceSessions() != activeWorkspace) {
+                                        Toast.makeText(this, "Git or tracked ownership changed. Preview again before opening.", Toast.LENGTH_LONG).show()
+                                        return@finalCheck
+                                    }
+                                    val svc = service
+                                    val currentTaskId = svc?.stableSessionProfileId(source)?.let {
+                                        AgentTaskIdentity.create(it, source.taskUpdatedAtMs)
+                                    }
+                                    if (svc == null || currentTaskId == null ||
+                                        !handoffSourceIsCurrent(source, taskId, lineageId, title, state, notes, workspace, directory) ||
+                                        kind !in handoffTargets(source.kind, lineageId) ||
+                                        !checkpoint.isCurrent(currentTaskId, System.currentTimeMillis(), 300_000L)) {
+                                        editor.dismiss()
+                                        Toast.makeText(this, "Task changed, cooldown/attempt blocked, or preview expired. Review again.", Toast.LENGTH_LONG).show()
+                                    } else {
+                                        val attempted = ProviderFailoverState.decodeAttempted(
+                                            handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null), lineageId) + source.kind
+                                        saveHandoffCheckpoint(lineageId, source.kind, checkpoint, attempted, snapshot)
+                                        if (failureClass == ProviderFailoverPolicy.FailureClass.QUOTA) recordHandoffCooldown(source.kind)
+                                        val target = svc.createSession(kind, termView.gridCols, termView.gridRows,
+                                            directory, restoredWorkspaceName = workspace)
+                                        if (target == null) {
+                                            Toast.makeText(this, "Could not start the new session.", Toast.LENGTH_LONG).show()
+                                        } else {
+                                            // Only a successfully created target tab is counted as an attempted provider.
+                                            saveHandoffCheckpoint(lineageId, source.kind, checkpoint, attempted + kind, snapshot)
+                                            if (svc.updateAgentTask(target, task, AgentTaskState.NEEDS_REVIEW, note, inheritedLineageId = lineageId)) {
+                                                AgentTaskIdentity.create(svc.stableSessionProfileId(target), target.taskUpdatedAtMs)?.let { targetId ->
+                                                    val copy = ProviderFailoverCheckpoint.create(targetId, checkpoint.savedAtMs, checkpoint.preview())
+                                                    handoffPreferences.edit().putString(ProviderFailoverState.KEY_CHECKPOINT,
+                                                        ProviderFailoverState.recordCheckpoint(
+                                                            handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null), copy, source.kind, snapshot))
+                                                        .apply()
+                                                }
+                                            }
+                                            editor.dismiss()
+                                            current = target
+                                            attachCurrent()
                                         }
                                     }
-                                    editor.dismiss()
-                                    current = target
-                                    attachCurrent()
                                 }
-                            }
-                        }.show()
+                            }.show()
+                    }
                 }
             }.setNegativeButton("Cancel", null).show()
     }
@@ -4008,7 +4073,9 @@ jobs:
         val checkpoint = ProviderFailoverCheckpoint.create(id, stored.savedAtMs, stored.fields)
         val age = AgentTaskHealth.labelAge(stored.savedAtMs, System.currentTimeMillis())
         AlertDialog.Builder(this).setTitle("Retained checkpoint · $age")
-            .setMessage(renderCheckpoint(checkpoint) + "\n\nOwner-reviewed notes, not verified project state. Stale notes are for inspection only.")
+            .setMessage(renderCheckpoint(checkpoint) +
+                "\n\nCaptured Git metadata:\n" + (stored.snapshot?.describe() ?: "Unavailable") +
+                "\n\nOwner-reviewed notes, not verified project state. Stale notes are for inspection only.")
             .setNegativeButton("Back") { _, _ -> showAgentOperationsCenter() }
             .setNeutralButton("Clear checkpoint") { _, _ ->
                 AlertDialog.Builder(this).setTitle("Clear this checkpoint?")

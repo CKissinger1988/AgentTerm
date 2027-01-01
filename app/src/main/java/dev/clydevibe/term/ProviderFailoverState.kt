@@ -115,6 +115,7 @@ internal object ProviderFailoverState {
     fun encodeCheckpoint(
         checkpoint: ProviderFailoverCheckpoint,
         sourceKind: SessionKind,
+        snapshot: HandoffGitSnapshot? = null,
     ): String {
         val fields = JSONObject()
         checkpoint.preview().forEach { (field, value) -> fields.put(field.name, value) }
@@ -123,6 +124,7 @@ internal object ProviderFailoverState {
             .put("savedAtMs", checkpoint.savedAtMs)
             .put("sourceKind", sourceKind.name)
             .put("fields", fields)
+            .also { if (snapshot != null) it.put("gitSnapshot", snapshot.encode()) }
             .toString()
     }
 
@@ -131,6 +133,7 @@ internal object ProviderFailoverState {
         val savedAtMs: Long,
         val sourceKind: SessionKind?,
         val fields: Map<ProviderFailoverCheckpoint.Field, String>,
+        val snapshot: HandoffGitSnapshot? = null,
     ) {
         fun restore(taskId: String, nowMs: Long, maxAgeMs: Long): ProviderFailoverCheckpoint? {
             if (this.taskId != taskId) return null
@@ -172,16 +175,17 @@ internal object ProviderFailoverState {
             val checkpoint = runCatching {
                 ProviderFailoverCheckpoint.create(entry.taskId, entry.savedAtMs, entry.fields)
             }.getOrNull() ?: continue
-            rows.put(JSONObject(encodeCheckpoint(checkpoint, provider)))
+            rows.put(JSONObject(encodeCheckpoint(checkpoint, provider, entry.snapshot)))
         }
         return JSONObject().put("checkpoints", rows).toString()
     }
 
-    fun recordCheckpoint(value: String?, checkpoint: ProviderFailoverCheckpoint, kind: SessionKind): String {
+    fun recordCheckpoint(value: String?, checkpoint: ProviderFailoverCheckpoint, kind: SessionKind,
+                         snapshot: HandoffGitSnapshot? = null): String {
         require(kind in ProviderOrder.defaults)
         val history = checkpointHistory(value)
         history.remove(checkpoint.taskId)
-        history[checkpoint.taskId] = StoredCheckpoint(checkpoint.taskId, checkpoint.savedAtMs, kind, checkpoint.preview())
+        history[checkpoint.taskId] = StoredCheckpoint(checkpoint.taskId, checkpoint.savedAtMs, kind, checkpoint.preview(), snapshot)
         return encodeHistory(history)
     }
 
@@ -201,6 +205,7 @@ internal object ProviderFailoverState {
             if (text.isNotBlank()) fields[field] = text
         }
         val safe = runCatching { ProviderFailoverCheckpoint.create(taskId, savedAtMs, fields) }.getOrNull() ?: return null
-        return StoredCheckpoint(taskId, savedAtMs, source, safe.preview())
+        val snapshot = HandoffGitSnapshot.parse(obj.optString("gitSnapshot"))
+        return StoredCheckpoint(taskId, savedAtMs, source, safe.preview(), snapshot)
     }
 }

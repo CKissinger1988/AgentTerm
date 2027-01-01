@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Local Git fixtures; no device, network, or external provider needed."""
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HELPER = pathlib.Path(__file__).resolve().parents[1] / "app/src/main/assets/scripts/clydevibe-handoff-snapshot.py"
+
+
+class SnapshotTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.repo = pathlib.Path(self.temp.name)
+        self.git("init", "-q")
+        self.git("config", "user.name", "Test")
+        self.git("config", "user.email", "test@example.invalid")
+        self.git("config", "commit.gpgsign", "false")
+        (self.repo / "tracked").write_text("original")
+        self.git("add", ".")
+        self.git("commit", "-qm", "initial")
+
+    def git(self, *args):
+        subprocess.run(["git", *args], cwd=self.repo, check=True, stdout=subprocess.DEVNULL)
+
+    def capture(self):
+        run = subprocess.run([sys.executable, "-I", str(HELPER)], cwd=self.repo, capture_output=True, check=True)
+        return run.stdout.decode().split()
+
+    def test_clean_and_changed_tracked_data(self):
+        first = self.capture()
+        self.assertEqual("0", first[3])
+        (self.repo / "tracked").write_text("changed")
+        second = self.capture()
+        self.assertEqual(first[2], second[2])
+        self.assertEqual("1", second[3])
+        self.assertNotEqual(first[5], second[5])
+        (self.repo / "tracked").write_text("another")
+        third = self.capture()
+        self.assertEqual(second[4], third[4])
+        self.assertNotEqual(second[5], third[5])
+        self.git("add", "tracked")
+        fourth = self.capture()
+        self.assertNotEqual(third[6], fourth[6])
+
+    def test_untracked_names_are_hashed_not_disclosed(self):
+        (self.repo / "private\nname").write_text("secret fixture")
+        captured = self.capture()
+        self.assertEqual("1", captured[3])
+        self.assertNotIn("private", " ".join(captured))
+        self.assertNotIn("secret", " ".join(captured))
+
+    def test_non_repository_unavailable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = subprocess.run([sys.executable, "-I", str(HELPER)], cwd=directory, capture_output=True)
+        self.assertNotEqual(0, run.returncode)
+        self.assertEqual(b"CV_GIT_SNAPSHOT_UNAVAILABLE\n", run.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
