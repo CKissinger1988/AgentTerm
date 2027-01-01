@@ -136,6 +136,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var activeTaskName: String? = null
     private var activeTaskStartedAt = 0L
     private var activeTaskResources: WorkspaceResourceContext.Sample? = null
+    private var activeTaskCommandDigest: String? = null
     private var activeTaskReproductionOf: String? = null
     private var activeTaskRepair: TaskReproductionPolicy.RepairIdentity? = null
     private var activeRecipe: WorkflowRecipe.Cursor? = null
@@ -187,6 +188,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val workflowLink: WorkflowExecutionEvidence.Link? = null,
         val resourcesBefore: WorkspaceResourceContext.Sample? = null,
         val resourcesAfter: WorkspaceResourceContext.Sample? = null,
+        val commandDigest: String? = null,
     )
 
     private val terminalConnection = object : ServiceConnection {
@@ -3968,6 +3970,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 .setMessage(WorkspaceResourceContext.describe(sample) + "\n\nHost-wide point-in-time readings, not per-agent usage.")
                 .setPositiveButton("Close", null).show()
         }, LinearLayout.LayoutParams(-1, dp(36)))
+        root.addView(actionItem("Regression watch") { showRegressionWatch() }, LinearLayout.LayoutParams(-1, dp(36)))
         root.addView(label("Recent runs", 11f, 0xff91a4b8.toInt()).apply {
             setPadding(dp(10), dp(4), dp(10), dp(2))
         })
@@ -4882,6 +4885,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         activeRecipe = recipeCursor
         activeTaskStartedAt = System.currentTimeMillis()
         activeTaskResources = runCatching { WorkspaceResourceContext.collect(this, projectRoot) }.getOrNull()
+        activeTaskCommandDigest = TaskRegressionWatch.commandDigest(command)
         activeTaskOutput = TaskLogTriage.Capture()
         taskStatus?.text = recipeCursor?.let { "Running ${it.display} · ${WorkflowRecipe.label(task)}" } ?: "Running ${task.replaceFirstChar { it.uppercase() }}…"
         taskOutput?.text = ""
@@ -4966,6 +4970,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             workflowLink = activeRecipe?.let(WorkflowExecutionEvidence::fromCursor),
             resourcesBefore = activeTaskResources,
             resourcesAfter = runCatching { WorkspaceResourceContext.collect(this, projectRoot) }.getOrNull(),
+            commandDigest = activeTaskCommandDigest,
         ))
         while (taskHistory.size > 8) taskHistory.removeAt(taskHistory.lastIndex)
         activeTaskName = null
@@ -4974,6 +4979,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         activeRecipe = null
         activeTaskStartedAt = 0L
         activeTaskResources = null
+        activeTaskCommandDigest = null
         activeTaskOutput = TaskLogTriage.Capture()
         saveTaskHistory()
         renderTaskHistory()
@@ -5377,6 +5383,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     workflowLink = WorkflowExecutionEvidence.readLink(item),
                     resourcesBefore = WorkspaceResourceContext.decode(item.optJSONObject("resourcesBefore")),
                     resourcesAfter = WorkspaceResourceContext.decode(item.optJSONObject("resourcesAfter")),
+                    commandDigest = (item.opt("commandDigest") as? String)?.takeIf { it.matches(Regex("[0-9a-f]{64}")) },
                 )
             }
         }
@@ -5394,6 +5401,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 entry.workflowLink?.let { WorkflowExecutionEvidence.writeLink(this, it) }
                 entry.resourcesBefore?.let { put("resourcesBefore", WorkspaceResourceContext.encode(it)) }
                 entry.resourcesAfter?.let { put("resourcesAfter", WorkspaceResourceContext.encode(it)) }
+                entry.commandDigest?.let { put("commandDigest", it) }
                 put("startedAt", entry.startedAt)
                 put("durationMs", entry.durationMs)
                 if (entry.exitCode == null) put("exitCode", JSONObject.NULL) else put("exitCode", entry.exitCode)
@@ -5403,6 +5411,87 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         getSharedPreferences("project_task_history", MODE_PRIVATE).edit()
             .putString(projectRoot.absolutePath, items.toString()).apply()
+    }
+
+    private fun observedRegressionRun(entry: TaskHistoryEntry): TaskRegressionWatch.Run? {
+        val raw = getSharedPreferences("project_task_history", MODE_PRIVATE).getString(projectRoot.absolutePath, null)
+        val evidence = TaskAcceptance.fromHistory(raw, projectRoot.absolutePath, entry.id) ?: return null
+        // Read the adjuncts from the same retained record, not merely an in-memory cached row.
+        return runCatching {
+            val rows = JSONArray(raw)
+            val row = (0 until rows.length()).map { rows.getJSONObject(it) }.single { it.opt("id") == entry.id }
+            TaskRegressionWatch.Run(evidence, (row.opt("commandDigest") as? String)?.takeIf { it.matches(Regex("[0-9a-f]{64}")) },
+                WorkspaceResourceContext.decode(row.optJSONObject("resourcesBefore")),
+                WorkspaceResourceContext.decode(row.optJSONObject("resourcesAfter"))).takeIf(TaskRegressionWatch::valid)
+        }.getOrNull()
+    }
+
+    private fun showRegressionWatch() {
+        val project = TaskAcceptance.projectId(projectRoot.absolutePath)
+        val prefs = getSharedPreferences("project_regression_baselines", MODE_PRIVATE)
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
+        val dialog = AlertDialog.Builder(this).setTitle("Regression watch")
+            .setView(ScrollView(this).apply { addView(panel) }).setPositiveButton("Close", null).create()
+        panel.addView(label("Select an observed build, test or bundle baseline. No tasks run automatically.", 13f, 0xffa9b8c9.toInt()))
+        WorkflowRecipe.allowed.forEach { task ->
+            val key = "$project:$task"
+            val rawBaseline = prefs.getString(key, null)
+            val baseline = TaskRegressionWatch.decode(rawBaseline, project, task)
+            val candidates = taskHistory.filter { it.task == task }.mapNotNull { entry ->
+                observedRegressionRun(entry)?.let { entry to it }
+            }
+            panel.addView(label(WorkflowRecipe.label(task), 15f, 0xff83cfff.toInt()))
+            panel.addView(label(baseline?.let {
+                "Baseline: ${it.evidence.status} · ${it.evidence.runId.take(8)} · " +
+                    android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", it.evidence.startedAt)
+            } ?: if (rawBaseline == null) "No baseline selected" else "Stored baseline invalid; clear or replace explicitly.", 12f, 0xffa9b8c9.toInt()))
+            if (candidates.isNotEmpty()) panel.addView(actionItem("Select baseline") {
+                dialog.dismiss()
+                AlertDialog.Builder(this).setTitle("Choose ${WorkflowRecipe.label(task)} baseline")
+                    .setItems(candidates.map { (entry, _) -> "${entry.status} · ${android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", entry.startedAt)} · ${entry.id.take(8)}" }.toTypedArray()) { _, index ->
+                        val (entry, selected) = candidates[index]
+                        AlertDialog.Builder(this).setTitle("Record baseline?")
+                            .setMessage("Store the selected run fingerprint, result and available resource readings. This replaces only this task's previous baseline, not project files or run history.")
+                            .setNegativeButton("Back") { _, _ -> showRegressionWatch() }
+                            .setPositiveButton("Record") { _, _ ->
+                                if (prefs.getString(key, null) != rawBaseline || observedRegressionRun(entry) != selected ||
+                                    !prefs.edit().putString(key, TaskRegressionWatch.encode(selected)).commit()) {
+                                    Toast.makeText(this, "Baseline or run changed; nothing was replaced.", Toast.LENGTH_LONG).show()
+                                }
+                                showRegressionWatch()
+                            }.show()
+                    }.setNegativeButton("Back") { _, _ -> showRegressionWatch() }.show()
+            })
+            if (baseline != null) {
+                val latest = candidates.map { it.second }.filter { TaskRegressionWatch.compare(baseline, it) != null }
+                    .maxByOrNull { it.evidence.startedAt }
+                if (latest != null) {
+                    val outcome = TaskRegressionWatch.compare(baseline, latest)
+                    val outcomeLabel = when (outcome) {
+                        TaskRegressionWatch.Outcome.REGRESSION_WARNING -> "Regression warning: latest run failed after successful baseline."
+                        TaskRegressionWatch.Outcome.RECOVERY_OBSERVED -> "Recovery observed: latest run succeeded after failed baseline."
+                        TaskRegressionWatch.Outcome.SAME_RESULT -> "Same observed result category."
+                        else -> "Comparison inconclusive."
+                    }
+                    panel.addView(label(outcomeLabel, 12f, 0xffa9b8c9.toInt()))
+                    panel.addView(actionItem("Compare latest newer run") {
+                        val report = TaskRegressionWatch.render(baseline, latest) ?: return@actionItem
+                        AlertDialog.Builder(this).setTitle("Observed run comparison").setMessage(report).setPositiveButton("Close", null).show()
+                    })
+                } else panel.addView(label("No newer matching retained run.", 12f, 0xffa9b8c9.toInt()))
+            }
+            if (rawBaseline != null) panel.addView(actionItem("Clear baseline") {
+                dialog.dismiss()
+                AlertDialog.Builder(this).setTitle("Clear ${WorkflowRecipe.label(task)} baseline?")
+                    .setMessage("Only the private comparison reference will be removed.")
+                    .setNegativeButton("Back") { _, _ -> showRegressionWatch() }
+                    .setPositiveButton("Clear") { _, _ ->
+                        if (prefs.getString(key, null) == rawBaseline) prefs.edit().remove(key).commit()
+                        showRegressionWatch()
+                    }.show()
+            })
+        }
+        dialog.show()
     }
 
     private fun linkTaskAcceptanceEvidence(entry: TaskHistoryEntry) {
