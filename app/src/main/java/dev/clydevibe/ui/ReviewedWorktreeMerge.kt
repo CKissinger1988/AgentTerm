@@ -40,4 +40,31 @@ internal object ReviewedWorktreeMerge {
             "[ \"\$(git rev-parse --verify ${quote("$sourceRef^{commit}")})\" = ${quote(identity.source)} ] || exit 23; " +
             "git merge --no-ff --no-edit -- ${quote(identity.source)}"
     }
+    /** Only managed, merged and unattached refs may be cleaned up. Retain branch config. */
+    fun cleanup(identity: Identity, sourceBranch: String): String {
+        val sourceRef = "refs/heads/$sourceBranch"
+        require(sourceBranch.startsWith("clydevibe/") && ref(sourceRef) && ref(identity.targetRef) && identity.targetRef != sourceRef)
+        require(oid.matches(identity.target) && oid.matches(identity.source) && identity.target.length == identity.source.length)
+        val target = quote(identity.target)
+        val source = quote(identity.source)
+        return "$clean && " +
+            "[ \"\$(git symbolic-ref -q HEAD)\" = ${quote(identity.targetRef)} ] && " +
+            "[ \"\$(git rev-parse --verify HEAD)\" = $target ] && " +
+            "[ \"\$(git rev-parse --verify ${quote("$sourceRef^{commit}")})\" = $source ] && " +
+            "! git symbolic-ref -q ${quote(sourceRef)} >/dev/null 2>&1 && " +
+            "git merge-base --is-ancestor $source $target && " +
+            "worktrees=\$(git worktree list --porcelain) && " +
+            "! printf '%s\\n' \"\$worktrees\" | grep -Fxq ${quote("branch $sourceRef")} || exit 23; " +
+            "printf 'verify %s %s\\noption no-deref\\ndelete %s %s\\n' " +
+            "${quote(identity.targetRef)} $target ${quote(sourceRef)} $source | git update-ref --stdin"
+    }
+
+    fun cleanupCandidates(output: String): List<String>? {
+        if (output.length > 32768) return null
+        val lines = output.lineSequence().filter { it.isNotEmpty() }.toList()
+        if (lines.size > 256 || lines.distinct().size != lines.size ||
+            lines.any { !it.startsWith("refs/heads/clydevibe/") || !ref(it) }) return null
+        return lines.map { it.removePrefix("refs/heads/") }
+    }
+
 }

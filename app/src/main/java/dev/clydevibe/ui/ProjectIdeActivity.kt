@@ -2000,6 +2000,60 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         })
     }
 
+    private fun showMergedAgentBranchCleanup() {
+        val output = StringBuilder()
+        var overflow = false
+        gitRunner.run("git for-each-ref --merged=HEAD --format='%(refname)' refs/heads/clydevibe/",
+            object : ProjectCommandRunner.Listener {
+                override fun onOutput(text: String) {
+                    if (output.length + text.length > 32768) overflow = true else if (!overflow) output.append(text)
+                }
+                override fun onFinished(exitCode: Int?, error: String?) {
+                    val candidates = if (exitCode == 0 && error == null && !overflow)
+                        ReviewedWorktreeMerge.cleanupCandidates(output.toString()) else null
+                    if (candidates.isNullOrEmpty()) {
+                        Toast.makeText(this@ProjectIdeActivity, "No bounded list of merged managed branches available.", Toast.LENGTH_LONG).show()
+                        return
+                    }
+                    AlertDialog.Builder(this@ProjectIdeActivity).setTitle("Review merged agent branch cleanup")
+                        .setItems(candidates.toTypedArray()) { _, index -> reviewMergedAgentBranchCleanup(candidates[index]) }
+                        .setNegativeButton("Back") { _, _ -> showBranchDialog() }.show()
+                }
+            })
+    }
+
+    private fun reviewMergedAgentBranchCleanup(branch: String) {
+        val output = StringBuilder()
+        var overflow = false
+        gitRunner.run(ReviewedWorktreeMerge.inspect(branch), object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) {
+                if (output.length + text.length > 2048) overflow = true else if (!overflow) output.append(text)
+            }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                val identity = if (exitCode == 0 && error == null && !overflow)
+                    ReviewedWorktreeMerge.parse(output.toString(), branch) else null
+                if (identity == null) {
+                    Toast.makeText(this@ProjectIdeActivity, "Clean checkout and distinct branch identity required.", Toast.LENGTH_LONG).show()
+                    return
+                }
+                AlertDialog.Builder(this@ProjectIdeActivity).setTitle("Delete merged agent branch ref?")
+                    .setMessage("Delete $branch at ${identity.source} only if it is still merged into ${identity.targetRef} at ${identity.target}, the checkout is clean, and no worktree uses that branch. Branch configuration is retained. Keep other Git clients idle.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Delete reviewed ref") { _, _ ->
+                        gitRunner.run(ReviewedWorktreeMerge.cleanup(identity, branch), object : ProjectCommandRunner.Listener {
+                            override fun onOutput(text: String) = Unit
+                            override fun onFinished(exitCode: Int?, error: String?) {
+                                Toast.makeText(this@ProjectIdeActivity, if (exitCode == 0 && error == null)
+                                    "Reviewed merged branch ref deleted." else "Branch deletion not confirmed. Review Git state; remove linked worktree first.",
+                                    Toast.LENGTH_LONG).show()
+                                refreshGitChanges()
+                            }
+                        })
+                    }.show()
+            }
+        })
+    }
+
     private fun showAgentWorktreeActions(worktree: GitWorktree) {
         val actions = arrayOf("Start OpenCode", "Start Codex", "Start Claude Code", "Start Grok", "Start Freebuff",
             "Review branch diff", "Merge into current branch", "Remove clean worktree")
@@ -3397,6 +3451,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                                 if (name.isNotBlank()) runGitAction("git switch -c ${shellQuote(name)}")
                             }.show()
                     }
+                    .setNeutralButton("Clean merged…") { _, _ -> showMergedAgentBranchCleanup() }
                     .setNegativeButton("Close", null)
                     .show()
             }
