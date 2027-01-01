@@ -1,5 +1,6 @@
 package dev.clydevibe.ui
 
+import org.json.JSONObject
 import java.io.File
 
 /**
@@ -10,8 +11,43 @@ import java.io.File
 object PreviewPointInspection {
     private val safeElementId = Regex("^[A-Za-z][A-Za-z0-9_.:-]{0,127}$")
     private const val maxBytes = 512 * 1024
+    private const val maxCssPx = 1_000_000.0
 
     data class MappedElementId(val sourceRelative: String, val line: Int)
+
+    data class ViewportElementBounds(
+        val left: Double,
+        val top: Double,
+        val width: Double,
+        val height: Double,
+    )
+
+    /** Parses hit-element bounds from one preview-point JSON object. Display evidence only; not source mapping. */
+    fun parseHitElementViewportBounds(inspection: JSONObject?): ViewportElementBounds? {
+        val bounds = inspection?.optJSONObject("bounds") ?: return null
+        return parseBoundsObject(bounds)
+    }
+
+    internal fun parseBoundsObject(bounds: JSONObject): ViewportElementBounds? =
+        validateViewportBounds(
+            bounds.optDouble("left", Double.NaN),
+            bounds.optDouble("top", Double.NaN),
+            bounds.optDouble("width", Double.NaN),
+            bounds.optDouble("height", Double.NaN),
+        )
+
+    internal fun validateViewportBounds(
+        left: Double,
+        top: Double,
+        width: Double,
+        height: Double,
+    ): ViewportElementBounds? {
+        if (!left.isFinite() || !top.isFinite() || !width.isFinite() || !height.isFinite()) return null
+        if (width < 0.0 || height < 0.0) return null
+        if (left < -maxCssPx || left > maxCssPx || top < -maxCssPx || top > maxCssPx) return null
+        if (width > maxCssPx || height > maxCssPx) return null
+        return ViewportElementBounds(left, top, width, height)
+    }
 
     fun mapElementId(
         root: File,

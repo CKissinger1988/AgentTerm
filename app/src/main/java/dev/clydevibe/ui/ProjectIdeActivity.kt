@@ -3733,7 +3733,19 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
               var id = el.id || '';
               var text = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
               if (text.length > 80) text = text.substring(0, 80);
-              return JSON.stringify({tag: String(el.tagName || '').toLowerCase(), id: id, text: text});
+              var payload = {tag: String(el.tagName || '').toLowerCase(), id: id, text: text};
+              var rect = el.getBoundingClientRect();
+              function finiteNumber(value) {
+                return (typeof value === 'number' && isFinite(value)) ? value : null;
+              }
+              var left = finiteNumber(rect.left);
+              var top = finiteNumber(rect.top);
+              var width = finiteNumber(rect.width);
+              var height = finiteNumber(rect.height);
+              if (left !== null && top !== null && width !== null && height !== null) {
+                payload.bounds = {left: left, top: top, width: width, height: height};
+              }
+              return JSON.stringify(payload);
             })($cssX, $cssY)
         """.trimIndent()
         webView.evaluateJavascript(script) { raw ->
@@ -3760,13 +3772,21 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             PreviewPointInspection.mapElementId(projectRoot, previewUrl, id, tag)
         }
         val coordText = "Tap CSS $cssX,$cssY (view ${viewX.toInt()},${viewY.toInt()})"
+        val viewportBounds = PreviewPointInspection.parseHitElementViewportBounds(parsed)
+        val boundsText = viewportBounds?.let { bounds ->
+            "Element bounds (viewport CSS px): left=${bounds.left}, top=${bounds.top}, " +
+                "width=${bounds.width}, height=${bounds.height}"
+        } ?: "Element bounds were unavailable."
         val limitation =
             "This does not map every rendered pixel, dynamic route, or generated page."
+        val boundsLimitation =
+            "Bounds are viewport CSS pixels and are not a source mapping."
         val body = buildString {
             appendLine("Tag: $tag")
             appendLine("Id: ${elementId.ifBlank { "(none)" }}")
             appendLine("Text: $text")
             appendLine(coordText)
+            appendLine(boundsText)
             appendLine()
             if (mapping != null) {
                 append("Mapped to ${mapping.sourceRelative} line ${mapping.line}.")
@@ -3774,7 +3794,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 append("This rendered point is not mapped to a unique local source id.")
             }
             appendLine()
-            append(limitation)
+            appendLine(limitation)
+            append(boundsLimitation)
         }
         val builder = AlertDialog.Builder(this)
             .setTitle("Preview point")
