@@ -44,6 +44,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 **Remaining:** independent review across other agent workflows, further process-level activity evidence beyond the recorded PTY process id, observed running state, and optional `/proc` start-time ticks, and review evidence that proves reviewer origin rather than only captured terminal text.
 
+- Profile launch uses a bounded managed helper to preserve user-authored AGENTS.md and CLAUDE.md bytes outside complete generated markers. Linked files/directories, incomplete or duplicated markers, and changed files fail closed before the CLI launches. Host helper regression tests cover preservation and refusal; actual Android PRoot acceptance remains open.
+
 ### Phase 2 — Persistent terminal workspaces
 **Partially implemented**
 - Named terminal workspace groups and a persisted workspace-name catalog.

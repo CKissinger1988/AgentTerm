@@ -4849,28 +4849,11 @@ jobs:
 
     /** Applies a profile's instruction block without deleting user-authored AGENTS.md content. */
     private fun profileLaunchCommand(profile: AgentProfile, instructionsPath: String): String {
-        val begin = "<!-- CLYDEVIBE_PROFILE_INSTRUCTIONS_BEGIN -->"
-        val end = "<!-- CLYDEVIBE_PROFILE_INSTRUCTIONS_END -->"
         val commands = ArrayList<String>()
-        commands += "cd ${shellQuote(profile.projectPath)} || { echo 'Project folder is unavailable'; exit 1; }"
-        commands += "mkdir -p .clydevibe || exit 1"
-        commands += "cat ${shellQuote(instructionsPath)} > .clydevibe/AGENT_INSTRUCTIONS.md || exit 1"
-        commands += "rm -f ${shellQuote(instructionsPath)}"
-        commands += "if [ -f AGENTS.md ]; then sed '/^<!-- CLYDEVIBE_PROFILE_INSTRUCTIONS_BEGIN -->$/,/^<!-- CLYDEVIBE_PROFILE_INSTRUCTIONS_END -->$/d' AGENTS.md > .clydevibe/AGENTS.md.tmp && mv .clydevibe/AGENTS.md.tmp AGENTS.md; else : > AGENTS.md; fi"
-        if (profile.instructions.isNotBlank()) {
-            commands += "printf '\\n$begin\\n' >> AGENTS.md"
-            commands += "cat .clydevibe/AGENT_INSTRUCTIONS.md >> AGENTS.md"
-            commands += "printf '\\n$end\\n' >> AGENTS.md"
-        }
-        // Claude Code reads CLAUDE.md; keep its generated block separate from user-authored text.
-        val claudeBegin = "<!-- CLYDEVIBE_CLAUDE_INSTRUCTIONS_BEGIN -->"
-        val claudeEnd = "<!-- CLYDEVIBE_CLAUDE_INSTRUCTIONS_END -->"
-        commands += "if [ -f CLAUDE.md ]; then sed '/^$claudeBegin$/,/^$claudeEnd$/d' CLAUDE.md > .clydevibe/CLAUDE.md.tmp && mv .clydevibe/CLAUDE.md.tmp CLAUDE.md; else : > CLAUDE.md; fi"
-        if (profile.agent == "CLAUDE" && profile.instructions.isNotBlank()) {
-            commands += "printf '\\n$claudeBegin\\n' >> CLAUDE.md"
-            commands += "cat .clydevibe/AGENT_INSTRUCTIONS.md >> CLAUDE.md"
-            commands += "printf '\\n$claudeEnd\\n' >> CLAUDE.md"
-        }
+        val claude = if (profile.agent == "CLAUDE") "1" else "0"
+        // LaunchBuilder already validated and selected the project directory.
+        commands += "/usr/bin/python3 -I /usr/local/bin/clydevibe-profile-instructions ${shellQuote(instructionsPath)} $claude || exit 1"
+        commands += "rm -f ${shellQuote(instructionsPath)} || exit 1"
         val kind = SessionKind.fromPreference(profile.agent)
         val agentCommand = kind.initCmd ?: "bash -l"
         val args = if (profile.model.isBlank() || !kind.supportsModelFlag) "" else " --model ${shellQuote(profile.model)}"
