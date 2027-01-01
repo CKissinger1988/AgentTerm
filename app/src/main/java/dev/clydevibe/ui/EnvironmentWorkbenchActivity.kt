@@ -205,6 +205,9 @@ class EnvironmentWorkbenchActivity : Activity() {
             addView(action("Check SSH connection") { showRemoteConnectionCheck(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(38), 1f))
             addView(action("SSH check history") { showRemoteConnectionHistory(readRemoteProfile()) }, LinearLayout.LayoutParams(0, dp(38), 1f))
         })
+        remoteControls.addView(action("Compare Git revisions") { compareRemoteGitRevision(readRemoteProfile()) },
+            LinearLayout.LayoutParams(-1, dp(38)))
+
 
         val pushActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         pushActions.addView(action("Preview push") { runRemoteSync(readRemoteProfile(), RemoteSyncDirection.PUSH, preview = true) },
@@ -392,6 +395,63 @@ class EnvironmentWorkbenchActivity : Activity() {
         status.text = "Remote command started in a separate terminal session."
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
         return session
+    }
+
+    private fun compareRemoteGitRevision(profile: RemoteSshProfile?) {
+        if (profile == null) return
+        if (!File(env.rootfs, "usr/bin/ssh").isFile) {
+            showRemoteInstallRequired()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Review Git revision comparison")
+            .setMessage("Read the current local and ${profile.displayName} Git HEAD commits? " +
+                "This uses existing SSH trust and noninteractive authentication. Working tree changes are not compared.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Compare") { _, _ ->
+                if (readRemoteProfile() != profile) {
+                    Toast.makeText(this, "SSH profile changed. Review again.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                var cancelled = false
+                val progress = AlertDialog.Builder(this).setTitle("Comparing Git revisions")
+                    .setMessage("Reading local and remote commit IDs…").setCancelable(false)
+                    .setNegativeButton("Stop") { _, _ -> cancelled = true; browseRunner.stop() }.show()
+                fun read(command: String, done: (String, Int?, String?, Boolean) -> Unit) {
+                    val output = StringBuilder()
+                    var overflow = false
+                    browseRunner.run(command, object : ProjectCommandRunner.Listener {
+                        override fun onOutput(text: String) {
+                            if (output.length + text.length > RemoteGitRevision.MAX_OUTPUT) overflow = true
+                            val remaining = RemoteGitRevision.MAX_OUTPUT - output.length
+                            if (remaining > 0) output.append(text.take(remaining))
+                        }
+                        override fun onFinished(exitCode: Int?, error: String?) {
+                            if (!cancelled && !isFinishing && !isDestroyed) done(output.toString(), exitCode, error, overflow)
+                        }
+                    })
+                }
+                read("git rev-parse --verify HEAD") { output, code, error, overflow ->
+                    val local = RemoteGitRevision.localHead(output, code, error, overflow)
+                    if (local == null || readRemoteProfile() != profile) {
+                        progress.dismiss()
+                        Toast.makeText(this, "Local HEAD unavailable or profile changed. Compare again.", Toast.LENGTH_LONG).show()
+                    } else {
+                        read(RemoteGitRevision.remoteCommand(profile)) { remoteOutput, remoteCode, remoteError, remoteOverflow ->
+                            progress.dismiss()
+                            val remote = RemoteGitRevision.remoteHead(remoteOutput, remoteCode, remoteError, remoteOverflow)
+                            val outcome = when (RemoteGitRevision.compare(local, remote)) {
+                                RemoteGitRevision.Comparison.SAME -> "Local and remote HEAD match."
+                                RemoteGitRevision.Comparison.DIFFERENT -> "Local and remote HEAD differ."
+                                RemoteGitRevision.Comparison.UNKNOWN -> "Remote HEAD unavailable. Check SSH trust, authentication and the remote Git repository."
+                            }
+                            AlertDialog.Builder(this@EnvironmentWorkbenchActivity).setTitle("Git revision comparison")
+                                .setMessage("$outcome\n\nLocal: $local\n${profile.displayName}: ${remote ?: "unknown"}" +
+                                    "\n\nCommits were observed sequentially. This comparison does not include uncommitted changes.")
+                                .setPositiveButton("Close", null).show()
+                        }
+                    }
+                }
+            }.show()
     }
 
     private fun connectionHistory(): List<RemoteConnectionHistory.Record>? =
