@@ -1,0 +1,11 @@
+# ClydeVibe continuation prompt
+
+Continue ClydeVibe from `~/ClydeVibe-OpenCode` on `codex/provider-handoff-alpha`. Read `AGENTS.md`, the newest section of `docs/CODEX_HANDOFF.md`, `AGENT_RECOVERY_HANDOFF.md`, the full `docs/DEVELOPMENT_EXPANSION_ROADMAP.md`, and `~/projects/dex-lab/HANDOFF.md` first. Check Git status, worktrees, remote state and active file claims before editing. Take sole ownership; keep other operators paused unless the owner requests delegation. Maintain the lab checkpoint when running in a lab tmux session. Do not expose credentials, private screens or raw transcripts.
+
+PR #366 contains the integrated provider work. Source head 69accb22 passed Android CI 53084796190; recheck the latest head and review feedback before any merge. This publication adds documentation only. The older dirty ~/ClydeVibe checkout is archived remotely at archive/clydevibe-working-snapshot-20270101 (c577164e2a7a95d2d844460c58ce42a37ec5c52a); preserve it and do not reapply its older patches over this branch. Do not reset shared main or force push.
+
+First verify remote publication and PR state. If continuing implementation, review Phases 14–15 for remaining checkpoint recovery, retry history, explicit task ownership and workspace conflict checks. Preserve owner review; quota hints must never authorize automatic prompt submission or retries. Verify optional provider provenance and Ubuntu ARM64 compatibility before expanding provisioning. Keep all roadmap requirements and Alpha status. If PR #366 has merged, start a fresh branch from fetched main in an appropriate clean worktree.
+
+Use lab-build from the repository root with project flags. Start with focused tests; run the full JVM suite and packaging separately when source changes justify them. Prior recorded results: 32 focused tests passed; full suite 532 passed, two skipped, zero failures. These are historical local results, not new checks of later changes. Check CI for the exact final commit. No physical DeX, provider authentication, automatic continuation or stable signing acceptance is established.
+
+Keep ClydeVibe stopped outside an owner-requested visual session. No device action, release or installation is needed for handoff. Record changed files, exact commit/branch, PR/CI, tests and limitations, blockers and the next safe step, then release claims. Continue only unfinished work.

@@ -1,5 +1,13 @@
 # Codex handoff — ClydeVibe continuation
 
+## Publication handoff · 2027-01-01 04:07 UTC
+
+Owner requested all outstanding work pushed, handoff docs and a continuation prompt. Primary workspace: `~/ClydeVibe-OpenCode`, branch `codex/provider-handoff-alpha`; source baseline `69accb22fa17f24601b3c012f4af8bacbdf5e89f`. [PR #366](https://github.com/CKissinger1988/ClydeVibe/pull/366) is OPEN. Android CI [53084796190](https://github.com/CKissinger1988/ClydeVibe/actions/runs/53084796190) succeeded for that exact source head; CodeRabbit reported neutral. These results were checked during this handoff. This documentation commit requires its own check status before merge.
+
+All remaining tracked and untracked source/docs in the older `~/ClydeVibe` checkout, including `.github/SECURITY.md`, are preserved remotely at `archive/clydevibe-working-snapshot-20270101`, commit `c577164e2a7a95d2d844460c58ce42a37ec5c52a`. Its local main, index and working files were left intact. This is an archival snapshot, not a tested integration branch; do not replay it onto the provider branch. The earlier `archive/clydevibe-local-20270101` remains available.
+
+Use [CONTINUATION_PROMPT.md](CONTINUATION_PROMPT.md) for the next operator. Existing FreeBuff instructions remain available, but no provider task was dispatched by this publication step. No merge, release, installation or device interaction was performed. Prior recorded local evidence: 32 focused tests and 532 full JVM passes with two skips; no tests were rerun for documentation publication. Hardware, provider authentication, automatic continuation and stable signing acceptance remain open.
+
 ## FreeBuff takeover · 2027-01-01 UTC
 
 The owner will paste the [temporary lead brief](FREEBUFF_HANDOFF.md) into the interactive FreeBuff CLI. This supersedes earlier delegation instructions. OpenCode is paused. Codex will audit contributions after the reset, excluding Grok.
