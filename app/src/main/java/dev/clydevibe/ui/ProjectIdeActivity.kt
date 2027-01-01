@@ -3851,9 +3851,16 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             setTextIsSelectable(true)
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
+        val reviewContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(actionItem("Verify signed reviewer assertion…") {
+                SignedReviewDialog.show(this@ProjectIdeActivity) { verdict -> SignedReviewAssertion.repair(identity, verdict) }
+            })
+            addView(preview)
+        }
         AlertDialog.Builder(this)
             .setTitle("Approve exact checked diff")
-            .setView(ScrollView(this).apply { addView(preview, ViewGroup.LayoutParams(-1, -2)) })
+            .setView(ScrollView(this).apply { addView(reviewContent, ViewGroup.LayoutParams(-1, -2)) })
             .setNegativeButton("Cancel", null)
             .setNeutralButton("Peer review") { _, _ ->
                 if (receipt == null) requestRepairPeerReview(patch, identity, failure)
@@ -5570,8 +5577,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(scroll)
             if (identity != null) {
+                if (identity.task in WorkflowRecipe.allowed) addView(actionItem("Verify signed reviewer assertion…") {
+                    SignedReviewDialog.show(this@ProjectIdeActivity) { verdict -> SignedReviewAssertion.diagnosis(identity, verdict) }
+                })
                 addView(actionItem(
                     if (receipt == null) "Peer review" else "Peer review outcome",
                 ) {
@@ -5579,6 +5588,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     else showDiagnosisReviewOutcome(failed, prompt, identity, receipt)
                 })
             }
+            addView(scroll)
         }
         val builder = AlertDialog.Builder(this)
             .setTitle("Review secret-redacted diagnosis")
