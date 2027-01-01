@@ -1576,7 +1576,41 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .setTitle(file.name)
             .setView(ScrollView(this).apply { addView(text) })
             .setPositiveButton("Close", null)
+            .setNeutralButton("Crash clues") { _, _ -> showDeviceLogcatCrashClues(file) }
             .show()
+    }
+
+    private fun showDeviceLogcatCrashClues(file: File) {
+        if (!DeviceTestHistory.isSafeCaptureFile(env.rootfs, projectRoot, file, DeviceTestHistory.MAX_CAPTURE_LOG_BYTES)) {
+            Toast.makeText(this, "Logcat file is invalid or outside device history.", Toast.LENGTH_LONG).show()
+            return
+        }
+        Toast.makeText(this, "Extracting crash clues…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val content = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+            val result = if (content == null) {
+                AndroidLogcatClues.Result(false, detail = "Could not read the selected logcat capture.")
+            } else {
+                AndroidLogcatClues.extract(content)
+            }
+            val report = AndroidLogcatClues.format(result)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val text = TextView(this).apply {
+                    text = report
+                    textSize = 12f
+                    setTextColor(0xffdce6f2.toInt())
+                    typeface = android.graphics.Typeface.MONOSPACE
+                    setTextIsSelectable(true)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                }
+                AlertDialog.Builder(this)
+                    .setTitle("Crash clues")
+                    .setView(ScrollView(this).apply { addView(text) })
+                    .setPositiveButton("Close", null)
+                    .show()
+            }
+        }.start()
     }
 
     private fun showDeviceScreenshot(linuxPath: String) {
