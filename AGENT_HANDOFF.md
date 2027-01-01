@@ -32,9 +32,11 @@ Stacked chains (merge root first, then retarget next to `main`, confirm CI, repe
 ## Blockers / next safe step
 
 - **PR #366 ready (CI green):** head `35efb410` build-and-test SUCCESS (run 53092875354). Not merged in this pass because the user asked to continue consolidation/record blockers; merge can proceed once confirmed.
-- **Blocked (operational/volume):** 103 open PRs require dependency-ordered merges/retargets and per-PR required-check confirmation. No merges were executed in this pass to avoid bypassing required checks or force-pushing; perform merges only after confirming required CI and resolving any conflicts.
-- **#332:** cancelled build-and-test run exists alongside a successful run; verify required check before merging.
-- Next safe step: once #366 CI is green, merge #366; then merge main-based ready PRs, then process each stack in order (merge/retarget/confirm CI). After each merge batch, refresh open PR list and record merged PRs + final `main` SHA here.
+- **#366 merged:** merge commit `4eb7a60725938566018ebc272507991267fc9b99` on `origin/main` (2027-01-01T05:27:39Z). CI evidence: `35efb410` SUCCESS https://github.com/CKissinger1988/ClydeVibe/actions/runs/53092875354/job/164408237300; `e2739ecb` SUCCESS https://github.com/CKissinger1988/ClydeVibe/actions/runs/53093640460/job/164410645223.
+- **Remaining open PRs (refreshed after merge): 102.** Dirty after #366 merge: #251, #344, #345. All others CLEAN, all latest build-and-test SUCCESS. Main roots: #251,#258,#260,#261,#267,#280,#344,#345,#346,#347,#348,#349,#350,#351,#352,#353,#354.
+- **Blocker:** dependency-ordered bulk merge still required (102 PRs, long stacks). Conflicts must be resolved for #251/#344/#345 before/while merging those chains; #345->#360 and #351/#352/#353 chains depend on root merge state.
+- **#332:** cancelled build-and-test run exists alongside SUCCESS https://github.com/CKissinger1988/ClydeVibe/actions/runs/53059993756/job/164302409566; confirm required-check policy before merge.
+- **In progress:** spawning worker agents to merge main-root PRs and resolve DIRTY PRs in isolated worktrees, then continue stacks in dependency order. No force-push.
 
 ## Work and verification
 
