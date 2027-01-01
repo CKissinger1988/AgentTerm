@@ -120,6 +120,50 @@ class RemoteReadBrowserTest {
         assertTrue(longMatch.matches.single().excerpt.length <= RemoteReadBrowser.MAX_PREVIEW_SEARCH_EXCERPT)
     }
 
+    @Test fun previewLineJumpRejectsInvalidInput() {
+        val preview = RemoteReadBrowser.Preview("alpha\nbeta", false)
+        assertNotNull(RemoteReadBrowser.previewLineJumpInputError("", preview))
+        assertNotNull(RemoteReadBrowser.previewLineJumpInputError("0", preview))
+        assertNotNull(RemoteReadBrowser.previewLineJumpInputError("-1", preview))
+        assertNotNull(RemoteReadBrowser.previewLineJumpInputError(" 2", preview))
+        assertNotNull(RemoteReadBrowser.previewLineJumpInputError("2x", preview))
+        assertNotNull(RemoteReadBrowser.previewLineJumpInputError("01", preview))
+        assertNotNull(RemoteReadBrowser.previewLineJumpInputError("9", preview))
+        assertNotNull(RemoteReadBrowser.previewLineJumpInputError("1", RemoteReadBrowser.Preview("", false)))
+        assertTrue(RemoteReadBrowser.jumpToPreviewLine(preview, "").isFailure)
+    }
+
+    @Test fun previewLineJumpReturnsLineAndExcerpt() {
+        val preview = RemoteReadBrowser.Preview("LINE one\nTwo LINE\naaa", false)
+        val second = RemoteReadBrowser.jumpToPreviewLine(preview, "2").getOrThrow()
+        assertEquals(2, second.line)
+        assertEquals("Two LINE", second.excerpt)
+        assertFalse(second.previewTruncated)
+        val formatted = RemoteReadBrowser.formatPreviewLineJumpResult(second)
+        assertTrue(formatted.contains("Line 2: Two LINE"))
+    }
+
+    @Test fun previewLineCountIgnoresTrailingNewline() {
+        assertEquals(2, RemoteReadBrowser.previewLineCount("alpha\nbeta"))
+        assertEquals(2, RemoteReadBrowser.previewLineCount("alpha\nbeta\n"))
+        assertEquals(1, RemoteReadBrowser.jumpToPreviewLine(RemoteReadBrowser.Preview("solo\n", false), "1").getOrThrow().line)
+        assertEquals("solo", RemoteReadBrowser.jumpToPreviewLine(RemoteReadBrowser.Preview("solo\n", false), "1").getOrThrow().excerpt)
+        assertNotNull(RemoteReadBrowser.previewLineJumpInputError("2", RemoteReadBrowser.Preview("solo\n", false)))
+    }
+
+    @Test fun previewLineJumpNotesTruncatedPreview() {
+        val truncated = RemoteReadBrowser.Preview("alpha\nbeta", true)
+        val result = RemoteReadBrowser.jumpToPreviewLine(truncated, "2").getOrThrow()
+        assertTrue(result.previewTruncated)
+        assertTrue(RemoteReadBrowser.formatPreviewLineJumpResult(result).contains("shown preview prefix"))
+    }
+
+    @Test fun previewLineJumpRejectsLineBeyondShownPrefix() {
+        val truncated = RemoteReadBrowser.Preview("line1\nline2", true)
+        assertNotNull(RemoteReadBrowser.previewLineJumpInputError("3", truncated))
+        assertTrue(RemoteReadBrowser.jumpToPreviewLine(truncated, "3").isFailure)
+    }
+
     @Test fun previewSearchCapsMatchesAndNotesTruncatedPreview() {
         val repeated = "x\n".repeat(50)
         val many = RemoteReadBrowser.Preview(repeated, false)

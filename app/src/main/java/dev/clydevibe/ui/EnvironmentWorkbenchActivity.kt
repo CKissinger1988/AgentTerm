@@ -442,6 +442,8 @@ class EnvironmentWorkbenchActivity : Activity() {
                         findRow.addView(findHint)
                         findRow.addView(action("Find…") { showRemotePreviewSearch(preview) },
                             LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                        findRow.addView(action("Line…") { showRemotePreviewLineJump(preview) },
+                            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
                         panel.addView(findRow)
                         panel.addView(ScrollView(this@EnvironmentWorkbenchActivity).apply { addView(viewer) },
                             LinearLayout.LayoutParams(-1, minOf(dp(480), (resources.displayMetrics.heightPixels * 0.55f).toInt()).coerceAtLeast(dp(120))))
@@ -629,6 +631,54 @@ class EnvironmentWorkbenchActivity : Activity() {
         }
         AlertDialog.Builder(this)
             .setTitle("Preview search")
+            .setView(ScrollView(this).apply { addView(viewer) })
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
+    private fun showRemotePreviewLineJump(preview: RemoteReadBrowser.Preview) {
+        if (isFinishing || isDestroyed) return
+        val input = EditText(this).apply {
+            hint = "Line number"
+            setSingleLine()
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Go to line in preview")
+            .setMessage("Jump to one 1-based line in the already loaded preview. This does not read or change the remote file.")
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Go", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val lineInput = input.text.toString()
+                RemoteReadBrowser.previewLineJumpInputError(lineInput, preview)?.let { message ->
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                val result = RemoteReadBrowser.jumpToPreviewLine(preview, lineInput).getOrElse {
+                    Toast.makeText(this, it.message ?: "Line jump failed.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                if (isFinishing || isDestroyed) return@setOnClickListener
+                dialog.dismiss()
+                showRemotePreviewLineJumpResult(result)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showRemotePreviewLineJumpResult(result: RemoteReadBrowser.PreviewLineJumpResult) {
+        val viewer = TextView(this).apply {
+            text = RemoteReadBrowser.formatPreviewLineJumpResult(result)
+            typeface = android.graphics.Typeface.MONOSPACE
+            textSize = 12f
+            setTextIsSelectable(true)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Preview line")
             .setView(ScrollView(this).apply { addView(viewer) })
             .setPositiveButton("Close", null)
             .show()

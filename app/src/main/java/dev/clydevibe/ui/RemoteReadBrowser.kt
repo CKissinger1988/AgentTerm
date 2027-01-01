@@ -21,6 +21,7 @@ internal object RemoteReadBrowser {
     data class Preview(val text: String, val truncated: Boolean)
     data class PreviewSearchMatch(val line: Int, val excerpt: String)
     data class PreviewSearchResult(val matches: List<PreviewSearchMatch>, val previewTruncated: Boolean, val moreMatches: Boolean)
+    data class PreviewLineJumpResult(val line: Int, val excerpt: String, val previewTruncated: Boolean)
 
     const val MAX_PREVIEW_SEARCH_MATCHES = 40
     const val MAX_PREVIEW_SEARCH_EXCERPT = 120
@@ -63,6 +64,65 @@ internal object RemoteReadBrowser {
             result.matches.forEach { append("Line ${it.line}: ${it.excerpt}\n") }
             if (result.moreMatches) append("\nShowing $MAX_PREVIEW_SEARCH_MATCHES matches. More matches exist.")
         }
+    }
+
+    /** Line count for preview text; a trailing newline does not add an extra line. */
+    fun previewLineCount(text: String): Int = when {
+        text.isEmpty() -> 0
+        else -> text.count { it == '\n' } + 1 - if (text.endsWith('\n')) 1 else 0
+    }
+
+    /** Rejects blank, non-digit, zero, leading-zero, or out-of-range line jump input. */
+    fun previewLineJumpInputError(input: String, preview: Preview): String? = when {
+        input.isEmpty() -> "Enter a line number."
+        !input.all { it.isDigit() } -> "Line number must contain only digits."
+        input.length > 1 && input.startsWith('0') -> "Line number must contain only digits."
+        else -> {
+            val line = input.toInt()
+            if (line < 1) "Line number must be at least 1."
+            else {
+                val count = previewLineCount(preview.text)
+                when {
+                    count == 0 -> "The preview has no lines."
+                    line > count -> "Line number is beyond the displayed preview."
+                    else -> null
+                }
+            }
+        }
+    }
+
+    /** Jump to one 1-based line in an already parsed preview; no remote I/O. */
+    fun jumpToPreviewLine(preview: Preview, lineInput: String): Result<PreviewLineJumpResult> = runCatching {
+        previewLineJumpInputError(lineInput, preview)?.let { error(it) }
+        val line = lineInput.toInt()
+        val excerpt = lineExcerpt(lineTextAt(preview.text, line))
+        PreviewLineJumpResult(line, excerpt, preview.truncated)
+    }
+
+    fun formatPreviewLineJumpResult(result: PreviewLineJumpResult): String = buildString {
+        append("Line jump in the displayed preview only.\n\n")
+        if (result.previewTruncated) append("Jump covered only the shown preview prefix, not the whole remote file.\n\n")
+        append("Line ${result.line}: ${result.excerpt}")
+    }
+
+    private fun lineTextAt(text: String, lineNumber: Int): String {
+        require(lineNumber >= 1 && lineNumber <= previewLineCount(text))
+        var current = 1
+        var start = 0
+        for (index in text.indices) {
+            if (text[index] == '\n') {
+                if (current == lineNumber) return text.substring(start, index)
+                current++
+                start = index + 1
+            }
+        }
+        return text.substring(start)
+    }
+
+    private fun lineExcerpt(line: String): String {
+        val normalized = line.trimEnd('\r')
+        if (normalized.length <= MAX_PREVIEW_SEARCH_EXCERPT) return normalized
+        return normalized.take(MAX_PREVIEW_SEARCH_EXCERPT - 1) + '…'
     }
 
     private fun lineNumberAt(text: String, index: Int): Int = text.take(index).count { it == '\n' } + 1

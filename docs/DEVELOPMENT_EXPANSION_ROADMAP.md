@@ -277,6 +277,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Bounded literal search in an already loaded remote UTF-8 text preview via **Find…** in the preview body. Search is local to the displayed preview, literal and case-sensitive, reports 1-based line numbers with bounded excerpts that include the match, caps visible matches, and notes when the preview was truncated or additional matches exist. It does not SSH, fetch more bytes, edit, retrieve, or save the remote file, and does not search outside the shown prefix.
 
+- Bounded jump to one 1-based line in an already loaded remote UTF-8 text preview via **Line…** in the preview body. The jump is local to the displayed preview, accepts only a positive decimal line number within the shown line count (a trailing newline does not add a line), shows that line with a bounded excerpt, and notes when the preview was truncated. It does not SSH, fetch more bytes, edit, retrieve, or save the remote file, and does not navigate the whole remote file.
+
 **Remaining:** broader recipe portability/reconnect workflows, artifact provenance and broader remote editor capabilities; live-network acceptance requires an authorized SSH host.
 
 ### Phase 10 — Voice coding and “Hey Clyde”
