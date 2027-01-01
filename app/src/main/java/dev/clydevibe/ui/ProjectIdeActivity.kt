@@ -1142,6 +1142,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
             addView(label("Android device testing", 16f, 0xff83cfff.toInt()), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(actionItem("SDK check") { checkAndroidProjectTools() })
             addView(actionItem("Refresh") { refreshAndroidDevices() })
             addView(actionItem("Terminal") { toggleTerminalDock() })
         }
@@ -1316,6 +1317,25 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     }.show()
             }
         }.start()
+    }
+
+    private fun checkAndroidProjectTools() {
+        if (!::deviceRunner.isInitialized) return
+        if (deviceLogcatStreaming) stopAndroidLogcatStream()
+        val actionEpoch = ++deviceActionEpoch
+        deviceOutput?.text = "Checking project and configured Android SDK…"
+        val output = StringBuilder()
+        deviceRunner.run("clydevibe-android preflight .", object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) {
+                if (output.length < 16000) output.append(text.take(16000 - output.length))
+                if (actionEpoch == deviceActionEpoch && !isFinishing && !isDestroyed) deviceOutput?.text = output.toString()
+            }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (actionEpoch != deviceActionEpoch || isFinishing || isDestroyed) return
+                deviceOutput?.text = output.toString() + "\n" +
+                    (error ?: if (exitCode == 0) "Baseline components present." else "Preflight incomplete.")
+            }
+        })
     }
 
     private fun refreshAndroidDevices() {

@@ -11,6 +11,7 @@ usage() {
   cat <<'HELP'
 ClydeVibe Android development
   clydevibe-android doctor                 Inspect Java, Gradle, Android SDK and build tools
+  clydevibe-android preflight [DIR]        Check project and configured SDK components without building
   clydevibe-android install                Install Java/Gradle and available Ubuntu Android SDK packages
   clydevibe-android build [DIR]            Build locally and copy APKs into DIR/dist
   clydevibe-android bundle [DIR]           Build release AAB; uses project signing configuration
@@ -192,6 +193,49 @@ doctor() {
   if find_apksigner >/dev/null 2>&1; then echo "[ok] apksigner available"; else echo "[missing] apksigner"; fi
   echo "Use clydevibe-android install to install the locally available components."
 }
+
+# Inspect the configured SDK, without executing project scripts or SDK binaries.
+preflight_project() (
+  [ "$#" -le 1 ] || { echo "Usage: clydevibe-android preflight [DIR]" >&2; exit 2; }
+  project="${1:-.}"
+  [ -d "$project" ] || { echo "Project directory unavailable." >&2; exit 2; }
+  missing=0
+  check_file() {
+    if [ -f "$1" ]; then printf '[present] %s\n' "$2"
+    else printf '[missing] %s\n' "$2"; missing=1; fi
+  }
+  if [ -f "$project/settings.gradle" ] || [ -f "$project/settings.gradle.kts" ]; then
+    echo "[present] Gradle settings"
+  else echo "[missing] Gradle settings"; missing=1; fi
+  if [ -f "$project/app/build.gradle" ] || [ -f "$project/app/build.gradle.kts" ]; then
+    echo "[present] app module build file"
+  else echo "[missing] app module build file"; missing=1; fi
+  if [ -x "$project/gradlew" ]; then echo "[present] executable Gradle wrapper"
+  elif command -v gradle >/dev/null 2>&1; then echo "[present] system Gradle fallback"
+  else echo "[missing] executable Gradle wrapper or system Gradle"; missing=1; fi
+  if command -v java >/dev/null 2>&1; then echo "[present] Java command"
+  else echo "[missing] Java command"; missing=1; fi
+  echo "Checking configured SDK baseline: Android 35 / build-tools 35.0.0"
+  check_file "$SDK_ROOT/platforms/android-35/android.jar" "Android 35 platform"
+  aapt="$SDK_ROOT/build-tools/35.0.0/aapt2"
+  if [ ! -f "$aapt" ] || [ ! -x "$aapt" ]; then echo "[missing] executable aapt2"; missing=1
+  else
+    echo "[present] executable aapt2"
+    # ELF64 little-endian e_machine identifies common native host binaries.
+    machine="$(od -An -tu1 -N20 "$aapt" 2>/dev/null | awk '
+      { for (i=1;i<=NF;i++) b[++n]=$i }
+      END { if (n>=20 && b[1]==127 && b[2]==69 && b[3]==76 && b[4]==70 && b[5]==2 && b[6]==1)
+        print b[19] ":" b[20] }')"
+    host="$(uname -m)"
+    case "$host:$machine" in
+      aarch64:183:0|arm64:183:0|x86_64:62:0|amd64:62:0) echo "[present] matching aapt2 ELF architecture" ;;
+      *:) echo "[unknown] aapt2 architecture"; missing=1 ;;
+      *) echo "[blocked] aapt2 ELF architecture differs from host"; missing=1 ;;
+    esac
+  fi
+  echo "Project target, effective SDK overrides, tool versions and build execution remain unverified."
+  [ "$missing" -eq 0 ]
+)
 
 install_toolchain() {
   if [ "$(id -u)" -ne 0 ]; then
@@ -704,6 +748,7 @@ device_bridge() {
 
 case "${1:-help}" in
   doctor) doctor ;;
+  preflight) shift; preflight_project "$@" ;;
   install) install_toolchain ;;
   build) shift; build_project "${1:-.}" ;;
   bundle) shift; bundle_project "${1:-.}" ;;

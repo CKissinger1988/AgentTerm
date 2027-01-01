@@ -787,3 +787,6 @@ The SSH workbench can request aggregate staged, unstaged, untracked and conflict
 
 ### Progress — Linux toolchain pack checks
 The Linux workbench can check command presence for an individual toolchain pack before installation. The same read-only check is available through `clydevibe-tools check PROFILE`. Missing commands produce a nonzero result. Checks do not execute the tools or verify package versions, services, or language modules. Managed runtime revision 19 refreshes the helper.
+
+### Progress — Android project SDK preflight
+The IDE Android panel and `clydevibe-android preflight [DIR]` check Gradle project files, wrapper or fallback availability, Java presence and configured Android 35 SDK components. The aapt2 check reads the ELF header to identify common host architecture mismatches without executing it. Missing, unknown or mismatched components make the check incomplete. Project target and SDK overrides, tool versions and actual build execution remain unverified. Runtime revision 20 refreshes the helper.
