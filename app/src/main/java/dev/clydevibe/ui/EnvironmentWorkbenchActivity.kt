@@ -13,6 +13,7 @@ import android.view.Gravity
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -458,7 +459,7 @@ class EnvironmentWorkbenchActivity : Activity() {
                             setPadding(dp(6), dp(10), dp(4), dp(10))
                         }
                         val viewer = TextView(this@EnvironmentWorkbenchActivity).apply {
-                            text = preview.text
+                            text = RemoteReadBrowser.previewDisplayText(preview.text)
                             typeface = android.graphics.Typeface.MONOSPACE
                             textSize = 12f
                             setTextIsSelectable(true)
@@ -470,9 +471,12 @@ class EnvironmentWorkbenchActivity : Activity() {
                             addView(gutter, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
                             addView(viewer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
                         }
+                        val horizontalBody = HorizontalScrollView(this@EnvironmentWorkbenchActivity).apply {
+                            addView(bodyRow)
+                        }
                         val scrollBody = LinearLayout(this@EnvironmentWorkbenchActivity).apply {
                             orientation = LinearLayout.VERTICAL
-                            addView(bodyRow)
+                            addView(horizontalBody)
                             if (preview.truncated) {
                                 addView(TextView(this@EnvironmentWorkbenchActivity).apply {
                                     text = RemoteReadBrowser.PREVIEW_TRUNCATED_LABEL

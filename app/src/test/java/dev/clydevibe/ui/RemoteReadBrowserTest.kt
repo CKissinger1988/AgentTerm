@@ -158,6 +158,9 @@ class RemoteReadBrowserTest {
         assertEquals("1", RemoteReadBrowser.formatPreviewLineNumbers("solo"))
         assertEquals("1", RemoteReadBrowser.formatPreviewLineNumbers("solo\n"))
         assertEquals("1\n2\n3", RemoteReadBrowser.formatPreviewLineNumbers("a\n\nb"))
+        assertEquals("", RemoteReadBrowser.previewDisplayText(""))
+        assertEquals("solo", RemoteReadBrowser.previewDisplayText("solo\n"))
+        assertEquals("a\n\nb", RemoteReadBrowser.previewDisplayText("a\n\nb\n"))
     }
 
     @Test fun previewLineNumbersNoticeNotesTruncatedPrefix() {

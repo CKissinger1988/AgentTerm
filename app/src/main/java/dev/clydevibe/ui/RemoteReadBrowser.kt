@@ -80,6 +80,13 @@ internal object RemoteReadBrowser {
         return if (count == 0) "" else (1..count).joinToString("\n")
     }
 
+    /** Display text with one row per counted line. A trailing newline does not add a blank row. */
+    fun previewDisplayText(text: String): String {
+        val count = previewLineCount(text)
+        if (count == 0) return ""
+        return (1..count).joinToString("\n") { lineTextAt(text, it) }
+    }
+
     /** Notice when displayed line numbers do not cover the whole remote file. */
     fun previewLineNumbersNotice(truncated: Boolean): String? =
         if (truncated) "Line numbers cover only the shown preview prefix, not the whole remote file." else null
