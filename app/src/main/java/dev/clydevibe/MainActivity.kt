@@ -63,6 +63,7 @@ import dev.clydevibe.term.AgentTaskHealth
 import dev.clydevibe.term.AgentActivityJournal
 import dev.clydevibe.term.AgentProfileRules
 import dev.clydevibe.term.HandoffGitSnapshot
+import dev.clydevibe.term.HandoffResumeReview
 import dev.clydevibe.term.ProviderLocalStatus
 import dev.clydevibe.term.TaskProviderVersions
 import dev.clydevibe.term.ProviderInventoryHistory
@@ -4158,6 +4159,40 @@ jobs:
         ).apply()
     }
 
+    /** Presents bounded pending-work and stale-checkpoint reasons when the owner resumes paused handoffs. */
+    private fun showResumeReviewIfNeeded(wasPaused: Boolean, stillPaused: Boolean, onContinue: () -> Unit): Boolean {
+        if (!wasPaused || stillPaused) return false
+        val svc = service ?: return false
+        val now = System.currentTimeMillis()
+        val checkpoints = ProviderFailoverState.retainedCheckpoints(
+            handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null))
+        val pending = (svc.sessions.mapNotNull { session ->
+            if (session.taskTitle == null || session.taskState == AgentTaskState.IDLE) return@mapNotNull null
+            val revision = AgentTaskIdentity.create(svc.stableSessionProfileId(session), session.taskUpdatedAtMs)
+                ?: return@mapNotNull null
+            HandoffResumeReview.PendingTask(revision, session.taskUpdatedAtMs)
+        } + svc.recoveryProfiles().mapNotNull { profile ->
+            if (profile.taskTitle == null || profile.taskState == AgentTaskState.IDLE) return@mapNotNull null
+            val revision = AgentTaskIdentity.create(profile.id, profile.taskUpdatedAtMs) ?: return@mapNotNull null
+            HandoffResumeReview.PendingTask(revision, profile.taskUpdatedAtMs)
+        })
+        val checkpoint = pending.firstNotNullOfOrNull { checkpoints[it.revisionId]?.restore(it.revisionId, now, Long.MAX_VALUE) }
+        val report = HandoffResumeReview.evaluate(true, pending, checkpoint, now)
+        if (!report.reviewRequired) return false
+        val reasons = report.reasons.map { it.name.lowercase().replace('_', ' ') }.sorted().joinToString(", ")
+        AlertDialog.Builder(this)
+            .setTitle("Review pending work before resuming")
+            .setMessage("${report.validPendingCount} valid pending task revision(s) · ${report.stalePendingCount} stale · " +
+                "${report.unknownAgePendingCount} unknown age · ${report.invalidPendingCount} invalid.\n" +
+                "Reasons: $reasons.\n\nReview the task board and retained checkpoint before continuing. " +
+                "A created tab or local checkpoint does not establish CLI authentication, task progress or recovery.")
+            .setNegativeButton("Keep paused", null)
+            .setNeutralButton("Task board") { _, _ -> showTaskBoard() }
+            .setPositiveButton("Resume with review") { _, _ -> onContinue() }
+            .show()
+        return true
+    }
+
     private fun editHandoffOrder() {
         val enabled = ProviderOrder.decode(handoffPreferences.getString(ProviderFailoverState.KEY_ORDER, null)).toMutableSet()
         val order = (enabled + ProviderOrder.defaults).toMutableList()
@@ -4165,6 +4200,7 @@ jobs:
             orientation = LinearLayout.VERTICAL
             setPadding((16 * dp).toInt(), 0, (16 * dp).toInt(), 0)
         }
+        val wasPaused = handoffPreferences.getBoolean(ProviderFailoverState.KEY_PAUSED, false)
         val pause = android.widget.CheckBox(this).apply {
             text = "Pause handoffs"
             isChecked = handoffPreferences.getBoolean(ProviderFailoverState.KEY_PAUSED, false)
@@ -4213,16 +4249,20 @@ jobs:
             .setNegativeButton("Cancel", null)
             .setNeutralButton("Reset", null)
             .setPositiveButton("Save") { _, _ ->
-                handoffPreferences.edit()
-                    .putString(ProviderFailoverState.KEY_ORDER, ProviderOrder.encode(order.filter { it in enabled }))
-                    .putBoolean(ProviderFailoverState.KEY_PAUSED, pause.isChecked)
-                    .also { editor ->
-                        if (resetRecovery) {
-                            editor.remove(ProviderFailoverState.KEY_COOLDOWNS)
-                            editor.remove(ProviderFailoverState.KEY_ATTEMPTED)
-                            editor.remove(ProviderFailoverState.KEY_CHECKPOINT)
-                        }
-                    }.apply()
+                fun save() {
+                    handoffPreferences.edit()
+                        .putString(ProviderFailoverState.KEY_ORDER, ProviderOrder.encode(order.filter { it in enabled }))
+                        .putBoolean(ProviderFailoverState.KEY_PAUSED, pause.isChecked)
+                        .also { editor ->
+                            if (resetRecovery) {
+                                editor.remove(ProviderFailoverState.KEY_COOLDOWNS)
+                                editor.remove(ProviderFailoverState.KEY_ATTEMPTED)
+                                editor.remove(ProviderFailoverState.KEY_CHECKPOINT)
+                            }
+                        }.apply()
+                }
+                if (showResumeReviewIfNeeded(wasPaused, pause.isChecked, ::save)) return@setPositiveButton
+                save()
             }
             .setOnDismissListener { if (!isFinishing && !isDestroyed) showAgentOperationsCenter() }
             .show().getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
