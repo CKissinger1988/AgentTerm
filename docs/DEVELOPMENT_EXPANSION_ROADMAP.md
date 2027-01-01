@@ -641,7 +641,7 @@ See [AGENT_HANDOFF.md](../AGENT_HANDOFF.md) for the active handoff, tested scope
 **Dependencies and acceptance:** follow Phases 14 through 16. Add tests for dependency readiness, artifact provenance, baseline comparisons, resource reporting, version history, template approval gates, file overlap and restore preflight. Validate worktree and recovery behavior on Android ARM64 and owner-run Galaxy DeX. Keep this phase proposed until implementation and verification evidence exist.
 
 ### Phase 18 — Acceptance criteria, evidence and portability
-**Proposed scope, not implemented**
+**Partial Alpha implementation:** define bounded owner acceptance criteria in the task inbox, review Pending/Owner accepted/Owner rejected states, and link exact retained IDE build/test/bundle run metadata plus a project-bound record fingerprint. Linking resets review; changing the task clears prior evidence and verdicts. Completion with defined criteria requires all owner reviews accepted; this is owner attestation, not independent proof. Patch/screenshot/source-session evidence, independent review and other items below remain required.
 - Task acceptance criteria defined before dispatch, with per-criterion evidence state and owner review for criteria that still need verification.
 - Evidence-linked completion that connects result claims to a build, test, reviewed diff or selected screenshot, including timestamp and source session. Distinguish generated summaries from observed evidence.
 - Independent cross-provider review of a patch or task result, with separate reviewer findings and a comparison against the author summary. Preserve the original patch and require owner review before applying changes.

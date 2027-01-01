@@ -63,6 +63,8 @@ import dev.clydevibe.term.AgentTaskHealth
 import dev.clydevibe.term.HandoffGitSnapshot
 import dev.clydevibe.term.ProviderLocalStatus
 import dev.clydevibe.term.TaskInbox
+import dev.clydevibe.term.TaskInboxStore
+import dev.clydevibe.term.TaskAcceptance
 import dev.clydevibe.term.TerminalBookmarkRules
 import dev.clydevibe.term.TerminalSession
 import dev.clydevibe.term.SessionActivityFormatter
@@ -4203,17 +4205,8 @@ jobs:
     private val inboxPrefs by lazy { getSharedPreferences("task_inbox", MODE_PRIVATE) }
     private val inboxAttempts = mutableSetOf<String>()
 
-    private fun updateInbox(expected: TaskInbox.Entry?, replacement: TaskInbox.Entry?): Boolean {
-        val entries = TaskInbox.decode(inboxPrefs.getString("entries", null)) ?: return false
-        val updated = if (expected == null) {
-            if (replacement == null || entries.size >= TaskInbox.MAX_ITEMS) return false
-            entries + replacement
-        } else {
-            if (entries.none { it == expected }) return false
-            entries.mapNotNull { if (it.id == expected.id) replacement else it }
-        }
-        return runCatching { inboxPrefs.edit().putString("entries", TaskInbox.encode(updated)).commit() }.getOrDefault(false)
-    }
+    private fun updateInbox(expected: TaskInbox.Entry?, replacement: TaskInbox.Entry?): Boolean =
+        TaskInboxStore.replace(this, expected, replacement)
 
     private fun editInboxEntry(entry: TaskInbox.Entry?) {
         val form = LinearLayout(this).apply {
@@ -4235,6 +4228,9 @@ jobs:
         }
         form.addView(task)
         form.addView(priority)
+        if (entry?.criteria?.isNotEmpty() == true) form.addView(TextView(this).apply {
+            text = "Changing the task text clears prior criterion evidence and verdicts for review again."
+        })
         val editor = AlertDialog.Builder(this).setTitle(if (entry == null) "New queued task" else "Edit queued task")
             .setView(form).setNegativeButton("Back") { _, _ -> showTaskInbox() }
             .setPositiveButton("Save", null).show()
@@ -4250,6 +4246,90 @@ jobs:
                 showTaskInbox()
             }
         }
+    }
+
+    private fun showInboxCriteria(entry: TaskInbox.Entry) {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Acceptance criteria")
+            .setView(ScrollView(this).apply { addView(panel) })
+            .setPositiveButton("Back") { _, _ -> showTaskInbox() }.create()
+        panel.addView(TextView(this).apply { text = "Criteria are owner-defined. Link retained build/test results from IDE task history, then review them. A passing run does not independently prove a criterion." })
+        fun reload(next: TaskInbox.Entry?) {
+            dialog.dismiss()
+            if (next != null && updateInbox(entry, next)) showInboxCriteria(next)
+            else {
+                Toast.makeText(this, "Criterion not changed. Review queue state and constraints.", Toast.LENGTH_LONG).show()
+                showTaskInbox()
+            }
+        }
+        entry.criteria.forEach { criterion ->
+            panel.addView(TextView(this).apply {
+                text = buildString {
+                    appendLine(criterion.description)
+                    appendLine(criterion.verdict.name.lowercase().replace('_', ' '))
+                    criterion.evidence?.let { appendLine("Retained IDE ${it.task} · ${it.status} · exit ${it.exitCode ?: "unknown"} · run ${it.runId.take(8)}") }
+                        ?: appendLine("No linked run evidence")
+                    criterion.note?.let { append(it) }
+                }
+                setPadding(0, (12 * dp).toInt(), 0, 0)
+            })
+            if (entry.state !in setOf(TaskInbox.State.COMPLETE, TaskInbox.State.PREPARING)) {
+                panel.addView(Button(this).apply {
+                    text = "Review criterion"
+                    setOnClickListener {
+                        val form = LinearLayout(this@MainActivity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding((16 * dp).toInt(), 0, (16 * dp).toInt(), 0)
+                        }
+                        val review = EditText(this@MainActivity).apply {
+                            hint = "Owner evidence assessment or reason (no credentials)"
+                            setSingleLine(true)
+                            isSaveEnabled = false
+                            setText(criterion.note.orEmpty())
+                        }
+                        val verdicts = TaskAcceptance.Verdict.entries
+                        val verdict = Spinner(this@MainActivity).apply {
+                            contentDescription = "Criterion assessment"
+                            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                                verdicts.map { it.name.lowercase().replace('_', ' ') })
+                            setSelection(verdicts.indexOf(criterion.verdict))
+                        }
+                        form.addView(verdict)
+                        form.addView(review)
+                        AlertDialog.Builder(this@MainActivity).setTitle("Owner review · ${criterion.description}")
+                            .setView(form).setNegativeButton("Cancel", null)
+                            .setPositiveButton("Record review") { _, _ ->
+                                reload(TaskInbox.reviewCriterion(entry, criterion.id, verdicts[verdict.selectedItemPosition],
+                                    review.text.toString().trim(), System.currentTimeMillis()))
+                            }.show()
+                    }
+                })
+            }
+            if (entry.state == TaskInbox.State.QUEUED) panel.addView(Button(this).apply {
+                text = "Remove criterion"
+                setOnClickListener {
+                    AlertDialog.Builder(this@MainActivity).setTitle("Remove this criterion?")
+                        .setMessage("Its linked evidence and review will be removed from this local task.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Remove") { _, _ -> reload(TaskInbox.removeCriterion(entry, criterion.id, System.currentTimeMillis())) }.show()
+                }
+            })
+        }
+        if (entry.state == TaskInbox.State.QUEUED && entry.criteria.size < TaskAcceptance.MAX_CRITERIA) {
+            panel.addView(Button(this).apply {
+                text = "Add criterion"
+                setOnClickListener {
+                    val description = EditText(this@MainActivity).apply { hint = "Observable acceptance condition"; setSingleLine(true); isSaveEnabled = false }
+                    AlertDialog.Builder(this@MainActivity).setTitle("New acceptance criterion")
+                        .setView(description).setNegativeButton("Cancel", null)
+                        .setPositiveButton("Add") { _, _ -> reload(TaskInbox.addCriterion(entry, description.text.toString().trim(), System.currentTimeMillis())) }.show()
+                }
+            })
+        }
+        dialog.show()
     }
 
     private fun editInboxDependencies(entry: TaskInbox.Entry, entries: List<TaskInbox.Entry>) {
@@ -4322,7 +4402,9 @@ jobs:
             .setItems(agents.map { "${it.kind.displayName} · ${it.workspaceName} · ${it.displayTitle}" }.toTypedArray()) { _, index ->
                 val target = agents[index]
                 AlertDialog.Builder(this).setTitle("Review queued request")
-                    .setMessage("${entry.text}\n\n" + (overrideReason?.let { "Reviewed dependency override: $it\n\n" } ?: "") + "Destination: ${target.kind.displayName} · ${target.workspaceName}\nMake sure the CLI is ready for text. ClydeVibe will paste this exact line into the PTY without pressing Enter. Only you can submit it.")
+                    .setMessage("${entry.text}\n\nAcceptance criteria: " +
+                        entry.criteria.joinToString("; ") { it.description }.ifEmpty { "None defined" } +
+                        "\n\n" + (overrideReason?.let { "Reviewed dependency override: $it\n\n" } ?: "") + "Destination: ${target.kind.displayName} · ${target.workspaceName}\nMake sure the CLI is ready for text. ClydeVibe will paste this exact line into the PTY without pressing Enter. Only you can submit it.")
                     .setNegativeButton("Back") { _, _ -> showTaskInbox() }
                     .setPositiveButton("Paste for review") { _, _ ->
                         val latest = TaskInbox.decode(inboxPrefs.getString("entries", null))
@@ -4395,6 +4477,7 @@ jobs:
                             upstream.forEach { appendLine("← ${it.text.take(80)} · ${it.state.name.lowercase()}") }
                         }
                         downstream.forEach { appendLine("→ ${it.text.take(80)}") }
+                        if (entry.criteria.isNotEmpty()) appendLine("Accepted criteria: ${entry.criteria.count { it.verdict == TaskAcceptance.Verdict.OWNER_ACCEPTED }}/${entry.criteria.size}")
                         entry.lastOverride?.let { append("Last recorded override (${AgentTaskHealth.labelAge(it.atMs, System.currentTimeMillis())}): ${it.reason}") }
                     }
                     setPadding(0, (10 * dp).toInt(), 0, (4 * dp).toInt())
@@ -4402,6 +4485,7 @@ jobs:
                 fun action(label: String, handler: () -> Unit) {
                     panel.addView(Button(this).apply { text = label; setOnClickListener { dialog.dismiss(); handler() } })
                 }
+                action("Acceptance criteria") { showInboxCriteria(entry) }
                 if (entry.state == TaskInbox.State.QUEUED) {
                     action("Edit request") { editInboxEntry(entry) }
                     action("Set prerequisites") { editInboxDependencies(entry, entries) }
@@ -4433,7 +4517,10 @@ jobs:
                         .setMessage("This records your declaration that prerequisite outputs are available. ClydeVibe has not verified build, test or agent evidence.")
                         .setNegativeButton("Back") { _, _ -> showTaskInbox() }
                         .setPositiveButton("Record complete") { _, _ ->
-                            TaskInbox.complete(entry, System.currentTimeMillis())?.let { updateInbox(entry, it) }
+                            val complete = TaskInbox.complete(entry, System.currentTimeMillis())
+                            if (complete == null || !updateInbox(entry, complete)) {
+                                Toast.makeText(this, "Completion blocked. Review every defined acceptance criterion first.", Toast.LENGTH_LONG).show()
+                            }
                             showTaskInbox()
                         }.show()
                 }

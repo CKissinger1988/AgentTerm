@@ -96,7 +96,7 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: local provider setup/status inventory
 
-- PR #381, branch feature/provider-local-status follows #380; exact head 3df4d705152d105cf2eb4973be86938390bc3098, CI 53104140516 in progress. Claim: MainActivity.kt, ProviderLocalStatus.kt, AppEnv.kt, RootfsConfigurator.kt, bundled provider-inventory Python helper, host and Kotlin tests, README, roadmap and this handoff.
+- PR #381, branch feature/provider-local-status follows #380; exact head 3df4d705152d105cf2eb4973be86938390bc3098, CI 53104140516 passed; merged 88119591295c79931d6712b998d17d4134ad0792 after exact merge-tree 2d54753ca8fedcc996886759bc65f94151f3b8df check. Released claim: MainActivity.kt, ProviderLocalStatus.kt, AppEnv.kt, RootfsConfigurator.kt, bundled provider-inventory Python helper, host and Kotlin tests, README, roadmap and this handoff.
 - Provider status panel in Agent Operations Center performs owner-requested refresh of Ubuntu architecture, command presence, exact expected package metadata version where available, and launcher/ELF-header architecture compatibility. No CLI is executed, auth files read, credentials collected or network contacted by inventory. Unknown sign-in, quota, connectivity, model and actual execution explicitly remain unknown. Provider-native sign-in guidance and explicit open-CLI action available. Runtime revision 15 refreshes helper.
 - Two local fixture tests passed (exact package binding, malformed version, launcher, ELF compatibility, nonregular refusal); added to host helper suite without bytecode artifacts. Kotlin parser tests reject duplicate/missing/malformed evidence. Diff check passed; exact CI and Galaxy runtime acceptance required. Live provider-specific checks, installation provenance, model catalog and online quota remain unfinished.
 
@@ -108,10 +108,16 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: task dependencies, visible graph and overrides
 
-- Branch feature/task-dependency-graph follows #382. Claim: TaskInbox.kt, MainActivity.kt, TaskDependencyGraphTest.kt, roadmap and this handoff.
+- PR #383, branch feature/task-dependency-graph follows #382; exact head 31dd989f90ebed810e3126c333a7fdc01bcdecdf, CI 53104639660 in progress. Claim: TaskInbox.kt, MainActivity.kt, TaskDependencyGraphTest.kt, roadmap and this handoff.
 - Owner can assign prerequisites to queued tasks. Inbox renders upstream/downstream relations, owner-reported prerequisite completion and blocked reasons. Graph validation rejects cycles, self/missing IDs, duplicate IDs and deletion of still-referenced prerequisite tasks. Existing queue records migrate with no dependencies.
 - Preparation requires exact currently reviewed blockers. An incomplete prerequisite is refused unless the owner supplies a bounded nonsecret override reason and reviews the destination and request. Persist decision/attempt/time/blocked IDs before PTY paste, revalidate latest queue, and retain last override as history, not authorization to replay. Explicit completion records owner declaration only; actual artifact evidence-linked completion remains required.
 - Deterministic tests cover cycles, dangling dependencies, blocked preparation, exact override, changed readiness, retained decision and migration. Diff check passed; exact CI required. Future graph visualization, multiple historical override records and task evidence attachment remain required.
+
+## Roadmap implementation: acceptance criteria and retained-run evidence
+
+- Branch feature/task-acceptance-evidence follows #383. Claim: TaskAcceptance.kt, TaskInbox.kt, TaskInboxStore.kt, MainActivity.kt, ProjectIdeActivity.kt, tests, roadmap and this handoff.
+- Owner can define up to eight acceptance criteria on queued requests, review explicit Pending/Owner accepted/Owner rejected states with bounded assessment, and attach a retained local IDE build/test/bundle run from task history. The exact project digest, run ID, timestamp, result, exit and retained-record fingerprint bind to the criterion; no log, credentials or generated summary exported. Re-read evidence on confirmation, reject ambiguous/mismatched project or changed task. Linking resets the review; changing the task text clears prior evidence/verdicts. Completion is refused while defined criteria lack owner acceptance; owner acceptance is not independent proof.
+- Shared exact-entry store protects inbox edits from stale dialogs across activities. Existing queue records migrate with empty criteria. Tests cover exact run identity, exit consistency, cross-project mismatch, changed task, completion gate, retention and ambiguity. Diff check passed; exact CI required. Patch/screenshot attachment, source session provenance, independent reviewer origin and evidence availability after history retention remain required.
 
 ## Handoff procedure
 

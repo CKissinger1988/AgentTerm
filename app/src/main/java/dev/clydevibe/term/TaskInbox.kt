@@ -18,6 +18,7 @@ internal object TaskInbox {
         val id: String, val createdAt: Long, val updatedAt: Long, val text: String, val priority: Priority,
         val state: State = State.QUEUED, val attempt: String? = null, val provider: SessionKind? = null,
         val prerequisites: Set<String> = emptySet(), val lastOverride: Override? = null,
+        val criteria: List<TaskAcceptance.Criterion> = emptyList(), val evidenceProject: String? = null,
     )
 
     private fun validId(value: String?) = value != null && runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
@@ -28,6 +29,8 @@ internal object TaskInbox {
 
     private fun valid(entry: Entry): Boolean = validId(entry.id) && entry.createdAt > 0 &&
         entry.updatedAt >= entry.createdAt && validText(entry.text) &&
+        TaskAcceptance.validAll(entry.criteria, entry.evidenceProject) &&
+        (entry.state != State.COMPLETE || entry.criteria.all { it.verdict == TaskAcceptance.Verdict.OWNER_ACCEPTED }) &&
         entry.prerequisites.size < MAX_ITEMS && entry.id !in entry.prerequisites && entry.prerequisites.all(::validId) &&
         (entry.lastOverride?.let { it.atMs in entry.createdAt..entry.updatedAt && validId(it.attempt) &&
             it.blocked.isNotEmpty() && it.blocked.size < MAX_ITEMS && it.blocked.all(::validId) &&
@@ -69,14 +72,46 @@ internal object TaskInbox {
     }
 
     fun complete(entry: Entry, now: Long): Entry? =
-        if (entry.state != State.PREPARING && entry.state != State.COMPLETE)
+        if (entry.state != State.PREPARING && entry.state != State.COMPLETE &&
+            entry.criteria.all { it.verdict == TaskAcceptance.Verdict.OWNER_ACCEPTED })
             entry.copy(state = State.COMPLETE, updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid) else null
+
+    fun addCriterion(entry: Entry, description: String, now: Long): Entry? {
+        if (entry.state != State.QUEUED || entry.criteria.size >= TaskAcceptance.MAX_CRITERIA) return null
+        val criterion = TaskAcceptance.new(description) ?: return null
+        return entry.copy(criteria = entry.criteria + criterion, updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid)
+    }
+
+    fun removeCriterion(entry: Entry, id: String, now: Long): Entry? {
+        if (entry.state != State.QUEUED || entry.criteria.none { it.id == id }) return null
+        return entry.copy(criteria = entry.criteria.filterNot { it.id == id }, updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid)
+    }
+
+    fun reviewCriterion(entry: Entry, id: String, verdict: TaskAcceptance.Verdict, note: String, now: Long): Entry? {
+        if (entry.state in setOf(State.PREPARING, State.COMPLETE)) return null
+        val criterion = entry.criteria.singleOrNull { it.id == id } ?: return null
+        val reviewed = TaskAcceptance.review(criterion, verdict, note, now) ?: return null
+        return entry.copy(criteria = entry.criteria.map { if (it.id == id) reviewed else it },
+            updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid)
+    }
+
+    fun linkEvidence(entry: Entry, id: String, evidence: TaskAcceptance.Evidence, now: Long): Entry? {
+        if (entry.state in setOf(State.PREPARING, State.COMPLETE) ||
+            (entry.evidenceProject != null && entry.evidenceProject != evidence.project)) return null
+        val criterion = entry.criteria.singleOrNull { it.id == id } ?: return null
+        val linked = TaskAcceptance.link(criterion, evidence) ?: return null
+        return entry.copy(criteria = entry.criteria.map { if (it.id == id) linked else it },
+            evidenceProject = evidence.project, updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid)
+    }
 
     fun create(text: String, priority: Priority, now: Long): Entry? =
         Entry(UUID.randomUUID().toString(), now, now, text, priority).takeIf(::valid)
 
     fun edit(entry: Entry, text: String, priority: Priority, now: Long): Entry? =
         if (entry.state == State.QUEUED) entry.copy(text = text, priority = priority,
+            criteria = if (text == entry.text) entry.criteria else entry.criteria.map {
+                it.copy(verdict = TaskAcceptance.Verdict.PENDING, note = null, reviewedAt = null, evidence = null)
+            }, evidenceProject = entry.evidenceProject.takeIf { text == entry.text },
             updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid) else null
 
     fun prepare(entry: Entry, provider: SessionKind, now: Long, entries: List<Entry> = listOf(entry),
@@ -110,12 +145,14 @@ internal object TaskInbox {
                 .put("text", it.text).put("priority", it.priority.name).put("state", it.state.name)
                 .put("attempt", it.attempt ?: "").put("provider", it.provider?.name ?: "")
                 .put("prerequisites", JSONArray(it.prerequisites.toList().sorted()))
+                .put("criteria", JSONArray(it.criteria.map(TaskAcceptance::encode)))
+                .also { row -> it.evidenceProject?.let { project -> row.put("evidenceProject", project) } }
                 .also { row -> it.lastOverride?.let { decision ->
                     row.put("lastOverride", JSONObject().put("at", decision.atMs).put("attempt", decision.attempt)
                         .put("blocked", JSONArray(decision.blocked.toList().sorted())).put("reason", decision.reason))
                 } })
         }
-        return rows.toString()
+        return rows.toString().also { require(it.length <= MAX_STORAGE) }
     }
 
     private fun ids(array: JSONArray): Set<String> {
@@ -141,7 +178,12 @@ internal object TaskInbox {
                     if (row.has("prerequisites")) ids(row.getJSONArray("prerequisites")) else emptySet(),
                     if (row.has("lastOverride")) row.getJSONObject("lastOverride").let {
                         Override(it.getLong("at"), it.getString("attempt"), ids(it.getJSONArray("blocked")), it.getString("reason"))
-                    } else null)
+                    } else null,
+                    if (row.has("criteria")) row.getJSONArray("criteria").let { array ->
+                        require(array.length() <= TaskAcceptance.MAX_CRITERIA)
+                        (0 until array.length()).map { TaskAcceptance.decode(array.getJSONObject(it)) }
+                    } else emptyList(),
+                    if (row.has("evidenceProject")) row.getString("evidenceProject") else null)
             }
             require(validGraph(entries))
             entries
