@@ -53,13 +53,13 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Release evidence reliability audit
 
-- PR #374, branch fix/release-evidence-validation follows #373; exact head 705133f3dc53e3db657169514b7784acd684fcc0, CI 53102647363 in progress. Claim: SmokeReportEvidence.kt, SmokeLogcatEvidence.kt, BoundedCaptureEvidence.kt, ReleaseLabHistory.kt and focused tests, roadmap and this handoff.
+- PR #374, branch fix/release-evidence-validation follows #373; exact head 705133f3dc53e3db657169514b7784acd684fcc0, CI 53102647363 passed, merged f0190ae4d9025a224454a3d4c84f7c6451304d6a with exact tree 091ad78402a7f7a21bbcdde31d2343f16705073c verified on main. Released claim: SmokeReportEvidence.kt, SmokeLogcatEvidence.kt, BoundedCaptureEvidence.kt, ReleaseLabHistory.kt and focused tests, roadmap and this handoff.
 - Report parser counted only affirmative status lines, allowing contradictory failure lines to be ignored. Count all status fields, reject duplicates, and preserve failed statuses. Bound report reads and screenshot/log snapshot hashing throughout the read, reject linked/changed/nonregular captures and require stable size and modification metadata. Unknown evidence source cannot be silently converted to manual owner attestation; older records lacking a source remain readable.
 - No new device or log capture actions; only previously implemented offline evidence validation. Local diff check passed; exact Android CI required.
 
 ## Runtime download audit
 
-- PR #375, branch fix/download-integrity follows #374; exact head 77aa45b2e4c83918d5d5c518bda2458d17b1fe52, CI 53102807651 in progress. Claim: Downloader.kt, DownloaderTest.kt, Installer.kt, AppUpdateManager.kt, roadmap and this handoff.
+- PR #375, branch fix/download-integrity follows #374; exact head 77aa45b2e4c83918d5d5c518bda2458d17b1fe52, CI 53102807651 passed, merged 9f34dfcb628767235941e36e9e585540cc10d709 after exact merge-tree d6f81ccad381740a8dbd48d61dc0bd2fdb6a50de check. Released claim: Downloader.kt, DownloaderTest.kt, Installer.kt, AppUpdateManager.kt, roadmap and this handoff.
 - Shared downloader previously published short bodies even with a known content length, wrote into a predictable shared partial path, deleted the destination before promotion, and left partial data on errors. Use HTTPS-only requests including redirects, explicit identity encoding, bounded metadata (8 MiB) and binary payloads (2 GiB), exact known length, unique sibling staging and atomic replacement. Failed transfers clean their own partial and preserve an existing destination. Age out abandoned partials. Existing Ubuntu checksum and APK package/version/signer verification remain unchanged.
 - Focused stream tests cover known/unknown lengths, short/oversized/empty payloads and final progress. Diff check passed; exact CI, actual network and Android runtime acceptance remain required.
 
@@ -77,9 +77,15 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: explicit tracked-task ownership
 
-- Branch feature/task-ownership follows #377. Claim: TerminalService.kt, MainActivity.kt, AgentTaskOwnership.kt and focused tests, roadmap and this handoff.
+- PR #378, branch feature/task-ownership follows #377; exact head 226f1404253f70f7af9d1e969fd73832600065c1, CI 53103313371 in progress. Claim: TerminalService.kt, MainActivity.kt, AgentTaskOwnership.kt and focused tests, roadmap and this handoff.
 - Active tracked ownership uses stable lineage and persisted task IN_PROGRESS metadata only when the session process is available. Explicit Claim/Release actions and Save & claim enforce one active owner per lineage; a release returns metadata to Needs review without stopping or writing to native CLI. Existing conflicts are surfaced and new claims rejected until resolved. Restored fresh PTYs already transition in-progress to Needs review. Independent tasks and multiple independently tracked agent dispatch remain available; a conflicting claim cannot trigger the dispatch prompt.
 - Task board shows the active claim/conflict and filters conflicts into Needs attention. Tests cover competing owner, release, unrelated tasks, unavailable processes, invalid identity and legacy conflict. Exact CI required. This is not OS-level enforcement against manually typed commands. Git diff/active-state preflight and owner-run testing remain open.
+
+## Roadmap implementation: full owner-reviewed checkpoint fields
+
+- Branch feature/checkpoint-continuity follows #378. Claim: MainActivity.kt, ProviderFailoverState.kt and focused tests, roadmap and this handoff.
+- Handoff editor exposes all six checkpoint fields (goal, owner directions, completed steps, changed-file notes, failure, next step). Empty optional fields are excluded, secret redaction and byte limits retained, and preview displays the exact retained fields before launch. On successful reviewed target creation, the checkpoint is privately copied to the recipient revision without refreshing its original age or submitting a prompt. View or clear a retained checkpoint via session menu.
+- Replace overwritten global checkpoint record with bounded 32-revision history; migrate prior format, reject duplicate identities, keep exact revision and age constraints. Task board reads matching checkpoints across all retained tasks. Tests cover migration, field retention, explicit deletion, expiration, bounded record history and malformed identity. Diff check passed; exact CI required. Changed-file notes remain owner-authored, not Git evidence; preflight and restore snapshots remain required.
 
 ## Handoff procedure
 
