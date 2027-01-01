@@ -257,6 +257,10 @@ One agent at a time. Preserve all existing functionality and complete every mand
 - Each task board row can open its linked handoff activity history directly. Shows retained local events and peer provider without changing sessions.
 - Android CI required.
 
+## Integration and task decision alerts
+- PR #407 passed CI 53172852993 and merged as 1fe55b65fe02cf55344d141f05adc89890b5192a, tree 5691298021ee520d8f083c7bc83b4dc1047f509c.
+- Branch feature/task-decision-alerts adds an opt-in notification event for prepared or unconfirmed inbox requests requiring owner review. Existing quiet hours and deduplication apply. No submission is inferred. Focused tests added; Android CI required.
+
 ## Handoff procedure
 
 Before editing, inspect git status, worktrees, remote state, active claims and this document. Record exact branch/commit, PR and CI states, changes, checks, limitations and next action at each milestone. Never store credentials, private screen content or raw transcripts. Quota hints cannot authorize automatic prompt submission or retries. Verify optional provider package provenance and ARM64 compatibility before expanding provisioning.

@@ -49,4 +49,11 @@ class TaskAttentionPolicyTest {
         assertTrue(resolved.retained.isEmpty())
         assertFalse(resolved.post)
     }
+    @Test fun onlyPreparedOrUnconfirmedRequestsNeedOwnerDecision() {
+        assertTrue(TaskAttentionPolicy.awaitsDecision(TaskInbox.State.PREPARED))
+        assertTrue(TaskAttentionPolicy.awaitsDecision(TaskInbox.State.UNCONFIRMED))
+        assertFalse(TaskAttentionPolicy.awaitsDecision(TaskInbox.State.QUEUED))
+        assertFalse(TaskAttentionPolicy.awaitsDecision(TaskInbox.State.PREPARING))
+        assertFalse(TaskAttentionPolicy.awaitsDecision(TaskInbox.State.COMPLETE))
+    }
 }

@@ -4,7 +4,8 @@ package dev.clydevibe.term
 internal object TaskAttentionPolicy {
     enum class Event(val label: String) {
         BLOCKED("Owner-marked blocked"), REVIEW("Owner-marked needs review"),
-        STALE("Old or unknown task update time"), UNAVAILABLE("Task process unavailable");
+        STALE("Old or unknown task update time"), UNAVAILABLE("Task process unavailable"),
+        DECISION("Queued task awaiting owner review");
     }
     data class Settings(val events: Set<Event> = emptySet(), val quietStart: Int? = null, val quietEnd: Int? = null) {
         fun quiet(minute: Int): Boolean {
@@ -21,6 +22,8 @@ internal object TaskAttentionPolicy {
         AgentTaskHealth.Signal.PROCESS_UNAVAILABLE -> Event.UNAVAILABLE
         else -> null
     }
+    fun awaitsDecision(state: TaskInbox.State): Boolean =
+        state == TaskInbox.State.PREPARED || state == TaskInbox.State.UNCONFIRMED
     fun parseMinute(text: String): Int? {
         if (!text.matches(Regex("[0-9]{2}:[0-9]{2}"))) return null
         val hour = text.take(2).toInt()
