@@ -21,6 +21,7 @@ internal object TaskInbox {
         val criteria: List<TaskAcceptance.Criterion> = emptyList(), val evidenceProject: String? = null,
         val schedule: TaskWorkWindow.Schedule = TaskWorkWindow.Schedule(), val lastWindowOverride: TaskWorkWindow.Override? = null,
         val decisions: List<TaskDecisionLog.Note> = emptyList(),
+        val overrideHistory: List<TaskOverrideHistory.Event> = emptyList(),
     )
 
     private fun validId(value: String?) = value != null && runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
@@ -33,6 +34,7 @@ internal object TaskInbox {
         entry.updatedAt >= entry.createdAt && validText(entry.text) &&
         TaskAcceptance.validAll(entry.criteria, entry.evidenceProject) && TaskWorkWindow.valid(entry.schedule) &&
         TaskDecisionLog.validAll(entry.decisions, entry.createdAt, entry.updatedAt) &&
+        TaskOverrideHistory.validAll(entry.overrideHistory, entry.createdAt, entry.updatedAt, entry.lastOverride, entry.lastWindowOverride) &&
         (entry.lastWindowOverride?.let { it.atMs in entry.createdAt..entry.updatedAt && validId(it.attempt) &&
             it.window in setOf(TaskWorkWindow.Window.EARLY, TaskWorkWindow.Window.CLOSED) &&
             it.reason.length <= 500 && validText(it.reason) } != false) &&
@@ -76,6 +78,11 @@ internal object TaskInbox {
         val edited = entry.copy(prerequisites = prerequisites.toSet(), updatedAt = maxOf(entry.updatedAt, now))
         return edited.takeIf { validGraph(entries.map { row -> if (row.id == entry.id) edited else row }) }
     }
+
+    fun clearOverrideHistory(entry: Entry, now: Long): Entry? =
+        if (entry.state != State.PREPARING && now >= entry.updatedAt)
+            entry.copy(lastOverride = null, lastWindowOverride = null, overrideHistory = emptyList(), updatedAt = now).takeIf(::valid)
+        else null
 
     fun updateDecision(entry: Entry, expected: TaskDecisionLog.Note?, kind: TaskDecisionLog.Kind,
                        text: String, now: Long): Entry? {
@@ -153,11 +160,14 @@ internal object TaskInbox {
         if (!outside && windowReason != null) return null
         val at = now
         val attempt = UUID.randomUUID().toString()
-        val decision = if (blocked.isNotEmpty()) Override(at, attempt, blocked, overrideReason!!) else entry.lastOverride
+        val decision = if (blocked.isNotEmpty()) Override(at, attempt, blocked, overrideReason!!) else null
+        val windowDecision = if (outside) TaskWorkWindow.Override(at, attempt, timing.window, windowReason!!) else null
+        val history = entry.overrideHistory + listOfNotNull(decision?.let(TaskOverrideHistory::from),
+            windowDecision?.let(TaskOverrideHistory::from))
+        if (history.size > TaskOverrideHistory.MAX_EVENTS) return null
         return entry.copy(state = State.PREPARING, attempt = attempt, provider = provider,
-            updatedAt = at, lastOverride = decision,
-            lastWindowOverride = if (outside) TaskWorkWindow.Override(at, attempt, timing.window, windowReason!!)
-                else entry.lastWindowOverride).takeIf(::valid)
+            updatedAt = at, lastOverride = decision ?: entry.lastOverride,
+            lastWindowOverride = windowDecision ?: entry.lastWindowOverride, overrideHistory = history).takeIf(::valid)
     }
 
     fun receipt(entry: Entry, attempt: String, delivered: Boolean, now: Long): Entry? =
@@ -181,6 +191,7 @@ internal object TaskInbox {
                 .put("criteria", JSONArray(it.criteria.map(TaskAcceptance::encode)))
                 .put("schedule", TaskWorkWindow.encode(it.schedule))
                 .put("decisions", TaskDecisionLog.encode(it.decisions))
+                .put("overrideHistory", TaskOverrideHistory.encode(it.overrideHistory))
                 .also { row -> it.lastWindowOverride?.let { decision ->
                     row.put("lastWindowOverride", JSONObject().put("at", decision.atMs).put("attempt", decision.attempt)
                         .put("window", decision.window.name).put("reason", decision.reason))
@@ -210,25 +221,29 @@ internal object TaskInbox {
             require(rows.length() <= MAX_ITEMS)
             val entries = (0 until rows.length()).map { index ->
                 val row = rows.getJSONObject(index)
+                val dependencyOverride = if (row.has("lastOverride")) row.getJSONObject("lastOverride").let {
+                    Override(it.getLong("at"), it.getString("attempt"), ids(it.getJSONArray("blocked")), it.getString("reason"))
+                } else null
+                val windowOverride = if (row.has("lastWindowOverride")) row.getJSONObject("lastWindowOverride").let {
+                    TaskWorkWindow.Override(it.getLong("at"), it.getString("attempt"),
+                        TaskWorkWindow.Window.valueOf(it.getString("window")), it.getString("reason"))
+                } else null
                 Entry(row.getString("id"), row.getLong("created"), row.getLong("updated"), row.getString("text"),
                     Priority.valueOf(row.getString("priority")), State.valueOf(row.getString("state")),
                     row.getString("attempt").ifEmpty { null },
                     row.getString("provider").takeIf { it.isNotEmpty() }?.let { SessionKind.valueOf(it) },
                     if (row.has("prerequisites")) ids(row.getJSONArray("prerequisites")) else emptySet(),
-                    if (row.has("lastOverride")) row.getJSONObject("lastOverride").let {
-                        Override(it.getLong("at"), it.getString("attempt"), ids(it.getJSONArray("blocked")), it.getString("reason"))
-                    } else null,
+                    dependencyOverride,
                     if (row.has("criteria")) row.getJSONArray("criteria").let { array ->
                         require(array.length() <= TaskAcceptance.MAX_CRITERIA)
                         (0 until array.length()).map { TaskAcceptance.decode(array.getJSONObject(it)) }
                     } else emptyList(),
                     if (row.has("evidenceProject")) row.getString("evidenceProject") else null,
                     if (row.has("schedule")) TaskWorkWindow.decode(row.getJSONObject("schedule")) else TaskWorkWindow.Schedule(),
-                    if (row.has("lastWindowOverride")) row.getJSONObject("lastWindowOverride").let {
-                        TaskWorkWindow.Override(it.getLong("at"), it.getString("attempt"),
-                            TaskWorkWindow.Window.valueOf(it.getString("window")), it.getString("reason"))
-                    } else null,
-                    if (row.has("decisions")) TaskDecisionLog.decode(row.getJSONArray("decisions")) else emptyList())
+                    windowOverride,
+                    if (row.has("decisions")) TaskDecisionLog.decode(row.getJSONArray("decisions")) else emptyList(),
+                    if (row.has("overrideHistory")) TaskOverrideHistory.decode(row.getJSONArray("overrideHistory"))
+                        else TaskOverrideHistory.legacy(dependencyOverride, windowOverride))
             }
             require(validGraph(entries))
             entries

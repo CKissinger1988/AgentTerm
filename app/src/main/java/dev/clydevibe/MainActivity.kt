@@ -64,6 +64,7 @@ import dev.clydevibe.term.HandoffGitSnapshot
 import dev.clydevibe.term.ProviderLocalStatus
 import dev.clydevibe.term.TaskInbox
 import dev.clydevibe.term.TaskWorkWindow
+import dev.clydevibe.term.TaskOverrideHistory
 import dev.clydevibe.term.TaskDecisionLog
 import dev.clydevibe.term.TaskInboxStore
 import dev.clydevibe.term.TaskAcceptance
@@ -4258,6 +4259,45 @@ jobs:
         }
     }
 
+    private fun showInboxOverrideHistory(entry: TaskInbox.Entry) {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+        }
+        val known = TaskInboxStore.load(this).orEmpty().associateBy { it.id }
+        panel.addView(TextView(this).apply {
+            text = "Retained owner overrides: ${entry.overrideHistory.size}/${TaskOverrideHistory.MAX_EVENTS}. Each applies only to its recorded attempt, never to retries. Older legacy entries may contain only the last saved decision of each type."
+        })
+        entry.overrideHistory.forEach { event ->
+            panel.addView(TextView(this).apply {
+                text = buildString {
+                    appendLine(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(event.at)) +
+                        " · ${event.kind.name.lowercase().replace('_', ' ')} · attempt ${event.attempt.take(8)}")
+                    appendLine(event.reason)
+                    event.window?.let { appendLine("Reviewed condition: ${it.name.lowercase()}") }
+                    event.blocked.sorted().forEach { id ->
+                        appendLine("Blocked task: ${known[id]?.text?.take(100) ?: id}")
+                    }
+                }
+                setPadding(0, (10 * dp).toInt(), 0, 0)
+            })
+        }
+        val builder = AlertDialog.Builder(this).setTitle("Override history")
+            .setView(ScrollView(this).apply { addView(panel) }).setPositiveButton("Back") { _, _ -> showTaskInbox() }
+        if (entry.overrideHistory.isNotEmpty() && entry.state != TaskInbox.State.PREPARING)
+            builder.setNeutralButton("Clear history") { _, _ ->
+                AlertDialog.Builder(this).setTitle("Clear recorded override history?")
+                    .setMessage("This permanently removes this task's retained decisions about prerequisite and work-window exceptions. It does not authorize any new override or alter the task dependencies.")
+                    .setNegativeButton("Back") { _, _ -> showInboxOverrideHistory(entry) }
+                    .setPositiveButton("Clear") { _, _ ->
+                        val next = TaskInbox.clearOverrideHistory(entry, System.currentTimeMillis())
+                        if (next == null || !updateInbox(entry, next)) Toast.makeText(this, "Task changed; history not cleared.", Toast.LENGTH_LONG).show()
+                        showTaskInbox()
+                    }.show()
+            }
+        builder.show()
+    }
+
     private fun showInboxDecisionLog(entry: TaskInbox.Entry) {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -4564,6 +4604,12 @@ jobs:
             }
             return
         }
+        val additionalEvents = (if (blocked.isNotEmpty()) 1 else 0) + (if (timing.window != TaskWorkWindow.Window.OPEN) 1 else 0)
+        if (entry.overrideHistory.size + additionalEvents > TaskOverrideHistory.MAX_EVENTS) {
+            Toast.makeText(this, "Override history is full. Review and explicitly clear it before recording another override.", Toast.LENGTH_LONG).show()
+            showInboxOverrideHistory(entry)
+            return
+        }
         val svc = service ?: return
         val agents = svc.sessions.filter { it.kind != SessionKind.SHELL && it.isRunning && !it.userClosed }
         if (agents.isEmpty()) {
@@ -4664,18 +4710,21 @@ jobs:
                     }
                     setPadding(0, (10 * dp).toInt(), 0, (4 * dp).toInt())
                 })
-                fun action(label: String, handler: () -> Unit) {
+                val actions = mutableListOf<Pair<String, () -> Unit>>()
+                fun action(label: String, handler: () -> Unit) { actions.add(label to handler) }
+                fun primary(label: String, handler: () -> Unit) {
                     panel.addView(Button(this).apply { text = label; setOnClickListener { dialog.dismiss(); handler() } })
                 }
                 action("Acceptance criteria") { showInboxCriteria(entry) }
                 action("Owner decision log") { showInboxDecisionLog(entry) }
+                action("Override history") { showInboxOverrideHistory(entry) }
                 if (entry.state == TaskInbox.State.QUEUED) {
                     action("Edit request") { editInboxEntry(entry) }
                     action("Set prerequisites") { editInboxDependencies(entry, entries) }
                     action("Work window & deadline") { editInboxSchedule(entry) }
-                    action("Review & prepare") { prepareInboxEntry(entry) }
+                    primary("Review & prepare") { prepareInboxEntry(entry) }
                 } else if (entry.state == TaskInbox.State.PREPARING && entry.attempt?.let { it !in inboxAttempts } == true) {
-                    action("Resolve interrupted preparation") {
+                    primary("Resolve interrupted preparation") {
                         AlertDialog.Builder(this).setTitle("Delivery may have occurred")
                             .setMessage("Inspect the destination terminal before retrying. Record this attempt as unconfirmed?")
                             .setNegativeButton("Back") { _, _ -> showTaskInbox() }
@@ -4717,6 +4766,13 @@ jobs:
                             showTaskInbox()
                         }.show()
                 }
+                primary("Task actions") {
+                    AlertDialog.Builder(this).setTitle("Actions · ${entry.text.take(60)}")
+                        .setItems(actions.map { it.first }.toTypedArray()) { _, index -> actions[index].second() }
+                        .setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
+                }
+                panel.addView(View(this).apply { setBackgroundColor(0xff263443.toInt()) },
+                    LinearLayout.LayoutParams(-1, (1 * dp).toInt().coerceAtLeast(1)))
             }
         }
         val callback = object : android.net.ConnectivityManager.NetworkCallback() {

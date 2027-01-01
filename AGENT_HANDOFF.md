@@ -140,7 +140,7 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Project snapshot and manifest reader audit
 
-- PR #388, branch fix/project-snapshot-audit follows #387; exact head 46fde8b821a818b063b09eea9b3abeb9e65f4598, CI 53163542657 in progress. Claim: SnapshotRestorePreview.kt, ProjectIdeActivity.kt, ProjectIntelligence.kt, focused snapshot tests, roadmap and this handoff.
+- PR #388, branch fix/project-snapshot-audit follows #387; exact head 46fde8b821a818b063b09eea9b3abeb9e65f4598, CI 53163542657 passed, merged d03634173a9597b9a52b7316c1d893c211b584c9 with exact tree 0717a99c5687994838d3bec0d11c4b6df2440ee9 verified on main. Released claim: SnapshotRestorePreview.kt, ProjectIdeActivity.kt, ProjectIntelligence.kt, focused snapshot tests, roadmap and this handoff.
 - Snapshot creation rejects linked project/storage ancestors and storage within the project, checks storage identity, refuses existing archive/sidecar paths, clears inherited TAR_OPTIONS, and publishes archive and advisory metadata using exclusive same-filesystem links (never overwrites). Restore rejects linked parent ancestors and checks parent identity before extraction and promotion. Completion failures now honestly instruct inspection before retrying; a crash after promotion can leave a valid destination. Metadata reads are bounded through the actual read. Not a guarantee against concurrent malicious directory replacement; pause other workspace writers.
 - Project intelligence run-target and dependency scans now use bounded stable regular-file reads rather than size check followed by unbounded readText.
 - Extracted exact embedded Python host fixture passed normal creation/restoration, archive and sidecar collisions, linked storage/restore parent and nested storage rejection. Added Android unit test coverage; diff check passed. Exact Android CI and PRoot/device acceptance required. A completed archive may lack advisory metadata if interrupted between exclusive publications; no replay or automatic deletion.
@@ -168,10 +168,17 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: private owner decision log
 
-- Branch feature/task-decision-log follows #391. Claim: TaskDecisionLog.kt, TaskInbox.kt, MainActivity.kt, focused tests, roadmap and this handoff.
+- PR #392, branch feature/task-decision-log follows #391; exact head 3cd545fd8d8c640fd98cd81e08543c55053d7795, CI 53164362954 in progress. Claim: TaskDecisionLog.kt, TaskInbox.kt, MainActivity.kt, focused tests, roadmap and this handoff.
 - Task inbox entries now retain up to 16 bounded owner-authored decision or constraint notes, separately from generated summaries and acceptance evidence. Each has an exact UUID, creation and edit timestamps, explicit edit/removal and no automatic instructions or agent submission. Preparation preview shows the notes separately from the exact pasted text, and stale dialogs are rejected by exact-entry compare-and-replace.
 - Legacy tasks migrate without notes. Reject recognized secrets, control characters, oversized notes, invalid timestamps, duplicate IDs and mutation during incomplete PTY preparation. Notes persist across task text edits; owner chooses if they remain relevant. Completed tasks permit explicit note maintenance without altering acceptance evidence.
 - Focused tests cover exact edit/removal identity, timestamps, round-trip, bounds, secrets, clock rollback and in-flight preparation. Diff check passed; exact Android CI required. Automatic override-event history, export filtering and Galaxy acceptance remain required.
+
+## Roadmap implementation: override chronology and compact task actions
+
+- Branch feature/task-override-history follows #392. Claim: TaskOverrideHistory.kt, TaskInbox.kt, MainActivity.kt, focused tests, roadmap and this handoff.
+- Every new prerequisite and work-window override is retained chronologically with exact attempt, time, distinct reason, blocked identifiers or window condition. Up to 24 events per task; no silent evictions. Full histories refuse new overrides until the owner explicitly clears retained history. Legacy last-decision records migrate honestly as only the last known decision per kind. Earlier overrides never authorize retry.
+- History screen exposes exact recorded blockers and conditions and explicit confirmation to clear; denies mutation during dispatch preparation. Inbox primary prepare/recovery actions remain visible, while secondary actions move into one contextual Task actions list. Preserves acceptance criteria, owner notes, dependencies, window controls, completion, requeue and discard.
+- Tests cover simultaneous overrides, chronology, preserved attempts, no replay, migration, cap, last-decision consistency and explicit clear. Diff check passed; exact Android CI required. Export/filtering, richer graph display and Galaxy UI acceptance remain required.
 
 ## Handoff procedure
 
