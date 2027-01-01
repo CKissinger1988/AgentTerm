@@ -24,6 +24,7 @@ import dev.clydevibe.external.ExternalDeviceManager
 import dev.clydevibe.term.AgentTaskState
 import dev.clydevibe.term.AgentTaskHealth
 import dev.clydevibe.term.TaskAttentionPolicy
+import dev.clydevibe.term.ProviderFailoverPolicy
 import dev.clydevibe.term.WorkspaceNamePolicy
 import dev.clydevibe.term.PendingProfileTransfer
 import dev.clydevibe.term.PortableWorkspaceProfiles
@@ -161,6 +162,7 @@ class TerminalService : Service(), TerminalSession.Listener {
         session: TerminalSession,
         type: AgentActivityJournal.Type,
         exitCode: Int? = null,
+        link: AgentActivityJournal.TaskLink? = null,
     ) {
         val now = System.currentTimeMillis()
         val processId = session.observedProcessId.takeIf { it > 0 }
@@ -168,8 +170,20 @@ class TerminalService : Service(), TerminalSession.Listener {
         recordAgentEvent(AgentActivityJournal.Event(
             now, session.kind, type, session.id, sessionProfileIds[session], session.taskState,
             exitCode, if (exitCode != null) (now - session.startedAtMs).coerceAtLeast(0L) else null,
-            processId, processId?.let { session.isRunning }, processStartTicks,
+            processId, processId?.let { session.isRunning }, processStartTicks, link,
         ))
+    }
+
+    /** Record only reviewed handoff metadata, not checkpoint text, commands, or provider responses. */
+    internal fun recordHandoffEvent(
+        session: TerminalSession, type: AgentActivityJournal.Type,
+        peer: SessionKind? = null, failure: ProviderFailoverPolicy.FailureClass? = null,
+    ) {
+        if (session !in sessions || session.userClosed || !AgentActivityJournal.isAgent(session.kind)) return
+        val revision = AgentTaskIdentity.create(stableSessionProfileId(session), session.taskUpdatedAtMs)
+        val lineage = taskLineageId(session)
+        val link = if (revision != null && lineage != null) AgentActivityJournal.TaskLink(revision, lineage, peer, failure) else null
+        if (link != null || type == AgentActivityJournal.Type.TASK_UPDATED) recordAgentEvent(session, type, link = link)
     }
 
     /** Moves logical workspace metadata; never restarts or writes to the agent PTY. */
@@ -321,7 +335,8 @@ class TerminalService : Service(), TerminalSession.Listener {
         session.taskUpdatedAtMs = revision
         session.taskLineageId = lineage
         saveSessionProfile(session)
-        recordAgentEvent(session, AgentActivityJournal.Type.TASK_UPDATED)
+        if (session.taskTitle != null) recordHandoffEvent(session, AgentActivityJournal.Type.TASK_UPDATED)
+        else recordAgentEvent(session, AgentActivityJournal.Type.TASK_UPDATED)
         notifySessionsChanged()
         return true
     }

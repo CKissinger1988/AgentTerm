@@ -60,6 +60,7 @@ import dev.clydevibe.term.ProviderFailoverState
 import dev.clydevibe.term.ProviderFailoverSimulation
 import dev.clydevibe.term.AgentTaskIdentity
 import dev.clydevibe.term.AgentTaskHealth
+import dev.clydevibe.term.AgentActivityJournal
 import dev.clydevibe.term.HandoffGitSnapshot
 import dev.clydevibe.term.ProviderLocalStatus
 import dev.clydevibe.term.TaskInbox
@@ -3700,7 +3701,7 @@ jobs:
         val kindFilter = spinner(listOf("All agents") + kinds.map { it.label })
         val typeFilter = spinner(listOf("All activity") + types.map { it.label })
         val identity = EditText(this).apply {
-            hint = "Session number or profile ID prefix"
+            hint = "Session, profile prefix or exact task lineage"
             setSingleLine(true)
             textSize = 13f
         }
@@ -3734,7 +3735,7 @@ jobs:
                 events, kinds.getOrNull(kindFilter.selectedItemPosition - 1),
                 types.getOrNull(typeFilter.selectedItemPosition - 1), identity.text.toString(),
             )
-            count.text = "${filtered.size} of ${events.size} events · live · PID, running state, and start ticks are local PTY observations, not agent progress"
+            count.text = "${filtered.size} of ${events.size} events · newest recorded first · PTY observations and owner-reviewed categories are not provider progress"
             view.text = buildString {
                 if (events.isEmpty()) appendLine("No agent activity recorded yet.")
                 else if (filtered.isEmpty()) appendLine("No events match these filters.")
@@ -3749,6 +3750,11 @@ jobs:
                     event.processId?.let { append(" · pid $it") }
                     event.processRunning?.let { append(if (it) " · process running" else " · process ended") }
                     event.processStartTicks?.let { append(" · start ticks $it") }
+                    event.taskLink?.let { link ->
+                        link.peer?.let { append(" · peer ${it.displayName}") }
+                        link.reviewedFailure?.let { append(" · owner-reviewed category ${it.name.lowercase()}") }
+                        append("\n  Task revision: ${link.revisionId}\n  Lineage: ${link.lineageId}")
+                    }
                     appendLine()
                     appendLine()
                 }
@@ -4061,6 +4067,8 @@ jobs:
                         // Persist redacted checkpoint for this task so review survives interruption.
                         saveHandoffCheckpoint(lineageId, source.kind, checkpoint,
                             ProviderFailoverState.decodeAttempted(handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null), lineageId), snapshot)
+                        service?.recordHandoffEvent(source, AgentActivityJournal.Type.CHECKPOINT_SAVED, kind,
+                            failureClass.takeIf { failureText.isNotEmpty() })
                         val previewText = renderCheckpoint(checkpoint) +
                             if (failureText.isNotEmpty()) "\n\nReviewed failure category: ${failureClass.name.lowercase()}" else ""
                         AlertDialog.Builder(this)
@@ -4092,12 +4100,19 @@ jobs:
                                         val attempted = ProviderFailoverState.decodeAttempted(
                                             handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null), lineageId) + source.kind
                                         saveHandoffCheckpoint(lineageId, source.kind, checkpoint, attempted, snapshot)
-                                        if (failureClass == ProviderFailoverPolicy.FailureClass.QUOTA) recordHandoffCooldown(source.kind)
+                                        svc.recordHandoffEvent(source, AgentActivityJournal.Type.HANDOFF_APPROVED, kind,
+                                            failureClass.takeIf { failureText.isNotEmpty() })
+                                        if (failureClass == ProviderFailoverPolicy.FailureClass.QUOTA) {
+                                            recordHandoffCooldown(source.kind)
+                                            svc.recordHandoffEvent(source, AgentActivityJournal.Type.COOLDOWN_RECORDED, kind, failureClass)
+                                        }
                                         val target = svc.createSession(kind, termView.gridCols, termView.gridRows,
                                             directory, restoredWorkspaceName = workspace)
                                         if (target == null) {
+                                            svc.recordHandoffEvent(source, AgentActivityJournal.Type.HANDOFF_FAILED, kind)
                                             Toast.makeText(this, "Could not start the new session.", Toast.LENGTH_LONG).show()
                                         } else {
+                                            svc.recordHandoffEvent(source, AgentActivityJournal.Type.HANDOFF_OPENED, kind)
                                             // Only a successfully created target tab is counted as an attempted provider.
                                             saveHandoffCheckpoint(lineageId, source.kind, checkpoint, attempted + kind, snapshot)
                                             if (svc.updateAgentTask(target, task, AgentTaskState.NEEDS_REVIEW, note, inheritedLineageId = lineageId)) {
@@ -4107,6 +4122,7 @@ jobs:
                                                         ProviderFailoverState.recordCheckpoint(
                                                             handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null), copy, source.kind, snapshot))
                                                         .apply()
+                                                    svc.recordHandoffEvent(target, AgentActivityJournal.Type.HANDOFF_RECEIVED, source.kind)
                                                 }
                                             }
                                             editor.dismiss()
@@ -4155,11 +4171,13 @@ jobs:
                     .setMessage("Only this exact task revision's saved notes will be removed.")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Clear") { _, _ ->
-                        if (AgentTaskIdentity.create(svc.stableSessionProfileId(target), target.taskUpdatedAtMs) == id) {
+                        if (AgentTaskIdentity.create(svc.stableSessionProfileId(target), target.taskUpdatedAtMs) == id &&
+                            ProviderFailoverState.checkpointForTask(handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null), id) == stored) {
                             handoffPreferences.edit().putString(ProviderFailoverState.KEY_CHECKPOINT,
                                 ProviderFailoverState.removeCheckpoint(
                                     handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null), id)).apply()
-                        }
+                            svc.recordHandoffEvent(target, AgentActivityJournal.Type.CHECKPOINT_CLEARED)
+                        } else Toast.makeText(this, "Checkpoint changed; review again.", Toast.LENGTH_LONG).show()
                         showAgentOperationsCenter()
                     }.show()
             }.show()
@@ -4314,7 +4332,7 @@ jobs:
         }
         panel.addView(Button(this).apply { text = "Refresh"; setOnClickListener { render() } })
         panel.addView(TextView(this).apply {
-            text = "Task claims control tracked ownership only, not native CLI processes. Task updates are not proof of progress; provider attempts are retained names, not a full timeline."
+            text = "Task claims control tracked ownership only, not native CLI processes. Task updates are not proof of progress; provider attempts are retained names; newer handoffs also have linked activity events."
         })
         render()
         dialog = AlertDialog.Builder(this).setTitle("Task board")

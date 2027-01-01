@@ -100,4 +100,24 @@ class AgentActivityJournalTest {
         val dashTicks = "13\tCODEX\tSTARTED\t1\tprofile-1\t-\t-\t-\t77\t1\t-"
         assertNull(AgentActivityJournal.decode(dashTicks).first().processStartTicks)
     }
+
+    @Test fun linkedHandoffEventsRoundTripFilterAndRejectMalformedLinks() {
+        val lineage = "profile:profile-1:100"
+        val link = AgentActivityJournal.TaskLink("profile:profile-2:101", lineage, SessionKind.OPENCODE,
+            ProviderFailoverPolicy.FailureClass.QUOTA)
+        val first = event(120).copy(type = AgentActivityJournal.Type.HANDOFF_APPROVED, taskLink = link)
+        val second = event(119).copy(type = AgentActivityJournal.Type.CHECKPOINT_SAVED, taskLink = link)
+        val ordinary = event(118)
+        val history = listOf(first, second, ordinary)
+        assertEquals(history, AgentActivityJournal.decode(AgentActivityJournal.encode(history)))
+        assertEquals(listOf(first, second), AgentActivityJournal.filter(history, null, null, lineage))
+        assertEquals(listOf(first, second), AgentActivityJournal.filter(history, SessionKind.OPENCODE, null, ""))
+        assertEquals(listOf(first), AgentActivityJournal.filter(history, null, AgentActivityJournal.Type.HANDOFF_APPROVED, lineage))
+        val malformed = AgentActivityJournal.encode(listOf(first)).replace(lineage, "not-a-lineage")
+        assertTrue(AgentActivityJournal.decode(malformed).isEmpty())
+        val unsafe = first.copy(taskLink = link.copy(peer = SessionKind.SHELL))
+        assertNull(AgentActivityJournal.append(emptyList(), unsafe).first().taskLink)
+        assertFalse(AgentActivityJournal.encode(listOf(unsafe)).contains("SHELL"))
+        assertEquals(ordinary, AgentActivityJournal.decode(AgentActivityJournal.encode(listOf(ordinary))).single())
+    }
 }
