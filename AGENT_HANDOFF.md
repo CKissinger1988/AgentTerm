@@ -415,3 +415,17 @@ Before editing, inspect git status, worktrees, remote state, active claims and t
 - Branch feature/remote-edit-line-review follows #439. The remote edit review now starts with a display-only line comparison showing old/new coordinates, added/removed counts, nearby unchanged context, escaped controls and final LF differences. Full before/after remains available via toggle. The exact digest-bound command and peer review are unchanged.
 - LCS work is bounded; large regions use an explicitly labeled nonminimal replacement and the displayed comparison is capped at 500 visible rows with notice when further changed rows are omitted. Added deterministic tests for edits, insertion, newline/escape evidence, context, and large input.
 - git diff --check passed. Local Kotlin/Android SDK unavailable; exact-head Android CI and live authorized SSH/DeX acceptance required. Continue the broader roadmap; no completion claim.
+
+## Signed remote artifact statement verification — 2027-01-01
+- Branch feature/remote-signed-artifact-verification follows #440. SSH workbench has a read-only **Verify signed artifact** action. It observes size and SHA-256 of one bounded, canonical existing saved artifact off the UI thread, reconstructs a strict ASCII statement from the supplied relative path/build reference and observed bytes, and verifies a detached RSA PKCS#1 v1.5 SHA-256 signature. Accepts 2048–4096-bit canonical DER SPKI keys only, requires separately obtained SHA-256 key fingerprint, rejects wrong key/signature, and reports the exact signed statement.
+- Signer format: UTF-8 with LF after every line, including final line, no BOM. Literal example (replace all example values with the builder's verified output):
+  ```text
+  ClydeVibe-artifact-v1
+  path=out/app.apk
+  build=ci/123
+  size=12345
+  sha256=<64 lowercase hexadecimal digits>
+  ```
+  A trusted builder can sign these exact bytes using `openssl dgst -sha256 -sign private.pem -out statement.sig statement.txt`; distribute the signature as base64 and the public key as base64 DER SubjectPublicKeyInfo (`openssl pkey -in private.pem -pubout -outform DER -out public.der`). The owner must obtain the lowercase SHA-256 fingerprint of public.der via an independent trusted channel. Private keys never enter ClydeVibe.
+- This is a point-in-time assertion from the trusted signer, not evidence that the app independently observed the build, nor executable safety, nor a durable verification ledger. Existing advisory retrieval records remain intact. No SSH operations, file writes, or commands are triggered by verification.
+- Added JVM tests for authentic signatures, altered digest/path/reference, wrong fingerprint, path constraints and symlink rejection. git diff --check passed. Android CI and actual signer/SSH/DeX acceptance still required.

@@ -212,6 +212,8 @@ class EnvironmentWorkbenchActivity : Activity() {
         pullActions.addView(action("Apply pull") { runRemoteSync(readRemoteProfile(), RemoteSyncDirection.PULL, preview = false) },
             LinearLayout.LayoutParams(0, dp(38), 1f))
         remoteControls.addView(pullActions)
+        remoteControls.addView(action("Verify signed artifact…") { showSignedArtifactVerification() },
+            LinearLayout.LayoutParams(-1, dp(38)))
         output = TextView(this).apply {
             text = "Inspect installed tools or choose a toolchain pack. Installs use a separate persistent Linux terminal."
             textSize = 12f
@@ -1326,6 +1328,72 @@ class EnvironmentWorkbenchActivity : Activity() {
                 }.start()
             }
         })
+    }
+
+    private fun showSignedArtifactVerification() {
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+        }
+        fun field(hint: String, max: Int, multiline: Boolean = false): EditText = EditText(this).apply {
+            this.hint = hint
+            isSingleLine = !multiline
+            if (multiline) maxLines = 5
+            filters = arrayOf(android.text.InputFilter.LengthFilter(max))
+            isSaveEnabled = false
+            fields.addView(this)
+        }
+        val name = field("Saved artifact filename", 128)
+        val path = field("Signed remote-relative path", 1024)
+        val build = field("Signed build reference", 256)
+        val fingerprint = field("Trusted key SHA-256 (lowercase hex)", 64)
+        val key = field("RSA public key (base64 DER SPKI)", 4096, true)
+        val signature = field("Detached signature (base64)", 1024, true)
+        val dialog = AlertDialog.Builder(this).setTitle("Verify signed artifact")
+            .setMessage("Verify a builder's ClydeVibe-artifact-v1 statement using an independently trusted public-key fingerprint. The local file is read from this project's remote-artifacts folder. Nothing is executed or transferred. Use a fingerprint obtained separately from the artifact and signature.")
+            .setView(ScrollView(this).apply { addView(fields) })
+            .setNegativeButton("Cancel", null).setPositiveButton("Verify", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val local = name.text.toString().trim()
+                val relative = path.text.toString().trim()
+                val reference = build.text.toString().trim()
+                val trusted = fingerprint.text.toString().trim()
+                val publicKey = key.text.toString()
+                val detached = signature.text.toString()
+                val root = projectRoot
+                dialog.dismiss()
+                Thread {
+                    val result = runCatching {
+                        val observation = RemoteSignedArtifact.observe(root, local)
+                        val statement = RemoteSignedArtifact.statement(observation, relative, reference)
+                        val verified = RemoteSignedArtifact.verify(statement, publicKey, trusted, detached)
+                        verified to statement.toString(Charsets.UTF_8)
+                    }
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        result.fold(onSuccess = { (verified, statement) ->
+                            val report = TextView(this).apply {
+                                text = "Local file: $local\nSigner key SHA-256: $trusted\n\n$statement\n" +
+                                    if (verified) "The supplied signature matches this observed file and statement under the independently supplied key fingerprint. This authenticates the signer's assertion, not how the build occurred or whether the artifact is safe."
+                                    else "Signature does not match. Do not treat this artifact or statement as verified."
+                                setTextIsSelectable(true)
+                                typeface = Typeface.MONOSPACE
+                                setPadding(dp(12), dp(10), dp(12), dp(10))
+                            }
+                            AlertDialog.Builder(this).setTitle(if (verified) "Signature verified" else "Signature mismatch")
+                                .setView(ScrollView(this).apply { addView(report) })
+                                .setPositiveButton("Close", null).show()
+                        }, onFailure = {
+                            AlertDialog.Builder(this).setTitle("Verification failed")
+                                .setMessage("The file, statement, key or signature could not be validated. Check the input and independently trusted fingerprint.")
+                                .setPositiveButton("Close", null).show()
+                        })
+                    }
+                }.start()
+            }
+        }
+        dialog.show()
     }
 
     private fun showRemoteTaskSuggestions(profile: RemoteSshProfile, tasks: List<String>) {
