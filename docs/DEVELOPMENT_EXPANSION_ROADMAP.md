@@ -741,3 +741,6 @@ Required-tool preflight now checks executable name presence on the IDE command P
 
 ### Progress — observed Gradle declarations
 Opt-in run environment observations can retain and compare bounded, typed declarations from the root gradle.properties file. Only AndroidX, non-transitive R, Gradle parallel/configuration-cache/worker-count and Kotlin style settings are included. Missing or unreadable files remain explicit. Effective settings, overrides and other build systems are not verified by this observation.
+### Progress — artifact-linked prerequisite readiness
+
+Queued tasks can opt into artifact verification for every direct prerequisite. Preparation requires the latest attached receipt for each prerequisite and a newly selected file matching its size and SHA-256. Checks expire after five minutes and exact receipts are rechecked against the queue before paste. Completion and explicit dependency override rules remain in force. A missing receipt, failed file check or changed queue stops preparation. The selected file is checked at that moment only, and source session identity remains owner-reported. No file content is stored or submitted. Portable task metadata preserves the requirement without exporting evidence; repeated tasks retain the setting. Android CI and device acceptance remain required.

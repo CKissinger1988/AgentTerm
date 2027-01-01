@@ -33,4 +33,38 @@ class TaskInboxTest {
         val encoded = TaskInbox.encode(listOf(item))
         assertNull(TaskInbox.decode(encoded.replace("QUEUED", "PREPARED")))
     }
+
+    @Test fun artifactPrerequisitesRequireFreshExactChecksAndPreserveCompletionGate() {
+        val source = TaskInbox.create("Produce report", TaskInbox.Priority.NORMAL, 100)!!
+        val receipt = TaskArtifactReceipt.Receipt(TaskArtifactReceipt.Kind.REPORT, "session-1", "a".repeat(64), 12, 110)
+        val attached = TaskInbox.addArtifact(source, receipt)!!
+        val complete = TaskInbox.complete(attached, 120)!!
+        val target = TaskInbox.create("Review report", TaskInbox.Priority.NORMAL, 100)!!
+        val linked = TaskInbox.changeDependencies(listOf(complete, target), target, setOf(complete.id), 130)!!
+        val gated = TaskInbox.requireArtifacts(linked, true, 140)!!
+        val entries = listOf(complete, gated)
+        val requirement = TaskInbox.artifactRequirements(entries, gated)!!.single()
+        val check = TaskInbox.ArtifactCheck(requirement, 150)
+        assertEquals(entries, TaskInbox.decode(TaskInbox.encode(entries)))
+        assertNull(TaskInbox.prepare(gated, SessionKind.CODEX, 160, entries))
+        assertNotNull(TaskInbox.prepare(gated, SessionKind.CODEX, 160, entries, verifiedArtifacts = listOf(check)))
+        assertNull(TaskInbox.prepare(gated, SessionKind.CODEX, 149, entries, verifiedArtifacts = listOf(check)))
+        assertNull(TaskInbox.prepare(gated, SessionKind.CODEX, 151 + TaskInbox.ARTIFACT_CHECK_MAX_AGE_MS, entries, verifiedArtifacts = listOf(check)))
+        val changed = complete.copy(artifacts = listOf(receipt.copy(digest = "b".repeat(64))))
+        assertNull(TaskInbox.prepare(gated, SessionKind.CODEX, 160, listOf(changed, gated), verifiedArtifacts = listOf(check)))
+        val missing = complete.copy(artifacts = emptyList())
+        assertNull(TaskInbox.artifactRequirements(listOf(missing, gated), gated))
+        assertNull(TaskInbox.prepare(gated, SessionKind.CODEX, 160, listOf(missing, gated), verifiedArtifacts = listOf(check)))
+        val incomplete = complete.copy(state = TaskInbox.State.QUEUED)
+        assertNull(TaskInbox.prepare(gated, SessionKind.CODEX, 160, listOf(incomplete, gated), verifiedArtifacts = listOf(check)))
+    }
+
+    @Test fun portableRequirementsSurviveWithoutExportingEvidence() {
+        val task = TaskInbox.requireArtifacts(TaskInbox.create("Review", TaskInbox.Priority.NORMAL, 100)!!, true, 110)!!
+        val rows = PortableTaskMetadata.select(listOf(task), setOf(task.id), false)!!
+        val imported = PortableTaskMetadata.instantiate(PortableTaskMetadata.decode(PortableTaskMetadata.encode(rows))!!, 200)!!.single()
+        assertTrue(imported.requirePrerequisiteArtifacts)
+        assertTrue(imported.artifacts.isEmpty())
+        assertNotEquals(task.id, imported.id)
+    }
 }
