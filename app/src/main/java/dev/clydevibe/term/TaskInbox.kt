@@ -20,6 +20,7 @@ internal object TaskInbox {
         val prerequisites: Set<String> = emptySet(), val lastOverride: Override? = null,
         val criteria: List<TaskAcceptance.Criterion> = emptyList(), val evidenceProject: String? = null,
         val schedule: TaskWorkWindow.Schedule = TaskWorkWindow.Schedule(), val lastWindowOverride: TaskWorkWindow.Override? = null,
+        val decisions: List<TaskDecisionLog.Note> = emptyList(),
     )
 
     private fun validId(value: String?) = value != null && runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
@@ -31,6 +32,7 @@ internal object TaskInbox {
     private fun valid(entry: Entry): Boolean = validId(entry.id) && entry.createdAt > 0 &&
         entry.updatedAt >= entry.createdAt && validText(entry.text) &&
         TaskAcceptance.validAll(entry.criteria, entry.evidenceProject) && TaskWorkWindow.valid(entry.schedule) &&
+        TaskDecisionLog.validAll(entry.decisions, entry.createdAt, entry.updatedAt) &&
         (entry.lastWindowOverride?.let { it.atMs in entry.createdAt..entry.updatedAt && validId(it.attempt) &&
             it.window in setOf(TaskWorkWindow.Window.EARLY, TaskWorkWindow.Window.CLOSED) &&
             it.reason.length <= 500 && validText(it.reason) } != false) &&
@@ -73,6 +75,19 @@ internal object TaskInbox {
         if (entry.state != State.QUEUED || entries.none { it == entry }) return null
         val edited = entry.copy(prerequisites = prerequisites.toSet(), updatedAt = maxOf(entry.updatedAt, now))
         return edited.takeIf { validGraph(entries.map { row -> if (row.id == entry.id) edited else row }) }
+    }
+
+    fun updateDecision(entry: Entry, expected: TaskDecisionLog.Note?, kind: TaskDecisionLog.Kind,
+                       text: String, now: Long): Entry? {
+        if (entry.state == State.PREPARING || now < entry.updatedAt) return null
+        val notes = if (expected == null) TaskDecisionLog.add(entry.decisions, kind, text, now)
+            else TaskDecisionLog.edit(entry.decisions, expected, kind, text, now)
+        return notes?.let { entry.copy(decisions = it, updatedAt = now).takeIf(::valid) }
+    }
+
+    fun removeDecision(entry: Entry, expected: TaskDecisionLog.Note, now: Long): Entry? {
+        if (entry.state == State.PREPARING || now < entry.updatedAt) return null
+        return TaskDecisionLog.remove(entry.decisions, expected)?.let { entry.copy(decisions = it, updatedAt = now).takeIf(::valid) }
     }
 
     fun changeSchedule(entry: Entry, schedule: TaskWorkWindow.Schedule, now: Long): Entry? =
@@ -165,6 +180,7 @@ internal object TaskInbox {
                 .put("prerequisites", JSONArray(it.prerequisites.toList().sorted()))
                 .put("criteria", JSONArray(it.criteria.map(TaskAcceptance::encode)))
                 .put("schedule", TaskWorkWindow.encode(it.schedule))
+                .put("decisions", TaskDecisionLog.encode(it.decisions))
                 .also { row -> it.lastWindowOverride?.let { decision ->
                     row.put("lastWindowOverride", JSONObject().put("at", decision.atMs).put("attempt", decision.attempt)
                         .put("window", decision.window.name).put("reason", decision.reason))
@@ -211,7 +227,8 @@ internal object TaskInbox {
                     if (row.has("lastWindowOverride")) row.getJSONObject("lastWindowOverride").let {
                         TaskWorkWindow.Override(it.getLong("at"), it.getString("attempt"),
                             TaskWorkWindow.Window.valueOf(it.getString("window")), it.getString("reason"))
-                    } else null)
+                    } else null,
+                    if (row.has("decisions")) TaskDecisionLog.decode(row.getJSONArray("decisions")) else emptyList())
             }
             require(validGraph(entries))
             entries
