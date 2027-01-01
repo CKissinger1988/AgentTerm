@@ -455,20 +455,25 @@ device_smoke() (
   screenshot_sha="$(sha256sum < "$tmp/screen.png")"; screenshot_sha="${screenshot_sha%% *}"
   saved_sha="$(sha256sum < "$shot")"; saved_sha="${saved_sha%% *}"
   [ "$screenshot_sha" = "$saved_sha" ] || { echo "Saved screenshot changed during capture." >&2; exit 4; }
-  [ "$(selected_device)" = "$approved" ] || { echo "Install, launch and screenshot accepted; selection changed before logcat." >&2; exit 3; }
   logcat_saved=false
   logcat_sha=""
-  if timeout 45 "$adb_path" -s "$approved" logcat -d -t 5000 -v threadtime > "$tmp/logcat.log" 2>"$tmp/logcat.err"; then
-    logcat_size="$(wc -c < "$tmp/logcat.log")"
-    if [ "$logcat_size" -ge 1 ] && [ "$logcat_size" -le "$logcat_limit" ]; then
-      if (set -C; cat "$tmp/logcat.log" > "$logcat_out"); then
-        logcat_sha="$(sha256sum < "$logcat_out")"; logcat_sha="${logcat_sha%% *}"
-        saved_logcat_sha="$(sha256sum < "$logcat_out")"; saved_logcat_sha="${saved_logcat_sha%% *}"
-        if [ "$logcat_sha" = "$saved_logcat_sha" ]; then logcat_saved=true; else rm -f "$logcat_out"; logcat_sha=""; fi
+  if [ "$(selected_device)" = "$approved" ]; then
+    rm -f "$tmp/logcat.status"
+    if (
+      set +e
+      timeout 45 "$adb_path" -s "$approved" logcat -d -t 5000 -v threadtime 2>"$tmp/logcat.err"
+      printf '%s\n' "$?" > "$tmp/logcat.status"
+    ) | head -c "$((logcat_limit + 1))" > "$tmp/logcat.log"; then
+      logcat_status="$(cat "$tmp/logcat.status" 2>/dev/null || printf '1')"
+      logcat_size="$(wc -c < "$tmp/logcat.log")"
+      if [ "$logcat_status" = 0 ] && [ "$logcat_size" -ge 1 ] && [ "$logcat_size" -le "$logcat_limit" ]; then
+        if (set -C; cat "$tmp/logcat.log" > "$logcat_out"); then
+          logcat_sha="$(sha256sum < "$logcat_out")"; logcat_sha="${logcat_sha%% *}"
+          logcat_saved=true
+        fi
       fi
-    else
-      rm -f "$tmp/logcat.log"
     fi
+    rm -f "$tmp/logcat.log"
   fi
   logcat_failure=""
   if [ "$logcat_saved" = false ]; then

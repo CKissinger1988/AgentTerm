@@ -391,7 +391,7 @@ if [ "$1" = "-s" ]; then
       esac
       ;;
 
-    logcat) printf '%s\n' '--------- beginning of main' 'I Test: fake log line'; exit 0 ;;
+    logcat) printf '%s\n' '--------- beginning of main' 'I Test: fake log line'; exit "${FAKE_ADB_LOGCAT_EXIT:-0}" ;;
     exec-out) printf '\211PNG\r\n\032\nFAKEPNG'; exit 0 ;;
   esac
 fi
@@ -451,6 +451,11 @@ new_commands="$(tail -n "+$((before + 1))" "$FAKE_ADB_LOG")"
 printf '%s\n' "$new_commands" | grep -F -- '-s TESTSERIAL shell am start -W' >/dev/null
 printf '%s\n' "$new_commands" | grep -F -- '-s TESTSERIAL logcat -d -t 5000 -v threadtime' >/dev/null
 if clydevibe-android device smoke "$smoke_apk" com.example.clydetest WRONG "$smoke_sha" >/dev/null 2>&1; then echo "accepted wrong approved smoke target" >&2; exit 1; fi
+failed_logcat_output="$(FAKE_ADB_LOGCAT_EXIT=1 clydevibe-android device smoke "$smoke_apk" com.example.clydetest TESTSERIAL "$smoke_sha")"
+printf '%s\n' "$failed_logcat_output" | grep -Fx "Smoke evidence reviewed APK SHA-256: $smoke_sha" >/dev/null
+if printf '%s\n' "$failed_logcat_output" | grep -F 'Smoke logcat: ' >/dev/null; then echo "reported a logcat path after logcat failure" >&2; exit 1; fi
+failed_logcat_report="$(printf '%s\n' "$failed_logcat_output" | sed -n 's/^Smoke report: //p')"
+grep -Fx 'Logcat snapshot: not saved' "$failed_logcat_report" >/dev/null
 before="$(wc -l < "$FAKE_ADB_LOG")"
 if FAKE_ADB_INSTALL_RESULT=Failure clydevibe-android device smoke "$smoke_apk" com.example.clydetest TESTSERIAL "$smoke_sha" >/dev/null 2>&1; then echo "accepted failed smoke install" >&2; exit 1; fi
 if tail -n "+$((before + 1))" "$FAKE_ADB_LOG" | grep -F 'shell am start' >/dev/null; then echo "launched after failed install" >&2; exit 1; fi

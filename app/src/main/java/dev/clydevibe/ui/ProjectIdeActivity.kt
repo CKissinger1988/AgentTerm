@@ -1348,9 +1348,14 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             val logcatEvaluation = SmokeLogcatEvidence.evaluate(
                 commandOutput, logcatCapture?.file, logcatCapture?.relativeProjectPath,
             )
-            if (logcatEvaluation?.verified == true) runOnUiThread {
+            if (logcatEvaluation != null) runOnUiThread {
                 if (actionEpoch == deviceActionEpoch && !isFinishing && !isDestroyed) {
-                    deviceOutput?.append("\n[Smoke: bounded logcat snapshot verified; not diagnosis or hardware acceptance]")
+                    deviceOutput?.append(
+                        if (logcatEvaluation.verified)
+                            "\n[Smoke: bounded logcat snapshot verified; not diagnosis or hardware acceptance]"
+                        else
+                            "\n[Smoke: bounded logcat snapshot was not verified; not diagnosis or hardware acceptance]",
+                    )
                 }
             }
         }.start()
