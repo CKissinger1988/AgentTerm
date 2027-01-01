@@ -25,6 +25,7 @@ internal object TaskInbox {
         val repeat: TaskRepeat.Interval? = null,
         val independentReviews: List<IndependentReview.Record> = emptyList(),
         val artifacts: List<TaskArtifactReceipt.Receipt> = emptyList(),
+        val template: TaskTemplates.Progress? = null,
     )
 
     private fun validId(value: String?) = value != null && runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
@@ -35,6 +36,7 @@ internal object TaskInbox {
 
     private fun valid(entry: Entry): Boolean = validId(entry.id) && entry.createdAt > 0 &&
         entry.updatedAt >= entry.createdAt &&
+        (entry.template == null || TaskTemplates.valid(entry.template, entry.createdAt, entry.updatedAt)) &&
         entry.artifacts.size <= 8 && entry.artifacts.all {
             TaskArtifactReceipt.valid(it) && it.at in entry.createdAt..entry.updatedAt
         } && entry.independentReviews.size <= 8 && entry.independentReviews.all { review ->
@@ -180,6 +182,12 @@ internal object TaskInbox {
             }, updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid)
     }
 
+    fun approveTemplateStep(entry: Entry, expected: TaskTemplates.Progress, now: Long): Entry? {
+        if (entry.state == State.PREPARING || entry.template != expected || now < entry.updatedAt) return null
+        val next = TaskTemplates.approve(expected, now) ?: return null
+        return entry.copy(template = next, updatedAt = now).takeIf(::valid)
+    }
+
     fun create(text: String, priority: Priority, now: Long): Entry? =
         Entry(UUID.randomUUID().toString(), now, now, text, priority).takeIf(::valid)
 
@@ -187,6 +195,7 @@ internal object TaskInbox {
         if (entry.state == State.QUEUED) entry.copy(text = text, priority = priority,
             independentReviews = if (text == entry.text) entry.independentReviews else emptyList(),
             artifacts = if (text == entry.text) entry.artifacts else emptyList(),
+            template = if (text == entry.text) entry.template else entry.template?.copy(approved = emptyList()),
             criteria = if (text == entry.text) entry.criteria else entry.criteria.map {
                 it.copy(verdict = TaskAcceptance.Verdict.PENDING, note = null, reviewedAt = null, evidence = null)
             }, evidenceProject = entry.evidenceProject.takeIf { text == entry.text },
@@ -242,6 +251,7 @@ internal object TaskInbox {
                 .put("overrideHistory", TaskOverrideHistory.encode(it.overrideHistory))
                 .put("independentReviews", JSONArray(it.independentReviews.map(IndependentReview::encode)))
                 .put("artifacts", JSONArray(it.artifacts.map(TaskArtifactReceipt::encode)))
+                .also { row -> it.template?.let { progress -> row.put("template", TaskTemplates.encode(progress)) } }
                 .also { row -> it.repeat?.let { interval -> row.put("repeat", interval.name) } }
                 .also { row -> it.lastWindowOverride?.let { decision ->
                     row.put("lastWindowOverride", JSONObject().put("at", decision.atMs).put("attempt", decision.attempt)
@@ -303,7 +313,8 @@ internal object TaskInbox {
                     if (row.has("artifacts")) row.getJSONArray("artifacts").let { artifacts ->
                         require(artifacts.length() <= 8)
                         (0 until artifacts.length()).map { TaskArtifactReceipt.decode(artifacts.getJSONObject(it)) }
-                    } else emptyList())
+                    } else emptyList(),
+                    if (row.has("template")) TaskTemplates.decode(row.getJSONObject("template")) else null)
             }
             require(validGraph(entries))
             entries

@@ -69,6 +69,7 @@ import dev.clydevibe.term.ProviderHealthSummary
 import dev.clydevibe.term.TaskInbox
 import dev.clydevibe.term.TaskWorkWindow
 import dev.clydevibe.term.TaskRepeat
+import dev.clydevibe.term.TaskTemplates
 import dev.clydevibe.term.IndependentReview
 import dev.clydevibe.term.TaskArtifactReceipt
 import dev.clydevibe.term.TaskOverrideHistory
@@ -3577,14 +3578,21 @@ jobs:
                         AlertDialog.Builder(this).setTitle("Choose local project")
                             .setItems(projects.toTypedArray()) chooseProject@{ _, projectIndex ->
                                 val project = projects.getOrNull(projectIndex) ?: return@chooseProject
-                                AlertDialog.Builder(this).setTitle("Confirm import")
-                                    .setMessage("Add ${entries.size} inactive launch profiles to $workspace at $project? " +
-                                        "Existing profiles are retained; no credentials or remote hosts are imported.")
+                                val compatibility = svc.previewPortableWorkspace(entries, workspace, project)
+                                if (compatibility == null) {
+                                    Toast.makeText(this, "Destination unavailable. Choose a workspace and project again.", Toast.LENGTH_LONG).show()
+                                    return@chooseProject
+                                }
+                                AlertDialog.Builder(this).setTitle("Review import compatibility")
+                                    .setMessage("Add ${entries.size} inactive launch profiles to ${compatibility.workspace} at ${compatibility.project}?\n\n" +
+                                        "${compatibility.describe()}\n\n" +
+                                        "Local checks cover files only. CLI execution, sign-in and remote availability are unverified. " +
+                                        "Imported profiles wait for manual launch.")
                                     .setNegativeButton("Cancel", null)
                                     .setPositiveButton("Import") { _, _ ->
-                                        val added = service === svc && svc.importPortableWorkspace(entries, workspace, project)
+                                        val added = service === svc && svc.importPortableWorkspace(entries, compatibility)
                                         Toast.makeText(this, if (added) "Imported ${entries.size} pending profiles." else
-                                            "Destination changed or environment is unavailable. No profiles imported.", Toast.LENGTH_LONG).show()
+                                            "Destination or compatibility changed. Review the import again.", Toast.LENGTH_LONG).show()
                                         if (added) showRecoveryProfiles(workspace)
                                     }.show()
                             }.setNegativeButton("Cancel", null).show()
@@ -5258,6 +5266,40 @@ jobs:
         dialog.show()
     }
 
+    private fun reviewTemplateSteps(entry: TaskInbox.Entry) {
+        val progress = entry.template ?: return
+        val steps = progress.template.steps
+        val next = steps.getOrNull(progress.approved.size)
+        AlertDialog.Builder(this).setTitle("Task template checkpoints")
+            .setMessage(steps.mapIndexed { index, step ->
+                (if (index < progress.approved.size) "Approved · " else "Pending · ") + step
+            }.joinToString("\n") + "\n\nApprovals record your review. No step runs automatically.")
+            .setNegativeButton("Back") { _, _ -> showTaskInbox() }
+            .also { if (next != null) it.setPositiveButton("Approve: $next") { _, _ ->
+                val updated = TaskInbox.approveTemplateStep(entry, progress, System.currentTimeMillis())
+                if (updated == null || !updateInbox(entry, updated))
+                    Toast.makeText(this, "Task changed; review again.", Toast.LENGTH_LONG).show()
+                showTaskInbox()
+            } }.show()
+    }
+
+    private fun selectTaskTemplate(entry: TaskInbox.Entry) {
+        val templates = TaskTemplates.Template.entries
+        AlertDialog.Builder(this).setTitle("Select task template")
+            .setItems(templates.map { it.name.lowercase().replace('_', ' ') }.toTypedArray()) { _, index ->
+                val template = templates[index]
+                AlertDialog.Builder(this).setTitle("Apply template?")
+                    .setMessage(template.steps.joinToString("\n") + "\nExisting template approvals will reset.")
+                    .setNegativeButton("Back") { _, _ -> showTaskInbox() }
+                    .setPositiveButton("Apply") { _, _ ->
+                        val updated = entry.copy(template = TaskTemplates.Progress(template),
+                            updatedAt = maxOf(entry.updatedAt, System.currentTimeMillis()))
+                        if (!updateInbox(entry, updated)) Toast.makeText(this, "Task changed.", Toast.LENGTH_LONG).show()
+                        showTaskInbox()
+                    }.show()
+            }.setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
+    }
+
     private fun showTaskInbox() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -5332,6 +5374,8 @@ jobs:
                     panel.addView(Button(this).apply { text = label; setOnClickListener { dialog.dismiss(); handler() } })
                 }
                 action("Acceptance criteria") { showInboxCriteria(entry) }
+                if (entry.state == TaskInbox.State.QUEUED) action("Apply task template") { selectTaskTemplate(entry) }
+                if (entry.template != null) action("Review template checkpoints") { reviewTemplateSteps(entry) }
                 if (entry.artifacts.size < 8 && entry.state != TaskInbox.State.PREPARING)
                     action("Attach artifact fingerprint") { selectTaskArtifact(entry) }
                 if (entry.artifacts.isNotEmpty()) action("View artifact receipts") {
