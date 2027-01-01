@@ -65,9 +65,15 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: synthetic failover rehearsal
 
-- Branch feature/failover-rehearsal follows #375. Claim: MainActivity.kt, ProviderFailoverSimulation.kt, focused test, roadmap and this handoff.
+- PR #376, branch feature/failover-rehearsal follows #375; exact head d8a1fe491979ef312b3710ca32eb94391c5ba6e7, CI 53102935613 in progress. Claim: MainActivity.kt, ProviderFailoverSimulation.kt, focused test, roadmap and this handoff.
 - Phase 16 implementation resumes with a read-only failover simulation from Agent Operations Center. It uses the actual default failure classifier and routing rule with synthetic quota/authentication/network/provider/tool/task/unknown inputs, editable simulated pause/attempt/cooldown, and the configured provider order as read-only input. Shows the classification, simulated exclusions, candidate and reason; cannot submit prompts, launch sessions, read live terminal text, write settings or consume provider usage.
 - Deterministic tests cover all synthetic categories, pause, exclusions, exhaustion and invalid order. Diff check passed; exact Android CI and owner acceptance required. This does not implement real automatic switching. Continue the remaining Phase 15/16 provider and task operations, other roadmap phases and independent audit.
+
+## Roadmap implementation: task health and shared task board
+
+- Branch feature/task-health-board follows #376. Claim: MainActivity.kt, TerminalService.kt, AgentTaskHealth.kt and focused tests, roadmap and this handoff.
+- Agent Operations Center gains a task board spanning current and pending saved agent sessions, filters by owner-declared state/needs attention, navigates to existing running PTYs or the explicit recovery list, and displays assigned session, provider, workspace, task metadata age, exact-revision checkpoint age and retained attempted providers. It does not claim exclusive ownership or a complete handoff timeline.
+- Health classification distinguishes owner-declared states, unavailable processes, invalid timestamps and an old metadata update (30-minute review reminder), without treating terminal volume as progress or inferring quota/stalls from silence. Deterministic tests cover thresholds and clock rollback. Diff check passed; exact CI and hardware acceptance required. Actual progress evidence, explicit ownership claims, chronological handoff trail and automatic stall detection remain required.
 
 ## Handoff procedure
 
