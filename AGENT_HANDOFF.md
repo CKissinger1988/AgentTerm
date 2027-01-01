@@ -554,3 +554,7 @@ Added read-only project and configured SDK checks, including aapt2 ELF architect
 - PR #472 merged as 9c540835 (branch fix/model-flag-and-handoff-outcomes, head d3f370a6). Exact-head Android CI build-and-test SUCCESS (runs 53208599055 and 53208594880); 1062 JVM tests passed on the corrected head after fixing an enum-order assumption in AgentProfileRulesTest. Main CI for the merge commit is tracked by run 53209398002.
 - README.md now documents Recent handoffs and unsupported model flag rejection. No device, DeX, provider sign-in or stable signing acceptance claimed.
 - Next: continue remaining mandatory roadmap requirements against actual code and acceptance evidence; keep owner review of provider actions and Alpha status.
+
+### Handoff channel and CI correction — 2027-01-01
+- Owner confirmed dex-lab is no longer used for this project; AGENT_HANDOFF.md is the sole handoff record. Do not append ClydeVibe entries to ~/projects/dex-lab/HANDOFF.md.
+- Main CI run 53209398002 for merge 9c540835 was cancelled when the docs-only commit f32a0b7c superseded it; exact-head PR #472 CI on d3f370a6 remains SUCCESS (runs 53208599055 and 53208594880, 1062 JVM tests passed). Main CI for f32a0b7c is run 53209829241 and must be checked to completion. No physical device, provider sign-in or stable signing acceptance claimed.
