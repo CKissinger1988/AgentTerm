@@ -83,7 +83,12 @@ class Installer(private val env: AppEnv) {
         val rel = UbuntuResolver.resolve(env.arch)
 
         val tgz = File(env.context.cacheDir, "rootfs.tar.gz")
-        tgz.delete()
+        // Retire only abandoned partial downloads; never discard a complete destination
+        // until its replacement has been downloaded successfully.
+        val stale = System.currentTimeMillis() - 24L * 60 * 60 * 1000
+        tgz.parentFile?.listFiles()?.filter {
+            it.name.startsWith("rootfs.tar.gz") && it.name.endsWith(".part") && it.lastModified() in 1L until stale
+        }?.forEach { it.delete() }
         Downloader.download(rel.url, tgz) { done, total ->
             val mb = done / 1_048_576f
             if (total > 0) p.update("Downloading Ubuntu Linux (%.1f / %.1f MB)".format(mb, total / 1_048_576f), done.toFloat() / total)
