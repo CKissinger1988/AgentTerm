@@ -9,6 +9,8 @@ import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.Binder
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 import dev.clydevibe.MainActivity
@@ -20,6 +22,8 @@ import dev.clydevibe.env.SessionKind
 import dev.clydevibe.env.SessionLaunchAuthority
 import dev.clydevibe.external.ExternalDeviceManager
 import dev.clydevibe.term.AgentTaskState
+import dev.clydevibe.term.AgentTaskHealth
+import dev.clydevibe.term.TaskAttentionPolicy
 import dev.clydevibe.term.WorkspaceNamePolicy
 import dev.clydevibe.term.PendingProfileTransfer
 import dev.clydevibe.term.PortableWorkspaceProfiles
@@ -49,8 +53,66 @@ class TerminalService : Service(), TerminalSession.Listener {
         const val ACTION_EXIT = "dev.clydevibe.EXIT"
         private const val CHANNEL = "sessions"
         private const val NOTIF_ID = 1
+        private const val ATTENTION_ID = 17
+        private const val ATTENTION_CHANNEL = "task_attention"
         const val SCROLLBACK_LINES = 5000
         private const val TAG = "ClydeVibe.Service"
+    }
+
+    private val attentionPrefs by lazy { TaskAttentionPreferences(this) }
+    private val attentionHandler = Handler(Looper.getMainLooper())
+    private val attentionTick = object : Runnable {
+        override fun run() {
+            refreshTaskAttention()
+            attentionHandler.postDelayed(this, 60_000L)
+        }
+    }
+
+    /** Runs only while the existing service is alive; no additional wake lock or service start. */
+    internal fun refreshTaskAttention() {
+        try {
+            val manager = getSystemService(NotificationManager::class.java)
+            val settings = attentionPrefs.load()
+            val now = System.currentTimeMillis()
+            val keys = mutableSetOf<String>()
+            fun collect(profile: String?, revision: Long, state: AgentTaskState, available: Boolean) {
+                val identity = AgentTaskIdentity.create(profile, revision) ?: return
+                val event = TaskAttentionPolicy.event(AgentTaskHealth.evaluate(state, available, revision, now)) ?: return
+                if (event in settings.events) keys.add("$identity:${event.name}")
+            }
+            if (settings.events.isNotEmpty()) {
+                sessions.filter { it.taskTitle != null && !it.userClosed }.forEach {
+                    collect(stableSessionProfileId(it), it.taskUpdatedAtMs, it.taskState, it.isRunning)
+                }
+                recoveryProfiles().filter { it.taskTitle != null }.forEach {
+                    collect(it.id, it.taskUpdatedAtMs, it.taskState, false)
+                }
+            }
+            val clock = java.util.Calendar.getInstance()
+            val minute = clock.get(java.util.Calendar.HOUR_OF_DAY) * 60 + clock.get(java.util.Calendar.MINUTE)
+            // Create the second channel only after explicit opt-in.
+            if (settings.events.isNotEmpty() && manager.getNotificationChannel(ATTENTION_CHANNEL) == null) {
+                manager.createNotificationChannel(NotificationChannel(ATTENTION_CHANNEL, "Task attention",
+                    NotificationManager.IMPORTANCE_DEFAULT))
+            }
+            val allowed = settings.events.isNotEmpty() && !settings.quiet(minute) &&
+                manager.areNotificationsEnabled() &&
+                manager.getNotificationChannel(ATTENTION_CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+            val change = TaskAttentionPolicy.transition(keys, attentionPrefs.delivered(), allowed)
+            if (change.cancel) manager.cancel(ATTENTION_ID)
+            if (change.post) {
+                val open = PendingIntent.getActivity(this, 17, Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+                manager.notify(ATTENTION_ID, Notification.Builder(this, ATTENTION_CHANNEL)
+                    .setSmallIcon(R.drawable.ic_stat_term).setContentTitle("ClydeVibe task review")
+                    .setContentText("Open Agent operations → Task board to review task metadata.")
+                    .setContentIntent(open).setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE)
+                    .build())
+            }
+            attentionPrefs.recordDelivered(change.retained)
+        } catch (e: Exception) {
+            Log.w(TAG, "Task attention notification unavailable", e)
+        }
     }
 
     private val binder = LocalBinder()
@@ -578,6 +640,7 @@ class TerminalService : Service(), TerminalSession.Listener {
 
             env = AppEnv(this)
             restoreSavedSessions()
+            attentionHandler.post(attentionTick)
         } catch (e: Exception) {
             startupFailure = e
             Log.e(TAG, "Core terminal service initialization failed", e)
@@ -608,6 +671,8 @@ class TerminalService : Service(), TerminalSession.Listener {
     }
 
     override fun onDestroy() {
+        attentionHandler.removeCallbacks(attentionTick)
+        runCatching { getSystemService(NotificationManager::class.java).cancel(ATTENTION_ID) }
         releaseWakeLock()
         try {
             if (::externalDevicesInternal.isInitialized) externalDevicesInternal.stop()

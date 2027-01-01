@@ -7,7 +7,7 @@ package dev.clydevibe.ui
  */
 object TerminalContextMenu {
     enum class Action {
-        COPY, PASTE, SELECT_ALL, SHARE, OPEN_LINK, FIND_OUTPUT, BOOKMARK,
+        COPY, PASTE, SELECT_ALL, SHARE, CAPTURE_TASK, OPEN_LINK, FIND_OUTPUT, BOOKMARK,
         EXPORT_TRANSCRIPT, SPLIT_PANE, CLOSE_SESSION
     }
 
@@ -30,6 +30,7 @@ object TerminalContextMenu {
         Action.PASTE -> "Paste"
         Action.SELECT_ALL -> "Select all"
         Action.SHARE -> "Share"
+        Action.CAPTURE_TASK -> "Capture as task…"
         Action.OPEN_LINK -> "Open link…"
         Action.FIND_OUTPUT -> "Find in output…"
         Action.BOOKMARK -> "Bookmark here…"
@@ -43,7 +44,7 @@ object TerminalContextMenu {
         if (state.hasSelection) add(Action.COPY)
         if (state.hasClipboard) add(Action.PASTE)
         add(Action.SELECT_ALL)
-        if (state.hasSelection) add(Action.SHARE)
+        if (state.hasSelection) { add(Action.SHARE); add(Action.CAPTURE_TASK) }
         if (state.link != null) add(Action.OPEN_LINK)
         add(Action.FIND_OUTPUT)
         add(Action.BOOKMARK)

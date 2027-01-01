@@ -189,10 +189,35 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: reviewed task metadata portability
 
-- Branch feature/portable-task-metadata follows #394. Claim: PortableTaskMetadata.kt, TaskInboxStore.kt, MainActivity.kt, focused tests, roadmap and this handoff.
+- PR #395, branch feature/portable-task-metadata follows #394; exact head fa7f5d10bce4cda2776bc2a565daf5bd9a9cd2fc, CI 53169656854 passed; merged 99c3aaf2c2ffe6c495e7df22e48d2df0cbc1ca4c with exact tree cd9048ddf439be58a1a7fdf5bbdb6c09b012373c. Claim: PortableTaskMetadata.kt, TaskInboxStore.kt, MainActivity.kt, focused tests, roadmap and this handoff.
 - Select up to sixteen tasks including all prerequisite tasks. Export only text, priority, work-window/deadline, internal prerequisite indices, criterion descriptions and separately opt-in owner notes. Does not carry original IDs, project binding, credentials, provider attempts, completion, review results, evidence or override history. Exact unencrypted JSON preview, owner filesystem picker and second destination confirmation before writing; expired review or changed queue refuses write. A document may be created by the picker before writing; failed/partial writes are disclosed.
 - Bounded strict UTF-8 import with schema/graph checks and full preview creates new queued identities and remaps internal dependencies in one exact-queue transaction. No execution, provider session or prior authority restored. Rotation interrupts unsaved export review intentionally. Re-import explicitly creates another copy. User-chosen document providers may sync; no automatic cloud sync is claimed.
 - Focused tests cover dependency closure, fresh identities, review reset, notes opt-in, schema and size refusal, malformed UTF-8, cycles and recognized secrets. Diff check passed; exact Android CI required. Explicitly selected checkpoint/evidence recovery export, service-based sync and Galaxy acceptance remain required.
+
+## Roadmap implementation: explicit terminal and shared-note task intake
+
+- PR #396, branch feature/task-intake follows #395; exact head 2640660a641e7cebe5693e04ae0d36e715b099b3, CI 53169885578 failed Kotlin compile at shared-text intake label due to shadowing; corrected in fix/task-intake-build. Claim: TaskIntake.kt, MainActivity.kt, ProjectIdeActivity.kt, TerminalView.kt, TerminalContextMenu.kt, focused tests, roadmap and this handoff.
+- Owner-selected text in terminal mouse/touch selection menus (main terminal and IDE dock), or incoming Android shared-text review, may open an editable private queued-task draft. Existing copy, paste, share and raw-send actions remain. Exact safe one-line text may prefill the draft; multiline, oversized, control or recognized sensitive input requires manually writing a new request rather than flattening or retaining raw source.
+- Explicit owner save with priority and bounded task validation only; no clipboard mutation, automatic command submission or agent launch from intake. Tests cover exact safe draft, rejected multiline/sensitive/control input, contextual availability and labels. Diff check passed; exact Android CI required. Galaxy keyboard/mouse and Android share lifecycle acceptance remain open.
+
+## Roadmap implementation: advisory readiness at task preparation
+
+- PR #397, branch feature/task-readiness follows #396; exact head 1c5687c17d3f00d3fa568754145749c710e6ea81, CI 53170293667 in progress. Claim: TaskReadiness.kt, MainActivity.kt, focused tests, roadmap and this handoff.
+- Selecting a running destination for a queued task initiates existing bounded read-only local Git and provider inventory checks, plus Android network validation and configured-directory free space. Review explicitly reports missing/dirtied Git, storage, local command presence/architecture/version, remote uncertainty, and unknown required tools, provider sign-in/quota/model/service reachability. No provider invocation, credential read, network probe or remote command is introduced.
+- Destination identity now binds the exact session ID, kind, workspace, configured directory, observed PTY PID/start evidence and remote metadata; changed identity/clock or observations older than five minutes require renewed review. Existing dependency, schedule, exact queue validation and no-Enter PTY preparation remain unchanged. Warnings remain advisory to the owner, not proof of readiness.
+- Focused tests cover identity, expiry, clock rollback, changed directory/remote flag, dirty Git and unknown remote conditions. Diff check passed; exact Android CI and device/runtime acceptance required. Actual provider sign-in checks, task-specific tool requirements, and continuous environment measurements remain required.
+
+## Roadmap implementation: opt-in task attention alerts
+
+- PR #398, branch feature/task-attention-notifications follows #397; exact head 97181ae2281d231970860ff0e2d8e7ea7471bda9, CI 53170526697 in progress. Claim: TaskAttentionPolicy.kt, TaskAttentionPreferences.kt, TerminalService.kt, MainActivity.kt, focused tests, roadmap and handoff.
+- Optional Android notification routing for owner-marked blocked, review, old/unknown metadata and unavailable process events. Individual opt-ins default off; explicit local-time quiet window supports midnight crossing. Existing Task board continues showing all attention states and no new wake lock, scheduled job, service launch, provider call or execution authority is introduced.
+- A minute-scale check while the existing foreground terminal service is alive deduplicates delivered exact profile/revision/event identities in private preferences. New events during quiet hours defer until eligible; resolved events and disabled routes cancel old alerts. The Android alert is generic and contains no task/project/provider/terminal text; tapping opens ClydeVibe for manual review via Agent operations → Task board. Android settings and lifecycle may prevent delivery; no stall, provider progress, background execution or DeX-specific presentation claim.
+- Tests cover event mapping, opt-in default, local and overnight window boundaries, invalid times, quiet deferral, deduplication and resolution. Diff check passed; exact Android CI required. Pending owner-decision/receipt routing, explicit DeX routing and actual device notification acceptance remain required.
+
+## Integration correction: shared-text task intake
+
+- Branch fix/task-intake-build incorporates #396–398 and corrects their shared-text intake compilation failure (Kotlin local text shadows Button.text). The label now explicitly targets the Button; the exact incoming text remains captured by the listener.
+- #395 passed and merged independently. Merge this corrected stack only if its exact complete tree passes Android CI; then close superseded #396–398 with references, preserving all their commits and features. No device acceptance claimed.
 
 ## Handoff procedure
 

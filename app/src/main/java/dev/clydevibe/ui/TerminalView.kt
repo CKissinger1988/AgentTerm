@@ -57,6 +57,7 @@ class TerminalView(context: Context) : View(context) {
         fun onModifiersChanged()
         fun onFontSizeChanged(sp: Float)
         fun contextActions(view: TerminalView): Set<TerminalContextMenu.Action> = emptySet()
+        fun onCaptureTask(text: String) = Unit
         fun onContextAction(action: TerminalContextMenu.Action, link: String?, view: TerminalView) = Unit
     }
 
@@ -460,6 +461,8 @@ class TerminalView(context: Context) : View(context) {
                 menu.add(0, 2, 1, "Paste")
                 menu.add(0, 3, 2, "Select all")
                 menu.add(0, 4, 3, "Share")
+                if (callbacks?.contextActions(this@TerminalView)?.contains(TerminalContextMenu.Action.CAPTURE_TASK) == true)
+                    menu.add(0, 5, 4, "Capture as task")
                 return true
             }
             override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
@@ -469,6 +472,7 @@ class TerminalView(context: Context) : View(context) {
                     2 -> pasteFromClipboard()
                     3 -> { selectAll(); showSelectionMenu(); return true }
                     4 -> shareSelection()
+                    5 -> captureTaskSelection()
                 }
                 mode.finish()
                 return true
@@ -548,6 +552,7 @@ class TerminalView(context: Context) : View(context) {
                     return
                 }
                 TerminalContextMenu.Action.SHARE -> shareSelection()
+                TerminalContextMenu.Action.CAPTURE_TASK -> captureTaskSelection()
                 TerminalContextMenu.Action.OPEN_LINK -> link?.let { callbacks?.onUrlTapped(it) }
                 else -> callbacks?.onContextAction(action, link, this)
             }
@@ -608,6 +613,11 @@ class TerminalView(context: Context) : View(context) {
             selecting = false
         }
         invalidate()
+    }
+
+    private fun captureTaskSelection() {
+        val text = selectionText()
+        if (text.isNotEmpty()) callbacks?.onCaptureTask(text)
     }
 
     fun shareSelection() {

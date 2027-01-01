@@ -2,6 +2,7 @@ package dev.clydevibe.ui
 
 import dev.clydevibe.term.TaskAcceptance
 import dev.clydevibe.term.TaskInbox
+import dev.clydevibe.term.TaskIntake
 import dev.clydevibe.term.TaskInboxStore
 
 import android.app.Activity
@@ -7338,7 +7339,34 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         if (LayoutPolicy.showPhoneExtraKeys(wide, resources.configuration.smallestScreenWidthDp))
             env.showExtraKeys else env.showExtraKeysInDesktop
 
+    override fun onCaptureTask(text: String) {
+        val draft = TaskIntake.initialDraft(text)
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
+        form.addView(label(if (draft == null) "Selected source is unsuitable for a one-line task. Write a new nonsecret request; raw source is not retained."
+            else "Review selected text before saving. No terminal or agent receives it automatically.", 13f, 0xffa9b8c9.toInt()))
+        val input = EditText(this).apply { setSingleLine(true); isSaveEnabled = false; hint = "Task request (no credentials)"; setText(draft.orEmpty()) }
+        val priorities = TaskInbox.Priority.entries
+        val priority = android.widget.Spinner(this).apply {
+            contentDescription = "Task priority"
+            adapter = android.widget.ArrayAdapter(this@ProjectIdeActivity, android.R.layout.simple_spinner_dropdown_item, priorities.map { it.name.lowercase() })
+            setSelection(priorities.indexOf(TaskInbox.Priority.NORMAL))
+        }
+        form.addView(input); form.addView(priority)
+        val dialog = AlertDialog.Builder(this).setTitle("Capture queued task")
+            .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Save", null).show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val task = TaskInbox.create(input.text.toString().trim(), priorities[priority.selectedItemPosition], System.currentTimeMillis())
+            if (task == null || !TaskInboxStore.replace(this, null, task)) {
+                Toast.makeText(this, "Request not saved. Enter a bounded nonsecret one-line task; check queue capacity.", Toast.LENGTH_LONG).show()
+            } else {
+                dialog.dismiss()
+                Toast.makeText(this, "Request saved in private task inbox.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     override fun contextActions(view: TerminalView): Set<TerminalContextMenu.Action> = buildSet {
+        add(TerminalContextMenu.Action.CAPTURE_TASK)
         add(TerminalContextMenu.Action.FIND_OUTPUT)
         add(TerminalContextMenu.Action.EXPORT_TRANSCRIPT)
         if (terminalService != null) {
