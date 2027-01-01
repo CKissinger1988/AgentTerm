@@ -10,6 +10,7 @@ import java.io.File
  */
 object PreviewPointInspection {
     private val safeElementId = Regex("^[A-Za-z][A-Za-z0-9_.:-]{0,127}$")
+    private val safeTagName = Regex("^[A-Za-z][A-Za-z0-9:-]{0,31}$")
     private const val maxBytes = 512 * 1024
     private const val maxCssPx = 1_000_000.0
 
@@ -30,10 +31,10 @@ object PreviewPointInspection {
 
     internal fun parseBoundsObject(bounds: JSONObject): ViewportElementBounds? =
         validateViewportBounds(
-            bounds.optDouble("left", Double.NaN),
-            bounds.optDouble("top", Double.NaN),
-            bounds.optDouble("width", Double.NaN),
-            bounds.optDouble("height", Double.NaN),
+            (bounds.opt("left") as? Number)?.toDouble() ?: Double.NaN,
+            (bounds.opt("top") as? Number)?.toDouble() ?: Double.NaN,
+            (bounds.opt("width") as? Number)?.toDouble() ?: Double.NaN,
+            (bounds.opt("height") as? Number)?.toDouble() ?: Double.NaN,
         )
 
     internal fun validateViewportBounds(
@@ -53,9 +54,9 @@ object PreviewPointInspection {
         root: File,
         currentUrl: String,
         elementId: String,
-        @Suppress("UNUSED_PARAMETER") tagName: String,
+        tagName: String,
     ): MappedElementId? {
-        if (elementId.isBlank() || !safeElementId.matches(elementId)) return null
+        if (!safeElementId.matches(elementId) || !safeTagName.matches(tagName)) return null
         val candidates = PreviewSourceNavigation.candidates(root, currentUrl)
         if (candidates.size != 1) return null
         val relative = candidates.single()
@@ -64,13 +65,13 @@ object PreviewPointInspection {
         if (file.length() > maxBytes) return null
         val html = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return null
         if (html.length > maxBytes) return null
-        val (count, line) = countExactIdAttributes(html, elementId)
+        val (count, line) = countExactIdAttributes(html, elementId, tagName.lowercase())
         if (count != 1 || line == null) return null
         return MappedElementId(relative, line)
     }
 
     /** Conservative HTML scan: skips comments and raw script/style-like element text. */
-    internal fun countExactIdAttributes(html: String, elementId: String): Pair<Int, Int?> {
+    internal fun countExactIdAttributes(html: String, elementId: String, expectedTag: String): Pair<Int, Int?> {
         var count = 0
         var firstLine: Int? = null
         var cursor = 0
@@ -140,7 +141,7 @@ object PreviewPointInspection {
                 }
                 if (attr == "id" && value == elementId) {
                     count++
-                    if (firstLine == null) firstLine = lineAt(open)
+                    if (firstLine == null && tag == expectedTag) firstLine = lineAt(open)
                 }
             }
             cursor = rawEnd.coerceAtLeast(open + 1)

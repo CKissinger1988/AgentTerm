@@ -4091,7 +4091,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     }
 
     private fun parsePreviewPointJson(raw: String?): JSONObject? = runCatching {
-        if (raw.isNullOrBlank() || raw == "null") return null
+        if (raw.isNullOrBlank() || raw == "null" || raw.length > 4096) return null
         when (val decoded = JSONTokener(raw).nextValue()) {
             is String -> JSONObject(decoded)
             is JSONObject -> decoded
@@ -4125,7 +4125,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             (function(x, y) {
               var el = document.elementFromPoint(x, y);
               if (!el) return JSON.stringify({tag:'',id:'',text:''});
-              var id = el.id || '';
+              var id = String(el.id || '');
+              if (id.length > 128) id = '';
               var text = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
               if (text.length > 80) text = text.substring(0, 80);
               var payload = {tag: String(el.tagName || '').toLowerCase(), id: id, text: text};
@@ -4160,8 +4161,8 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         viewY: Float,
     ) {
         val parsed = parsePreviewPointJson(rawJson)
-        val tag = parsed?.optString("tag").orEmpty().take(32).ifBlank { "(none)" }
-        val elementId = parsed?.optString("id").orEmpty().take(128)
+        val tag = parsed?.optString("tag").orEmpty().takeIf { it.length <= 32 }.orEmpty().ifBlank { "(none)" }
+        val elementId = parsed?.optString("id").orEmpty().takeIf { it.length <= 128 }.orEmpty()
         val text = parsed?.optString("text").orEmpty().take(80).ifBlank { "(none)" }
         val mapping = elementId.takeIf { it.isNotEmpty() }?.let { id ->
             PreviewPointInspection.mapElementId(projectRoot, previewUrl, id, tag)

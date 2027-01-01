@@ -36,6 +36,19 @@ class PreviewPointInspectionTest {
         assertEquals(PreviewPointInspection.MappedElementId("index.html", 5), mapped)
     }
 
+    @Test fun mismatchedRenderedTagDoesNotMapToUniqueStaticId() {
+        write("index.html", """<div id="hero"></div>""")
+        assertNull(PreviewPointInspection.mapElementId(temporary.root, "http://localhost/", "hero", "span"))
+        assertNull(PreviewPointInspection.mapElementId(temporary.root, "http://localhost/", "hero", ""))
+        assertEquals(PreviewPointInspection.MappedElementId("index.html", 1),
+            PreviewPointInspection.mapElementId(temporary.root, "http://localhost/", "hero", "DIV"))
+    }
+
+    @Test fun stringBoundsAreNotNumericEvidence() {
+        assertNull(PreviewPointInspection.parseHitElementViewportBounds(
+            JSONObject("""{"bounds":{"left":"12","top":3,"width":100,"height":40}}""")))
+    }
+
     @Test fun duplicateIdsFailClosed() {
         write(
             "index.html",

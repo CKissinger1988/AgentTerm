@@ -529,7 +529,7 @@ if any(part in ("", ".", "..") or part.lower() == ".git" for part in parts):
         }
         for (change in patch.changes) {
             change.source?.let { path ->
-                appendLine("entry=\$(git ls-files --stage -- ${quote(path)})")
+                appendLine("entry=\$(git --literal-pathspecs ls-files --stage -- ${quote(path)})")
                 val expectedMode = change.fromMode
                 if (change.operation == Operation.TYPECHANGE) {
                     val fromMode = requireNotNull(change.fromMode)
@@ -574,8 +574,8 @@ if any(part in ("", ".", "..") or part.lower() == ".git" for part in parts):
             if (change.operation in setOf(Operation.CREATE, Operation.CREATE_EXECUTABLE, Operation.RENAME, Operation.RENAME_EDIT, Operation.COPY, Operation.COPY_EDIT)) {
                 val target = quote(requireNotNull(change.destination))
                 appendLine("test ! -e $target && test ! -L $target || { echo 'Patch destination already exists.'; exit 1; }")
-                appendLine("test -z \"\$(git ls-files -- $target)\" || { echo 'Patch destination is already tracked.'; exit 1; }")
-                appendLine("if git check-ignore -q -- $target; then echo 'Patch destination is ignored by Git.'; exit 1; else code=\$?; test \"\$code\" -eq 1 || exit 1; fi")
+                appendLine("test -z \"\$(git --literal-pathspecs ls-files -- $target)\" || { echo 'Patch destination is already tracked.'; exit 1; }")
+                appendLine("if git check-ignore -q -- ./$target; then echo 'Patch destination is ignored by Git.'; exit 1; else code=\$?; test \"\$code\" -eq 1 || exit 1; fi")
             }
         }
         val input = "printf '%s' ${quote(patch.text)}"
@@ -593,6 +593,14 @@ if any(part in ("", ".", "..") or part.lower() == ".git" for part in parts):
         appendLine("export LC_ALL=C GIT_OPTIONAL_LOCKS=0")
         appendLine("test \"\$(git rev-parse --show-prefix)\" = '' || { echo 'Verification requires the Git root.'; exit 2; }")
         appendLine("test \"\$(git rev-parse --verify HEAD)\" = ${quote(head)} || { echo 'Verification blocked: HEAD changed.'; exit 2; }")
+        // Verification must use the same confined parent paths as apply.
+        for (path in patch.paths) {
+            val parents = path.split('/').dropLast(1)
+            for (length in 1..parents.size) {
+                val parent = quote(parents.take(length).joinToString("/"))
+                appendLine("test ! -L $parent && { test ! -e $parent || test -d $parent; } || { echo 'Verification blocked: unsafe parent directory.'; exit 2; }")
+            }
+        }
         val copies = patch.changes.filter { it.operation == Operation.COPY || it.operation == Operation.COPY_EDIT }
         if (copies.isEmpty()) {
             appendLine("printf '%s' ${quote(patch.text)} | git apply --reverse --check - || { echo 'Verification blocked: reviewed patch not present.'; exit 2; }")
@@ -604,6 +612,13 @@ if any(part in ("", ".", "..") or part.lower() == ".git" for part in parts):
             for (change in copies) {
                 val source = quote(requireNotNull(change.source))
                 val destination = quote(requireNotNull(change.destination))
+                appendLine("case \"\$(git --literal-pathspecs ls-tree HEAD -- $source)\" in")
+                appendLine("  120000\\ *) test -L $source && test \"\$(readlink -- $source)\" = \"\$(git cat-file blob HEAD:$source)\" || { echo 'Verification blocked: reviewed copy source changed.'; exit 2; } ;;")
+                appendLine("  100644\\ *) test -f $source && test ! -L $source && test ! -x $source || { echo 'Verification blocked: reviewed copy source changed.'; exit 2; } ;;")
+                appendLine("  100755\\ *) test -f $source && test ! -L $source && test -x $source || { echo 'Verification blocked: reviewed copy source changed.'; exit 2; } ;;")
+                appendLine("  *) echo 'Verification blocked: reviewed copy source missing from HEAD.'; exit 2 ;;")
+                appendLine("esac")
+                appendLine("if test ! -L $source; then git cat-file -e HEAD:$source && git cat-file blob HEAD:$source | cmp -s -- - $source || { echo 'Verification blocked: reviewed copy source changed.'; exit 2; }; fi")
                 appendLine("if test -L $source; then")
                 appendLine("  test -L $destination || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
                 appendLine("  test \"\$(readlink -- $source)\" = \"\$(readlink -- $destination)\" || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
@@ -621,7 +636,7 @@ if any(part in ("", ".", "..") or part.lower() == ".git" for part in parts):
                     }
                 }
                 if (change.operation == Operation.COPY) {
-                    appendLine("  cmp -s $source $destination || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
+                    appendLine("  cmp -s -- $source $destination || { echo 'Verification blocked: reviewed copy not present.'; exit 2; }")
                 } else if (change.binary) {
                     appendLine("  printf '%s' ${quote(patch.text)} | python3 -I -c ${quote(BINARY_COPY_EDIT_VERIFY)} $source $destination || { echo 'Verification blocked: reviewed copy edit not present.'; exit 2; }")
                 } else {
@@ -642,7 +657,7 @@ if any(part in ("", ".", "..") or part.lower() == ".git" for part in parts):
                 appendLine("test ! -x $path || { echo 'Verification blocked: reviewed mode change not present.'; exit 2; }")
             }
             if (change.operation == Operation.MODE) {
-                appendLine("git cat-file blob HEAD:$path | cmp -s - $path || { echo 'Verification blocked: reviewed mode change not present.'; exit 2; }")
+                appendLine("git cat-file blob HEAD:$path | cmp -s -- - $path || { echo 'Verification blocked: reviewed mode change not present.'; exit 2; }")
             }
         }
         for (change in patch.changes.filter { it.operation == Operation.TYPECHANGE }) {
@@ -675,7 +690,7 @@ if any(part in ("", ".", "..") or part.lower() == ".git" for part in parts):
         for (change in patch.changes.filter { it.operation == Operation.RENAME }) {
             val source = quote(requireNotNull(change.source))
             val destination = quote(requireNotNull(change.destination))
-            appendLine("case \"\$(git ls-tree HEAD -- $source)\" in")
+            appendLine("case \"\$(git --literal-pathspecs ls-tree HEAD -- $source)\" in")
             appendLine("  120000\\ *)")
             appendLine("    test ! -e $source && test ! -L $source && test -L $destination || { echo 'Verification blocked: reviewed symlink rename not present.'; exit 2; }")
             appendLine("    test \"\$(readlink -- $destination)\" = \"\$(git cat-file blob HEAD:$source)\" || { echo 'Verification blocked: reviewed symlink rename not present.'; exit 2; }")
