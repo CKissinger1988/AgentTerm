@@ -1,5 +1,9 @@
 package dev.clydevibe.ui
 
+import dev.clydevibe.term.TaskAcceptance
+import dev.clydevibe.term.TaskInbox
+import dev.clydevibe.term.TaskInboxStore
+
 import android.app.Activity
 import android.text.Editable
 import android.text.TextWatcher
@@ -5380,6 +5384,44 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .putString(projectRoot.absolutePath, items.toString()).apply()
     }
 
+    private fun linkTaskAcceptanceEvidence(entry: TaskHistoryEntry) {
+        fun observed() = TaskAcceptance.fromHistory(
+            getSharedPreferences("project_task_history", MODE_PRIVATE).getString(projectRoot.absolutePath, null),
+            projectRoot.absolutePath, entry.id)
+        val evidence = observed()
+        if (evidence == null) {
+            Toast.makeText(this, "Run evidence is unavailable or ambiguous. Refresh task history.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val tasks = TaskInboxStore.load(this).orEmpty().filter {
+            it.state !in setOf(TaskInbox.State.PREPARING, TaskInbox.State.COMPLETE) &&
+                (it.evidenceProject == null || it.evidenceProject == evidence.project)
+        }
+        val options = tasks.flatMap { task -> task.criteria.map { task to it } }
+        if (options.isEmpty()) {
+            Toast.makeText(this, "Create an acceptance criterion in the task inbox first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Link retained run to criterion")
+            .setItems(options.map { (task, criterion) ->
+                "${task.text.take(80)} · ${criterion.description.take(100)}"
+            }.toTypedArray()) { _, index ->
+                val (task, criterion) = options[index]
+                AlertDialog.Builder(this).setTitle("Review evidence link")
+                    .setMessage("${projectRoot.name} · ${evidence.task} · ${evidence.status} · exit ${evidence.exitCode ?: "unknown"}\n" +
+                        "Run ${evidence.runId} · ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(evidence.startedAt))}\n" +
+                        "Fingerprint: ${evidence.digest}\n\nCriterion: ${criterion.description}\n" +
+                        "Store exact retained runner metadata and fingerprint, not the log. This resets criterion review to Pending; evaluate the evidence yourself.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Link for review") { _, _ ->
+                        val next = if (observed() == evidence) TaskInbox.linkEvidence(task, criterion.id, evidence, System.currentTimeMillis()) else null
+                        if (next == null || !TaskInboxStore.replace(this, task, next)) {
+                            Toast.makeText(this, "Run or task changed; no evidence was linked.", Toast.LENGTH_LONG).show()
+                        } else Toast.makeText(this, "Evidence linked; review the criterion in Task inbox.", Toast.LENGTH_LONG).show()
+                    }.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
     private fun renderTaskHistory() {
         val container = taskHistoryContainer ?: return
         container.removeAllViews()
@@ -5407,6 +5449,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 taskStatus?.text = "${entry.task.replaceFirstChar { it.uppercase() }} · ${entry.status} · ${elapsed}s" +
                     (entry.exitCode?.let { " · exit $it" } ?: "") + (entry.recipeStep?.let { " · $it" } ?: "")
             }, LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (entry.task in WorkflowRecipe.allowed) {
+                row.addView(actionItem("Link") { linkTaskAcceptanceEvidence(entry) }.apply {
+                    contentDescription = "Link retained run to task acceptance criterion"
+                })
+            }
             if (entry.status == "failed") {
                 row.addView(actionItem("Triage") { showTaskLogTriage(entry) })
                 row.addView(actionItem("Diagnose") { copyTaskDiagnosis(entry) })
