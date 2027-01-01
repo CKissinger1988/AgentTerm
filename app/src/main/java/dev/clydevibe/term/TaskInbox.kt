@@ -23,6 +23,7 @@ internal object TaskInbox {
         val decisions: List<TaskDecisionLog.Note> = emptyList(),
         val overrideHistory: List<TaskOverrideHistory.Event> = emptyList(),
         val repeat: TaskRepeat.Interval? = null,
+        val independentReviews: List<IndependentReview.Record> = emptyList(),
     )
 
     private fun validId(value: String?) = value != null && runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
@@ -32,7 +33,11 @@ internal object TaskInbox {
         DebugAssist.redact(value) == value && !Regex("[a-zA-Z][a-zA-Z0-9+.-]*://[^/\\s?#]+@").containsMatchIn(value)
 
     private fun valid(entry: Entry): Boolean = validId(entry.id) && entry.createdAt > 0 &&
-        entry.updatedAt >= entry.createdAt && (entry.repeat == null || entry.schedule.earliest != null) && validText(entry.text) &&
+        entry.updatedAt >= entry.createdAt &&
+        entry.independentReviews.size <= 8 && entry.independentReviews.all { review ->
+            IndependentReview.valid(review) && review.at in entry.createdAt..entry.updatedAt &&
+                entry.criteria.any { it.evidence?.digest == review.fingerprint }
+        } && (entry.repeat == null || entry.schedule.earliest != null) && validText(entry.text) &&
         TaskAcceptance.validAll(entry.criteria, entry.evidenceProject) && TaskWorkWindow.valid(entry.schedule) &&
         TaskDecisionLog.validAll(entry.decisions, entry.createdAt, entry.updatedAt) &&
         TaskOverrideHistory.validAll(entry.overrideHistory, entry.createdAt, entry.updatedAt, entry.lastOverride, entry.lastWindowOverride) &&
@@ -115,7 +120,10 @@ internal object TaskInbox {
 
     fun removeCriterion(entry: Entry, id: String, now: Long): Entry? {
         if (entry.state != State.QUEUED || entry.criteria.none { it.id == id }) return null
-        return entry.copy(criteria = entry.criteria.filterNot { it.id == id }, updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid)
+        return entry.copy(criteria = entry.criteria.filterNot { it.id == id },
+            independentReviews = entry.independentReviews.filter { review ->
+                entry.criteria.any { it.id != id && it.evidence?.digest == review.fingerprint }
+            }, updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid)
     }
 
     fun reviewCriterion(entry: Entry, id: String, verdict: TaskAcceptance.Verdict, note: String, now: Long): Entry? {
@@ -132,7 +140,17 @@ internal object TaskInbox {
         val criterion = entry.criteria.singleOrNull { it.id == id } ?: return null
         val linked = TaskAcceptance.link(criterion, evidence) ?: return null
         return entry.copy(criteria = entry.criteria.map { if (it.id == id) linked else it },
+            independentReviews = entry.independentReviews.filter { review ->
+                entry.criteria.any { it.id != id && it.evidence?.digest == review.fingerprint } || linked.evidence?.digest == review.fingerprint
+            },
             evidenceProject = evidence.project, updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid)
+    }
+
+    fun addIndependentReview(entry: Entry, review: IndependentReview.Record): Entry? {
+        if (entry.state == State.PREPARING || entry.independentReviews.size >= 8 ||
+            !IndependentReview.valid(review) || review.at < entry.updatedAt ||
+            entry.criteria.none { it.evidence?.digest == review.fingerprint }) return null
+        return entry.copy(independentReviews = entry.independentReviews + review, updatedAt = review.at).takeIf(::valid)
     }
 
     fun create(text: String, priority: Priority, now: Long): Entry? =
@@ -140,6 +158,7 @@ internal object TaskInbox {
 
     fun edit(entry: Entry, text: String, priority: Priority, now: Long): Entry? =
         if (entry.state == State.QUEUED) entry.copy(text = text, priority = priority,
+            independentReviews = if (text == entry.text) entry.independentReviews else emptyList(),
             criteria = if (text == entry.text) entry.criteria else entry.criteria.map {
                 it.copy(verdict = TaskAcceptance.Verdict.PENDING, note = null, reviewedAt = null, evidence = null)
             }, evidenceProject = entry.evidenceProject.takeIf { text == entry.text },
@@ -193,6 +212,7 @@ internal object TaskInbox {
                 .put("schedule", TaskWorkWindow.encode(it.schedule))
                 .put("decisions", TaskDecisionLog.encode(it.decisions))
                 .put("overrideHistory", TaskOverrideHistory.encode(it.overrideHistory))
+                .put("independentReviews", JSONArray(it.independentReviews.map(IndependentReview::encode)))
                 .also { row -> it.repeat?.let { interval -> row.put("repeat", interval.name) } }
                 .also { row -> it.lastWindowOverride?.let { decision ->
                     row.put("lastWindowOverride", JSONObject().put("at", decision.atMs).put("attempt", decision.attempt)
@@ -246,7 +266,11 @@ internal object TaskInbox {
                     if (row.has("decisions")) TaskDecisionLog.decode(row.getJSONArray("decisions")) else emptyList(),
                     if (row.has("overrideHistory")) TaskOverrideHistory.decode(row.getJSONArray("overrideHistory"))
                         else TaskOverrideHistory.legacy(dependencyOverride, windowOverride),
-                    if (row.has("repeat")) TaskRepeat.Interval.valueOf(row.getString("repeat")) else null)
+                    if (row.has("repeat")) TaskRepeat.Interval.valueOf(row.getString("repeat")) else null,
+                    if (row.has("independentReviews")) row.getJSONArray("independentReviews").let { reviews ->
+                        require(reviews.length() <= 8)
+                        (0 until reviews.length()).map { IndependentReview.decode(reviews.getJSONObject(it)) }
+                    } else emptyList())
             }
             require(validGraph(entries))
             entries

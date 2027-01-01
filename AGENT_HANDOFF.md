@@ -275,6 +275,11 @@ One agent at a time. Preserve all existing functionality and complete every mand
 - Branch feature/portable-repeat follows #410. Adds optional repeat metadata to explicitly reviewed task exports and restores it on fresh queued imports. Legacy files remain readable. No execution authority is imported.
 - Focused round-trip test added. Android CI required.
 
+## Independent review records
+- #410 and #411 passed CI 53179865935 and 53179947511; #411 merged as a96d9e45448e5ce3265aadfd8a3139f05e086c5f.
+- Branch feature/independent-review-records records owner-reported distinct-provider findings and comparison against an exact linked evidence fingerprint. No provider invocation or patch application occurs. Review records are cleared when their evidence is removed or task text changes. Automated independent provider execution remains required.
+- Focused tests added. Android CI required.
+
 ## Handoff procedure
 
 Before editing, inspect git status, worktrees, remote state, active claims and this document. Record exact branch/commit, PR and CI states, changes, checks, limitations and next action at each milestone. Never store credentials, private screen content or raw transcripts. Quota hints cannot authorize automatic prompt submission or retries. Verify optional provider package provenance and ARM64 compatibility before expanding provisioning.
