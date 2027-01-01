@@ -2059,43 +2059,36 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             return
         }
         val status = StringBuilder()
-        gitRunner.run("git status --porcelain && printf '\\n---CURRENT_BRANCH---\\n' && git branch --show-current",
+        var overflow = false
+        gitRunner.run(ReviewedWorktreeMerge.inspect(worktree.branch),
             object : ProjectCommandRunner.Listener {
-                override fun onOutput(text: String) { status.append(text) }
+                override fun onOutput(text: String) {
+                    if (status.length + text.length > 2048) overflow = true else if (!overflow) status.append(text)
+                }
                 override fun onFinished(exitCode: Int?, error: String?) {
-                    if (exitCode != 0 || error != null) {
-                        Toast.makeText(this@ProjectIdeActivity, error ?: "Could not inspect the current checkout.", Toast.LENGTH_LONG).show()
+                    val identity = if (exitCode == 0 && error == null && !overflow)
+                        ReviewedWorktreeMerge.parse(status.toString(), worktree.branch) else null
+                    if (identity == null) {
+                        Toast.makeText(this@ProjectIdeActivity, "Cannot verify a clean, distinct checkout and source commit. Review Git state first.", Toast.LENGTH_LONG).show()
                         return
                     }
-                    val parts = status.toString().split("---CURRENT_BRANCH---", limit = 2)
-                    val targetBranch = parts.getOrNull(1)?.trim().orEmpty()
-                    if (parts.firstOrNull().orEmpty().isNotBlank()) {
-                        AlertDialog.Builder(this@ProjectIdeActivity)
-                            .setTitle("Current checkout has uncommitted changes")
-                            .setMessage("Commit or stash your changes before merging. ClydeVibe will not merge over a dirty checkout.")
-                            .setPositiveButton("Close", null).show()
-                        return
-                    }
-                    if (targetBranch.isBlank() || targetBranch == worktree.branch) {
-                        Toast.makeText(this@ProjectIdeActivity, "Could not verify a distinct target branch.", Toast.LENGTH_LONG).show()
-                        return
-                    }
+                    val targetBranch = identity.targetRef.removePrefix("refs/heads/")
                     val summary = StringBuilder()
-                    gitRunner.run("git diff --stat HEAD..." + shellQuote(worktree.branch),
+                    gitRunner.run(ReviewedWorktreeMerge.summary(identity),
                         object : ProjectCommandRunner.Listener {
-                            override fun onOutput(text: String) { summary.append(text) }
+                            override fun onOutput(text: String) { if (summary.length < 24000) summary.append(text.take(24000 - summary.length)) }
                             override fun onFinished(exitCode: Int?, diffError: String?) {
                                 if (exitCode != 0 || diffError != null) {
                                     Toast.makeText(this@ProjectIdeActivity, diffError ?: "Could not inspect branch changes.", Toast.LENGTH_LONG).show()
                                     return
                                 }
-                                val message = "Target: " + targetBranch + "\nSource: " + worktree.branch +
+                                val message = "Target: " + targetBranch + " · " + identity.target + "\nSource: " + worktree.branch + " · " + identity.source +
                                     "\n\n" + boundedText(summary.toString().ifBlank { "No diff summary available." }) +
-                                    "\\n\\nThis creates a merge commit. Conflicts are left for manual resolution. The source branch and worktree are kept."
+                                    "\n\nBoth commits and the clean checkout are rechecked before merging the reviewed source. Conflicts need manual resolution. Keep other Git clients idle."
                                 AlertDialog.Builder(this@ProjectIdeActivity).setTitle("Merge agent work?")
                                     .setMessage(message).setNegativeButton("Cancel", null)
                                     .setPositiveButton("Merge") { _, _ ->
-                                        gitRunner.run("git merge --no-ff --no-edit -- " + shellQuote(worktree.branch),
+                                        gitRunner.run(ReviewedWorktreeMerge.merge(identity, worktree.branch),
                                             object : ProjectCommandRunner.Listener {
                                                 private val mergeOutput = StringBuilder()
                                                 override fun onOutput(text: String) {
@@ -2107,12 +2100,14 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                                                         gitDiffText?.text = mergeOutput.toString().ifBlank { "Agent branch merged into " + targetBranch + "." }
                                                         Toast.makeText(this@ProjectIdeActivity, "Agent branch merged. Worktree and branch retained.", Toast.LENGTH_LONG).show()
                                                         refreshGitChanges()
+                                                    } else if (exitCode == 23) {
+                                                        Toast.makeText(this@ProjectIdeActivity, "Reviewed Git state changed. Nothing was merged.", Toast.LENGTH_LONG).show()
                                                     } else {
                                                         gitDiffText?.text = mergeError ?: mergeOutput.toString()
                                                         showMergeConflicts()
                                                         AlertDialog.Builder(this@ProjectIdeActivity)
                                                             .setTitle("Merge needs attention")
-                                                            .setMessage("Git could not complete the merge. No automatic conflict resolution was attempted. Review conflicted files in Changes.")
+                                                            .setMessage("Git state may have changed, or Git could not complete the merge. No automatic conflict resolution was attempted. Review the checkout in Changes.")
                                                             .setPositiveButton("Close", null).show()
                                                     }
                                                 }
