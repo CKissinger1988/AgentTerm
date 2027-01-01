@@ -2476,6 +2476,69 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun previewNuGetDependencyMutation(request: NuGetDependencyMutation.Request) =
         previewDependencyManifestPatch(NuGetDependencyMutation.MANIFEST, NuGetDependencyMutation.previewCommand(request), "Python and Git")
 
+    private fun showDenoDependencyMutation() {
+        if (!repairReady()) return
+        AlertDialog.Builder(this).setTitle("Review deno.json import change")
+            .setItems(arrayOf("Change exact import version", "Add exact import", "Remove import")) { _, index ->
+                val action = when (index) {
+                    0 -> DenoDependencyMutation.Action.SET
+                    1 -> DenoDependencyMutation.Action.ADD
+                    else -> DenoDependencyMutation.Action.REMOVE
+                }
+                val alias = EditText(this).apply {
+                    hint = "Import alias (e.g. fast-check)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(214))
+                }
+                val registry = android.widget.Spinner(this).apply {
+                    adapter = android.widget.ArrayAdapter(this@ProjectIdeActivity, android.R.layout.simple_spinner_dropdown_item, DenoDependencyMutation.registries)
+                }
+                val packageName = EditText(this).apply {
+                    hint = "Package name (e.g. typescript)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(128))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact version (e.g. 5.8.3)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(alias)
+                    if (action == DenoDependencyMutation.Action.ADD) {
+                        addView(registry)
+                        addView(packageName)
+                    }
+                    if (action != DenoDependencyMutation.Action.REMOVE) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare deno.json change")
+                    .setMessage("Edit one imports entry on a private deno.json copy. Only exact npm: and jsr: versions can be changed or removed. Ranges, URLs, path maps, deno.jsonc, workspaces, and external import maps are refused. No deno command runs, and deno.lock is not changed.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = DenoDependencyMutation.validate(
+                            alias.text.toString().trim(),
+                            action,
+                            if (action == DenoDependencyMutation.Action.ADD) DenoDependencyMutation.registries[registry.selectedItemPosition] else null,
+                            if (action == DenoDependencyMutation.Action.ADD) packageName.text.toString().trim() else null,
+                            if (action == DenoDependencyMutation.Action.REMOVE) null else version.text.toString().trim(),
+                        )
+                        if (request == null) alias.error = "Enter a valid import alias and, when required, an exact version."
+                        else if (repairReady()) {
+                            dialog.dismiss()
+                            previewDenoDependencyMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewDenoDependencyMutation(request: DenoDependencyMutation.Request) =
+        previewDependencyManifestPatch("deno.json", DenoDependencyMutation.previewCommand(request), "Python and Git")
+
     private fun showPipfileDependencyMutation() {
         if (!repairReady()) return
         AlertDialog.Builder(this).setTitle("Review Pipfile declaration change")
@@ -2566,7 +2629,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     /** Dependency flows pass the same single-file, bounded Git patch and explicit review gate. */
     private fun previewDependencyManifestPatch(manifest: String, command: String, toolLabel: String) {
-        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Pipfile", "pyproject.toml", "Gemfile", "Cargo.toml", "composer.json", "pom.xml", "pubspec.yaml", NuGetDependencyMutation.MANIFEST, GradleVersionCatalogMutation.PATH))
+        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Pipfile", "pyproject.toml", "Gemfile", "Cargo.toml", "composer.json", "pom.xml", "pubspec.yaml", "deno.json", NuGetDependencyMutation.MANIFEST, GradleVersionCatalogMutation.PATH))
         val dialog = AlertDialog.Builder(this).setTitle("Preparing private manifest diff")
             .setMessage("Preparing a private $manifest snapshot. No packages are installed or downloaded.")
             .setCancelable(false).show()
@@ -5551,6 +5614,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Review Gemfile gem change" to { showRubygemMutation() },
             "Review pubspec.yaml dependency change" to { showPubspecDependencyMutation() },
             "Review NuGet PackageReference change" to { showNuGetDependencyMutation() },
+            "Review deno.json import change" to { showDenoDependencyMutation() },
             "Review Pipfile dependency change" to { showPipfileDependencyMutation() },
             "Review pyproject.toml dependency change" to { showPyprojectDependencyMutation() },
             "Inspect Go dependency checksum records" to { showGoChecksumInventory() },
