@@ -899,7 +899,7 @@ class EnvironmentWorkbenchActivity : Activity() {
         command: String,
     ) {
         val before = preview.text
-        val editIdentity = RemoteEditPeerReview.identity(profile.remotePath, segments, before, after)
+        val editIdentity = RemoteEditPeerReview.identity(profile, segments, before, after)
         if (editIdentity == null) {
             Toast.makeText(this, "Invalid replacement review.", Toast.LENGTH_LONG).show()
             return
@@ -945,7 +945,7 @@ class EnvironmentWorkbenchActivity : Activity() {
         command: String,
     ) {
         val before = preview.text
-        val editIdentity = RemoteEditPeerReview.identity(profile.remotePath, segments, before, after) ?: return
+        val editIdentity = RemoteEditPeerReview.identity(profile, segments, before, after) ?: return
         val prompt = RemoteEditPeerReview.prompt(before, after, editIdentity)
         if (prompt == null) {
             AlertDialog.Builder(this).setTitle("Peer handoff unavailable")
@@ -1066,7 +1066,7 @@ class EnvironmentWorkbenchActivity : Activity() {
         if (segments.isEmpty()) return@runCatching null
         val stored = RemoteEditPeerReview.Identity(
             remoteRoot, segments,
-            item.optString("beforeDigest"), item.optString("afterDigest"),
+            item.optString("beforeDigest"), item.optString("afterDigest"), item.optString("profileBinding"),
         )
         if (!RemoteEditPeerReview.sameIdentity(stored, identity) ||
             !stored.beforeDigest.matches(Regex("[0-9a-f]{64}")) ||
@@ -1088,6 +1088,7 @@ class EnvironmentWorkbenchActivity : Activity() {
         val projectPath = runCatching { projectRoot.canonicalPath }.getOrNull() ?: return false
         val item = JSONObject().apply {
             put("remoteRoot", receipt.identity.remoteRoot)
+            put("profileBinding", receipt.identity.profileBinding)
             put("segments", JSONArray(receipt.identity.segments))
             put("beforeDigest", receipt.identity.beforeDigest)
             put("afterDigest", receipt.identity.afterDigest)
@@ -1106,6 +1107,10 @@ class EnvironmentWorkbenchActivity : Activity() {
     }
 
     private fun saveRemoteText(profile: RemoteSshProfile, segments: List<String>, command: String, expected: String) {
+        if (readRemoteProfile() != profile || !RemoteArtifactTransfer.projectCurrent(projectRoot)) {
+            Toast.makeText(this, "Project or SSH profile changed. Review the replacement again.", Toast.LENGTH_LONG).show()
+            return
+        }
         val progress = AlertDialog.Builder(this).setTitle("Saving remote file")
             .setMessage("Rechecking the reviewed file and saving through the trusted SSH connection…")
             .setCancelable(false).show()
