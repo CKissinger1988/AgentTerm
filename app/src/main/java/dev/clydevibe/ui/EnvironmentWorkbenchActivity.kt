@@ -200,6 +200,9 @@ class EnvironmentWorkbenchActivity : Activity() {
         remoteActions.addView(action("Saved profiles") { showSavedRemoteProfiles() }, LinearLayout.LayoutParams(0, dp(38), 1f))
         remoteActions.addView(action("SSH key help") { showRemoteKeyHelp() }, LinearLayout.LayoutParams(0, dp(38), 1f))
         remoteControls.addView(remoteActions)
+        remoteControls.addView(action("Check SSH connection") { showRemoteConnectionCheck(readRemoteProfile()) },
+            LinearLayout.LayoutParams(-1, dp(38)))
+
         val pushActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         pushActions.addView(action("Preview push") { runRemoteSync(readRemoteProfile(), RemoteSyncDirection.PUSH, preview = true) },
             LinearLayout.LayoutParams(0, dp(38), 1f))
@@ -386,6 +389,57 @@ class EnvironmentWorkbenchActivity : Activity() {
         status.text = "Remote command started in a separate terminal session."
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
         return session
+    }
+
+    private fun showRemoteConnectionCheck(profile: RemoteSshProfile?) {
+        if (profile == null) return
+        if (!File(env.rootfs, "usr/bin/ssh").isFile) {
+            showRemoteInstallRequired()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Review SSH connection check")
+            .setMessage("Connect to ${profile.displayName} using existing host trust and noninteractive authentication? " +
+                "The check tests directory and tool presence only. It does not run a build or change remote files.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Check connection") { _, _ ->
+                if (readRemoteProfile() != profile) {
+                    Toast.makeText(this, "SSH profile changed. Review again.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val progress = AlertDialog.Builder(this).setTitle("Checking SSH connection")
+                    .setMessage("Checking the selected host with existing SSH trust…")
+                    .setCancelable(false)
+                    .setNegativeButton("Stop") { _, _ -> browseRunner.stop() }.show()
+                val output = StringBuilder()
+                var overflow = false
+                browseRunner.run(RemoteConnectionProbe.command(profile), object : ProjectCommandRunner.Listener {
+                    override fun onOutput(text: String) {
+                        if (output.length + text.length > RemoteConnectionProbe.MAX_OUTPUT) overflow = true
+                        val remaining = RemoteConnectionProbe.MAX_OUTPUT - output.length
+                        if (remaining > 0) output.append(text.take(remaining))
+                    }
+                    override fun onFinished(exitCode: Int?, error: String?) {
+                        if (isFinishing || isDestroyed) return
+                        progress.dismiss()
+                        val evidence = RemoteConnectionProbe.parse(output.toString(), exitCode, error, overflow)
+                        fun presence(value: Boolean) = if (value) "present" else "not found"
+                        val message = if (evidence == null) {
+                            "Connection or probe result unavailable. Check network access, SSH host trust and key authentication in an interactive SSH session. No remote state was verified."
+                        } else {
+                            "Project directory: ${presence(evidence.directory)}\nGit: ${presence(evidence.git)}" +
+                                "\nBash: ${presence(evidence.bash)}\nRsync: ${presence(evidence.rsync)}" +
+                                "\n\nTool presence does not verify versions or build readiness."
+                        }
+                        val result = AlertDialog.Builder(this@EnvironmentWorkbenchActivity)
+                            .setTitle("SSH check · ${profile.displayName}").setMessage(message)
+                            .setPositiveButton("Close", null)
+                        if (evidence == null && readRemoteProfile() == profile) {
+                            result.setNeutralButton("Connect SSH") { _, _ -> connectRemote(profile) }
+                        }
+                        result.show()
+                    }
+                })
+            }.show()
     }
 
     private fun browseRemote(
