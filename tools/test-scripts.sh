@@ -622,5 +622,6 @@ unset CLYDEVIBE_TEST_ATTEMPTS CLYDEVIBE_TEST_INSTALLER_LOG CLYDEVIBE_OPENCODE_RE
 
 python3 "$root/tools/test_profile_instructions.py"
 python3 "$root/tools/test_handoff_snapshot.py"
+python3 "$root/tools/test_provider_status.py"
 
 echo "Shell helper tests passed."

@@ -77,7 +77,7 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: explicit tracked-task ownership
 
-- PR #378, branch feature/task-ownership follows #377; exact head 226f1404253f70f7af9d1e969fd73832600065c1, CI 53103313371 in progress. Claim: TerminalService.kt, MainActivity.kt, AgentTaskOwnership.kt and focused tests, roadmap and this handoff.
+- PR #378, branch feature/task-ownership follows #377; exact head 226f1404253f70f7af9d1e969fd73832600065c1, CI 53103313371 passed; merged 269407c1ccd3abc1104245326b54ec413b75b35c after exact merge-tree 627e34010bdc01a1bc539a5d47257cf7bcedb48c check. Released claim: TerminalService.kt, MainActivity.kt, AgentTaskOwnership.kt and focused tests, roadmap and this handoff.
 - Active tracked ownership uses stable lineage and persisted task IN_PROGRESS metadata only when the session process is available. Explicit Claim/Release actions and Save & claim enforce one active owner per lineage; a release returns metadata to Needs review without stopping or writing to native CLI. Existing conflicts are surfaced and new claims rejected until resolved. Restored fresh PTYs already transition in-progress to Needs review. Independent tasks and multiple independently tracked agent dispatch remain available; a conflicting claim cannot trigger the dispatch prompt.
 - Task board shows the active claim/conflict and filters conflicts into Needs attention. Tests cover competing owner, release, unrelated tasks, unavailable processes, invalid identity and legacy conflict. Exact CI required. This is not OS-level enforcement against manually typed commands. Git diff/active-state preflight and owner-run testing remain open.
 
@@ -89,10 +89,16 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: bounded Git handoff preflight
 
-- Branch feature/handoff-git-preflight follows #379. Claim: MainActivity.kt, ProviderFailoverState.kt, AppEnv.kt, RootfsConfigurator.kt, HandoffGitSnapshot.kt, new bundled Python helper and host/unit tests, roadmap and this handoff.
+- PR #380, branch feature/handoff-git-preflight follows #379; exact head b6ad2050747829d6922c064e64a76bd8c651738d, CI 53103868355 in progress. Claim: MainActivity.kt, ProviderFailoverState.kt, AppEnv.kt, RootfsConfigurator.kt, HandoffGitSnapshot.kt, new bundled Python helper and host/unit tests, roadmap and this handoff.
 - Owner-triggered handoff preview captures read-only Git HEAD, changed-path count and bounded status/unstaged-combined/staged diff fingerprints in the configured project directory. No raw project paths or diff contents emitted or retained. Git helper disables optional locks, filesystem monitor, external diff/textconv and global/system settings; bounds output and subprocess time. Runtime revision 14 refreshes the bundled helper without replacing Ubuntu.
 - Checkpoint history stores capture metadata bound to the exact task revision; copied to reviewed recipient. Preview compares retained snapshot and reports running sessions and tracked owners. Explicit open rechecks snapshot and session/owner state, refuses changed state or expired revision. Non-Git/unavailable capture can only proceed via explicit Open unverified confirmation; it is never represented as verified. Does not prove untracked contents, submodule internals, actual CLI CWD or atomic worktree state.
 - Three host Git fixture tests passed; added to shell helper suite. Focused Kotlin parser/retention tests and diff check added; exact CI and PRoot runtime acceptance required. Additional worktree recovery snapshots and restore drills remain required.
+
+## Roadmap implementation: local provider setup/status inventory
+
+- Branch feature/provider-local-status follows #380. Claim: MainActivity.kt, ProviderLocalStatus.kt, AppEnv.kt, RootfsConfigurator.kt, bundled provider-inventory Python helper, host and Kotlin tests, README, roadmap and this handoff.
+- Provider status panel in Agent Operations Center performs owner-requested refresh of Ubuntu architecture, command presence, exact expected package metadata version where available, and launcher/ELF-header architecture compatibility. No CLI is executed, auth files read, credentials collected or network contacted by inventory. Unknown sign-in, quota, connectivity, model and actual execution explicitly remain unknown. Provider-native sign-in guidance and explicit open-CLI action available. Runtime revision 15 refreshes helper.
+- Two local fixture tests passed (exact package binding, malformed version, launcher, ELF compatibility, nonregular refusal); added to host helper suite without bytecode artifacts. Kotlin parser tests reject duplicate/missing/malformed evidence. Diff check passed; exact CI and Galaxy runtime acceptance required. Live provider-specific checks, installation provenance, model catalog and online quota remain unfinished.
 
 ## Handoff procedure
 

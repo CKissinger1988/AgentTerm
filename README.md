@@ -212,6 +212,8 @@ Open **Agent Operations → Handoff order** to choose which agents can receive a
 
 The new tab starts in the source session’s launch directory and workspace. ClydeVibe saves the reviewed text as local **Needs review** metadata. The original session stays open. You decide what to send to the new CLI. Automatic quota switching and retry are still under development.
 
+Use **Agent Operations Center → Provider status** to refresh local command presence, package metadata version where known, and ELF-header compatibility. The panel does not execute the CLI, access credentials, or test sign-in, live connectivity or quota. Native provider sign-in is always explicit.
+
 Grok and FreeBuff require their CLIs inside ClydeVibe’s Ubuntu environment. They are optional and skipped by default. Choose the model inside each CLI. Installation, sign-in and end-to-end operation on Galaxy and DeX still need verification.
 
 ## Workflow recipes and review reminders

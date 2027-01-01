@@ -61,6 +61,7 @@ import dev.clydevibe.term.ProviderFailoverSimulation
 import dev.clydevibe.term.AgentTaskIdentity
 import dev.clydevibe.term.AgentTaskHealth
 import dev.clydevibe.term.HandoffGitSnapshot
+import dev.clydevibe.term.ProviderLocalStatus
 import dev.clydevibe.term.TerminalBookmarkRules
 import dev.clydevibe.term.TerminalSession
 import dev.clydevibe.term.SessionActivityFormatter
@@ -157,6 +158,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var dashboardSavedProfiles: LinearLayout? = null
     private var dashboardRunner: ProjectCommandRunner? = null
     private var handoffSnapshotRunner: ProjectCommandRunner? = null
+    private var providerStatusRunner: ProjectCommandRunner? = null
     private var templateRunner: ProjectCommandRunner? = null
 
     private val dp get() = resources.displayMetrics.density
@@ -1135,6 +1137,8 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         dashboardRunner = null
         handoffSnapshotRunner?.close()
         handoffSnapshotRunner = null
+        providerStatusRunner?.close()
+        providerStatusRunner = null
         templateRunner?.close()
         templateRunner = null
         try { unbindService(connection) } catch (_: IllegalArgumentException) {}
@@ -4195,6 +4199,90 @@ jobs:
             .setPositiveButton("Back") { _, _ -> showAgentOperationsCenter() }.show()
     }
 
+    private fun showProviderLocalStatus() {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+        }
+        val status = TextView(this)
+        val refresh = Button(this).apply { text = "Refresh local status" }
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        panel.addView(status)
+        panel.addView(refresh)
+        panel.addView(rows)
+        var dialog: AlertDialog? = null
+        fun refreshInventory() {
+            providerStatusRunner?.close()
+            rows.removeAllViews()
+            if (!env.isInstalled()) {
+                status.text = "Ubuntu runtime is not ready. Install or repair it before reviewing providers."
+                return
+            }
+            status.text = "Checking installed commands and local package metadata…"
+            refresh.isEnabled = false
+            val runner = ProjectCommandRunner(env, File(env.rootfs, "root"))
+            providerStatusRunner = runner
+            val output = StringBuilder()
+            var overflow = false
+            runner.run("/usr/bin/python3 -I /usr/local/bin/clydevibe-provider-status", object : ProjectCommandRunner.Listener {
+                override fun onOutput(text: String) {
+                    if (output.length + text.length > 2048) overflow = true else if (!overflow) output.append(text)
+                }
+                override fun onFinished(exitCode: Int?, error: String?) {
+                    if (providerStatusRunner !== runner) return
+                    providerStatusRunner = null
+                    runner.close()
+                    refresh.isEnabled = true
+                    val inventory = if (exitCode == 0 && error == null && !overflow) ProviderLocalStatus.parse(output.toString()) else null
+                    val timestamp = java.text.DateFormat.getDateTimeInstance().format(java.util.Date())
+                    status.text = if (inventory == null) "Local check unavailable · $timestamp"
+                        else "Ubuntu architecture: ${inventory.machine} · $timestamp"
+                    if (inventory == null) return
+                    rows.addView(TextView(this@MainActivity).apply {
+                        text = "Sign-in, connectivity, quota and model availability are not established by local inventory. No provider process, credentials or network were accessed."
+                    })
+                    inventory.entries.forEach { entry ->
+                        val guide = when (entry.kind) {
+                            SessionKind.OPENCODE -> "Native version/architecture: clydevibe-opencode verify. Sign-in: opencode auth login."
+                            SessionKind.CODEX -> "Sign-in: codex login."
+                            SessionKind.CLAUDE -> "Complete provider sign-in in the CLI."
+                            SessionKind.GROK -> "Optional provider; review provenance and ARM64 support before installing. Use its own sign-in."
+                            SessionKind.FREEBUFF -> "Optional provider; review provenance and ARM64 support before installing. Use its own sign-in."
+                            SessionKind.SHELL -> ""
+                        }
+                        rows.addView(TextView(this@MainActivity).apply {
+                            text = buildString {
+                                appendLine(entry.kind.displayName + if (entry.found) " · command found" else " · command missing")
+                                appendLine("Package version: ${entry.packageVersion ?: "Unverified"}")
+                                appendLine(entry.architecture.label)
+                                append(guide)
+                            }
+                            setPadding(0, (12 * dp).toInt(), 0, (4 * dp).toInt())
+                        })
+                        if (entry.found && entry.architecture != ProviderLocalStatus.Architecture.MISMATCH) {
+                            rows.addView(Button(this@MainActivity).apply {
+                                text = "Open ${entry.kind.displayName} CLI"
+                                setOnClickListener {
+                                    dialog?.dismiss()
+                                    openSession(entry.kind)
+                                }
+                            })
+                        }
+                    }
+                }
+            })
+        }
+        refresh.setOnClickListener { refreshInventory() }
+        dialog = AlertDialog.Builder(this).setTitle("Provider status")
+            .setView(ScrollView(this).apply { addView(panel) })
+            .setPositiveButton("Back") { _, _ -> showAgentOperationsCenter() }
+            .setOnDismissListener {
+                providerStatusRunner?.close()
+                providerStatusRunner = null
+            }.show()
+        refreshInventory()
+    }
+
     private fun showFailoverSimulation() {
         val order = ProviderOrder.decode(handoffPreferences.getString(ProviderFailoverState.KEY_ORDER, null))
         val kinds = ProviderOrder.defaults
@@ -4349,6 +4437,15 @@ jobs:
             setTextColor(0xff9be7c4.toInt())
             isFocusable = true
             setOnClickListener { dialog?.dismiss(); editHandoffOrder() }
+        })
+        panel.addView(TextView(this).apply {
+            text = "Provider status"
+            textSize = 13f
+            minHeight = (48 * dp).toInt()
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(0xff8bd5ff.toInt())
+            isFocusable = true
+            setOnClickListener { dialog?.dismiss(); showProviderLocalStatus() }
         })
         panel.addView(TextView(this).apply {
             text = "Task board"
