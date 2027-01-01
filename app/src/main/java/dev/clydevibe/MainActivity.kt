@@ -4252,7 +4252,65 @@ jobs:
         }
     }
 
-    private fun prepareInboxEntry(entry: TaskInbox.Entry) {
+    private fun editInboxDependencies(entry: TaskInbox.Entry, entries: List<TaskInbox.Entry>) {
+        val options = entries.filter { it.id != entry.id }
+        val selected = options.map { it.id in entry.prerequisites }.toBooleanArray()
+        AlertDialog.Builder(this).setTitle("Prerequisite tasks")
+            .setMultiChoiceItems(options.map { it.text.take(100) + " · " + it.state.name.lowercase() }.toTypedArray(), selected) { _, index, checked ->
+                selected[index] = checked
+            }.setNegativeButton("Back") { _, _ -> showTaskInbox() }
+            .setPositiveButton("Save prerequisites") { _, _ ->
+                val next = TaskInbox.changeDependencies(entries, entry,
+                    options.filterIndexed { index, _ -> selected[index] }.map { it.id }.toSet(), System.currentTimeMillis())
+                if (next == null || !updateInbox(entry, next)) {
+                    Toast.makeText(this, "Prerequisites not saved: cycle, missing task or changed queue.", Toast.LENGTH_LONG).show()
+                }
+                showTaskInbox()
+            }.show()
+    }
+
+    private fun prepareInboxEntry(entry: TaskInbox.Entry, reviewedBlockers: Set<String> = emptySet(), overrideReason: String? = null) {
+        val entries = TaskInbox.decode(inboxPrefs.getString("entries", null))
+        if (entries == null) {
+            Toast.makeText(this, "Stored queue is unavailable.", Toast.LENGTH_LONG).show()
+            showTaskInbox()
+            return
+        }
+        val blocked = TaskInbox.blockers(entries, entry)
+        if (blocked == null) {
+            Toast.makeText(this, "Task or queue changed. Review again.", Toast.LENGTH_LONG).show()
+            showTaskInbox()
+            return
+        }
+        if (blocked.isNotEmpty() && overrideReason == null) {
+            val form = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding((16 * dp).toInt(), 0, (16 * dp).toInt(), 0)
+            }
+            form.addView(TextView(this).apply {
+                text = "Missing completed prerequisites:\n" + entries.filter { it.id in blocked }
+                    .joinToString("\n") { "• " + it.text.take(120) } + "\nOverride only after reviewing the unavailable outputs."
+            })
+            val reason = EditText(this).apply { hint = "Owner override reason (no credentials)"; setSingleLine(true); isSaveEnabled = false }
+            form.addView(reason)
+            val review = AlertDialog.Builder(this).setTitle("Task blocked")
+                .setView(form).setNegativeButton("Back") { _, _ -> showTaskInbox() }.setPositiveButton("Review override", null).show()
+            review.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val justification = reason.text.toString().trim()
+                if (justification.length > 500 || !TaskInbox.validText(justification)) {
+                    Toast.makeText(this, "Enter a bounded nonsecret override reason.", Toast.LENGTH_LONG).show()
+                } else {
+                    review.dismiss()
+                    prepareInboxEntry(entry, blocked, justification)
+                }
+            }
+            return
+        }
+        if (blocked != reviewedBlockers) {
+            Toast.makeText(this, "Prerequisites changed. Review the task again.", Toast.LENGTH_LONG).show()
+            showTaskInbox()
+            return
+        }
         val svc = service ?: return
         val agents = svc.sessions.filter { it.kind != SessionKind.SHELL && it.isRunning && !it.userClosed }
         if (agents.isEmpty()) {
@@ -4264,10 +4322,13 @@ jobs:
             .setItems(agents.map { "${it.kind.displayName} · ${it.workspaceName} · ${it.displayTitle}" }.toTypedArray()) { _, index ->
                 val target = agents[index]
                 AlertDialog.Builder(this).setTitle("Review queued request")
-                    .setMessage("${entry.text}\n\nDestination: ${target.kind.displayName} · ${target.workspaceName}\nMake sure the CLI is ready for text. ClydeVibe will paste this exact line into the PTY without pressing Enter. Only you can submit it.")
+                    .setMessage("${entry.text}\n\n" + (overrideReason?.let { "Reviewed dependency override: $it\n\n" } ?: "") + "Destination: ${target.kind.displayName} · ${target.workspaceName}\nMake sure the CLI is ready for text. ClydeVibe will paste this exact line into the PTY without pressing Enter. Only you can submit it.")
                     .setNegativeButton("Back") { _, _ -> showTaskInbox() }
                     .setPositiveButton("Paste for review") { _, _ ->
-                        val next = TaskInbox.prepare(entry, target.kind, System.currentTimeMillis())
+                        val latest = TaskInbox.decode(inboxPrefs.getString("entries", null))
+                        val next = latest?.let {
+                            TaskInbox.prepare(entry, target.kind, System.currentTimeMillis(), it, reviewedBlockers, overrideReason)
+                        }
                         if (target !in svc.sessions || !target.isRunning || target.userClosed || next == null || !updateInbox(entry, next)) {
                             Toast.makeText(this, "Queue or destination changed. Nothing was pasted.", Toast.LENGTH_LONG).show()
                             showTaskInbox()
@@ -4323,7 +4384,19 @@ jobs:
             if (entries.isEmpty()) panel.addView(TextView(this).apply { text = "No queued requests." })
             entries.sortedWith(compareByDescending<TaskInbox.Entry> { it.priority.ordinal }.thenBy { it.createdAt }).forEach { entry ->
                 panel.addView(TextView(this).apply {
-                    text = "${entry.priority.name.lowercase()} · ${entry.state.name.lowercase()} · added ${AgentTaskHealth.labelAge(entry.createdAt, System.currentTimeMillis())}\n${entry.text}"
+                    val blockers = TaskInbox.blockers(entries, entry).orEmpty()
+                    val upstream = entries.filter { it.id in entry.prerequisites }
+                    val downstream = entries.filter { entry.id in it.prerequisites }
+                    text = buildString {
+                        appendLine("${entry.priority.name.lowercase()} · ${entry.state.name.lowercase()} · added ${AgentTaskHealth.labelAge(entry.createdAt, System.currentTimeMillis())}")
+                        appendLine(entry.text)
+                        if (upstream.isNotEmpty()) {
+                            appendLine(if (blockers.isEmpty()) "Prerequisites complete (owner-reported)" else "Blocked: ${blockers.size} incomplete prerequisite(s)")
+                            upstream.forEach { appendLine("← ${it.text.take(80)} · ${it.state.name.lowercase()}") }
+                        }
+                        downstream.forEach { appendLine("→ ${it.text.take(80)}") }
+                        entry.lastOverride?.let { append("Last recorded override (${AgentTaskHealth.labelAge(it.atMs, System.currentTimeMillis())}): ${it.reason}") }
+                    }
                     setPadding(0, (10 * dp).toInt(), 0, (4 * dp).toInt())
                 })
                 fun action(label: String, handler: () -> Unit) {
@@ -4331,6 +4404,7 @@ jobs:
                 }
                 if (entry.state == TaskInbox.State.QUEUED) {
                     action("Edit request") { editInboxEntry(entry) }
+                    action("Set prerequisites") { editInboxDependencies(entry, entries) }
                     action("Review & prepare") { prepareInboxEntry(entry) }
                 } else if (entry.state == TaskInbox.State.PREPARING && entry.attempt?.let { it !in inboxAttempts } == true) {
                     action("Resolve interrupted preparation") {
@@ -4354,11 +4428,23 @@ jobs:
                             }.show()
                     }
                 }
+                if (entry.state !in setOf(TaskInbox.State.PREPARING, TaskInbox.State.COMPLETE)) action("Record completion") {
+                    AlertDialog.Builder(this).setTitle("Mark task complete?")
+                        .setMessage("This records your declaration that prerequisite outputs are available. ClydeVibe has not verified build, test or agent evidence.")
+                        .setNegativeButton("Back") { _, _ -> showTaskInbox() }
+                        .setPositiveButton("Record complete") { _, _ ->
+                            TaskInbox.complete(entry, System.currentTimeMillis())?.let { updateInbox(entry, it) }
+                            showTaskInbox()
+                        }.show()
+                }
                 if (entry.state != TaskInbox.State.PREPARING) action("Discard request") {
                     AlertDialog.Builder(this).setTitle("Discard saved request?")
                         .setMessage("Remove only the local queue entry, not terminal text or project work.")
                         .setNegativeButton("Back") { _, _ -> showTaskInbox() }
-                        .setPositiveButton("Discard") { _, _ -> updateInbox(entry, null); showTaskInbox() }.show()
+                        .setPositiveButton("Discard") { _, _ ->
+                            if (!updateInbox(entry, null)) Toast.makeText(this, "Cannot discard while another task depends on this task, or the queue changed.", Toast.LENGTH_LONG).show()
+                            showTaskInbox()
+                        }.show()
                 }
             }
         }

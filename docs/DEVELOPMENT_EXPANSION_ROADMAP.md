@@ -628,7 +628,7 @@ See [AGENT_HANDOFF.md](../AGENT_HANDOFF.md) for the active handoff, tested scope
 **Dependencies and acceptance:** follow Phase 14 provider integration and Phase 15 provider operations. Add deterministic tests for health classification, routing evidence, snapshot comparisons, offline queue state and global pause behavior. Validate persistent sessions and task board layout on phone and DeX. Owner-run hardware testing remains required. Keep this scope proposed until implemented and verified.
 
 ### Phase 17 — Task dependencies, artifacts and parallel work
-**Proposed scope, not implemented**
+**Partial Alpha implementation:** inbox prerequisites, owner-reported completion, blocked/ready indicators and review-bound override reasons. Exact graph and blocker validation prevent preparation when prerequisites are unresolved unless the owner explicitly overrides. Artifact-linked readiness and other items below remain required.
 - Task dependencies that record prerequisite tasks, readiness and blocked reasons. Prevent automatic dispatch or retry while required outputs remain unavailable, and let the owner override with a recorded decision.
 - Shared task artifacts for reviewed patches, build and test reports, and selected screenshots. Bind each artifact to its source session and task checkpoint. Keep sensitive content excluded unless the owner explicitly selects it.
 - Regression watch that compares focused build and test results with a recorded task baseline. Report changed outcomes and environment differences without claiming causation.
@@ -667,7 +667,7 @@ See [AGENT_HANDOFF.md](../AGENT_HANDOFF.md) for the active handoff, tested scope
 **Dependencies and acceptance:** follow Phases 14 through 18. Add tests for inbox state transitions, schedule boundaries and timezone changes, deadline status, sync filtering, workspace profile compatibility, timeline ordering, isolated recovery and accessibility semantics. Validate offline and Android lifecycle behavior, plus owner-run Galaxy DeX keyboard, mouse and assistive-technology flows. Keep this phase proposed until implemented and verified.
 
 ### Phase 20 — Workflow preview, change limits and recovery bundles
-**Proposed scope, not implemented**
+**Partial Alpha implementation:** task inbox displays upstream prerequisite and downstream relations, with blocked reasons and retained last override decision. Graph validation rejects cycles and dangling references. Richer graph visualization, full override timeline and the remaining items below are required.
 - Task dependency graph showing blockers, downstream work and the reason a task cannot start. Keep manual dependency overrides visible in task history.
 - Automation dry run that previews providers, commands, files and approval points before execution. Do not execute commands or alter project state during preview.
 - Owner-configurable change budget for files, lines and project areas. Pause for review when a limit is reached and show the measured changes before continuing.

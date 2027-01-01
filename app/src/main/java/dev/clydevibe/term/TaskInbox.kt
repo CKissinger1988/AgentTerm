@@ -12,10 +12,12 @@ internal object TaskInbox {
     const val MAX_TEXT = 4000
     private const val MAX_STORAGE = 2_000_000
     enum class Priority { LOW, NORMAL, HIGH }
-    enum class State { QUEUED, PREPARING, PREPARED, UNCONFIRMED }
+    enum class State { QUEUED, PREPARING, PREPARED, UNCONFIRMED, COMPLETE }
+    data class Override(val atMs: Long, val attempt: String, val blocked: Set<String>, val reason: String)
     data class Entry(
         val id: String, val createdAt: Long, val updatedAt: Long, val text: String, val priority: Priority,
         val state: State = State.QUEUED, val attempt: String? = null, val provider: SessionKind? = null,
+        val prerequisites: Set<String> = emptySet(), val lastOverride: Override? = null,
     )
 
     private fun validId(value: String?) = value != null && runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
@@ -26,8 +28,49 @@ internal object TaskInbox {
 
     private fun valid(entry: Entry): Boolean = validId(entry.id) && entry.createdAt > 0 &&
         entry.updatedAt >= entry.createdAt && validText(entry.text) &&
-        if (entry.state == State.QUEUED) entry.attempt == null && entry.provider == null
-        else validId(entry.attempt) && entry.provider?.let { it in ProviderOrder.defaults } == true
+        entry.prerequisites.size < MAX_ITEMS && entry.id !in entry.prerequisites && entry.prerequisites.all(::validId) &&
+        (entry.lastOverride?.let { it.atMs in entry.createdAt..entry.updatedAt && validId(it.attempt) &&
+            it.blocked.isNotEmpty() && it.blocked.size < MAX_ITEMS && it.blocked.all(::validId) &&
+            it.reason.length <= 500 && validText(it.reason) } != false) &&
+        when (entry.state) {
+            State.QUEUED -> entry.attempt == null && entry.provider == null
+            State.COMPLETE -> (entry.attempt == null && entry.provider == null) ||
+                (validId(entry.attempt) && entry.provider?.let { it in ProviderOrder.defaults } == true)
+            else -> validId(entry.attempt) && entry.provider?.let { it in ProviderOrder.defaults } == true
+        }
+
+    fun validGraph(entries: List<Entry>): Boolean {
+        if (entries.size > MAX_ITEMS || entries.any { !valid(it) }) return false
+        val byId = entries.associateBy { it.id }
+        if (byId.size != entries.size || entries.any { !byId.keys.containsAll(it.prerequisites) }) return false
+        val active = mutableSetOf<String>()
+        val visited = mutableSetOf<String>()
+        fun visit(id: String): Boolean {
+            if (id in visited) return true
+            if (!active.add(id)) return false
+            if (!byId.getValue(id).prerequisites.all(::visit)) return false
+            active.remove(id)
+            visited.add(id)
+            return true
+        }
+        return byId.keys.all(::visit)
+    }
+
+    fun blockers(entries: List<Entry>, entry: Entry): Set<String>? {
+        if (!validGraph(entries) || entries.none { it == entry }) return null
+        val byId = entries.associateBy { it.id }
+        return entry.prerequisites.filter { byId.getValue(it).state != State.COMPLETE }.toSet()
+    }
+
+    fun changeDependencies(entries: List<Entry>, entry: Entry, prerequisites: Set<String>, now: Long): Entry? {
+        if (entry.state != State.QUEUED || entries.none { it == entry }) return null
+        val edited = entry.copy(prerequisites = prerequisites.toSet(), updatedAt = maxOf(entry.updatedAt, now))
+        return edited.takeIf { validGraph(entries.map { row -> if (row.id == entry.id) edited else row }) }
+    }
+
+    fun complete(entry: Entry, now: Long): Entry? =
+        if (entry.state != State.PREPARING && entry.state != State.COMPLETE)
+            entry.copy(state = State.COMPLETE, updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid) else null
 
     fun create(text: String, priority: Priority, now: Long): Entry? =
         Entry(UUID.randomUUID().toString(), now, now, text, priority).takeIf(::valid)
@@ -36,10 +79,18 @@ internal object TaskInbox {
         if (entry.state == State.QUEUED) entry.copy(text = text, priority = priority,
             updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid) else null
 
-    fun prepare(entry: Entry, provider: SessionKind, now: Long): Entry? =
-        if (entry.state == State.QUEUED && provider in ProviderOrder.defaults)
-            entry.copy(state = State.PREPARING, attempt = UUID.randomUUID().toString(), provider = provider,
-                updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid) else null
+    fun prepare(entry: Entry, provider: SessionKind, now: Long, entries: List<Entry> = listOf(entry),
+                reviewedBlockers: Set<String> = emptySet(), overrideReason: String? = null): Entry? {
+        if (entry.state != State.QUEUED || provider !in ProviderOrder.defaults) return null
+        val blocked = blockers(entries, entry) ?: return null
+        if (blocked != reviewedBlockers || (blocked.isNotEmpty() &&
+                (overrideReason == null || overrideReason.length > 500 || !validText(overrideReason)))) return null
+        val at = maxOf(entry.updatedAt, now)
+        val attempt = UUID.randomUUID().toString()
+        val decision = if (blocked.isNotEmpty()) Override(at, attempt, blocked, overrideReason!!) else entry.lastOverride
+        return entry.copy(state = State.PREPARING, attempt = attempt, provider = provider,
+            updatedAt = at, lastOverride = decision).takeIf(::valid)
+    }
 
     fun receipt(entry: Entry, attempt: String, delivered: Boolean, now: Long): Entry? =
         if (entry.state == State.PREPARING && entry.attempt == attempt)
@@ -52,14 +103,26 @@ internal object TaskInbox {
                 updatedAt = maxOf(entry.updatedAt, now)).takeIf(::valid) else null
 
     fun encode(entries: List<Entry>): String {
-        require(entries.size <= MAX_ITEMS && entries.all(::valid) && entries.map { it.id }.distinct().size == entries.size)
+        require(validGraph(entries))
         val rows = JSONArray()
         entries.forEach {
             rows.put(JSONObject().put("id", it.id).put("created", it.createdAt).put("updated", it.updatedAt)
                 .put("text", it.text).put("priority", it.priority.name).put("state", it.state.name)
-                .put("attempt", it.attempt ?: "").put("provider", it.provider?.name ?: ""))
+                .put("attempt", it.attempt ?: "").put("provider", it.provider?.name ?: "")
+                .put("prerequisites", JSONArray(it.prerequisites.toList().sorted()))
+                .also { row -> it.lastOverride?.let { decision ->
+                    row.put("lastOverride", JSONObject().put("at", decision.atMs).put("attempt", decision.attempt)
+                        .put("blocked", JSONArray(decision.blocked.toList().sorted())).put("reason", decision.reason))
+                } })
         }
         return rows.toString()
+    }
+
+    private fun ids(array: JSONArray): Set<String> {
+        require(array.length() < MAX_ITEMS)
+        val values = (0 until array.length()).map { array.getString(it) }
+        require(values.distinct().size == values.size && values.all(::validId))
+        return values.toSet()
     }
 
     /** Malformed stored state must not be silently overwritten. */
@@ -74,9 +137,13 @@ internal object TaskInbox {
                 Entry(row.getString("id"), row.getLong("created"), row.getLong("updated"), row.getString("text"),
                     Priority.valueOf(row.getString("priority")), State.valueOf(row.getString("state")),
                     row.getString("attempt").ifEmpty { null },
-                    row.getString("provider").takeIf { it.isNotEmpty() }?.let { SessionKind.valueOf(it) })
+                    row.getString("provider").takeIf { it.isNotEmpty() }?.let { SessionKind.valueOf(it) },
+                    if (row.has("prerequisites")) ids(row.getJSONArray("prerequisites")) else emptySet(),
+                    if (row.has("lastOverride")) row.getJSONObject("lastOverride").let {
+                        Override(it.getLong("at"), it.getString("attempt"), ids(it.getJSONArray("blocked")), it.getString("reason"))
+                    } else null)
             }
-            require(entries.all(::valid) && entries.map { it.id }.distinct().size == entries.size)
+            require(validGraph(entries))
             entries
         }.getOrNull()
     }
