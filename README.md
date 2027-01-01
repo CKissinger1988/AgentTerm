@@ -204,7 +204,7 @@ Open **Agent Operations → Handoff order** to choose which agents can receive a
 
 1. Check the workspace changes and stop any work that could conflict with the next agent.
 2. Open the session menu for an unfinished task and select **Review with another agent**. Use **Set / edit task** first if the session has no task.
-3. Choose a destination, edit the task and notes, and select **Preview**. Remove any sensitive details before selecting **Open tab**.
+3. Choose a destination, remove sensitive details, then select **Preview**. This saves a local checkpoint. Review the displayed text before selecting **Open tab**.
 
 The new tab starts in the source session’s launch directory and workspace. ClydeVibe saves the reviewed text as local **Needs review** metadata. The original session stays open. You decide what to send to the new CLI. Automatic quota switching and retry are still under development.
 

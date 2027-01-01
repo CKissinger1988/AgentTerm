@@ -26,7 +26,7 @@ object RootfsConfigurator {
         env.fakeProc.mkdirs()
         File(env.rootfs, "usr/local/bin").mkdirs()
         File(env.rootfs, "etc/profile.d").mkdirs()
-        File(env.rootfs, "root").mkdirs()
+        File(env.rootfs, "root/projects").mkdirs()
 
         // Managed files
         write(env, "etc/hosts", "127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n")

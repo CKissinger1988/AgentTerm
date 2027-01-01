@@ -54,7 +54,7 @@ class ProviderFailoverStateTest {
             ProviderFailoverCheckpoint.Field.GOAL to "Fix quota",
             ProviderFailoverCheckpoint.Field.FAILURE to "usage limit reached",
         ))
-        val encoded = ProviderFailoverState.encodeCheckpoint(checkpoint, "task-1", 100L, SessionKind.OPENCODE)
+        val encoded = ProviderFailoverState.encodeCheckpoint(checkpoint, SessionKind.OPENCODE)
         val decoded = ProviderFailoverState.decodeCheckpoint(encoded)
         assertNotNull(decoded)
         assertEquals("task-1", decoded?.taskId)
@@ -66,7 +66,7 @@ class ProviderFailoverStateTest {
     @Test fun staleOrWrongTaskCheckpointIsIgnored() {
         val checkpoint = ProviderFailoverCheckpoint.create("task-1", 100L, mapOf(ProviderFailoverCheckpoint.Field.GOAL to "Fix"))
         val decoded = ProviderFailoverState.decodeCheckpoint(
-            ProviderFailoverState.encodeCheckpoint(checkpoint, "task-1", 100L, SessionKind.CODEX))
+            ProviderFailoverState.encodeCheckpoint(checkpoint, SessionKind.CODEX))
         val restored = decoded?.restore("task-1", 150L, 100L)
         assertNotNull(restored)
         assertNull(decoded?.restore("task-2", 150L, 100L))
@@ -79,7 +79,7 @@ class ProviderFailoverStateTest {
             mapOf(ProviderFailoverCheckpoint.Field.GOAL to "Review the patch"),
         )
         val stored = ProviderFailoverState.decodeCheckpoint(
-            ProviderFailoverState.encodeCheckpoint(checkpoint, "session-1:revision-7", 1_000L, SessionKind.CODEX),
+            ProviderFailoverState.encodeCheckpoint(checkpoint, SessionKind.CODEX),
         )
 
         // It may be restored when the owner selects a provider, but a delay

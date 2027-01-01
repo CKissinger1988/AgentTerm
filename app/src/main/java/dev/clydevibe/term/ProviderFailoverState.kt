@@ -79,15 +79,13 @@ internal object ProviderFailoverState {
 
     fun encodeCheckpoint(
         checkpoint: ProviderFailoverCheckpoint,
-        taskId: String,
-        savedAtMs: Long,
         sourceKind: SessionKind,
     ): String {
         val fields = JSONObject()
         checkpoint.preview().forEach { (field, value) -> fields.put(field.name, value) }
         return JSONObject()
-            .put("taskId", taskId)
-            .put("savedAtMs", savedAtMs)
+            .put("taskId", checkpoint.taskId)
+            .put("savedAtMs", checkpoint.savedAtMs)
             .put("sourceKind", sourceKind.name)
             .put("fields", fields)
             .toString()

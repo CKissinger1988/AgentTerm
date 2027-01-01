@@ -131,3 +131,7 @@ Next, verify combined main CI and continue independent debugging and process evi
 2027-01-01 03:34 UTC Codex | Repeat FreeBuff read-only diagnostics. API and npm registry still timeout. No provider model can be established or task assigned. Latest source changes are uncommitted in OpenCode tree, diff --check passes, focused 32 tests passed. Remote CI still only green for 56c46149. No other agents currently active. At reset prioritize full non-Grok audit and single integrated verification after code-review fixes.
 
 2027-01-01 03:42 UTC Codex | Claim final documentation and publication of released provider patches. Full local JVM suite passed 532, skipped 2.
+
+2027-01-01 UTC Codex | Claim PR 366 review corrections to profile staging, launch directory, checkpoint privacy, expiry, reset and README.
+
+2027-01-01 UTC Codex | Released PR 366 corrections. Stage profile instructions in Ubuntu tmp, provision default projects directory, defer reset until Save, preserve checkpoint age and owner failure notes, redact quoted credential fields and document Preview persistence. Verify final PR checks on GitHub.

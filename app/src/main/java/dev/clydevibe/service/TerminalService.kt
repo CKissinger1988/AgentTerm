@@ -577,7 +577,10 @@ class TerminalService : Service(), TerminalSession.Listener {
         val spec = try {
             // Keep private instructions out of process arguments, terminal history and logs.
             val command = profileCommand?.let { build ->
-                val file = java.io.File.createTempFile("profile-", ".txt", env.tmpDir)
+                val shared = java.io.File(env.rootfs, "tmp")
+                require(shared.canonicalFile == java.io.File(env.rootfs.canonicalFile, "tmp"))
+                require(shared.isDirectory || shared.mkdirs())
+                val file = java.io.File.createTempFile("profile-", ".txt", shared)
                 staged = file
                 file.writeText(requireNotNull(profileInstructions))
                 build("/dev/shm/${file.name}")

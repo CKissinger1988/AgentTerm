@@ -3718,7 +3718,7 @@ jobs:
 
     private fun saveHandoffCheckpoint(taskId: String, sourceKind: SessionKind, checkpoint: ProviderFailoverCheckpoint, attempted: Set<SessionKind> = emptySet()) {
         handoffPreferences.edit()
-            .putString(ProviderFailoverState.KEY_CHECKPOINT, ProviderFailoverState.encodeCheckpoint(checkpoint, taskId, System.currentTimeMillis(), sourceKind))
+            .putString(ProviderFailoverState.KEY_CHECKPOINT, ProviderFailoverState.encodeCheckpoint(checkpoint, sourceKind))
             .putString(ProviderFailoverState.KEY_ATTEMPTED, ProviderFailoverState.encodeAttempted(taskId, attempted.toList()))
             .apply()
     }
@@ -3779,6 +3779,7 @@ jobs:
                 if (focus == kind) check.requestFocus()
             }
         }
+        var resetRecovery = false
         render()
         AlertDialog.Builder(this)
             .setTitle("Handoff order")
@@ -3788,7 +3789,14 @@ jobs:
             .setPositiveButton("Save") { _, _ ->
                 handoffPreferences.edit()
                     .putString(ProviderFailoverState.KEY_ORDER, ProviderOrder.encode(order.filter { it in enabled }))
-                    .putBoolean(ProviderFailoverState.KEY_PAUSED, pause.isChecked).apply()
+                    .putBoolean(ProviderFailoverState.KEY_PAUSED, pause.isChecked)
+                    .also { editor ->
+                        if (resetRecovery) {
+                            editor.remove(ProviderFailoverState.KEY_COOLDOWNS)
+                            editor.remove(ProviderFailoverState.KEY_ATTEMPTED)
+                            editor.remove(ProviderFailoverState.KEY_CHECKPOINT)
+                        }
+                    }.apply()
             }
             .setOnDismissListener { if (!isFinishing && !isDestroyed) showAgentOperationsCenter() }
             .show().getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
@@ -3796,11 +3804,7 @@ jobs:
                 order.addAll(ProviderOrder.defaults)
                 enabled.addAll(order)
                 pause.isChecked = false
-                handoffPreferences.edit()
-                    .remove(ProviderFailoverState.KEY_COOLDOWNS)
-                    .remove(ProviderFailoverState.KEY_ATTEMPTED)
-                    .remove(ProviderFailoverState.KEY_CHECKPOINT)
-                    .apply()
+                resetRecovery = true
                 render()
             }
     }
@@ -3854,7 +3858,7 @@ jobs:
                 }
                 form.addView(TextView(this).apply {
                     text = "New ${kind.displayName} tab in $workspace · $directory\n" +
-                        "Review the project changes and stop any active work first. Only the fields below are saved locally. Nothing is typed into either CLI.\n" +
+                        "Review the project changes and stop any active work first. Remove sensitive details before Preview, which saves these fields locally. Nothing is typed into either CLI.\n" +
                         "If a failure signal is suggested, it came from a bounded local session tail and must be reviewed; it is never auto-submitted."
                 })
                 fun field(label: String, value: String) = EditText(this).apply {
@@ -3866,7 +3870,7 @@ jobs:
                 val suggestedFailure = source.recentFailureClassForReview()?.name?.lowercase().orEmpty()
                 val goal = field("Task", storedFields[ProviderFailoverCheckpoint.Field.GOAL] ?: title)
                 val summary = field("Completed work, blockers and next step", storedFields[ProviderFailoverCheckpoint.Field.NEXT] ?: notes)
-                val failure = field("Failure category hint: $suggestedFailure · enter details (optional)", "")
+                val failure = field("Failure category hint: $suggestedFailure · enter details (optional)", storedFields[ProviderFailoverCheckpoint.Field.FAILURE].orEmpty())
                 val editor = AlertDialog.Builder(this)
                     .setTitle("Edit handoff")
                     .setView(ScrollView(this).apply { addView(form) })
@@ -3889,7 +3893,7 @@ jobs:
                     val failureText = failure.text.toString().trim()
                     val failureClass = ProviderFailoverPolicy.classify(failureText)
                     val checkpoint = runCatching {
-                        ProviderFailoverCheckpoint.create(taskId, System.currentTimeMillis(), buildMap {
+                        ProviderFailoverCheckpoint.create(taskId, stored?.savedAtMs ?: previewNowMs, buildMap {
                             put(ProviderFailoverCheckpoint.Field.GOAL, goal.text.toString())
                             put(ProviderFailoverCheckpoint.Field.NEXT, summary.text.toString())
                             if (failureText.isNotEmpty()) put(ProviderFailoverCheckpoint.Field.FAILURE, failureText)

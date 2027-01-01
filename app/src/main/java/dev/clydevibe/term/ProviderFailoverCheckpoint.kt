@@ -4,8 +4,8 @@ import dev.clydevibe.ui.DebugAssist
 
 /** In-memory summary from owner-selected notes only. Never supply terminal or screen captures. */
 internal class ProviderFailoverCheckpoint private constructor(
-    private val taskId: String,
-    private val savedAtMs: Long,
+    val taskId: String,
+    val savedAtMs: Long,
     private val notes: Map<Field, String>,
 ) {
     enum class Field { GOAL, DIRECTIONS, COMPLETED, FILES, FAILURE, NEXT }
@@ -22,6 +22,7 @@ internal class ProviderFailoverCheckpoint private constructor(
         const val MAX_BYTES = 8192
 
         // Notes may contain database connection strings or token-only Git URLs.
+        private val quotedSecret = Regex("""(?i)["'][^"'\r\n]*(?:token|password|secret|credential|authorization|api[_-]?key|private[_-]?key|access[_-]?key)["']\s*:""")
         private val userInfo = Regex("""([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s?#]+@""")
         private val bidiFormattingControls = setOf(
             0x061C, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E,
@@ -40,7 +41,8 @@ internal class ProviderFailoverCheckpoint private constructor(
                     "Checkpoint text contains bidirectional formatting controls."
                 }
                 val withoutUserInfo = userInfo.replace(raw) { it.groupValues[1] + "[REDACTED]@" }
-                val safe = DebugAssist.redact(withoutUserInfo).trim()
+                val safe = if (quotedSecret.containsMatchIn(raw)) "[REDACTED]"
+                    else DebugAssist.redact(withoutUserInfo).trim()
                 if (safe.isEmpty()) continue
                 remaining -= safe.toByteArray().size
                 require(remaining >= 0)
