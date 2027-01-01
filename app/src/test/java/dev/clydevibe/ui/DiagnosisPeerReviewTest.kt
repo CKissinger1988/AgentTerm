@@ -35,6 +35,9 @@ class DiagnosisPeerReviewTest {
         assertTrue(prompt.contains("advisory"))
         assertTrue(prompt.contains("does not apply a patch"))
         assertTrue(prompt.contains("does not prove reviewer origin"))
+        assertTrue(prompt.contains("Exact diagnosis JSON string:"))
+        assertTrue(prompt.contains("Diagnose a failed project task."))
+        assertTrue(prompt.contains(failureOutput))
         assertFalse(prompt.contains("press Enter", ignoreCase = true))
     }
 
@@ -43,7 +46,7 @@ class DiagnosisPeerReviewTest {
         assertFalse(DiagnosisPeerReview.distinct(author, author))
         assertFalse(DiagnosisPeerReview.distinct(author, DiagnosisPeerReview.Agent(1, 100, "claude")))
         assertFalse(DiagnosisPeerReview.distinct(author, DiagnosisPeerReview.Agent(2, 200, "shell")))
-        assertTrue(DiagnosisPeerReview.distinct(author, DiagnosisPeerReview.Agent(1, 200, "claude")))
+        assertFalse(DiagnosisPeerReview.distinct(author, DiagnosisPeerReview.Agent(1, 200, "claude")))
         assertTrue(DiagnosisPeerReview.distinct(author, DiagnosisPeerReview.Agent(2, 100, "claude")))
     }
 

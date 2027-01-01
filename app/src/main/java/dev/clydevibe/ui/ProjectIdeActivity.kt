@@ -4595,9 +4595,22 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                             .setPositiveButton("Insert for review") { _, _ ->
                                 val stillRunning = terminalService?.sessions?.any { it === reviewer && it.isRunning && !it.userClosed } == true
                                 val authorRunning = terminalService?.sessions?.any { it === author && it.isRunning && !it.userClosed } == true
+                                val currentPrompt = DebugAssist.createPrompt(
+                                    projectName = projectRoot.name,
+                                    task = failed.task,
+                                    exitCode = failed.exitCode ?: -1,
+                                    error = null,
+                                    output = failed.output,
+                                    workflowEvidence = workflowEvidence(failed)?.render(),
+                                )
+                                val currentIdentity = currentPrompt?.let {
+                                    DiagnosisPeerReview.identity(failed.task, failed.startedAt, failed.exitCode ?: -1, it)
+                                }
                                 if (!stillRunning || !authorRunning ||
-                                    !DiagnosisPeerReview.distinct(diagnosisReviewAgent(author), diagnosisReviewAgent(reviewer))) {
-                                    Toast.makeText(this, "Agent sessions changed; select them again.", Toast.LENGTH_LONG).show()
+                                    !DiagnosisPeerReview.distinct(diagnosisReviewAgent(author), diagnosisReviewAgent(reviewer)) ||
+                                    currentIdentity != identity || currentPrompt != diagnosisPrompt ||
+                                    DiagnosisPeerReview.prompt(diagnosisPrompt, identity) != prompt) {
+                                    Toast.makeText(this, "The diagnosis or agent sessions changed; review them again.", Toast.LENGTH_LONG).show()
                                     return@setPositiveButton
                                 }
                                 val requested = DiagnosisPeerReview.Receipt(

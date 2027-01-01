@@ -34,7 +34,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Peer-review handoff records whether the exact paste reached the local PTY write stream, with queued/confirmed/unconfirmed/legacy states. Transport evidence is independent of the user-reported review outcome, and stale callbacks cannot overwrite newer requests or outcomes. A successful local write does not demonstrate agent submission, response, or independent approval.
 
-- Advisory peer review for a checked failed-run diagnosis prompt to a separate running agent selected by the user, with receipt bound to the task name, run `startedAt`, exit code, and SHA-256 of the exact secret-redacted diagnosis prompt. The handoff is single-line, does not send Enter, and does not apply a patch or claim reviewer origin. Peer review of a checked diagnosis prompt is advisory.
+- Advisory peer review for a checked failed-run diagnosis prompt to a separate running agent selected by the user, with receipt bound to the task name, run `startedAt`, exit code, and SHA-256 of the exact secret-redacted diagnosis prompt. The single-line handoff includes the JSON-escaped diagnosis prompt, does not send Enter, and does not apply a patch or claim reviewer origin. Peer review of a checked diagnosis prompt is advisory.
 
 **Remaining:** independent review of other agent workflows remains; richer process-level activity evidence; and review evidence that proves reviewer origin rather than only captured terminal text.
 
@@ -114,7 +114,7 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - User-requested peer-review capture records a bounded redacted reviewer transcript excerpt only when reviewer text after the current handoff prompt cites the checked HEAD and patch SHA-256. A single verdict line is stored as terminal-text evidence. The capture does not change the user-reported outcome, prove reviewer independence, or authorize applying the patch.
 
-- Advisory diagnosis peer review for a checked secret-redacted failure diagnosis prompt, binding task name, run `startedAt`, exit code, and prompt SHA-256; requiring two distinct running agent sessions; inserting a single-line review prompt without Enter; persisting transport and optional captured reviewer transcript excerpts that cite the bound identity. The review is advisory and does not apply patches or prove reviewer origin.
+- Advisory diagnosis peer review for a checked secret-redacted failure diagnosis prompt, binding task name, run `startedAt`, exit code, and prompt SHA-256; requiring two distinct running agent sessions; inserting a single-line review prompt that includes the JSON-escaped diagnosis without Enter; persisting transport and optional captured reviewer transcript excerpts that cite the bound identity. The review is advisory and does not apply patches or prove reviewer origin.
 
 **Remaining:** deeper execution-path analysis (structured task/source clues and exact observed workflow progression implemented above; broader cross-task causal graphs remain), broader repair formats, diagnosis peer review implemented above, and independently verified review evidence beyond captured reviewer terminal text and the user-reported patch review.
 
