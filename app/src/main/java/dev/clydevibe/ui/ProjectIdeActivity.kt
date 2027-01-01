@@ -3609,7 +3609,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             addView(button("Back") { if (previewWebView?.canGoBack() == true) previewWebView?.goBack() })
             addView(button("Reload") { loadPreview() })
             addView(button("Source") { showPreviewSourceCandidates() })
-            addView(button("Inspect point") { beginPreviewPointInspection() })
+            addView(button("Inspect") { beginPreviewPointInspection() })
         }
         root.addView(titleRow, LinearLayout.LayoutParams(-1, dp(44)))
         previewUrlField = EditText(this).apply {
@@ -3676,10 +3676,15 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                         previewPointInspectActive = false
                         val webView = view as WebView
                         val urlAtTap = webView.url.orEmpty()
+                        // elementFromPoint uses viewport CSS pixels. Do not add scroll offsets.
                         val scale = webView.scale.takeIf { it > 0f } ?: 1f
-                        val cssX = (event.x / scale + webView.scrollX / scale).toInt()
-                        val cssY = (event.y / scale + webView.scrollY / scale).toInt()
+                        val cssX = (event.x / scale).toInt()
+                        val cssY = (event.y / scale).toInt()
                         inspectPreviewPoint(webView, urlAtTap, cssX, cssY, event.x, event.y)
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        previewPointInspectActive = false
                         true
                     }
                     else -> true
@@ -3748,9 +3753,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         viewY: Float,
     ) {
         val parsed = parsePreviewPointJson(rawJson)
-        val tag = parsed?.optString("tag").orEmpty().ifBlank { "(none)" }
-        val elementId = parsed?.optString("id").orEmpty()
-        val text = parsed?.optString("text").orEmpty().ifBlank { "(none)" }
+        val tag = parsed?.optString("tag").orEmpty().take(32).ifBlank { "(none)" }
+        val elementId = parsed?.optString("id").orEmpty().take(128)
+        val text = parsed?.optString("text").orEmpty().take(80).ifBlank { "(none)" }
         val mapping = elementId.takeIf { it.isNotEmpty() }?.let { id ->
             PreviewPointInspection.mapElementId(projectRoot, previewUrl, id, tag)
         }
@@ -3778,8 +3783,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         if (mapping != null) {
             val file = PreviewSourceNavigation.resolve(projectRoot, mapping.sourceRelative)
             builder.setPositiveButton("Open source") { _, _ ->
-                if (file == null) {
-                    Toast.makeText(this, "Mapped source file is unavailable.", Toast.LENGTH_SHORT).show()
+                val current = PreviewPointInspection.mapElementId(projectRoot, previewUrl, elementId, tag)
+                if (file == null || current != mapping) {
+                    Toast.makeText(this, "Mapped source changed or is unavailable.", Toast.LENGTH_SHORT).show()
                 } else {
                     runEditorAction { openFile(file, mapping.line) }
                 }

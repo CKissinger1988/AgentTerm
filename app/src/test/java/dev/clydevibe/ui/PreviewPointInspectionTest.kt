@@ -76,6 +76,19 @@ class PreviewPointInspectionTest {
         )
     }
 
+    @Test fun commentAndScriptIdsAreNotMapped() {
+        write(
+            "index.html",
+            """
+            <!-- <div id="hero"></div> -->
+            <script>var sample = '<div id="hero"></div>';</script>
+            <div id="hero"></div>
+            """.trimIndent(),
+        )
+        val mapped = PreviewPointInspection.mapElementId(temporary.root, "http://localhost/", "hero", "div")
+        assertEquals(PreviewPointInspection.MappedElementId("index.html", 3), mapped)
+    }
+
     @Test fun nonHtmlCandidateFailsClosed() {
         write("src/App.tsx", """export const id = "hero";""")
         assertNull(PreviewPointInspection.mapElementId(temporary.root, "http://localhost/src/App.tsx", "hero", "div"))
