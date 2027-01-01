@@ -64,6 +64,7 @@ import dev.clydevibe.term.AgentActivityJournal
 import dev.clydevibe.term.HandoffGitSnapshot
 import dev.clydevibe.term.ProviderLocalStatus
 import dev.clydevibe.term.ProviderInventoryHistory
+import dev.clydevibe.term.ProviderHealthRecords
 import dev.clydevibe.term.TaskInbox
 import dev.clydevibe.term.TaskWorkWindow
 import dev.clydevibe.term.TaskRepeat
@@ -5271,12 +5272,25 @@ jobs:
                 if (entry.artifacts.size < 8 && entry.state != TaskInbox.State.PREPARING)
                     action("Attach artifact fingerprint") { selectTaskArtifact(entry) }
                 if (entry.artifacts.isNotEmpty()) action("View artifact receipts") {
-                    AlertDialog.Builder(this).setTitle("Artifact receipts").setMessage(
-                        entry.artifacts.joinToString("\n\n") {
-                            "${it.kind} · ${it.bytes} bytes\nSource: ${it.sourceSession}\nSHA-256: ${it.digest}"
-                        }).setPositiveButton("Back") { _, _ -> showTaskInbox() }.show()
+                    val receipts = entry.artifacts
+                    AlertDialog.Builder(this).setTitle("Artifact receipts")
+                        .setItems(receipts.map { "${it.kind} · ${it.digest.take(12)}" }.toTypedArray()) { _, index ->
+                            val receipt = receipts[index]
+                            AlertDialog.Builder(this).setTitle("Artifact receipt")
+                                .setMessage("${receipt.kind} · ${receipt.bytes} bytes\nSource: ${receipt.sourceSession}\nSHA-256: ${receipt.digest}")
+                                .setNegativeButton("Back") { _, _ -> showTaskInbox() }
+                                .setNeutralButton("Remove") { _, _ ->
+                                    AlertDialog.Builder(this).setTitle("Remove receipt?")
+                                        .setMessage("Only the local fingerprint record is removed.")
+                                        .setNegativeButton("Cancel", null).setPositiveButton("Remove") { _, _ ->
+                                            val updated = TaskInbox.removeArtifact(entry, receipt, System.currentTimeMillis())
+                                            if (updated == null || !updateInbox(entry, updated))
+                                                Toast.makeText(this, "Task changed; review again.", Toast.LENGTH_LONG).show()
+                                            showTaskInbox()
+                                        }.show()
+                                }.setPositiveButton("Close") { _, _ -> showTaskInbox() }.show()
+                        }.setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
                 }
-                if (entry.criteria.any { it.evidence != null }) action("Record independent review") { recordIndependentReview(entry) }
                 if (entry.independentReviews.isNotEmpty()) action("View independent reviews") {
                     val reviews = entry.independentReviews
                     AlertDialog.Builder(this).setTitle("Independent review records")
@@ -5409,16 +5423,53 @@ jobs:
         runCatching { cm.registerDefaultNetworkCallback(callback) }
     }
 
+    private fun showProviderHealthRecords() {
+        val prefs = getSharedPreferences("provider_health_records", MODE_PRIVATE)
+        fun records() = ProviderHealthRecords.decode(prefs.getString("records", null))
+        val rows = records()
+        AlertDialog.Builder(this).setTitle("Provider health history")
+            .setMessage(if (rows.isEmpty()) "No owner-reported events." else rows.joinToString("\n") {
+                "${android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", it.at)} · ${it.provider.displayName} · ${it.outcome.name.lowercase()}"
+            })
+            .setNegativeButton("Back") { _, _ -> showProviderLocalStatus(false) }
+            .setNeutralButton("Clear") { _, _ ->
+                AlertDialog.Builder(this).setTitle("Clear all provider health records?")
+                    .setNegativeButton("Cancel", null).setPositiveButton("Clear") { _, _ ->
+                        prefs.edit().remove("records").apply()
+                        showProviderHealthRecords()
+                    }.show()
+            }
+            .setPositiveButton("Record event") { _, _ ->
+                val providers = ProviderOrder.defaults
+                AlertDialog.Builder(this).setTitle("Select provider")
+                    .setItems(providers.map { it.displayName }.toTypedArray()) { _, index ->
+                        val outcomes = ProviderHealthRecords.Outcome.entries
+                        AlertDialog.Builder(this).setTitle("Record owner-observed outcome")
+                            .setItems(outcomes.map { it.name.lowercase().replace('_', ' ') }.toTypedArray()) { _, choice ->
+                                val record = ProviderHealthRecords.Record(providers[index], outcomes[choice], System.currentTimeMillis())
+                                prefs.edit().putString("records", ProviderHealthRecords.encode(
+                                    ProviderHealthRecords.append(records(), record))).apply()
+                                showProviderHealthRecords()
+                            }.setNegativeButton("Cancel", null).show()
+                    }.setNegativeButton("Cancel", null).show()
+            }.show()
+    }
+
     private fun showProviderLocalStatus(refreshOnOpen: Boolean = true) {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
         }
+        var dialog: AlertDialog? = null
         val status = TextView(this)
         val refresh = Button(this).apply { text = "Refresh local status" }
         val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         panel.addView(status)
         panel.addView(refresh)
+        panel.addView(Button(this).apply {
+            text = "Provider health history"
+            setOnClickListener { dialog?.dismiss(); showProviderHealthRecords() }
+        })
         panel.addView(rows)
         val historyPrefs = getSharedPreferences("provider_inventory_history", MODE_PRIVATE)
         fun history() = ProviderInventoryHistory.decode(historyPrefs.getString("observations", null))
@@ -5439,7 +5490,6 @@ jobs:
                     }.show()
             }
         })
-        var dialog: AlertDialog? = null
         fun refreshInventory() {
             providerStatusRunner?.close()
             rows.removeAllViews()

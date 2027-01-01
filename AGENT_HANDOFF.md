@@ -289,6 +289,18 @@ One agent at a time. Preserve all existing functionality and complete every mand
 - Branch feature/artifact-receipts adds owner-selected screenshot, patch and report fingerprints bound to the task, with owner-supplied source session identifiers. File contents are not retained. Review before saving; duplicate and oversized files are rejected. Source identity is owner-reported and is not authenticated.
 - Focused tests added. Android CI required.
 
+## Artifact management
+- PR #414 passed CI 53184134263 and merged as f86f9310c2a06264f5d24251b5f626fa35909f3a.
+- Branch feature/artifact-management adds explicit removal of exact artifact receipts. Original files remain untouched. Focused tests added; Android CI required.
+
+## Provider health records
+- Branch feature/provider-health-records follows #415. Provider status offers bounded owner-reported connection, quota, authentication and recovery events with explicit clear. Records contain provider, outcome and timestamp only. Live provider verification remains required.
+- Focused tests added. Android CI required.
+
+## Provider health records
+- Branch feature/provider-health-records follows #415. Provider status offers bounded owner-reported connection, quota, authentication and recovery events with explicit clear. Records contain provider, outcome and timestamp only. Live provider verification remains required.
+- Focused tests added. Android CI required.
+
 ## Handoff procedure
 
 Before editing, inspect git status, worktrees, remote state, active claims and this document. Record exact branch/commit, PR and CI states, changes, checks, limitations and next action at each milestone. Never store credentials, private screen content or raw transcripts. Quota hints cannot authorize automatic prompt submission or retries. Verify optional provider package provenance and ARM64 compatibility before expanding provisioning.

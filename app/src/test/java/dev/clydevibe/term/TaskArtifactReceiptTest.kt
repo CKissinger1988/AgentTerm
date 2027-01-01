@@ -16,5 +16,7 @@ class TaskArtifactReceiptTest {
         val updated = TaskInbox.addArtifact(task, receipt)!!
         assertEquals(updated, TaskInbox.decode(TaskInbox.encode(listOf(updated)))!!.single())
         assertNull(TaskInbox.addArtifact(updated, receipt))
+        assertNull(TaskInbox.removeArtifact(updated, receipt.copy(bytes = 7), 102))
+        assertTrue(TaskInbox.removeArtifact(updated, receipt, 102)!!.artifacts.isEmpty())
     }
 }
