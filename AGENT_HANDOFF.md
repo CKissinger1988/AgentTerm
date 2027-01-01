@@ -14,23 +14,29 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Audit in progress and active file claim
 
-- PR #368, branch fix/consolidation-audit, based on d77780c0; exact remote head 7c5300f365b554932a1a9b35ded5f10917b595c1, CI 53101035783 in progress. Claim: TerminalSession.kt, TerminalService.kt, README.md, clydevibe-mcp.sh, DEVELOPMENT_EXPANSION_ROADMAP.md and this handoff.
+- PR #368, branch fix/consolidation-audit, based on d77780c0; exact remote head 7c5300f365b554932a1a9b35ded5f10917b595c1, CI 53101035783 passed. Merged as 31de98f547dfb79467e15a16da9406f068c12c3d. Released claim: TerminalSession.kt, TerminalService.kt, README.md, clydevibe-mcp.sh, DEVELOPMENT_EXPANSION_ROADMAP.md and this handoff.
 - Found journal start ticks were read again from /proc after the original child could have exited and its PID been reused. Capture once at spawn before the reader/reaper starts, and reuse the original optional ticks for journal events. Correct misleading MCP guidance about skipping Freebuff trust prompts, retain explicit trust review, and consolidate stale duplicate roadmap remaining paragraphs without dropping outstanding work.
-- Focused checks: bash syntax on MCP script, Python probe suite 11 passed, git diff --check passed. Audit branch Android CI still required. No audit or roadmap completion claim.
-- Latest fresh open inventory contained only audit PR #368. Next: wait for exact CI and merge #368, then review every feature stack against baseline and requirements (repair patch safety, lock consistency correctness, provider session lifecycle and trust, workflow evidence, remote editor, UI and update flow). Continue unfinished roadmap; current remaining scope includes broader task causality, independent review evidence, package resolution and mutations, remote recipe portability and provenance, preview source mapping, voice workflow, OBD validated capabilities, release and device acceptance requirements. Do not treat any remaining item as optional.
+- Focused checks: bash syntax on MCP script, Python probe suite 11 passed, git diff --check passed. Exact audit branch Android CI passed. No audit or roadmap completion claim.
+- All original feature stacks are consolidated. Continue reviewing every feature stack against baseline and requirements (repair patch safety, lock consistency correctness, provider session lifecycle and trust, workflow evidence, remote editor, UI and update flow). Continue unfinished roadmap; current remaining scope includes broader task causality, independent review evidence, package resolution and mutations, remote recipe portability and provenance, preview source mapping, voice workflow, OBD validated capabilities, release and device acceptance requirements. Do not treat any remaining item as optional.
 
 ## Provider audit follow-up
 
 - PR #369, branch fix/provider-attempt-history (based on exact contents of PR #368), remote head 4c54a3fb79b11263ab7baab941e2dac68b927ea7, CI 53101232731 in progress. Claim: MainActivity.kt, ProviderFailoverState.kt, ProviderFailoverStateTest.kt, roadmap and this handoff.
 - Found handoff eligibility failed to record the selected target after provider launch, permitting repeated launches for the same source task. Switching between tasks also replaced the single persisted attempt record. Record successful target creation, preserve the source attempt, migrate legacy single-task state into a bounded 32-task history, and test separate task isolation, migration and bounded retention. Failed target creation remains eligible for an explicit retry. Cross-session task lineage and live quota acceptance remain unfinished.
-- Local diff check passed; run exact CI before integration; merge parent #368 first. Continue the broader audit afterwards.
+- Local diff check passed; run exact CI before integration; parent #368 merged; verify exact combined tree before merge. Continue the broader audit afterwards.
 
 ## Repair and preview evidence audit
 
-- Branch fix/repair-preview-evidence follows #369. Claim: ReviewedRepairPatch.kt and tests, PreviewPointInspection.kt and tests, ProjectIdeActivity.kt, roadmap and this handoff.
+- PR #370, branch fix/repair-preview-evidence follows #369; exact remote head 761a7ccc8efe2dc6414fa75daff3e8bf328e643c, CI 53101478928 in progress. Claim: ReviewedRepairPatch.kt and tests, PreviewPointInspection.kt and tests, ProjectIdeActivity.kt, roadmap and this handoff.
 - Found copy verification compared current source and destination only, allowing both to be changed together after the reviewed patch. Rebind source type, mode and bytes to reviewed HEAD, reject symlink parents again during verification, use literal Git pathspecs for tracked-file queries and explicit relative paths for ignore checks. Test tampering with both copies and literal wildcard file names.
 - Preview source point mapping previously ignored the rendered tag and clipped long IDs before lookup, allowing a false local-source mapping. Require the full bounded ID and matching tag, retain duplicate-ID rejection, bound bridge JSON, and accept only numeric rectangle values. Added focused regressions.
 - Local git diff check, literal Git pathspec/check-ignore fixture and Git apply --check passed. Exact Android CI required; keep merges in parent order. Continue independent audit of lockfile consistency, remote transport, workflow and update/runtime surfaces.
+
+## Profile instruction file audit
+
+- Branch fix/profile-instruction-files follows #370. Claim: MainActivity.kt, AppEnv.kt, RootfsConfigurator.kt, clydevibe-profile-instructions.py, test_profile_instructions.py, tools/test-scripts.sh, README, roadmap and this handoff.
+- Found profile launch could truncate user content after an unmatched managed instruction marker, follow a linked metadata directory/file, and continue after a failed edit. Replace the shell redirections with a bounded Python helper that validates complete marker pairs in all files, uses no-follow directory handles and regular-file checks, stages sibling temporary files and revalidates originals before atomic replacement, retains user bytes and modes outside only the managed block, and stops launch on failure. Managed runtime revision 13 refreshes helper without replacing Ubuntu. Correct README Grok model argument claim.
+- Four focused host tests pass (user-content retention, repeated launch, malformed marker, linked directory/file, reserved marker). Entire local shell helper suite passed, including these four focused tests. Exact Android CI remains required. Device runtime compatibility has not been demonstrated. Keep prior PR merges in tested parent order.
 
 ## Handoff procedure
 
