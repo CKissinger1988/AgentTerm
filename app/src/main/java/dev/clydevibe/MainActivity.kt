@@ -53,6 +53,8 @@ import dev.clydevibe.env.SessionKind
 import dev.clydevibe.env.SessionLaunchAuthority
 import dev.clydevibe.service.TerminalService
 import dev.clydevibe.term.AgentTaskState
+import dev.clydevibe.term.ProviderOrder
+import dev.clydevibe.term.ProviderFailoverCheckpoint
 import dev.clydevibe.term.TerminalBookmarkRules
 import dev.clydevibe.term.TerminalSession
 import dev.clydevibe.term.SessionActivityFormatter
@@ -960,12 +962,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     return true
                 }
                 bindings.getValue(KeyboardShortcutBindings.Action.NEW_SESSION).matches(event) -> {
-                    val kind = when (env.defaultSessionKind) {
-                        SessionKind.CODEX.name -> SessionKind.CODEX
-                        SessionKind.CLAUDE.name -> SessionKind.CLAUDE
-                        SessionKind.SHELL.name -> SessionKind.SHELL
-                        else -> SessionKind.OPENCODE
-                    }
+                    val kind = SessionKind.fromPreference(env.defaultSessionKind)
                     openSession(kind)
                     return true
                 }
@@ -1473,7 +1470,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         ) { showSettingsDialog() }
         val agentsContent = sectionContent(
             "AI agents",
-            "Choose OpenCode, Codex CLI, Claude Code CLI, or Shell and manage persistent agent profiles.",
+            "Choose a shell or coding agent and manage persistent profiles.",
             "Manage agent profiles",
         ) { showSettingsDialog() }
 
@@ -1975,7 +1972,7 @@ jobs:
             "‹" -> "Switch to the previous session tab."
             "›" -> "Switch to the next session tab."
             "✦" -> "Open the AI coding command center."
-            "+" -> "Create a shell, OpenCode, Codex, or Claude Code session."
+            "+" -> "Create a shell or coding agent session."
             "⋮" -> "Open ClydeVibe menu and settings."
             else -> label
         }
@@ -2210,7 +2207,7 @@ jobs:
             val savedProfile = if (pendingKind == null) agentProfiles.active() else null
             if (savedProfile != null) {
                 val profileKind = runCatching { SessionKind.valueOf(savedProfile.agent) }.getOrDefault(defaultKind)
-                openSession(profileKind, initCommand = profileLaunchCommand(savedProfile))
+                openSession(profileKind, workingDirectory = savedProfile.projectPath, profile = savedProfile)
             } else {
                 openSession(pendingKind ?: defaultKind, workingDirectory = pendingWorkingDirectory)
             }
@@ -2398,12 +2395,17 @@ jobs:
     // Sessions & tabs
     // =========================================================================================
 
-    private fun openSession(kind: SessionKind, makeCurrent: Boolean = true, initCommand: String? = null, workingDirectory: String? = null) {
+    private fun openSession(kind: SessionKind, makeCurrent: Boolean = true, initCommand: String? = null, workingDirectory: String? = null, profile: AgentProfile? = null) {
+        if (profile != null && (service == null || !env.isInstalled())) {
+            Toast.makeText(this, "Wait for Ubuntu to be ready, then launch the profile again.", Toast.LENGTH_LONG).show()
+            return
+        }
         val svc = service ?: run { pendingKind = kind; pendingInitCommand = initCommand; pendingWorkingDirectory = workingDirectory; return }
         if (!env.isInstalled()) { pendingKind = kind; pendingInitCommand = initCommand; pendingWorkingDirectory = workingDirectory; return }
         if (makeCurrent) suppressAutoOpen = false
         val s = svc.createSession(kind, termView.gridCols, termView.gridRows, workingDirectory ?: "/root",
-            remoteLaunchRequiresReview = initCommand?.startsWith("ssh ") == true)
+            remoteLaunchRequiresReview = initCommand?.startsWith("ssh ") == true, profileInstructions = profile?.instructions,
+            profileCommand = profile?.let { selected -> { path -> profileLaunchCommand(selected, path) } })
         if (s == null) {
             Toast.makeText(this, "Could not start a session", Toast.LENGTH_LONG).show()
             return
@@ -2550,6 +2552,8 @@ jobs:
                     SessionKind.OPENCODE -> "OC"
                     SessionKind.CODEX -> "CX"
                     SessionKind.CLAUDE -> "CL"
+                    SessionKind.GROK -> "GK"
+                    SessionKind.FREEBUFF -> "FB"
                     SessionKind.SHELL -> "SH"
                 }
                 val active = s === current
@@ -2599,6 +2603,8 @@ jobs:
                 SessionKind.OPENCODE -> "OPENCODE"
                 SessionKind.CODEX -> "CODEX"
                 SessionKind.CLAUDE -> "CLAUDE"
+                SessionKind.GROK -> "GROK"
+                SessionKind.FREEBUFF -> "FREEBUFF"
                 SessionKind.SHELL -> "SHELL"
             }
             val item = TextView(this).apply {
@@ -2687,26 +2693,17 @@ jobs:
 
     private fun showNewMenu(anchor: View) {
         val m = PopupMenu(this, anchor)
-        m.menu.add(0, 3, 0, "New OpenCode tab")
-        m.menu.add(0, 2, 1, "New Codex tab")
-        m.menu.add(0, 7, 2, "New Claude Code tab")
-        m.menu.add(0, 1, 3, "New shell")
-        m.menu.add(0, 4, 4, "Set OpenCode as default")
-        m.menu.add(0, 5, 5, "Set Codex as default")
-        m.menu.add(0, 8, 6, "Set Claude Code as default")
-        m.menu.add(0, 6, 7, "Set Shell as default")
-        m.setOnMenuItemClickListener {
-            when (it.itemId) {
-                1 -> openSession(SessionKind.SHELL)
-                2 -> openSession(SessionKind.CODEX)
-                3 -> openSession(SessionKind.OPENCODE)
-                7 -> openSession(SessionKind.CLAUDE)
-                4 -> { env.defaultSessionKind = SessionKind.OPENCODE.name; Toast.makeText(this, "Default: OpenCode", Toast.LENGTH_SHORT).show() }
-                5 -> { env.defaultSessionKind = SessionKind.CODEX.name; Toast.makeText(this, "Default: Codex", Toast.LENGTH_SHORT).show() }
-                8 -> { env.defaultSessionKind = SessionKind.CLAUDE.name; Toast.makeText(this, "Default: Claude Code", Toast.LENGTH_SHORT).show() }
-                6 -> { env.defaultSessionKind = SessionKind.SHELL.name; Toast.makeText(this, "Default: Shell", Toast.LENGTH_SHORT).show() }
+        SessionKind.menuOrder.forEach { kind ->
+            val title = if (kind == SessionKind.SHELL) "New shell" else "New ${kind.displayName} tab"
+            m.menu.add(title).setOnMenuItemClickListener { openSession(kind); true }
+        }
+        val defaults = m.menu.addSubMenu("Set default session")
+        SessionKind.menuOrder.forEach { kind ->
+            defaults.add(kind.displayName).setOnMenuItemClickListener {
+                env.defaultSessionKind = kind.name
+                Toast.makeText(this, "Default: ${kind.displayName}", Toast.LENGTH_SHORT).show()
+                true
             }
-            true
         }
         m.show()
     }
@@ -3139,7 +3136,7 @@ jobs:
         }
 
         section("AI agents", "Profiles and instructions are saved on this device and survive app and Linux environment updates.")
-        row("Agent profiles & instructions", "Create named OpenCode, Codex, Claude Code or shell profiles with a project folder, model and reusable AGENTS.md instructions.") {
+        row("Agent profiles & instructions", "Create named OpenCode, Codex, Claude Code, Grok, FreeBuff or shell profiles with a project folder, model and reusable AGENTS.md instructions.") {
             showAgentProfilesDialog()
         }
 
@@ -3150,9 +3147,9 @@ jobs:
         }
 
         section("AI agents", "Choose which terminal session opens by default.")
-        row("Default agent: ${runCatching { SessionKind.valueOf(env.defaultSessionKind).label }.getOrDefault("OpenCode")}", "OpenCode is recommended; Codex, Claude Code and Shell remain available.") {
-            val choices = arrayOf("OpenCode", "Codex", "Claude Code", "Shell")
-            val kinds = arrayOf(SessionKind.OPENCODE, SessionKind.CODEX, SessionKind.CLAUDE, SessionKind.SHELL)
+        row("Default agent: ${runCatching { SessionKind.valueOf(env.defaultSessionKind).label }.getOrDefault("OpenCode")}", "Grok and FreeBuff require their CLIs in Ubuntu.") {
+            val kinds = SessionKind.menuOrder
+            val choices = kinds.map { it.displayName }.toTypedArray()
             val selected = kinds.indexOfFirst { it.name == env.defaultSessionKind }.coerceAtLeast(0)
             AlertDialog.Builder(this)
                 .setTitle("Default session")
@@ -3697,12 +3694,164 @@ jobs:
         dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
     }
 
+    private val handoffPreferences by lazy { getSharedPreferences("agent_handoffs", MODE_PRIVATE) }
+
+    private fun handoffTargets(kind: SessionKind): List<SessionKind> {
+        if (handoffPreferences.getBoolean("paused", false)) return emptyList()
+        return ProviderOrder.targets(ProviderOrder.decode(handoffPreferences.getString("order", null)), kind)
+    }
+
+    private fun editHandoffOrder() {
+        val enabled = ProviderOrder.decode(handoffPreferences.getString("order", null)).toMutableSet()
+        val order = (enabled + ProviderOrder.defaults).toMutableList()
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), 0, (16 * dp).toInt(), 0)
+        }
+        val pause = android.widget.CheckBox(this).apply {
+            text = "Pause handoffs"
+            isChecked = handoffPreferences.getBoolean("paused", false)
+        }
+        panel.addView(pause)
+        panel.addView(TextView(this).apply {
+            text = "Choose eligible agents. Suggestions start after the current agent and wrap to the top. Each handoff still requires your review."
+        })
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        panel.addView(rows)
+        fun render(focus: SessionKind? = null) {
+            rows.removeAllViews()
+            order.forEachIndexed { index, kind ->
+                val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+                val check = android.widget.CheckBox(this).apply {
+                    text = kind.displayName
+                    isChecked = kind in enabled
+                    setOnCheckedChangeListener { _, checked ->
+                        if (checked) enabled.add(kind) else enabled.remove(kind)
+                    }
+                }
+                row.addView(check, LinearLayout.LayoutParams(0, (48 * dp).toInt(), 1f))
+                fun move(offset: Int, symbol: String, direction: String) {
+                    val destination = index + offset
+                    row.addView(Button(this@MainActivity).apply {
+                        text = symbol
+                        contentDescription = "Move ${kind.displayName} $direction"
+                        isEnabled = destination in order.indices
+                        setOnClickListener {
+                            java.util.Collections.swap(order, index, destination)
+                            render(kind)
+                        }
+                    }, LinearLayout.LayoutParams((52 * dp).toInt(), (48 * dp).toInt()))
+                }
+                move(-1, "↑", "up")
+                move(1, "↓", "down")
+                rows.addView(row)
+                if (focus == kind) check.requestFocus()
+            }
+        }
+        render()
+        AlertDialog.Builder(this)
+            .setTitle("Handoff order")
+            .setView(ScrollView(this).apply { addView(panel) })
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Reset", null)
+            .setPositiveButton("Save") { _, _ ->
+                handoffPreferences.edit()
+                    .putString("order", ProviderOrder.encode(order.filter { it in enabled }))
+                    .putBoolean("paused", pause.isChecked).apply()
+            }
+            .setOnDismissListener { if (!isFinishing && !isDestroyed) showAgentOperationsCenter() }
+            .show().getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                order.clear()
+                order.addAll(ProviderOrder.defaults)
+                enabled.addAll(order)
+                pause.isChecked = false
+                render()
+            }
+    }
+
+    private fun reviewAgentHandoff(source: TerminalSession) {
+        val title = source.taskTitle ?: return
+        val revision = source.taskUpdatedAtMs
+        val notes = source.taskNotes.orEmpty()
+        val workspace = source.workspaceName
+        val directory = source.workingDirectory
+        val taskId = "${source.id}:$revision"
+        val targets = handoffTargets(source.kind)
+        if (targets.isEmpty()) {
+            editHandoffOrder()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Review task with another agent")
+            .setItems(targets.map { it.displayName }.toTypedArray()) { _, index ->
+                val kind = targets[index]
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding((18 * dp).toInt(), 0, (18 * dp).toInt(), 0)
+                }
+                form.addView(TextView(this).apply {
+                    text = "New ${kind.displayName} tab in $workspace · $directory\n" +
+                        "Review the project changes and stop any active work first. Only the fields below are saved locally. Nothing is typed into either CLI."
+                })
+                fun field(label: String, value: String) = EditText(this).apply {
+                    hint = label
+                    setText(value)
+                    isSaveEnabled = false
+                    form.addView(this)
+                }
+                val goal = field("Task", title)
+                val summary = field("Completed work, blockers and next step", notes)
+                val editor = AlertDialog.Builder(this)
+                    .setTitle("Edit handoff")
+                    .setView(ScrollView(this).apply { addView(form) })
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Preview", null)
+                    .show()
+                editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val checkpoint = runCatching {
+                        ProviderFailoverCheckpoint.create(taskId, System.currentTimeMillis(), mapOf(
+                            ProviderFailoverCheckpoint.Field.GOAL to goal.text.toString(),
+                            ProviderFailoverCheckpoint.Field.NEXT to summary.text.toString(),
+                        ))
+                    }.getOrNull()
+                    val fields = checkpoint?.preview().orEmpty()
+                    val task = fields[ProviderFailoverCheckpoint.Field.GOAL].orEmpty()
+                    val note = fields[ProviderFailoverCheckpoint.Field.NEXT].orEmpty()
+                    if (checkpoint == null || task.length !in 1..160 || note.length > 500) {
+                        Toast.makeText(this, "Enter a task up to 160 characters and notes up to 500.", Toast.LENGTH_LONG).show()
+                        return@setOnClickListener
+                    }
+                    AlertDialog.Builder(this)
+                        .setTitle("Open ${kind.displayName} for review?")
+                        .setMessage("$task\n\n$note\n\nThe original session stays unchanged. The new task will be marked Needs review.")
+                        .setNegativeButton("Edit", null)
+                        .setPositiveButton("Open tab") { _, _ ->
+                            val svc = service
+                            if (svc == null || source !in svc.sessions || source.userClosed || kind !in handoffTargets(source.kind) ||
+                                source.taskTitle != title || source.taskNotes.orEmpty() != notes ||
+                                source.workspaceName != workspace || source.workingDirectory != directory ||
+                                !checkpoint.isCurrent("${source.id}:${source.taskUpdatedAtMs}", System.currentTimeMillis(), 300_000L)) {
+                                editor.dismiss()
+                                Toast.makeText(this, "Task changed or preview expired. Review again.", Toast.LENGTH_LONG).show()
+                            } else {
+                                val target = svc.createSession(kind, termView.gridCols, termView.gridRows,
+                                    directory, restoredWorkspaceName = workspace)
+                                if (target == null) {
+                                    Toast.makeText(this, "Could not start the new session.", Toast.LENGTH_LONG).show()
+                                } else {
+                                    svc.updateAgentTask(target, task, AgentTaskState.NEEDS_REVIEW, note)
+                                    editor.dismiss()
+                                    current = target
+                                    attachCurrent()
+                                }
+                            }
+                        }.show()
+                }
+            }.setNegativeButton("Cancel", null).show()
+    }
+
     private fun showAgentOperationsCenter() {
-        val sessionKinds = listOf(
-            "OpenCode" to SessionKind.OPENCODE,
-            "Codex" to SessionKind.CODEX,
-            "Claude" to SessionKind.CLAUDE,
-        )
+        val sessionKinds = SessionKind.menuOrder.filter { it != SessionKind.SHELL }.map { it.displayName to it }
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
@@ -3748,7 +3897,7 @@ jobs:
                 }
             })
         }
-        panel.addView(starts)
+        panel.addView(HorizontalScrollView(this).apply { addView(starts) })
         panel.addView(TextView(this).apply {
             text = "Manage terminal workspaces"
             textSize = 12f
@@ -3784,6 +3933,20 @@ jobs:
             }
         }
         panel.addView(dispatch)
+        panel.addView(TextView(this).apply {
+            val enabled = ProviderOrder.decode(handoffPreferences.getString("order", null))
+            text = when {
+                handoffPreferences.getBoolean("paused", false) -> "Handoffs paused · Edit order"
+                enabled.isEmpty() -> "No handoff agents · Edit order"
+                else -> "Handoff order · " + enabled.joinToString(" → ") { it.displayName }
+            }
+            textSize = 13f
+            minHeight = (48 * dp).toInt()
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(0xff9be7c4.toInt())
+            isFocusable = true
+            setOnClickListener { dialog?.dismiss(); editHandoffOrder() }
+        })
         val divider = View(this).apply { setBackgroundColor(0xff263443.toInt()) }
         panel.addView(divider, LinearLayout.LayoutParams(-1, (1 * dp).toInt()))
         val kindSet = sessionKinds.map { it.second }.toSet()
@@ -3890,6 +4053,8 @@ jobs:
                         menu.menu.add("Rename session")
                         menu.menu.add("Speak recent output").isEnabled = target.lastOutputAtMs > 0L
                         menu.menu.add("Set / edit task")
+                        menu.menu.add("Review with another agent").isEnabled = target.taskTitle != null &&
+                            !target.userClosed && target.taskState != AgentTaskState.COMPLETE && handoffTargets(target.kind).isNotEmpty()
                         menu.menu.add("Update task state").isEnabled = target.taskTitle != null
                         menu.menu.add("Clear task").isEnabled = target.taskTitle != null
                         menu.menu.add("Move to workspace")
@@ -3926,6 +4091,11 @@ jobs:
                                 }
                                 "Speak recent output" -> {
                                     speakRecentAgentOutput(target)
+                                    true
+                                }
+                                "Review with another agent" -> {
+                                    dialog?.dismiss()
+                                    reviewAgentHandoff(target)
                                     true
                                 }
                                 "Set / edit task" -> {
@@ -4153,10 +4323,8 @@ jobs:
                 }
             })
         }
-        starter("＋ OpenCode", SessionKind.OPENCODE)
-        starter("＋ Codex", SessionKind.CODEX)
-        starter("＋ Claude", SessionKind.CLAUDE)
-        form.addView(starters)
+        SessionKind.menuOrder.filter { it != SessionKind.SHELL }.forEach { starter("＋ ${it.displayName}", it) }
+        form.addView(HorizontalScrollView(this).apply { addView(starters) })
         val prompt = EditText(this).apply {
             hint = "Describe the task to delegate to selected agents"
             minLines = 4
@@ -4260,7 +4428,7 @@ jobs:
     }
 
     private fun isAgentSession(session: TerminalSession): Boolean =
-        session.isRunning && (session.kind == SessionKind.OPENCODE || session.kind == SessionKind.CODEX || session.kind == SessionKind.CLAUDE)
+        session.isRunning && !session.userClosed && dev.clydevibe.term.AgentActivityJournal.isAgent(session.kind)
 
     private fun showSendTextDialog() {
         val input = EditText(this).apply {
@@ -4471,9 +4639,8 @@ jobs:
             action("Launch") {
                 agentProfiles.activeId = profile.id
                 val kind = runCatching { SessionKind.valueOf(profile.agent) }.getOrDefault(SessionKind.OPENCODE)
-                openSession(kind, initCommand = profileLaunchCommand(profile))
+                openSession(kind, workingDirectory = profile.projectPath, profile = profile)
                 gitSidebar.refreshStatus()
-                Toast.makeText(this, "Launching ${profile.name}", Toast.LENGTH_SHORT).show()
             }
             action("Edit") { showAgentProfileEditor(profile) }
             action("Delete") {
@@ -4526,7 +4693,7 @@ jobs:
             return edit
         }
         val name = field("Profile name", existing?.name.orEmpty())
-        val agent = field("Agent: OPENCODE, CODEX, CLAUDE or SHELL", existing?.agent ?: "OPENCODE")
+        val agent = field("Agent: ${SessionKind.menuOrder.joinToString { it.name }}", existing?.agent ?: "OPENCODE")
         val project = field("Absolute project folder (e.g. /root/projects/app)", existing?.projectPath ?: "/root")
         val model = field("Model (optional)", existing?.model.orEmpty())
         val instructions = field("Persistent project instructions", existing?.instructions.orEmpty(), true)
@@ -4538,9 +4705,13 @@ jobs:
                 val profileName = name.text.toString().trim()
                 val agentName = agent.text.toString().trim().uppercase()
                 val projectPath = project.text.toString().trim()
-                if (profileName.isBlank() || agentName !in setOf("OPENCODE", "CODEX", "CLAUDE", "SHELL") ||
+                if (profileName.isBlank() || SessionKind.entries.none { it.name == agentName } ||
                     !projectPath.startsWith("/") || projectPath.contains("\n") || projectPath.contains("\r")) {
                     Toast.makeText(this, "Enter a name, a supported agent and an absolute project path.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                if (agentName in setOf("GROK", "FREEBUFF") && model.text.isNotBlank()) {
+                    Toast.makeText(this, "Choose the model inside this CLI. Leave the model field blank.", Toast.LENGTH_LONG).show()
                     return@setPositiveButton
                 }
                 val profile = AgentProfile(
@@ -4562,13 +4733,14 @@ jobs:
     private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
     /** Applies a profile's instruction block without deleting user-authored AGENTS.md content. */
-    private fun profileLaunchCommand(profile: AgentProfile): String {
+    private fun profileLaunchCommand(profile: AgentProfile, instructionsPath: String): String {
         val begin = "<!-- CLYDEVIBE_PROFILE_INSTRUCTIONS_BEGIN -->"
         val end = "<!-- CLYDEVIBE_PROFILE_INSTRUCTIONS_END -->"
         val commands = ArrayList<String>()
-        commands += "cd ${shellQuote(profile.projectPath)} || { echo 'Project folder is unavailable'; exec bash -l; }"
-        commands += "mkdir -p .clydevibe"
-        commands += "printf %s ${shellQuote(profile.instructions)} > .clydevibe/AGENT_INSTRUCTIONS.md"
+        commands += "cd ${shellQuote(profile.projectPath)} || { echo 'Project folder is unavailable'; exit 1; }"
+        commands += "mkdir -p .clydevibe || exit 1"
+        commands += "cat ${shellQuote(instructionsPath)} > .clydevibe/AGENT_INSTRUCTIONS.md || exit 1"
+        commands += "rm -f ${shellQuote(instructionsPath)}"
         commands += "if [ -f AGENTS.md ]; then sed '/^<!-- CLYDEVIBE_PROFILE_INSTRUCTIONS_BEGIN -->$/,/^<!-- CLYDEVIBE_PROFILE_INSTRUCTIONS_END -->$/d' AGENTS.md > .clydevibe/AGENTS.md.tmp && mv .clydevibe/AGENTS.md.tmp AGENTS.md; else : > AGENTS.md; fi"
         if (profile.instructions.isNotBlank()) {
             commands += "printf '\\n$begin\\n' >> AGENTS.md"
@@ -4584,15 +4756,11 @@ jobs:
             commands += "cat .clydevibe/AGENT_INSTRUCTIONS.md >> CLAUDE.md"
             commands += "printf '\\n$claudeEnd\\n' >> CLAUDE.md"
         }
-        val agentCommand = when (profile.agent) {
-            "CODEX" -> "codex"
-            "CLAUDE" -> "claude"
-            "SHELL" -> "bash -l"
-            else -> "opencode"
-        }
-        val args = if (profile.model.isBlank() || profile.agent == "SHELL") "" else " --model ${shellQuote(profile.model)}"
+        val kind = SessionKind.fromPreference(profile.agent)
+        val agentCommand = kind.initCmd ?: "bash -l"
+        val args = if (profile.model.isBlank() || !kind.supportsModelFlag) "" else " --model ${shellQuote(profile.model)}"
         commands += "exec $agentCommand$args"
-        return commands.joinToString("; ") + "\r"
+        return commands.joinToString("; ")
     }
 
     private fun openDeviceSettings() {

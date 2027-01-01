@@ -1,8 +1,21 @@
 # Codex handoff — ClydeVibe continuation
 
-Date: 2026-12-31
+Date: 2027-01-01
 Application ID: `dev.clydevibe`
 Primary repository: https://github.com/CKissinger1988/ClydeVibe
+
+## Provider handoff Alpha · 2027-01-01 UTC
+
+Branch `codex/provider-handoff-alpha` is based on `a635105`. See [the handoff guide](../README.md#agent-handoffs-in-alpha) and [Phase 14 onward](DEVELOPMENT_EXPANSION_ROADMAP.md#phase-14--unified-agent-providers-and-quota-continuation).
+
+- Added Grok and FreeBuff session choices, single-launch profiles, task tracking, manual handoff previews and saved destination preferences. Optional CLI installation stays off by default.
+- Fixed artifact traversal on Termux using directory handles that preserve no-follow checks. The regression test rejects symlinked directories.
+- Local integration passed 522 JVM tests with zero failures and two skips, covering the Go preview and remote text writer host fixtures. The debug Alpha APK passed v2 signature, ZIP, ARM64 ELF and PRoot packaging checks. Debug signing does not establish upgrade compatibility.
+- Next verify CI and owner-run phone and DeX interaction, including keyboard order controls, preview cancellation, stale edits and missing CLIs. Live quota detection, automatic retries, persistent checkpoint ownership and provider authentication remain open. No merge, release or device installation is part of this push.
+
+**Provider order, 2027-01-01 01:41 UTC** — Agent Operations saves manual handoff destinations, order and pause status. Isolated a635105 integration with local changes passed 522 JVM tests with two skips and no failures. The handoff-debug Alpha APK passed signature and ARM64 packaging checks. No device UI or automatic quota retry testing. See AGENT_RECOVERY_HANDOFF.md.
+
+**Local integration, 2027-01-01 UTC** — Isolated build of local 7dc0dce plus upstream a635105 and outstanding provider source edits. Shared main remains divergent. Alpha 1.0.3-alpha.30400 debug APK passed v2 signature and ARM64 packaging checks. Offline full JVM run passed 514 with two skips and no failures. Shell helpers passed with the lab compatibility libraries. See the [recovery log](../AGENT_RECOVERY_HANDOFF.md) for reproducibility and limitations. Agent Operations now previews a local metadata handoff. No automatic retry, live provider, installed upgrade or DeX verification claimed.
 
 **LXQt capability breakthrough, 2026-12-31** — PR #236 merged `b97ab82` after CI `52996104930` passed; a real exact successful client acknowledgement was surrounded by target-size initialization reports. PR #238 merged `cd17c23dbc958fcfe02b5c8d2bacfc1d4daaf2db` after full CI `52997100229` passed with `VNC_RESIZE_SUPPORTED: RFB and xdpyinfo confirmed 1300x760` in the actual Ubuntu chroot. Eleven fake-server tests passed. This establishes server-side resize capability for the tested environment only, not Android WebView/noVNC/DeX end-to-end support. Next implement bounded live resize without restarting LXQt or terminal/agent sessions; keep phone scaling and safe fallback. PR #237 is unmerged; initial compilation and subsequent two test-fixture failures corrected, current exact head `62b6bc71d4b53f32a873c327a8f5a360c7e83288` awaiting run `52997847935`. Further scoped lower-cost work: peer review response evidence, atomic snapshot restore and guarded source-map navigation; see [root recovery checkpoint](../AGENT_RECOVERY_HANDOFF.md). Do not mark roadmap or stable release complete.
 
