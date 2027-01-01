@@ -536,3 +536,6 @@ Added reviewed aggregate remote Git status counts and bounded parsing tests. A l
 
 ### Linux toolchain pack checks
 Added read-only per-pack command presence checks in the Linux helper and workbench. Runtime revision 19 refreshes the managed helper. Shell syntax and two host fixture tests passed, including proof that the checked executable is not run. Android CI and runtime acceptance remain required.
+
+### Android project SDK preflight
+Added read-only project and configured SDK checks, including aapt2 ELF architecture inspection, to the IDE Android panel and CLI. Two host fixture tests and shell syntax passed. Runtime revision 20 refreshes the helper. Android CI and device acceptance remain required.
