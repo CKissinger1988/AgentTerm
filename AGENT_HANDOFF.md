@@ -395,3 +395,7 @@ Before editing, inspect git status, worktrees, remote state, active claims and t
 ## Project command PATH readiness — 2027-01-01
 - Branch feature/project-path-tool-readiness follows #435. The bounded helper now records name presence on the IDE command PATH without executing PATH-resolved tools or retaining paths. Required-tool checks use this observation. System versions remain separate and legacy observations have unknown PATH state.
 - Python helper suite passed 4 tests and git diff --check passed. Kotlin tests cover legacy and new observations and persistence. Android CI required.
+
+## Python readiness alignment — 2027-01-01
+- Luna review found the PATH check expected python3 while the IDE fallback invoked python. The test fallback now uses python3, consistent with the managed test helper and readiness probe. Added Python-only PATH fixture and Kotlin fallback test.
+- Python helper suite passed 5 tests, git diff --check passed. Android CI required. Primary model handles implementation and Luna handles review, fetching and integration verification.

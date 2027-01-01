@@ -6,6 +6,9 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WorkflowRecipePreviewTest {
+    @Test fun pythonTestFallbackUsesPython3() {
+        assertTrue(WorkflowRecipePreview.command("test").contains("python3 -m pytest"))
+    }
     @Test fun exactStepsAndCandidatePresenceWithoutReadingScriptsOrRunningThem() {
         val root = Files.createTempDirectory("recipe-dry-run").toFile().canonicalFile
         val external = Files.createTempDirectory("recipe-dry-run-outside").toFile().canonicalFile

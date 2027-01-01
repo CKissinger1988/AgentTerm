@@ -10,6 +10,18 @@ HELPER = pathlib.Path(__file__).resolve().parents[1] / "app/src/main/assets/scri
 
 
 class SnapshotTests(unittest.TestCase):
+    def test_python_path_check_uses_python3(self):
+        import json
+        import os
+        bin_dir = self.repo / "bin"
+        bin_dir.mkdir()
+        executable = bin_dir / "python3"
+        executable.write_text("#!/bin/sh\nexit 0\n")
+        executable.chmod(0o755)
+        run = subprocess.run([sys.executable, "-I", str(HELPER), "--tool-versions"], cwd=self.repo,
+                             env={**os.environ, "PATH": str(bin_dir)}, capture_output=True, check=True)
+        self.assertTrue(json.loads(run.stdout.decode().split(" ", 1)[1])["path"]["python"])
+
     def test_tool_versions_are_bounded_and_do_not_include_paths(self):
         import json
         run = subprocess.run([sys.executable, "-I", str(HELPER), "--tool-versions"],
