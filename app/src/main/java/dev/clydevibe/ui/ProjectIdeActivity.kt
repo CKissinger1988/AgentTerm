@@ -4375,7 +4375,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             Toast.makeText(this, "Mapped source file is unavailable.", Toast.LENGTH_LONG).show()
             return
         }
-        runEditorAction { openFile(file, mapped.line) }
+        runEditorAction { openFile(file, mapped.line, mapped.column) }
     }
 
     private fun mapEditorCursorToOriginalSource() {
@@ -6813,7 +6813,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             }.show()
     }
 
-    private fun openFile(file: File, line: Int? = null) {
+    private fun openFile(file: File, line: Int? = null, column: Int? = null) {
         val canonical = runCatching { file.canonicalFile }.getOrNull() ?: return
         if (!canonical.path.startsWith(projectRoot.path + File.separator) || !canonical.isFile) {
             Toast.makeText(this, "File is outside the project", Toast.LENGTH_SHORT).show()
@@ -6828,22 +6828,22 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 activePanel = WorkspacePanel.EDITOR
                 renderWorkspace()
             }
-            selectEditorLine(line)
+            selectEditorLine(line, column)
             return
         }
         if (activeFile != null && editor.text.toString() != savedText) {
             AlertDialog.Builder(this).setTitle("Unsaved changes")
                 .setMessage("Save your current file before opening ${canonical.name}?")
                 .setNegativeButton("Cancel", null)
-                .setNeutralButton("Open without saving") { _, _ -> openFileAfterGuard(canonical, line) }
-                .setPositiveButton("Save and open") { _, _ -> if (saveCurrent()) openFileAfterGuard(canonical, line) }
+                .setNeutralButton("Open without saving") { _, _ -> openFileAfterGuard(canonical, line, column) }
+                .setPositiveButton("Save and open") { _, _ -> if (saveCurrent()) openFileAfterGuard(canonical, line, column) }
                 .show()
             return
         }
-        openFileAfterGuard(canonical, line)
+        openFileAfterGuard(canonical, line, column)
     }
 
-    private fun selectEditorLine(line: Int?) {
+    private fun selectEditorLine(line: Int?, column: Int? = null) {
         val number = line ?: return
         val text = editor.text?.toString() ?: return
         if (number !in 1..10_000_000) return
@@ -6855,11 +6855,14 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             offset = next + 1
             current++
         }
-        editor.setSelection(offset.coerceIn(0, text.length))
-        editor.bringPointIntoView(offset.coerceIn(0, text.length))
+        val end = text.indexOf('\n', offset).let { if (it < 0) text.length else it }
+        val lineEnd = if (end > offset && text[end - 1] == '\r') end - 1 else end
+        val position = offset + ((column ?: 1).coerceIn(1, 1_000_001) - 1).coerceAtMost(lineEnd - offset)
+        editor.setSelection(position)
+        editor.bringPointIntoView(position)
     }
 
-    private fun openFileAfterGuard(canonical: File, line: Int? = null) {
+    private fun openFileAfterGuard(canonical: File, line: Int? = null, column: Int? = null) {
         if (activePanel != WorkspacePanel.EDITOR) {
             activePanel = WorkspacePanel.EDITOR
             renderWorkspace()
@@ -6874,7 +6877,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         savedText = text
         editor.setText(text)
         editor.setSelection(editor.text.length.coerceAtMost(text.length))
-        selectEditorLine(line)
+        selectEditorLine(line, column)
         refreshTabs()
         updateStatus()
     }
