@@ -192,6 +192,10 @@ The main menu also includes a keyboard-shortcuts reference. Standard terminal ke
 
 The responsive layout is based on Android window size and orientation rather than Samsung-specific APIs, so it is intended to work on Samsung DeX, Android tablets, and other resizable external-display environments. Actual behavior still depends on the device manufacturer's desktop/windowing implementation.
 
+## Agent activity timeline
+
+Agent Operations includes a metadata-only activity timeline. Each event can show the local PTY child process id and whether that child was observed running. Those fields are local process observations. They do not record commands or terminal output, and they do not prove that an agent processed a task or finished work.
+
 ## Mobile vibe-coding command center
 
 Tap the **✦** button in the terminal toolbar while an OpenCode or Codex session is active. Choose a ready-made prompt for feature planning, implementation, debugging, code review, regression tests or project explanation. Review and customize the prompt before sending it. ClydeVibe pastes the complete multi-line prompt into the active agent session; it does not silently submit tasks or run them in the background.

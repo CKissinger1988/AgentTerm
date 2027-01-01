@@ -23,14 +23,21 @@ internal object AgentActivityJournal {
         val taskState: AgentTaskState? = null,
         val exitCode: Int? = null,
         val runtimeMs: Long? = null,
+        val processId: Int? = null,
+        val processRunning: Boolean? = null,
     )
 
     fun isAgent(kind: SessionKind): Boolean = kind != SessionKind.SHELL
 
     fun append(history: List<Event>, event: Event): List<Event> {
         if (!isAgent(event.kind) || event.atMs <= 0L) return history.take(MAX_EVENTS)
-        return (listOf(event.copy(profileId = event.profileId?.takeIf { profilePattern.matches(it) })) + history)
-            .take(MAX_EVENTS)
+        val processId = event.processId?.takeIf { it > 0 }
+        val sanitized = event.copy(
+            profileId = event.profileId?.takeIf { profilePattern.matches(it) },
+            processId = processId,
+            processRunning = event.processRunning.takeIf { processId != null },
+        )
+        return (listOf(sanitized) + history).take(MAX_EVENTS)
     }
 
     /** Metadata-only filtering; preserves the persisted newest-first order. */
@@ -49,13 +56,15 @@ internal object AgentActivityJournal {
             event.sessionId?.toString() ?: "-",
             event.profileId?.takeIf { profilePattern.matches(it) } ?: "-",
             event.taskState?.name ?: "-", event.exitCode?.toString() ?: "-",
-            event.runtimeMs?.toString() ?: "-").joinToString("\t")
+            event.runtimeMs?.toString() ?: "-",
+            event.processId?.takeIf { it > 0 }?.toString() ?: "-",
+            when (event.processRunning) { true -> "1"; false -> "0"; null -> "-" }).joinToString("\t")
     }
 
     fun decode(text: String): List<Event> = text.lineSequence().take(MAX_EVENTS).mapNotNull { line ->
         runCatching {
             val fields = line.split('\t')
-            require(fields.size == 8)
+            require(fields.size == 8 || fields.size == 10)
             val time = fields[0].toLong()
             val kind = SessionKind.valueOf(fields[1])
             val type = Type.valueOf(fields[2])
@@ -65,7 +74,15 @@ internal object AgentActivityJournal {
             val state = fields[5].takeUnless { it == "-" }?.let { AgentTaskState.valueOf(it) }
             val exit = fields[6].takeUnless { it == "-" }?.toInt()
             val runtime = fields[7].takeUnless { it == "-" }?.toLong()?.also { require(it >= 0) }
-            Event(time, kind, type, sessionId, profile, state, exit, runtime)
+            val processId = if (fields.size == 10) fields[8].takeUnless { it == "-" }?.toInt()?.also { require(it > 0) } else null
+            val processRunning = if (fields.size == 10) when (fields[9]) {
+                "-" -> null
+                "1" -> true
+                "0" -> false
+                else -> error("process state")
+            } else null
+            require(processRunning == null || processId != null)
+            Event(time, kind, type, sessionId, profile, state, exit, runtime, processId, processRunning)
         }.getOrNull()
     }.toList()
 }

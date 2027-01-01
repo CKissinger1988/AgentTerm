@@ -29,6 +29,7 @@ Phone layout is an adaptive presentation of the same capabilities: bottom naviga
 - Add task briefs with project context, scoped instructions, and explicit approval points.
 - Support multiple concurrent sessions, agent handoff/delegation, and side-by-side result comparison where supported by the underlying CLIs.
 - Show agent activity, tool/command output, changed files, and completion state without pretending the native UI can introspect capabilities the CLI does not expose.
+- The agent activity timeline records local PTY process ids and whether that child was observed running. Those observations are not agent progress, command history, or completion.
 - Add project-level instructions/context, reusable prompts, context compaction, and session history.
 - Add checkpoints before risky agent changes and one-step restore/rollback.
 

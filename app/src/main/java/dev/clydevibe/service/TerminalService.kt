@@ -98,9 +98,11 @@ class TerminalService : Service(), TerminalSession.Listener {
         exitCode: Int? = null,
     ) {
         val now = System.currentTimeMillis()
+        val processId = session.observedProcessId.takeIf { it > 0 }
         recordAgentEvent(AgentActivityJournal.Event(
             now, session.kind, type, session.id, sessionProfileIds[session], session.taskState,
             exitCode, if (exitCode != null) (now - session.startedAtMs).coerceAtLeast(0L) else null,
+            processId, processId?.let { session.isRunning },
         ))
     }
 

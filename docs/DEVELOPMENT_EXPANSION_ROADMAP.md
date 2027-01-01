@@ -34,7 +34,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Peer-review handoff records whether the exact paste reached the local PTY write stream, with queued/confirmed/unconfirmed/legacy states. Transport evidence is independent of the user-reported review outcome, and stale callbacks cannot overwrite newer requests or outcomes. A successful local write does not demonstrate agent submission, response, or independent approval.
 
-**Remaining:** independent review across other agent workflows, richer process-level activity evidence, and review evidence that proves reviewer origin rather than only captured terminal text.
+**Implemented next slice:** the metadata-only agent activity journal also records the local PTY child process id and whether that child was still observed running. Legacy journal rows without those fields still load. The timeline shows the process id and running state, and states that these are local PTY observations. The journal still does not store commands, terminal output, task text, or workspace names. A recorded process id does not prove the agent processed a task or completed work.
+
+**Remaining:** independent review across other agent workflows, further process-level activity evidence beyond the recorded PTY process id and observed running state, and review evidence that proves reviewer origin rather than only captured terminal text.
 
 ### Phase 2 — Persistent terminal workspaces
 **Partially implemented**

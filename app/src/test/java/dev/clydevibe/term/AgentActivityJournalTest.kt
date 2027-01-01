@@ -42,4 +42,22 @@ class AgentActivityJournalTest {
         val valid = AgentActivityJournal.encode(listOf(event(5)))
         assertEquals(listOf(event(5)), AgentActivityJournal.decode("bad\n$valid"))
     }
+
+    @Test fun recordsProcessObservationAndStillReadsLegacyRows() {
+        val observed = event(9).copy(processId = 4321, processRunning = true)
+        val ended = event(8).copy(type = AgentActivityJournal.Type.EXITED, exitCode = 0, processId = 4321, processRunning = false)
+        val encoded = AgentActivityJournal.encode(listOf(observed, ended))
+        assertEquals(listOf(observed, ended), AgentActivityJournal.decode(encoded))
+        assertTrue(encoded.contains("4321"))
+        val legacy = "7\tCODEX\tSTARTED\t1\tprofile-1\t-\t-\t-"
+        val loaded = AgentActivityJournal.decode(legacy)
+        assertEquals(1, loaded.size)
+        assertNull(loaded.first().processId)
+        assertNull(loaded.first().processRunning)
+        val dropped = AgentActivityJournal.append(emptyList(), event(3).copy(processId = 0, processRunning = true))
+        assertNull(dropped.first().processId)
+        assertNull(dropped.first().processRunning)
+        assertTrue(AgentActivityJournal.decode("7\tCODEX\tSTARTED\t1\tprofile-1\t-\t-\t-\t-\t1").isEmpty())
+        assertTrue(AgentActivityJournal.decode("7\tCODEX\tSTARTED\t1\tprofile-1\t-\t-\t-\t12\tmaybe").isEmpty())
+    }
 }
