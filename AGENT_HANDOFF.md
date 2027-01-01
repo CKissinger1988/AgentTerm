@@ -481,3 +481,7 @@ Before editing, inspect git status, worktrees, remote state, active claims and t
 ## Reviewed pub, Helm and Nimble resolution — 2027-01-01
 - Branch feature/remaining-reviewed-resolvers follows #452. Added reviewed Dart/Flutter pub get, Helm dependency update and unique-root Nimble lock. Pub and Helm may write packages/configuration or charts beyond lockfiles, explicitly disclosed; Helm does not install into a cluster. Nimble manifests may execute code and enclosing/ambiguous manifests are rejected. Existing bounded root input digest review and result comparison retained.
 - Official docs: https://dart.dev/tools/pub/cmd/pub-get https://docs.helm.sh/docs/helm/helm_dependency_update/ https://nim-lang.github.io/nimble/use-packages.html . Focused tests added, git diff --check passed, Android CI and real tool integration required.
+
+## Remote/local text comparison — 2027-01-01
+- Branch feature/remote-local-text-comparison follows #453. Complete eligible remote previews can be compared with the exact same relative path under the current canonical local project. Local read is bounded, strict UTF-8, no-follow and stability checked; exact digests and a bounded line comparison with full-text toggle are shown. No remote refresh, transfer, synchronization or write occurs.
+- Focused tests cover differences, symlink, truncated preview and invalid UTF-8. git diff --check passed; Android CI and authorized SSH/DeX acceptance required.
