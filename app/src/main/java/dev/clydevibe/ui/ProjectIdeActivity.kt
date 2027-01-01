@@ -4521,12 +4521,13 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     if (recipes.size >= WorkflowRecipe.MAX_RECIPES) Toast.makeText(this, "Remove a recipe before adding another.", Toast.LENGTH_SHORT).show()
                     else editWorkflowRecipe(null)
                 } else recipes.getOrNull(index)?.let { recipe ->
-                    val choices = mutableListOf("Review and run", "Edit steps", "Delete recipe", "Review trigger")
+                    val choices = mutableListOf("Dry run (no execution)", "Review and run", "Edit steps", "Delete recipe", "Review trigger")
                     if (recipe.trigger != null) choices += "Arm one foreground run"
                     if (armedWorkflowRun?.recipeId == recipe.id) choices += "Disarm pending run"
                     if (recipe.trigger?.isDue(System.currentTimeMillis()) == true) choices += "Dismiss due reminder"
                     AlertDialog.Builder(this).setTitle(recipe.name).setItems(choices.toTypedArray()) { _, option ->
                         when (choices.getOrNull(option)) {
+                            "Dry run (no execution)" -> showWorkflowDryRun(recipe)
                             "Review and run" -> confirmWorkflowRecipe(recipe)
                             "Edit steps" -> editWorkflowRecipe(recipe)
                             "Delete recipe" -> AlertDialog.Builder(this).setTitle("Delete recipe?")
@@ -4841,25 +4842,43 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         dialog.show()
     }
 
+    private fun reviewWorkflowPlan(recipe: WorkflowRecipe.Recipe): WorkflowRecipePreview.Plan? =
+        WorkflowRecipePreview.inspect(projectRoot, recipe, workflowEditorIsDirty(), activeTaskName != null)
+
+    private fun showWorkflowDryRun(recipe: WorkflowRecipe.Recipe) {
+        val plan = reviewWorkflowPlan(recipe)
+        val message = if (plan == null) "Recipe or project unavailable. No commands ran." else WorkflowRecipePreview.render(plan)
+        val report = TextView(this).apply {
+            text = message
+            setTextIsSelectable(true)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        AlertDialog.Builder(this).setTitle("Dry run · ${recipe.name}")
+            .setView(ScrollView(this).apply { addView(report) })
+            .setPositiveButton("Back") { _, _ -> showWorkflowRecipes() }.show()
+    }
+
     private fun confirmWorkflowRecipe(recipe: WorkflowRecipe.Recipe) {
         if (activeTaskName != null || (activeFile != null && editor.text.toString() != savedText)) {
             Toast.makeText(this, "Save editor changes and finish or stop the current task before running a recipe.", Toast.LENGTH_LONG).show()
             return
         }
-        val plan = recipe.steps.mapIndexed { index, task ->
-            "${index + 1}. ${WorkflowRecipe.label(task)}" +
-                if (index > 0 && recipe.reviewBetweenSteps) " (approval required)" else ""
-        }.joinToString("\n")
+        val plan = reviewWorkflowPlan(recipe)
+        if (plan == null) {
+            Toast.makeText(this, "Recipe or project unavailable.", Toast.LENGTH_LONG).show()
+            return
+        }
         AlertDialog.Builder(this).setTitle("Run ${recipe.name}?")
-            .setMessage("$plan\n\nTasks run in order and may write generated outputs. Stops on any nonzero or unknown exit, cancellation, or unsaved editor changes. No install, upload, signing or publishing is automatic.")
+            .setMessage(WorkflowRecipePreview.render(plan) +
+                "\n\nTasks stop on nonzero or unknown exit, cancellation or unsaved editor changes. No install, upload, signing or publishing is initiated by the IDE itself.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Run recipe") { _, _ ->
                 if (activeTaskName != null || (activeFile != null && editor.text.toString() != savedText)) {
                     Toast.makeText(this, "Project state changed; review the recipe again.", Toast.LENGTH_SHORT).show()
                 } else {
                     val latest = readWorkflowRecipes().firstOrNull { it.id == recipe.id }
-                    if (latest == null || latest.name != recipe.name || latest.steps != recipe.steps || latest.reviewBetweenSteps != recipe.reviewBetweenSteps) {
-                        Toast.makeText(this, "Recipe changed. Review the updated plan.", Toast.LENGTH_LONG).show()
+                    if (latest == null || reviewWorkflowPlan(latest) != plan) {
+                        Toast.makeText(this, "Recipe or observed workspace state changed. Review the updated plan.", Toast.LENGTH_LONG).show()
                         return@setPositiveButton
                     }
                     acknowledgeWorkflowReview(recipe.id)
@@ -6338,12 +6357,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }
     }
 
-    private fun taskCommand(task: String): String = when (task) {
-        "bundle" -> "clydevibe-android bundle ."
-        "build" -> "if command -v clydevibe-test >/dev/null 2>&1; then clydevibe-test build; elif [ -x ./gradlew ]; then ./gradlew assembleDebug; elif [ -f package.json ]; then npm run build; elif [ -f Cargo.toml ]; then cargo build; elif [ -f go.mod ]; then go build ./...; elif [ -f CMakeLists.txt ]; then cmake -S . -B build && cmake --build build; else echo 'No supported build target detected'; exit 2; fi"
-        "test" -> "if command -v clydevibe-test >/dev/null 2>&1; then clydevibe-test test; elif [ -x ./gradlew ]; then ./gradlew test; elif [ -f package.json ]; then npm test; elif [ -f pyproject.toml ] || [ -d tests ]; then python -m pytest; elif [ -f Cargo.toml ]; then cargo test; elif [ -f go.mod ]; then go test ./...; else echo 'No supported test target detected'; exit 2; fi"
-        else -> "echo 'Unknown IDE task'; exit 2"
-    }
+    private fun taskCommand(task: String): String = WorkflowRecipePreview.command(task)
 
     private fun appendTo(view: TextView?, text: String) {
         view ?: return

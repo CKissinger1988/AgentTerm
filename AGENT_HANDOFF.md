@@ -127,7 +127,7 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: owner-reviewed one-shot work windows and deadlines
 
-- PR #386, branch feature/task-work-windows follows #385; exact head 08359dffb6dcb5d9dc7b0f83f27f062a2a631a02, CI 53163153554 in progress. Claim: TaskWorkWindow.kt, TaskInbox.kt, MainActivity.kt, focused tests, roadmap and this handoff.
+- PR #386, branch feature/task-work-windows follows #385; exact head 08359dffb6dcb5d9dc7b0f83f27f062a2a631a02, CI 53163153554 passed, merged 599eeb8a2e2ccaf877e056671dfcb1232b621986 with exact tree 052741d68100f5d69ddef6d5ff73d400c0bca6f3 verified on main. Released claim: TaskWorkWindow.kt, TaskInbox.kt, MainActivity.kt, focused tests, roadmap and this handoff.
 - Queued tasks support optional inclusive earliest and exclusive latest preparation times, and a separate deadline. Input uses explicit ISO date/time and offset, persists epoch instants, and displays current timezone offset. Queue shows next eligible time, closed windows, conservative deadline risk and stale metadata (24 hours). No deadlines or priorities inferred.
 - Preparation and retry gates check the exact reviewed timing, dependency set, task, destination and current clock before any PTY paste. Outside-window preparation requires a bounded nonsecret owner reason, retained against the exact attempt and prior condition. Changed status or clock rollback refuses preparation; stale metadata must be explicitly reviewed. No automatic execution, interruption or background schedule is claimed.
 - Deterministic tests cover timezone changes, inclusive/exclusive boundaries, invalid input, clock rollback, stale review, deadline risk, exact override, migration and retry. Diff check passed; exact Android CI required. Recurring windows, automatic pause of active agents, notifications and device verification remain required.
@@ -154,10 +154,17 @@ One agent at a time. Preserve all existing functionality and complete every mand
 
 ## Roadmap implementation: owner-selected regression watch
 
-- Branch feature/regression-watch follows #389. Claim: TaskRegressionWatch.kt, ProjectIdeActivity.kt, regression tests, roadmap and this handoff.
+- PR #390, branch feature/regression-watch follows #389; exact head a333b1116c388f2db1ec30a88c1273b3bdf9eed4, CI 53163950231 in progress. Claim: TaskRegressionWatch.kt, ProjectIdeActivity.kt, regression tests, roadmap and this handoff.
 - Regression watch in the build/test panel explicitly selects, replaces or clears one private baseline per project and known task type. Exact retained run evidence and nonsecret result metadata are re-read at confirmation; stored references survive eight-run history pruning and contain no logs. New IDE runs record the exact invoked command fingerprint, not the command itself.
 - Compares latest newer same-project/same-task retained run against baseline and reports observed regression warning, recovery, same category or inconclusive. Shows elapsed difference, command fingerprint comparison and retained before/after Android resource readings. Does not attribute cause, establish equal tool versions, execute anything or claim continuous background monitoring.
 - Deterministic tests cover same project/task and chronology, status transitions, unknown/changed command and strict baseline persistence. Diff check passed; exact CI required. Continuous notification, richer environment fingerprint and Galaxy acceptance remain open.
+
+## Roadmap implementation: workflow recipe dry run
+
+- Branch feature/workflow-dry-run follows #390. Claim: WorkflowRecipePreview.kt, ProjectIdeActivity.kt, focused dry-run tests, roadmap and this handoff.
+- Separate no-execution preview in existing workflow recipes displays exact runner wrapper commands, ordered approvals, current project, busy/dirty states, no AI provider dispatch, and bounded known manifest/directory presence observations. Never reads script contents or executes commands. Explicitly identifies indirect tool, file, network and script effects as unknown.
+- Manual recipe launch reviews the same preview and rejects changed recipe or observed file presence/state before execution. Existing wrapper command strings moved unchanged to the shared preview object; arming and subsequent execution policies preserved. No claim of atomic project state or exhaustive write prediction.
+- Focused fixture tests cover exact wrappers, approval gates, no script execution or modification, linked candidate path refusal and changed observed presence. Diff check passed; exact Android CI required. General automation/agent plans, predicted writes and change budgets remain required.
 
 ## Handoff procedure
 
