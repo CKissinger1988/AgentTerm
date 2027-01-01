@@ -40,6 +40,9 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 - Advisory peer review for a checked failed-run diagnosis prompt to a separate running agent selected by the user, with receipt bound to the task name, run `startedAt`, exit code, and SHA-256 of the exact secret-redacted diagnosis prompt. The single-line handoff includes the JSON-escaped diagnosis prompt, does not send Enter, and does not apply a patch or claim reviewer origin. Peer review of a checked diagnosis prompt is advisory.
 
 **Remaining:** independent review of other agent workflows remains; richer process-level activity evidence; and review evidence that proves reviewer origin rather than only captured terminal text.
+**Implemented next slice:** the metadata-only agent activity journal also records the local PTY child process id, whether that child was still observed running, and when available the Linux `/proc/<pid>/stat` start-time ticks for that same observed child (clock ticks after boot, not wall-clock time). Legacy journal rows without those fields still load. The timeline shows the process id, running state, and start ticks when present, and states that these are local PTY observations. The journal still does not store commands, terminal output, task text, or workspace names. A recorded process id or start ticks does not prove the agent processed a task or completed work.
+
+**Remaining:** independent review across other agent workflows, further process-level activity evidence beyond the recorded PTY process id, observed running state, and optional `/proc` start-time ticks, and review evidence that proves reviewer origin rather than only captured terminal text.
 
 ### Phase 2 — Persistent terminal workspaces
 **Partially implemented**

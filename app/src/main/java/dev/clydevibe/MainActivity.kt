@@ -3647,7 +3647,7 @@ jobs:
                 events, kinds.getOrNull(kindFilter.selectedItemPosition - 1),
                 types.getOrNull(typeFilter.selectedItemPosition - 1), identity.text.toString(),
             )
-            count.text = "${filtered.size} of ${events.size} events · live"
+            count.text = "${filtered.size} of ${events.size} events · live · PID, running state, and start ticks are local PTY observations, not agent progress"
             view.text = buildString {
                 if (events.isEmpty()) appendLine("No agent activity recorded yet.")
                 else if (filtered.isEmpty()) appendLine("No events match these filters.")
@@ -3659,6 +3659,9 @@ jobs:
                     event.taskState?.let { append(" · ${it.displayLabel}") }
                     event.exitCode?.let { append(" · exit $it") }
                     event.runtimeMs?.let { append(" · ${it / 1000}s elapsed") }
+                    event.processId?.let { append(" · pid $it") }
+                    event.processRunning?.let { append(if (it) " · process running" else " · process ended") }
+                    event.processStartTicks?.let { append(" · start ticks $it") }
                     appendLine()
                     appendLine()
                 }
