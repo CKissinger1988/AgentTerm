@@ -588,6 +588,7 @@ class EnvironmentWorkbenchActivity : Activity() {
     }
 
     private fun showRemotePreviewSearch(preview: RemoteReadBrowser.Preview) {
+        if (isFinishing || isDestroyed) return
         val input = EditText(this).apply {
             hint = "Find text"
             setSingleLine()
@@ -610,6 +611,7 @@ class EnvironmentWorkbenchActivity : Activity() {
                     Toast.makeText(this, it.message ?: "Preview search failed.", Toast.LENGTH_LONG).show()
                     return@setOnClickListener
                 }
+                if (isFinishing || isDestroyed) return@setOnClickListener
                 dialog.dismiss()
                 showRemotePreviewSearchResults(result)
             }

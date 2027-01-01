@@ -111,6 +111,13 @@ class RemoteReadBrowserTest {
         val caseSensitive = RemoteReadBrowser.searchPreview(preview, "line").getOrThrow()
         assertTrue(caseSensitive.matches.isEmpty())
         assertEquals("Two LINE", result.matches[1].excerpt)
+        val overlapping = RemoteReadBrowser.searchPreview(RemoteReadBrowser.Preview("aaa", false), "aa").getOrThrow()
+        assertEquals(1, overlapping.matches.size)
+        val longLine = "a".repeat(140) + "NEEDLE" + "b".repeat(20)
+        val longMatch = RemoteReadBrowser.searchPreview(RemoteReadBrowser.Preview(longLine, false), "NEEDLE").getOrThrow()
+        assertEquals(1, longMatch.matches.single().line)
+        assertTrue(longMatch.matches.single().excerpt.contains("NEEDLE"))
+        assertTrue(longMatch.matches.single().excerpt.length <= RemoteReadBrowser.MAX_PREVIEW_SEARCH_EXCERPT)
     }
 
     @Test fun previewSearchCapsMatchesAndNotesTruncatedPreview() {

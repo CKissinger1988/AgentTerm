@@ -48,7 +48,7 @@ internal object RemoteReadBrowser {
             if (found < 0) break
             total++
             if (matches.size < MAX_PREVIEW_SEARCH_MATCHES) {
-                matches += PreviewSearchMatch(lineNumberAt(text, found), matchExcerpt(text, found))
+                matches += PreviewSearchMatch(lineNumberAt(text, found), matchExcerpt(text, found, needle.length))
             }
             index = found + needle.length
         }
@@ -67,11 +67,30 @@ internal object RemoteReadBrowser {
 
     private fun lineNumberAt(text: String, index: Int): Int = text.take(index).count { it == '\n' } + 1
 
-    private fun matchExcerpt(text: String, start: Int): String {
+    private fun matchExcerpt(text: String, start: Int, length: Int): String {
         val lineStart = text.lastIndexOf('\n', startIndex = start - 1).let { if (it < 0) 0 else it + 1 }
         val lineEnd = text.indexOf('\n', start).let { if (it < 0) text.length else it }
-        val line = text.substring(lineStart, lineEnd)
-        return if (line.length <= MAX_PREVIEW_SEARCH_EXCERPT) line else line.take(MAX_PREVIEW_SEARCH_EXCERPT - 1) + "…"
+        val line = text.substring(lineStart, lineEnd).trimEnd('\r')
+        if (line.length <= MAX_PREVIEW_SEARCH_EXCERPT) return line
+        val matchStart = (start - lineStart).coerceIn(0, line.length)
+        val matchEnd = (matchStart + length).coerceAtMost(line.length)
+        val lead = if (matchStart > 0) 1 else 0
+        val trail = if (matchEnd < line.length) 1 else 0
+        val budget = (MAX_PREVIEW_SEARCH_EXCERPT - lead - trail).coerceAtLeast(matchEnd - matchStart)
+        var from = matchStart
+        var to = matchEnd
+        var spare = budget - (to - from)
+        val left = minOf(spare / 2, from)
+        from -= left
+        spare -= left
+        to = (to + spare).coerceAtMost(line.length)
+        spare = budget - (to - from)
+        if (spare > 0) from = (from - spare).coerceAtLeast(0)
+        return buildString {
+            if (from > 0) append('…')
+            append(line.substring(from, to))
+            if (to < line.length) append('…')
+        }
     }
 
     /** Manifest hints only; the user reviews the command and explicitly runs it. */
