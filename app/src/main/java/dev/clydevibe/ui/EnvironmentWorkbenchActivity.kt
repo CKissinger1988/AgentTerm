@@ -419,13 +419,6 @@ class EnvironmentWorkbenchActivity : Activity() {
                     val result = RemoteReadBrowser.preview(captured.toString())
                     val preview = result.getOrNull()
                     if (preview != null) {
-                        val viewer = TextView(this@EnvironmentWorkbenchActivity).apply {
-                            text = preview.text + if (preview.truncated) "\n\n[Preview truncated]" else ""
-                            typeface = android.graphics.Typeface.MONOSPACE
-                            textSize = 12f
-                            setTextIsSelectable(true)
-                            setPadding(dp(10), dp(10), dp(10), dp(10))
-                        }
                         val panel = LinearLayout(this@EnvironmentWorkbenchActivity).apply {
                             orientation = LinearLayout.VERTICAL
                             setPadding(dp(8), dp(4), dp(8), dp(4))
@@ -440,12 +433,56 @@ class EnvironmentWorkbenchActivity : Activity() {
                             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                         }
                         findRow.addView(findHint)
-                        findRow.addView(action("Find…") { showRemotePreviewSearch(preview) },
-                            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-                        findRow.addView(action("Line…") { showRemotePreviewLineJump(preview) },
-                            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                        findRow.addView(action("Find…") {
+                            if (isFinishing || isDestroyed) return@action
+                            showRemotePreviewSearch(preview)
+                        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                        findRow.addView(action("Line…") {
+                            if (isFinishing || isDestroyed) return@action
+                            showRemotePreviewLineJump(preview)
+                        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
                         panel.addView(findRow)
-                        panel.addView(ScrollView(this@EnvironmentWorkbenchActivity).apply { addView(viewer) },
+                        RemoteReadBrowser.previewLineNumbersNotice(preview.truncated)?.let { notice ->
+                            panel.addView(TextView(this@EnvironmentWorkbenchActivity).apply {
+                                text = notice
+                                textSize = 11f
+                            })
+                        }
+                        val gutter = TextView(this@EnvironmentWorkbenchActivity).apply {
+                            text = RemoteReadBrowser.formatPreviewLineNumbers(preview.text)
+                            typeface = android.graphics.Typeface.MONOSPACE
+                            textSize = 12f
+                            gravity = Gravity.TOP or Gravity.END
+                            setTextColor(0xff66788c.toInt())
+                            setHorizontallyScrolling(true)
+                            setPadding(dp(6), dp(10), dp(4), dp(10))
+                        }
+                        val viewer = TextView(this@EnvironmentWorkbenchActivity).apply {
+                            text = preview.text
+                            typeface = android.graphics.Typeface.MONOSPACE
+                            textSize = 12f
+                            setTextIsSelectable(true)
+                            setHorizontallyScrolling(true)
+                            setPadding(dp(4), dp(10), dp(10), dp(10))
+                        }
+                        val bodyRow = LinearLayout(this@EnvironmentWorkbenchActivity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            addView(gutter, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                            addView(viewer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                        }
+                        val scrollBody = LinearLayout(this@EnvironmentWorkbenchActivity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            addView(bodyRow)
+                            if (preview.truncated) {
+                                addView(TextView(this@EnvironmentWorkbenchActivity).apply {
+                                    text = RemoteReadBrowser.PREVIEW_TRUNCATED_LABEL
+                                    typeface = android.graphics.Typeface.MONOSPACE
+                                    textSize = 12f
+                                    setPadding(dp(10), dp(8), dp(10), dp(10))
+                                })
+                            }
+                        }
+                        panel.addView(ScrollView(this@EnvironmentWorkbenchActivity).apply { addView(scrollBody) },
                             LinearLayout.LayoutParams(-1, minOf(dp(480), (resources.displayMetrics.heightPixels * 0.55f).toInt()).coerceAtLeast(dp(120))))
                         val builder = AlertDialog.Builder(this@EnvironmentWorkbenchActivity)
                             .setTitle(segments.last())

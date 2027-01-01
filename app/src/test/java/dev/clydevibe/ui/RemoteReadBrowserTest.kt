@@ -153,6 +153,21 @@ class RemoteReadBrowserTest {
         assertNotNull(RemoteReadBrowser.previewLineJumpInputError("2", RemoteReadBrowser.Preview("solo\n", false)))
     }
 
+    @Test fun previewLineNumberFormattingCoversDisplayedText() {
+        assertEquals("", RemoteReadBrowser.formatPreviewLineNumbers(""))
+        assertEquals("1", RemoteReadBrowser.formatPreviewLineNumbers("solo"))
+        assertEquals("1", RemoteReadBrowser.formatPreviewLineNumbers("solo\n"))
+        assertEquals("1\n2\n3", RemoteReadBrowser.formatPreviewLineNumbers("a\n\nb"))
+    }
+
+    @Test fun previewLineNumbersNoticeNotesTruncatedPrefix() {
+        assertNull(RemoteReadBrowser.previewLineNumbersNotice(false))
+        val notice = RemoteReadBrowser.previewLineNumbersNotice(true)
+        assertNotNull(notice)
+        assertTrue(notice!!.contains("shown preview prefix"))
+        assertEquals(RemoteReadBrowser.PREVIEW_TRUNCATED_LABEL, "[Preview truncated]")
+    }
+
     @Test fun previewLineJumpNotesTruncatedPreview() {
         val truncated = RemoteReadBrowser.Preview("alpha\nbeta", true)
         val result = RemoteReadBrowser.jumpToPreviewLine(truncated, "2").getOrThrow()

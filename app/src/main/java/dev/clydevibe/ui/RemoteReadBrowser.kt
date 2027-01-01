@@ -66,11 +66,23 @@ internal object RemoteReadBrowser {
         }
     }
 
+    const val PREVIEW_TRUNCATED_LABEL = "[Preview truncated]"
+
     /** Line count for preview text; a trailing newline does not add an extra line. */
     fun previewLineCount(text: String): Int = when {
         text.isEmpty() -> 0
         else -> text.count { it == '\n' } + 1 - if (text.endsWith('\n')) 1 else 0
     }
+
+    /** 1-based line labels for display beside preview text only; empty when the preview has no lines. */
+    fun formatPreviewLineNumbers(text: String): String {
+        val count = previewLineCount(text)
+        return if (count == 0) "" else (1..count).joinToString("\n")
+    }
+
+    /** Notice when displayed line numbers do not cover the whole remote file. */
+    fun previewLineNumbersNotice(truncated: Boolean): String? =
+        if (truncated) "Line numbers cover only the shown preview prefix, not the whole remote file." else null
 
     /** Rejects blank, non-digit, zero, leading-zero, or out-of-range line jump input. */
     fun previewLineJumpInputError(input: String, preview: Preview): String? = when {

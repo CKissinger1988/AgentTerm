@@ -279,6 +279,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Bounded jump to one 1-based line in an already loaded remote UTF-8 text preview via **Line…** in the preview body. The jump is local to the displayed preview, accepts only a positive decimal line number within the shown line count (a trailing newline does not add a line), shows that line with a bounded excerpt, and notes when the preview was truncated. It does not SSH, fetch more bytes, edit, retrieve, or save the remote file, and does not navigate the whole remote file.
 
+- Display-only 1-based line numbers beside an already loaded remote UTF-8 text preview. Line numbering uses the same preview line-count rule as search and line jump (a trailing newline does not add a line; empty preview has no lines). The `[Preview truncated]` notice is shown separately and is not numbered. Truncated previews note that line numbers cover only the shown prefix. **Find…** and **Line…** continue to use the raw preview text. Selection and copy use the preview body without rewriting searchable content. This does not SSH, fetch more bytes, edit, retrieve, or save the remote file, and does not navigate the whole remote file.
+
 **Remaining:** broader recipe portability/reconnect workflows, artifact provenance and broader remote editor capabilities; live-network acceptance requires an authorized SSH host.
 
 ### Phase 10 — Voice coding and “Hey Clyde”
