@@ -212,8 +212,13 @@ class EnvironmentWorkbenchActivity : Activity() {
         pullActions.addView(action("Apply pull") { runRemoteSync(readRemoteProfile(), RemoteSyncDirection.PULL, preview = false) },
             LinearLayout.LayoutParams(0, dp(38), 1f))
         remoteControls.addView(pullActions)
-        remoteControls.addView(action("Verify signed artifact…") { showSignedArtifactVerification() },
-            LinearLayout.LayoutParams(-1, dp(38)))
+        remoteControls.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(action("Verify signed artifact…") { showSignedArtifactVerification() },
+                LinearLayout.LayoutParams(0, dp(38), 1f))
+            addView(action("Retained proofs…") { showRetainedSignedProofs() },
+                LinearLayout.LayoutParams(0, dp(38), 1f))
+        })
         output = TextView(this).apply {
             text = "Inspect installed tools or choose a toolchain pack. Installs use a separate persistent Linux terminal."
             textSize = 12f
@@ -1330,7 +1335,55 @@ class EnvironmentWorkbenchActivity : Activity() {
         })
     }
 
-    private fun showSignedArtifactVerification() {
+    private fun signedProofKey(root: File): String = RemoteTaskRecipePolicy.projectBinding(root.path)
+
+    private fun readSignedProofs(root: File): List<SignedArtifactProofStore.Proof>? = runCatching {
+        SignedArtifactProofStore.read(getSharedPreferences("remote_signed_artifact_proofs", MODE_PRIVATE)
+            .getString(signedProofKey(root), null))
+    }.getOrNull()
+
+    private fun writeSignedProofs(root: File, proofs: List<SignedArtifactProofStore.Proof>): Boolean = runCatching {
+        require(root == projectRoot && RemoteArtifactTransfer.projectCurrent(root))
+        getSharedPreferences("remote_signed_artifact_proofs", MODE_PRIVATE).edit()
+            .putString(signedProofKey(root), SignedArtifactProofStore.encode(proofs)).commit()
+    }.getOrDefault(false)
+
+    private fun showRetainedSignedProofs() {
+        val root = projectRoot
+        val proofs = readSignedProofs(root)
+        if (proofs == null) {
+            Toast.makeText(this, "Proof storage is invalid; it was not changed.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (proofs.isEmpty()) {
+            Toast.makeText(this, "No retained signed proofs.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Retained signed proofs (not current trust)")
+            .setItems(proofs.map { "${it.localName} · ${it.buildReference}" }.toTypedArray()) { _, index ->
+                val proof = proofs[index]
+                AlertDialog.Builder(this).setTitle(proof.localName)
+                    .setMessage("Signed path: ${proof.relativePath}\nBuild: ${proof.buildReference}\nPreviously observed size: ${proof.observedSize} bytes\nPreviously observed SHA-256: ${proof.observedSha256}\nPreviously supplied fingerprint: ${proof.observedFingerprint}\n\nReverify against the current local bytes and an independently trusted fingerprint. The stored fingerprint is not used automatically.")
+                    .setNegativeButton("Back", null)
+                    .setNeutralButton("Remove…") { _, _ ->
+                        AlertDialog.Builder(this).setTitle("Remove retained proof?")
+                            .setMessage("Only this local proof record is removed; the artifact is unchanged.")
+                            .setNegativeButton("Cancel", null).setPositiveButton("Remove") { _, _ ->
+                                val current = readSignedProofs(root)
+                                if (current != null && current == proofs && writeSignedProofs(root, current.filterNot { it == proof }))
+                                    Toast.makeText(this, "Proof removed.", Toast.LENGTH_SHORT).show()
+                                else Toast.makeText(this, "Proof storage changed or could not be saved.", Toast.LENGTH_LONG).show()
+                            }.show()
+                    }
+                    .setPositiveButton("Reverify") { _, _ ->
+                        if (root == projectRoot && RemoteArtifactTransfer.projectCurrent(root) && readSignedProofs(root) == proofs)
+                            showSignedArtifactVerification(proof)
+                        else Toast.makeText(this, "Project or proof storage changed.", Toast.LENGTH_LONG).show()
+                    }.show()
+            }.setNegativeButton("Close", null).show()
+    }
+
+    private fun showSignedArtifactVerification(previous: SignedArtifactProofStore.Proof? = null) {
         val fields = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(6), dp(12), dp(6))
@@ -1349,6 +1402,14 @@ class EnvironmentWorkbenchActivity : Activity() {
         val fingerprint = field("Trusted key SHA-256 (lowercase hex)", 64)
         val key = field("RSA public key (base64 DER SPKI)", 4096, true)
         val signature = field("Detached signature (base64)", 1024, true)
+        previous?.let {
+            name.setText(it.localName)
+            path.setText(it.relativePath)
+            build.setText(it.buildReference)
+            key.setText(it.publicKey)
+            signature.setText(it.signature)
+            // The owner must supply the independently trusted fingerprint again.
+        }
         val dialog = AlertDialog.Builder(this).setTitle("Verify signed artifact")
             .setMessage("Verify a builder's ClydeVibe-artifact-v1 statement using an independently trusted public-key fingerprint. The local file is read from this project's remote-artifacts folder. Nothing is executed or transferred. Use a fingerprint obtained separately from the artifact and signature.")
             .setView(ScrollView(this).apply { addView(fields) })
@@ -1368,11 +1429,11 @@ class EnvironmentWorkbenchActivity : Activity() {
                         val observation = RemoteSignedArtifact.observe(root, local)
                         val statement = RemoteSignedArtifact.statement(observation, relative, reference)
                         val verified = RemoteSignedArtifact.verify(statement, publicKey, trusted, detached)
-                        verified to statement.toString(Charsets.UTF_8)
+                        Triple(verified, statement.toString(Charsets.UTF_8), observation)
                     }
                     runOnUiThread {
                         if (isFinishing || isDestroyed) return@runOnUiThread
-                        result.fold(onSuccess = { (verified, statement) ->
+                        result.fold(onSuccess = { (verified, statement, observation) ->
                             val report = TextView(this).apply {
                                 text = "Local file: $local\nSigner key SHA-256: $trusted\n\n$statement\n" +
                                     if (verified) "The supplied signature matches this observed file and statement under the independently supplied key fingerprint. This authenticates the signer's assertion, not how the build occurred or whether the artifact is safe."
@@ -1381,9 +1442,24 @@ class EnvironmentWorkbenchActivity : Activity() {
                                 typeface = Typeface.MONOSPACE
                                 setPadding(dp(12), dp(10), dp(12), dp(10))
                             }
-                            AlertDialog.Builder(this).setTitle(if (verified) "Signature verified" else "Signature mismatch")
+                            val resultDialog = AlertDialog.Builder(this).setTitle(if (verified) "Signature verified" else "Signature mismatch")
                                 .setView(ScrollView(this).apply { addView(report) })
-                                .setPositiveButton("Close", null).show()
+                                .setNegativeButton("Close", null)
+                            if (verified) resultDialog.setPositiveButton("Retain proof…") { _, _ ->
+                                val proof = SignedArtifactProofStore.Proof(local, relative, reference,
+                                    publicKey.filterNot { it in " \r\n\t" }, detached.filterNot { it in " \r\n\t" }, trusted,
+                                    observation.size, observation.sha256)
+                                AlertDialog.Builder(this).setTitle("Retain signed proof?")
+                                    .setMessage("Save the public key, signature, signed path and build reference in this project's local app settings. The supplied fingerprint is retained for reference only. Future verification requires an independent trusted fingerprint and fresh artifact digest.")
+                                    .setNegativeButton("Cancel", null).setPositiveButton("Retain") { _, _ ->
+                                        val current = readSignedProofs(root)
+                                        val next = current?.let { SignedArtifactProofStore.append(it, proof) }
+                                        if (next != null && writeSignedProofs(root, next))
+                                            Toast.makeText(this, "Signed proof retained.", Toast.LENGTH_SHORT).show()
+                                        else Toast.makeText(this, "Proof could not be retained. Remove an existing record if the limit is reached.", Toast.LENGTH_LONG).show()
+                                    }.show()
+                            }
+                            resultDialog.show()
                         }, onFailure = {
                             AlertDialog.Builder(this).setTitle("Verification failed")
                                 .setMessage("The file, statement, key or signature could not be validated. Check the input and independently trusted fingerprint.")
