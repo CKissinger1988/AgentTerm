@@ -11,7 +11,7 @@ ClydeVibe MCP notes:
 - OpenCode: add MCP servers to opencode.json under the mcp object.
 - Codex: use codex mcp add NAME -- COMMAND ARG... or [mcp_servers.NAME] in ~/.codex/config.toml.
 - Grok: use grok mcp add NAME -- COMMAND ARG... User configuration is stored in ~/.grok/config.toml.
-- Freebuff: can load repository mcp.json and .agents files. Use freebuff --trust-agents to skip that prompt.
+- Freebuff: can load repository mcp.json and .agents files. Review repository instructions and MCP permissions before granting trust.
 - Node servers can run with npx; Python servers can run with /opt/clydevibe/mcp/bin/uvx.
 - Store credentials in environment variables; never commit tokens.
 - Review server code and permissions before enabling tools.

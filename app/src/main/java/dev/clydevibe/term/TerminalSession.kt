@@ -90,6 +90,9 @@ class TerminalSession(
     val isRunning: Boolean get() = exitCode == null && pid > 0
     /** Local PTY child id. Zero means no child was started. This is not a command or output record. */
     val observedProcessId: Int get() = pid
+    /** Captured before the child can be reaped; a reused PID must never change this identity. */
+    @Volatile var observedProcessStartTicks: Long? = null
+        private set
 
     /** Spawns the process. Returns false if the PTY or native runtime is unavailable. */
     fun start(): Boolean {
@@ -117,6 +120,7 @@ class TerminalSession(
 
         fd = master
         pid = pidOut[0]
+        observedProcessStartTicks = ProcStatStartTicks.readForPid(pid)
         startedAtMs = System.currentTimeMillis()
         lastOutputAtMs = 0L
         lastPtyWriteAtMs = 0L

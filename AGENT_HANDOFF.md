@@ -1,47 +1,24 @@
 # ClydeVibe agent handoff
 
-## Current owner direction
+Updated 2027-01-01 (Codex takeover from OpenCode)
 
-OpenCode is the temporary sole agent. Use one agent at a time; do not delegate or spawn agents unless the owner explicitly asks. DeX and lab-build workflows are not in use. Follow repository build instructions and do not perform device work unless requested.
+## Owner direction
 
-## Workspace and Git
+One agent at a time. Preserve all existing functionality and complete every mandatory roadmap item in docs/DEVELOPMENT_EXPANSION_ROADMAP.md. No DeX or physical-device work unless explicitly requested. All builds remain Alpha until stable signing and owner-run acceptance. Continue uninterrupted through consolidation, comprehensive audit, repairs, and unfinished implementation. Keep provider actions, task execution and review owner-controlled.
 
-- Intended project workspace: `~/ClydeVibe` (local `main` = `7dc0dce1`, 53 commits behind `origin/main` at `a635105a`). It has substantial modified/untracked local provider work (25 paths) and was **preserved** (no reset/clean/overwrite).
-- Clean integration worktree: `~/ClydeVibe-OpenCode` on `codex/provider-handoff-alpha` (this handoff consolidation commit is on that branch). PR #366 targets `main`.
-- Archive preserved: `archive/clydevibe-working-snapshot-20270101` (`c577164e`).
-- Dirty `~/ClydeVibe` tracked changes overlap PR #366 but are an older/divergent variant (notably `TerminalService`/`RootfsConfigurator`/`MainActivity`/handoff docs differ; local also contains stale `docs/OPENCODE_HANDOFF.md` and lacks PR #366 files such as `.github/SECURITY.md`, `AgentTaskIdentity`, `ProviderFailoverState`, `TerminalSession`). Do not overwrite `~/ClydeVibe`; use PR #366 as the reviewable integration branch.
+## Verified consolidation
 
-## PR / CI status (refreshed 2027-01-01)
+- OpenCode's PR #366 was merged before takeover (main merge 4eb7a60). Its prior local working copy remains preserved in archive/clydevibe-working-snapshot-20270101 (c577164e2a7a95d2d844460c58ce42a37ec5c52a); do not reset the original CLI workspace. Codex fetched it for comparison. Archive provider order matches main; main contains strengthened failover checkpoint redaction/policy/state, and includes the archive's execute-only-directory SSH traversal fix.
+- Before consolidation main was 95a6b4cf53186ef52fbe418159a54b2a8a1663a4. PR #367 integration/unify exact tested head d71a9321aad833a49c477851e64ec9ecf79ad454 passed Android CI run 53100108959. Merged with history as d77780c0822538289af93679b2a07d5936eaab7d. Local fetch verified identical tree 37196c4a0920d6d4605a4afbd59738f28ad6d8c2, including all 93 previously open stacked PR heads. A fresh direct PR inventory found 12 closed and 82 open out of the 94 initially listed (including #367). All 82 remaining exact heads were confirmed ancestors of merged main. GitHub prevents retargeting stacked PRs (422 on #268); All 82 redundant stacked PRs were closed with their exact ancestry and combined CI evidence, retaining source branches; each update returned the expected head and closed state. Do not duplicate integration.
+- Local shell helper suite passed, 11 Python RFB probe tests passed, and git diff --check passed on the tested integration tree. Fresh local Gradle/Android SDK unavailable in this executor; exact remote Android CI passed. Main push CI must be checked separately. No physical-device, live provider, SSH, vehicle or stable release acceptance is claimed.
 
-- PR #366 https://github.com/CKissinger1988/ClydeVibe/pull/366 (open, base `main`, head `35efb4108637139b5a110c2a617b92d01032d0be`): Android CI `build-and-test` **SUCCESS** (https://github.com/CKissinger1988/ClydeVibe/actions/runs/53092875354/job/164408237300), CodeRabbit neutral. Merge state CLEAN. Earlier heads also green: `6fdb3f48` CI https://github.com/CKissinger1988/ClydeVibe/actions/runs/53092189571/job/164406025455, `b9d97224` CI https://github.com/CKissinger1988/ClydeVibe/actions/runs/53087264950/job/164390513765. Ready to merge after final confirmation of required checks.
-- Open PR inventory: **103** open PRs (all CLEAN, none draft). 102 show latest `build-and-test` SUCCESS; #332 has a cancelled build-and-test run plus a SUCCESS run (https://github.com/CKissinger1988/ClydeVibe/actions/runs/53059993756/job/164302409566) — confirm required-check policy before merge.
+## Audit in progress and active file claim
 
-## Dependency / merge order (required before merging stacks)
-
-Main-based roots: #251, #258, #260, #261, #267, #280, #344, #345, #346, #347, #348, #349, #350, #351, #352, #353, #354, #366.
-
-Stacked chains (merge root first, then retarget next to `main`, confirm CI, repeat):
-- #258 → #268 → #269 → #270 → #273 → #274 → #275 → #276 → #278 → #279 → #282 → #283 → #284 → #285 → #286 → #287 → #288 → #289 → #290 → #293 → #294 → #297 → #299 → #300 → #301 → #302 → #303 → #304 → #305 → #306 → #307 → #308 → #309 → #310 → #311 → #312 → #313 → #314 → #315 → #316 → #317 → #318 → #319 → #320 → #321 → #322 → #323 → #324 → #325 → #326 → #327 → #328 → #329 → #330 → #331 → #335 → #336 → #338 → #339 → #340 → #341 → #342 → #343
-- #260 → #271 → #281 → #291 → #332 → #333 → #334
-- #261 → #262 → #264 → #265 → #266 → #277 → #292 → #295 → #296 → #298 → #337
-- #345 → #360
-- #351 → #363
-- #352 → #358
-- #353 → #355 → #357 → #362 → #365
-
-## Blockers / next safe step
-
-- **PR #366 ready (CI green):** head `35efb410` build-and-test SUCCESS (run 53092875354). Not merged in this pass because the user asked to continue consolidation/record blockers; merge can proceed once confirmed.
-- **Blocked (operational/volume):** 103 open PRs require dependency-ordered merges/retargets and per-PR required-check confirmation. No merges were executed in this pass to avoid bypassing required checks or force-pushing; perform merges only after confirming required CI and resolving any conflicts.
-- **#332:** cancelled build-and-test run exists alongside a successful run; verify required check before merging.
-- Next safe step: once #366 CI is green, merge #366; then merge main-based ready PRs, then process each stack in order (merge/retarget/confirm CI). After each merge batch, refresh open PR list and record merged PRs + final `main` SHA here.
-
-## Work and verification
-
-Continue only unfinished provider work and required roadmap scope. Preserve owner review: quota hints cannot authorize automatic prompt submission or retries. Verify optional provider package provenance and ARM64 compatibility before expanding provisioning. Keep the app Alpha. Prior recorded local evidence is 32 focused tests passed and full JVM suite 532 passed, two skipped, zero failures; those results predate current docs and are not fresh verification. Check CI for the exact commit.
-
-Provider authentication, automatic continuation, and stable signing acceptance are unverified. Do not claim device acceptance. Keep credentials, private screen content, and raw transcripts out of logs and handoffs.
+- Branch fix/consolidation-audit based on d77780c0. Claim: TerminalSession.kt, TerminalService.kt, README.md, clydevibe-mcp.sh, DEVELOPMENT_EXPANSION_ROADMAP.md and this handoff.
+- Found journal start ticks were read again from /proc after the original child could have exited and its PID been reused. Capture once at spawn before the reader/reaper starts, and reuse the original optional ticks for journal events. Correct misleading MCP guidance about skipping Freebuff trust prompts, retain explicit trust review, and consolidate stale duplicate roadmap remaining paragraphs without dropping outstanding work.
+- Focused checks: bash syntax on MCP script, Python probe suite 11 passed, git diff --check passed. Audit branch Android CI still required. No audit or roadmap completion claim.
+- Next: verify fresh open inventory, publish audit fix PR and wait for exact CI, then review every feature stack against baseline and requirements (repair patch safety, lock consistency correctness, provider session lifecycle and trust, workflow evidence, remote editor, UI and update flow). Continue unfinished roadmap; current remaining scope includes broader task causality, independent review evidence, package resolution and mutations, remote recipe portability and provenance, preview source mapping, voice workflow, OBD validated capabilities, release and device acceptance requirements. Do not treat any remaining item as optional.
 
 ## Handoff procedure
 
-Before editing, check `git status`, worktrees, remote state, and active file claims. At completion record exact branch/commit, PR and CI state, changes, checks, limitations, blockers, and next safe action. Continue only unfinished work.
+Before editing, inspect git status, worktrees, remote state, active claims and this document. Record exact branch/commit, PR and CI states, changes, checks, limitations and next action at each milestone. Never store credentials, private screen content or raw transcripts. Quota hints cannot authorize automatic prompt submission or retries. Verify optional provider package provenance and ARM64 compatibility before expanding provisioning.
