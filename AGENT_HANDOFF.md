@@ -324,6 +324,11 @@ One agent at a time. Preserve all existing functionality and complete every mand
 - Branch feature/health-summary records explicitly reviewed handoff failure categories and displays bounded owner-reported provider health with stale and unknown states. No raw failure text is stored. Live provider checks remain required.
 - Delegated focused policy tests included. Android CI required.
 
+## Task templates
+- #421 passed CI 53192728964 and merged as 9a7146c6f1073c7e0c81c931a60db56d51707ef6.
+- Branch feature/task-templates adds reusable inspect, implement, focused test and independent review plans with persisted, owner-approved checkpoints. No step executes automatically. Editing task text resets approvals.
+- Focused tests cover stale approvals, bounds, persistence and reset. Android CI required.
+
 ## Handoff procedure
 
 Before editing, inspect git status, worktrees, remote state, active claims and this document. Record exact branch/commit, PR and CI states, changes, checks, limitations and next action at each milestone. Never store credentials, private screen content or raw transcripts. Quota hints cannot authorize automatic prompt submission or retries. Verify optional provider package provenance and ARM64 compatibility before expanding provisioning.
