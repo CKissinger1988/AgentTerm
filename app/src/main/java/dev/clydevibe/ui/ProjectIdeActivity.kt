@@ -3670,7 +3670,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val candidates = PreviewSourceNavigation.candidates(projectRoot, url)
         if (candidates.isEmpty()) {
             AlertDialog.Builder(this).setTitle("No direct preview source")
-                .setMessage("Only existing local text files and directory index pages can be mapped directly. Dynamic routes, remote URLs, and generated assets may not correspond to one source file.")
+                .setMessage("Only existing local text files, directory index pages, and bounded existing route files can be offered. A numeric or UUID path segment is matched only when exactly one [param] file or directory exists. This does not map rendered preview pixels or a running framework router. Remote URLs and generated assets may not correspond to one source file.")
                 .setNegativeButton("Close", null)
                 .setPositiveButton("Find project source") { _, _ -> showProjectIntelligence() }.show()
             return

@@ -24,6 +24,27 @@ class PreviewSourceNavigationTest {
         assertTrue(PreviewSourceNavigation.candidates(temporary.root, "http://localhost/profile/123").isEmpty())
     }
 
+    @Test fun findsExistingRouteFilesWithoutGuessingAmbiguousParameters() {
+        write("about.html")
+        write("pages/profile/[id].tsx")
+        write("src/app/docs/[slug]/page.tsx")
+        assertEquals(listOf("about.html"), PreviewSourceNavigation.candidates(temporary.root, "http://localhost/about"))
+        assertEquals(listOf("pages/profile/[id].tsx"), PreviewSourceNavigation.candidates(temporary.root, "http://localhost/profile/123"))
+        assertEquals(listOf("src/app/docs/[slug]/page.tsx"),
+            PreviewSourceNavigation.candidates(temporary.root, "http://localhost/docs/550e8400-e29b-41d4-a716-446655440000"))
+        assertTrue(PreviewSourceNavigation.candidates(temporary.root, "http://localhost/profile/name").isEmpty())
+        write("pages/profile/[slug].tsx")
+        assertTrue(PreviewSourceNavigation.candidates(temporary.root, "http://localhost/profile/123").isEmpty())
+        write("pages/profile/123.tsx")
+        assertEquals(listOf("pages/profile/123.tsx"), PreviewSourceNavigation.candidates(temporary.root, "http://localhost/profile/123"))
+    }
+
+    @Test fun refusesDynamicRouteLookupInAnOversizedDirectory() {
+        write("pages/wide/[id].tsx")
+        repeat(401) { write("pages/wide/file$it.txt") }
+        assertTrue(PreviewSourceNavigation.candidates(temporary.root, "http://localhost/wide/123").isEmpty())
+    }
+
     @Test fun findsDeterministicLocalAssetsLinkedByHtml() {
         write("public/index.html")
         write("public/styles/site.css")

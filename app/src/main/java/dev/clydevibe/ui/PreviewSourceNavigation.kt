@@ -5,9 +5,13 @@ import java.io.File
 import java.net.URI
 import java.net.URLDecoder
 
-/** Only deterministic, existing local file candidates; never claim dynamic route source mapping. */
+/** Existing local file and bounded route candidates; never claim rendered preview mapping. */
 internal object PreviewSourceNavigation {
     private val textExtensions = setOf("html", "htm", "css", "js", "jsx", "ts", "tsx", "vue", "svelte", "json", "md", "svg")
+    private val routeExtensions = listOf("tsx", "ts", "jsx", "js")
+    private val routeRoots = listOf(emptyList(), listOf("public"), listOf("pages"), listOf("src", "pages"), listOf("app"), listOf("src", "app"))
+    private val dynamicSegment = Regex("[0-9]{1,18}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+    private val parameterName = Regex("\\[[A-Za-z_][A-Za-z0-9_]{0,40}]")
     private val mappedExtensions = setOf("css", "js", "jsx", "ts", "tsx")
     private val scheme = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
     private val mappingComment = Regex(
@@ -106,8 +110,65 @@ internal object PreviewSourceNavigation {
             choices += "${base}index.html"
             choices += "public/${base}index.html"
         }
-        choices.filter { resolve(root, it) != null }
+        val direct = choices.filter { resolve(root, it) != null }
+        if (direct.isNotEmpty() || leaf.contains('.')) direct
+        else routeCandidates(root, segments)
     }.getOrDefault(emptyList())
+
+    /**
+     * Existing files for an extensionless preview path. A single numeric or UUID segment may match
+     * exactly one `[param]` file or directory. This does not map rendered pages or framework routers.
+     */
+    private fun routeCandidates(root: File, segments: List<String>): List<String> {
+        val exact = routeFiles(root, segments)
+        if (exact.isNotEmpty()) return exact
+        val dynamic = segments.withIndex().filter { (_, segment) -> dynamicSegment.matches(segment) }
+        if (dynamic.size != 1) return emptyList()
+        val index = dynamic.single().index
+        val parent = segments.take(index)
+        val names = linkedSetOf<String>()
+        for (prefix in routeRoots) {
+            val directory = confinedDirectory(root, (prefix + parent).joinToString("/")) ?: continue
+            val children = directory.listFiles() ?: continue
+            if (children.size > 400) return emptyList()
+            children.forEach { child ->
+                if (java.nio.file.Files.isSymbolicLink(child.toPath())) return@forEach
+                val name = child.name
+                val bare = name.substringBeforeLast('.', name)
+                if (parameterName.matches(bare) && (child.isDirectory || child.isFile)) names += bare
+            }
+        }
+        val parameter = names.singleOrNull() ?: return emptyList()
+        return routeFiles(root, segments.toMutableList().also { it[index] = parameter })
+    }
+
+    private fun routeFiles(root: File, segments: List<String>): List<String> {
+        if (segments.isEmpty() || segments.size > 24) return emptyList()
+        val relative = segments.joinToString("/")
+        val choices = linkedSetOf<String>()
+        choices += "$relative.html"
+        choices += "$relative.htm"
+        choices += "public/$relative.html"
+        choices += "public/$relative.htm"
+        choices += "$relative/index.html"
+        choices += "public/$relative/index.html"
+        for (extension in routeExtensions) {
+            choices += "pages/$relative.$extension"
+            choices += "src/pages/$relative.$extension"
+            choices += "app/$relative/page.$extension"
+            choices += "src/app/$relative/page.$extension"
+        }
+        return choices.filter { resolve(root, it) != null }.take(8)
+    }
+
+    private fun confinedDirectory(root: File, relative: String): File? = runCatching {
+        val base = root.canonicalFile
+        val target = if (relative.isEmpty()) base else File(base, relative)
+        if (!target.isDirectory || java.nio.file.Files.isSymbolicLink(target.toPath())) return null
+        val canonical = target.canonicalFile
+        if (canonical != base && !canonical.path.startsWith(base.path + File.separator)) return null
+        canonical
+    }.getOrNull()
 
     /** Existing local text files referenced by an HTML source; ignores remote and unsafe URLs. */
     fun linkedCandidates(root: File, sourceRelative: String, html: String): List<String> {
