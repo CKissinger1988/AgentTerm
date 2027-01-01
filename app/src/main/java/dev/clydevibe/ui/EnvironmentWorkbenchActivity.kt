@@ -908,18 +908,31 @@ class EnvironmentWorkbenchActivity : Activity() {
         val reviewNote = receipt?.let {
             "${it.outcome.label} · ${it.reviewer.kind} session #${it.reviewer.id} · ${it.transport.label} (advisory; does not save or prove reviewer origin)"
         } ?: "No peer review recorded"
+        val comparison = RemoteEditLineReview.compare(before, after)
+        val header = "Host: ${profile.displayName}\nPath: ${editIdentity.remotePath}\n" +
+            "Original SHA-256: ${editIdentity.beforeDigest}\nReplacement SHA-256: ${editIdentity.afterDigest}\n" +
+            "$reviewNote\n\n"
         val report = TextView(this).apply {
             textSize = 12f
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
             setPadding(dp(10), dp(10), dp(10), dp(10))
-            text = "Host: ${profile.displayName}\nPath: ${editIdentity.remotePath}\n" +
-                "Original SHA-256: ${editIdentity.beforeDigest}\nReplacement SHA-256: ${editIdentity.afterDigest}\n" +
-                "$reviewNote\n\nBEFORE\n$before\n\nAFTER\n$after"
+            text = header + "${comparison.removed} removed · ${comparison.added} added\n" + comparison.text
+        }
+        val reviewBody = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(CheckBox(this@EnvironmentWorkbenchActivity).apply {
+                text = "Show complete before and after"
+                setOnCheckedChangeListener { _, checked ->
+                    report.text = if (checked) header + "BEFORE\n$before\n\nAFTER\n$after"
+                    else header + "${comparison.removed} removed · ${comparison.added} added\n" + comparison.text
+                }
+            })
+            addView(report)
         }
         AlertDialog.Builder(this).setTitle("Review remote replacement")
             .setMessage("Requires Python 3 on the SSH host. The original digest and file identity are checked again before atomic replacement. Avoid concurrent edits; saving replaces the entire file. Peer review is advisory and does not save the remote file.")
-            .setView(ScrollView(this).apply { addView(report) })
+            .setView(ScrollView(this).apply { addView(reviewBody) })
             .setNegativeButton("Back") { _, _ -> editRemoteText(profile, segments, preview, after) }
             .setNeutralButton("Peer review") { _, _ ->
                 if (receipt == null) requestRemoteEditPeerReview(profile, segments, preview, after, command)

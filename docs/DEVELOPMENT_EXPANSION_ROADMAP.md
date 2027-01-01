@@ -460,6 +460,8 @@ This roadmap defines the capability program for ClydeVibe, a mobile-first AI dev
 
 - Cross-device recipe export/import now uses explicitly reviewed, passphrase-protected text envelopes shared through the Android chooser and pasted on the destination. Only encrypted name and commands are transferred; destination project and SSH profile are independently reviewed and rebound with the local Keystore. No remote commands run. Android cross-device acceptance remains pending.
 
+- Remote replacement review now defaults to a bounded line comparison with old/new coordinates, added/removed counts, unchanged context and explicit final-newline and escaped control-character evidence. A full before/after toggle remains available. Large regions use a clearly labeled nonminimal comparison; the display caps visible rows with an explicit notice. The original digest-checked write and advisory peer review still use the full exact text, never the display diff.
+
 **Remaining:** cross-device recipe transfer acceptance, further portability/reconnect workflows beyond on-device rebind/copy, stronger artifact provenance beyond advisory retrieval records, and broader remote editor capabilities; live-network acceptance requires an authorized SSH host.
 
 ### Phase 10 — Voice coding and “Hey Clyde”
