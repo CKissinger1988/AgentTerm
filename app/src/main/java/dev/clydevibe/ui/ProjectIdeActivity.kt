@@ -2581,6 +2581,52 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private fun previewMixDependencyMutation(request: MixDependencyMutation.Request) =
         previewDependencyManifestPatch("mix.exs", MixDependencyMutation.previewCommand(request), "Python and Git")
 
+    private fun showCrystalDependencyMutation() {
+        if (!repairReady()) return
+        val sections = CrystalDependencyMutation.sections
+        AlertDialog.Builder(this).setTitle("Review shard.yml dependency change")
+            .setItems(arrayOf("Change exact version", "Remove shard declaration")) { _, index ->
+                val action = if (index == 0) CrystalDependencyMutation.Action.SET else CrystalDependencyMutation.Action.REMOVE
+                val section = android.widget.Spinner(this).apply {
+                    adapter = android.widget.ArrayAdapter(this@ProjectIdeActivity, android.R.layout.simple_spinner_dropdown_item, sections)
+                }
+                val name = EditText(this).apply {
+                    hint = "Shard name (e.g. radix)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val version = EditText(this).apply {
+                    hint = "Exact version (e.g. 0.4.1)"
+                    setSingleLine(true)
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(64))
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), 0, dp(14), 0)
+                    addView(section); addView(name)
+                    if (action == CrystalDependencyMutation.Action.SET) addView(version)
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Prepare shard.yml change")
+                    .setMessage("Change or remove one existing shard with an exact version on a private shard.yml copy. Range versions are refused. Adding a shard requires a source and is not prepared here. No shards command runs, and shard.lock is not changed.")
+                    .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Preview", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val request = CrystalDependencyMutation.validate(sections[section.selectedItemPosition], name.text.toString().trim(), action,
+                            if (action == CrystalDependencyMutation.Action.SET) version.text.toString().trim() else null)
+                        if (request == null) name.error = "Enter a shard name and, for changes, an exact version."
+                        else if (repairReady()) {
+                            dialog.dismiss()
+                            previewCrystalDependencyMutation(request)
+                        }
+                    }
+                }
+                dialog.show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun previewCrystalDependencyMutation(request: CrystalDependencyMutation.Request) =
+        previewDependencyManifestPatch("shard.yml", CrystalDependencyMutation.previewCommand(request), "Python and Git")
+
     private fun showPipfileDependencyMutation() {
         if (!repairReady()) return
         AlertDialog.Builder(this).setTitle("Review Pipfile declaration change")
@@ -2671,7 +2717,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     /** Dependency flows pass the same single-file, bounded Git patch and explicit review gate. */
     private fun previewDependencyManifestPatch(manifest: String, command: String, toolLabel: String) {
-        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Pipfile", "pyproject.toml", "Gemfile", "Cargo.toml", "composer.json", "pom.xml", "pubspec.yaml", "deno.json", "mix.exs", NuGetDependencyMutation.MANIFEST, GradleVersionCatalogMutation.PATH))
+        require(manifest in setOf("package.json", "go.mod", "requirements.txt", "Pipfile", "pyproject.toml", "Gemfile", "Cargo.toml", "composer.json", "pom.xml", "pubspec.yaml", "deno.json", "mix.exs", "shard.yml", NuGetDependencyMutation.MANIFEST, GradleVersionCatalogMutation.PATH))
         val dialog = AlertDialog.Builder(this).setTitle("Preparing private manifest diff")
             .setMessage("Preparing a private $manifest snapshot. No packages are installed or downloaded.")
             .setCancelable(false).show()
@@ -5658,6 +5704,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Review NuGet PackageReference change" to { showNuGetDependencyMutation() },
             "Review deno.json import change" to { showDenoDependencyMutation() },
             "Review mix.exs dependency change" to { showMixDependencyMutation() },
+            "Review shard.yml dependency change" to { showCrystalDependencyMutation() },
             "Review Pipfile dependency change" to { showPipfileDependencyMutation() },
             "Review pyproject.toml dependency change" to { showPyprojectDependencyMutation() },
             "Inspect Go dependency checksum records" to { showGoChecksumInventory() },
