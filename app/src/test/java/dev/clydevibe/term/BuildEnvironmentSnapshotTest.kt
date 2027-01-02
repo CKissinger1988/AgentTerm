@@ -16,7 +16,7 @@ class BuildEnvironmentSnapshotTest {
         lineage: String = validLineage,
         tools: Map<String, String?> = fullTools(),
         target: String? = "api-34-arm64-v8a",
-        envPresent: Map<String, Boolean> = fullEnv(),
+        envPresent: Map<String, Boolean?> = fullEnv(),
         evidence: BuildEnvironmentSnapshot.EvidenceTag = BuildEnvironmentSnapshot.EvidenceTag.UNKNOWN,
     ) = BuildEnvironmentSnapshot.Snapshot(lineage, tools, target, envPresent, evidence)
 
