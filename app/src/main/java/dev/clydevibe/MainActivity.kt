@@ -189,6 +189,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var pendingKind: SessionKind? = null
     private var pendingInitCommand: String? = null
     private var pendingWorkingDirectory: String? = null
+    private var pendingAgentBudgetReview = false
     private var pendingCommandCenter = false
     private var pendingVoiceAction: String? = null
     private var pendingExternalCommand: String? = null
@@ -275,6 +276,10 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     pendingInitCommand = null
                     openSession(SessionKind.SHELL, initCommand = command + "\r")
                 }
+                if (pendingAgentBudgetReview) {
+                    pendingAgentBudgetReview = false
+                    showAgentBudgets()
+                }
                 if (pendingCommandCenter) {
                     pendingCommandCenter = false
                     showVibeCodingCommandCenter()
@@ -305,6 +310,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingAgentBudgetReview = intent.action == dev.clydevibe.service.AgentBudgetMonitor.REVIEW_ACTION
         pendingTranscriptExport = savedInstanceState?.getString("main.terminal_transcript_snapshot")
         pendingWorkspaceExport = savedInstanceState?.getString("main.portable_workspace")
         TerminalTranscriptSnapshot.prune(cacheDir, pendingTranscriptExport)
@@ -414,6 +420,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.action == dev.clydevibe.service.AgentBudgetMonitor.REVIEW_ACTION) {
+            if (service == null) pendingAgentBudgetReview = true else showAgentBudgets()
+        }
         val hasCommand = intent.hasExtra(ProjectIdeActivity.EXTRA_COMMAND)
         if (!hasCommand && intent.action == SessionLaunchAuthority.ACTION) {
             val trustedKind = SessionLaunchAuthority.verified(intent)
@@ -7040,6 +7049,120 @@ jobs:
             .show()
     }
 
+    private fun showAgentBudgets() {
+        val monitor = service?.agentBudgets ?: return
+        val dirs = monitor.directories()
+        val pending = monitor.observations().count { monitor.pending(it) }
+        val message = "Local agent sessions are sampled while the terminal service is running. " +
+            "Limits are advisory and never interrupt or control a session. Git totals include existing changes and changes from other processes. " +
+            "Untracked contents are not measured. Sampling is approximately every minute and can be delayed.\n\n" +
+            "$pending observation(s) need review."
+        if (dirs.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("Agent change budgets")
+                .setMessage(message + "\nStart a local agent session to configure its directory.")
+                .setPositiveButton("Close", null).show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Agent change budgets").setMessage(message)
+            .setPositiveButton("Select directory") { _, _ ->
+                AlertDialog.Builder(this).setTitle("Agent directories")
+                    .setItems(dirs.toTypedArray()) { _, index -> showAgentBudgetDirectory(dirs[index]) }
+                    .setNegativeButton("Close", null).show()
+            }.setNegativeButton("Close", null).show()
+    }
+
+    private fun showAgentBudgetDirectory(dir: String) {
+        val monitor = service?.agentBudgets ?: return
+        AlertDialog.Builder(this).setTitle(dir)
+            .setItems(arrayOf("Review latest samples", "Configure limits")) { _, index ->
+                if (index == 0) {
+                    val samples = monitor.observations().filter { it.identity.directory == dir }
+                    if (samples.isEmpty()) {
+                        AlertDialog.Builder(this).setTitle("Agent samples")
+                            .setMessage("No samples are available. Enable a budget and keep a local agent session running.")
+                            .setPositiveButton("Back") { _, _ -> showAgentBudgetDirectory(dir) }.show()
+                    } else {
+                        AlertDialog.Builder(this).setTitle("Agent samples")
+                            .setItems(samples.map { it.identity.profile + if (monitor.pending(it)) " · Review" else " · Sample" }.toTypedArray()) { _, i ->
+                                showAgentBudgetSample(samples[i])
+                            }.setNegativeButton("Back") { _, _ -> showAgentBudgetDirectory(dir) }.show()
+                    }
+                } else showAgentBudgetConfig(dir)
+            }.setNegativeButton("Back") { _, _ -> showAgentBudgets() }.show()
+    }
+
+    private fun showAgentBudgetSample(sample: dev.clydevibe.term.AgentBudgetPolicy.Observation) {
+        val monitor = service?.agentBudgets ?: return
+        val value = sample.sample?.measurement
+        val description = buildString {
+            appendLine("Session: ${sample.identity.profile}")
+            appendLine("Sampled: ${java.util.Date(sample.at)}")
+            appendLine("File limit: ${sample.config.files ?: "None"}")
+            appendLine("Line limit: ${sample.config.lines ?: "None"}")
+            appendLine("Protected areas: ${sample.config.protectedAreas.joinToString().ifBlank { "None" }}")
+            if (value != null) {
+                appendLine("HEAD: ${value.head}")
+                appendLine("Changed paths: ${value.files} · added + removed lines: ${value.lines}")
+                appendLine("Unmeasured paths: ${value.unknown} · protected paths: ${value.protectedHits}")
+                appendLine("Fingerprint: ${value.fingerprint}")
+            }
+            appendLine()
+            sample.reasons.forEach { appendLine(it) }
+            if (sample.reasons.isEmpty()) appendLine("No limits reached.")
+            append("Review records this exact sample only. Sessions continue running.")
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Review agent changes").setMessage(description)
+            .setNegativeButton("Back") { _, _ -> showAgentBudgetDirectory(sample.identity.directory) }
+        if (sample.reasons == listOf("Repository binding changed")) {
+            dialog.setPositiveButton("Accept new repository") { _, _ ->
+                val ok = monitor.rebind(sample, System.currentTimeMillis())
+                android.widget.Toast.makeText(this, if (ok) "Repository binding reset" else "Sample expired; review again", android.widget.Toast.LENGTH_LONG).show()
+            }
+        } else if (dev.clydevibe.term.AgentBudgetPolicy.token(sample) != null && monitor.pending(sample)) {
+            dialog.setPositiveButton("Acknowledge sample") { _, _ ->
+                val ok = monitor.acknowledge(sample, System.currentTimeMillis())
+                android.widget.Toast.makeText(this, if (ok) "Sample acknowledged" else "Sample expired; review again", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showAgentBudgetConfig(dir: String) {
+        val monitor = service?.agentBudgets ?: return
+        val config = monitor.config(dir) ?: dev.clydevibe.ui.WorkflowChangeBudget.disabled
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), 0, (16 * dp).toInt(), 0)
+        }
+        fun field(hintText: String, initial: String, numeric: Boolean): EditText = EditText(this).apply {
+            hint = hintText
+            setText(initial)
+            if (numeric) inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            layout.addView(this)
+        }
+        val files = field("Changed paths limit (optional)", config.files?.toString().orEmpty(), true)
+        val lines = field("Added + removed lines limit (optional)", config.lines?.toString().orEmpty(), true)
+        val areas = field("Protected relative paths, comma separated", config.protectedAreas.joinToString(", "), false)
+        val dialog = AlertDialog.Builder(this).setTitle("Configure agent budget")
+            .setMessage("Blank fields disable their limits. Protected paths use repository-relative names, up to five.")
+            .setView(layout).setNegativeButton("Cancel", null).setPositiveButton("Save", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val f = files.text.toString().trim()
+                val l = lines.text.toString().trim()
+                val parsedFiles = f.toIntOrNull()
+                val parsedLines = l.toLongOrNull()
+                val paths = areas.text.toString().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                val updated = dev.clydevibe.ui.WorkflowChangeBudget.Config(parsedFiles, parsedLines, paths)
+                if ((f.isNotEmpty() && parsedFiles == null) || (l.isNotEmpty() && parsedLines == null) ||
+                    !dev.clydevibe.ui.WorkflowChangeBudget.valid(updated) || !monitor.save(dir, updated)) {
+                    android.widget.Toast.makeText(this, "Invalid limits or directory unavailable", android.widget.Toast.LENGTH_LONG).show()
+                } else dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
     private fun showAgentOperationsCenter() {
         val sessionKinds = SessionKind.menuOrder.filter { it != SessionKind.SHELL }.map { it.displayName to it }
         val panel = LinearLayout(this).apply {
@@ -7054,6 +7177,10 @@ jobs:
         }
         var dialog: AlertDialog? = null
         panel.addView(intro)
+        panel.addView(Button(this).apply {
+            text = "Agent change budgets"
+            setOnClickListener { dialog?.dismiss(); showAgentBudgets() }
+        })
         if (RecoveryExportMarker.state(this) != RecoveryExportMarker.State.CLEAR) {
             panel.addView(Button(this).apply {
                 text = "Review recovery export status"

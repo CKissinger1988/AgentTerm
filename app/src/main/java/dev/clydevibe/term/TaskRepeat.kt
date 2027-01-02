@@ -30,12 +30,13 @@ internal object TaskRepeat {
     }
 
     /** Returns the unchanged list when no occurrence can safely be added. */
-    fun advance(entries: List<TaskInbox.Entry>, now: Long, zone: ZoneId): List<TaskInbox.Entry> {
+    fun advance(entries: List<TaskInbox.Entry>, now: Long, zone: ZoneId, dueOnly: Boolean = false): List<TaskInbox.Entry> {
         var updated = entries
         for (source in entries) {
             val interval = source.repeat ?: continue
             val start = source.schedule.earliest ?: continue
             if (source.state != TaskInbox.State.COMPLETE || updated.size >= TaskInbox.MAX_ITEMS) continue
+            if (dueOnly && (next(start, interval, zone)?.let { it > now } != false)) continue
             val next = create(source, start, interval, zone, now) ?: continue
             val occurrence = next.copy(repeat = interval, prerequisites = source.prerequisites)
             updated = updated.map { if (it.id == source.id) it.copy(repeat = null) else it } + occurrence

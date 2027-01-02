@@ -69,4 +69,17 @@ class TaskRepeatTest {
         assertEquals(advanced, TaskInbox.decode(TaskInbox.encode(advanced)))
         assertEquals(advanced, TaskRepeat.advance(advanced, 201, zone))
     }
+    @Test fun backgroundAdvanceWaitsUntilNextOccurrence() {
+        val zone = java.time.ZoneId.of("UTC")
+        val start = 1_700_000_000_000L
+        val entry = TaskInbox.create("Review", TaskInbox.Priority.NORMAL, start)!!
+        val source = TaskInbox.changeSchedule(entry, TaskWorkWindow.Schedule(earliest = start), start)!!
+            .copy(state = TaskInbox.State.COMPLETE, repeat = TaskRepeat.Interval.DAILY)
+        val due = TaskRepeat.next(start, TaskRepeat.Interval.DAILY, zone)!!
+        assertEquals(listOf(source), TaskRepeat.advance(listOf(source), due - 1, zone, dueOnly = true))
+        val advanced = TaskRepeat.advance(listOf(source), due, zone, dueOnly = true)
+        assertEquals(2, advanced.size)
+        assertEquals(due, advanced.last().schedule.earliest)
+        assertEquals(advanced, TaskRepeat.advance(advanced, due, zone, dueOnly = true))
+    }
 }

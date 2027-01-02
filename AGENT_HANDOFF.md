@@ -719,3 +719,12 @@ Phase 17–20: Provider capability policy, offline request queue, handoff resume
 ## Live IDE recipe budget monitoring
 - Enabled recipe budgets are sampled every 15 seconds while an IDE recipe command runs. Unavailable measurements or newly changed over-budget evidence stop the owned command runner and prevent the next recipe step. Existing reviewed unchanged evidence can continue.
 - Monitoring is periodic and uses the existing bounded Git helper. It cannot guarantee prevention of writes between samples, terminate detached children, or observe untracked contents. External agent PTYs remain outside this monitor. Android CI and device validation remain required.
+
+## Background recurring task scheduling
+- Completed recurring requests schedule an inexact Android alarm for their next calendar occurrence. The private receiver advances the queue without starting agents. Queue changes and reboot, clock or timezone changes reschedule alarms.
+- The service uses the same due-only advancement. Full queues defer advancement until space is available. Android may delay alarms, and force-stop can prevent delivery until reopening. Added boundary tests; Android CI and device acceptance remain required.
+## External agent change budgets
+- Agent operations → Agent change budgets configures optional per-directory path, line and protected-area limits for tracked local agent sessions. No limits are enabled by default.
+- The existing service samples Git outside the interactive PTY approximately once a minute, sequentially. Threshold evidence is retained in memory until reviewed, including after a session ends while the service remains alive. Review acknowledges only the sampled fingerprint and configuration. Repository changes require explicit rebinding. Optional Android notifications open the review screen when notifications are available.
+- Monitoring is advisory. It cannot pause arbitrary interactive agents or prevent writes between samples. Git totals include pre-existing and other processes' changes. Untracked contents, ignored files and submodule internals are not measured. Unsupported repositories, filters, oversized or unstable measurements are reported unavailable. No network fetch or shell command is sent into the agent PTY.
+- Runtime revision 22 refreshes the helper. Host fixture covers nested directories, repository binding, fingerprint changes, nonmutation and refusal of filters/promisor repositories. Policy tests cover parsing, thresholds and acknowledgement binding. Android CI and device acceptance remain required.

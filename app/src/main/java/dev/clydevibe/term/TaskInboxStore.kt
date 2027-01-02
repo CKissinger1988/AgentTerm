@@ -19,11 +19,13 @@ internal object TaskInboxStore {
 
     /** Advance completed recurring requests atomically. Never dispatch to a provider. */
     @Synchronized
-    fun advanceRepeats(context: Context, now: Long, zone: java.time.ZoneId): Boolean {
+    fun advanceRepeats(context: Context, now: Long, zone: java.time.ZoneId, dueOnly: Boolean = false): Boolean {
         val entries = load(context) ?: return false
-        val updated = TaskRepeat.advance(entries, now, zone)
+        val updated = TaskRepeat.advance(entries, now, zone, dueOnly)
         if (updated == entries) return false
-        return runCatching { prefs(context).edit().putString("entries", TaskInbox.encode(updated)).commit() }.getOrDefault(false)
+        val saved = runCatching { prefs(context).edit().putString("entries", TaskInbox.encode(updated)).commit() }.getOrDefault(false)
+        if (saved) dev.clydevibe.ui.TaskRepeatScheduler.sync(context)
+        return saved
     }
 
     @Synchronized
@@ -36,6 +38,8 @@ internal object TaskInboxStore {
             if (entries.none { it == expected } || (replacement != null && replacement.id != expected.id)) return false
             entries.mapNotNull { if (it.id == expected.id) replacement else it }
         }
-        return runCatching { prefs(context).edit().putString("entries", TaskInbox.encode(updated)).commit() }.getOrDefault(false)
+        val saved = runCatching { prefs(context).edit().putString("entries", TaskInbox.encode(updated)).commit() }.getOrDefault(false)
+        if (saved) dev.clydevibe.ui.TaskRepeatScheduler.sync(context)
+        return saved
     }
 }
