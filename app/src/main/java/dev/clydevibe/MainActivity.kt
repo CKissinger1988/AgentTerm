@@ -54,6 +54,7 @@ import dev.clydevibe.env.SessionLaunchAuthority
 import dev.clydevibe.service.TerminalService
 import dev.clydevibe.term.AgentTaskState
 import dev.clydevibe.term.ProviderOrder
+import dev.clydevibe.term.TaskDispatchPreview
 import dev.clydevibe.term.AutoFailoverPolicy
 import dev.clydevibe.term.WorkspaceProfileV3
 import dev.clydevibe.term.RecoveryBundleExport
@@ -5613,6 +5614,44 @@ jobs:
         else captureHandoffGit(path) { inventory(it) }
     }
 
+    private fun previewInboxDispatch(entry: TaskInbox.Entry) {
+        val entries = TaskInbox.decode(inboxPrefs.getString("entries", null))
+        val live = service?.sessions.orEmpty().filter { it.isRunning && !it.userClosed && it.kind != SessionKind.SHELL }
+        val plan = entries?.let {
+            TaskDispatchPreview.inspect(it, entry, live.map { target -> target.kind }, System.currentTimeMillis())
+        }
+        if (plan == null) {
+            Toast.makeText(this, "Queue changed. Review again.", Toast.LENGTH_LONG).show()
+            showTaskInbox()
+            return
+        }
+        val review = buildString {
+            appendLine("Exact text that would be pasted (not a command executed by ClydeVibe):")
+            appendLine(plan.exactText)
+            appendLine()
+            appendLine("Available destination tabs (configured directories; actual CLI state unknown)")
+            appendLine(live.filter { it.kind in plan.destinations }.joinToString("\n") {
+                "${it.kind.displayName} · ${it.workspaceName} · ${it.workingDirectory}"
+            }.ifEmpty { "None; open an agent first." })
+            appendLine()
+            appendLine("Approval points")
+            appendLine(if (plan.templateReady) "Template: first checkpoint satisfied or not configured." else "Template: first checkpoint must be reviewed.")
+            appendLine("Prerequisites: ${plan.blockers.size} incomplete; override requires a reason.")
+            appendLine("Work window: ${plan.timing.window.name.lowercase()} · deadline ${plan.timing.deadline.name.lowercase()}" +
+                if (plan.timing.stale) " · stale metadata; review required." else "")
+            appendLine("Artifact verification: " + (plan.requiredArtifacts?.let { "$it required receipt(s); digest not checked." }
+                ?: "Required receipt missing; preparation blocked."))
+            if (plan.overrideHistoryFull) appendLine("Override history lacks space for required decisions.")
+            appendLine("Destination readiness and exact queue checks happen during preparation.")
+            appendLine("Final approval: owner confirms paste, then separately submits in the CLI.")
+            appendLine()
+            append("Generated commands, files, tool effects and network actions are unknown until the provider acts. This preview runs no command, makes no network request, changes no queue state, and performs no paste.")
+        }
+        AlertDialog.Builder(this).setTitle("Dispatch dry run")
+            .setView(taskMetadataReviewView(review))
+            .setPositiveButton("Back") { _, _ -> showTaskInbox() }.show()
+    }
+
     private fun prepareInboxEntry(entry: TaskInbox.Entry, reviewedBlockers: Set<String> = emptySet(),
                                   overrideReason: String? = null, reviewedTiming: TaskWorkWindow.Review? = null,
                                   windowReason: String? = null, verifiedArtifacts: List<TaskInbox.ArtifactCheck>? = null) {
@@ -6325,6 +6364,7 @@ jobs:
                             }.show()
                     }
                     action("Work window & deadline") { editInboxSchedule(entry) }
+                    action("Dispatch dry run") { previewInboxDispatch(entry) }
                     primary("Review & prepare") { prepareInboxEntry(entry) }
                 } else if (entry.state == TaskInbox.State.PREPARING && entry.attempt?.let { it !in inboxAttempts } == true) {
                     primary("Resolve interrupted preparation") {

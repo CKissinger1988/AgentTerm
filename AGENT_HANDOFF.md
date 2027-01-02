@@ -675,3 +675,8 @@ Phase 17–20: Provider capability policy, offline request queue, handoff resume
 
 ## Handback CI correction
 - Exact initial handback CI compiled Kotlin and ran 1,188 tests; the only reported failure was the recovery marker plan's negative substring assertion, because its informational suffix contained the words it was intended to exclude. The plan now describes the same two operations and explicitly states no I/O is performed. Re-run exact-head CI for the full integration.
+
+## Task dispatch dry run
+- Queued task actions now include a read-only dispatch dry run showing the exact owner text, observed live destination tabs, current prerequisite/template/window/artifact gates and approval steps.
+- The preview is computed from current canonical queue state and does not invoke runners, allocate attempts, paste, write, or claim provider file/command effects. Actual preparation continues through its separate fresh checks.
+- Added nonmutation, stale-entry and clock-boundary tests. Android CI and owner device acceptance remain required.

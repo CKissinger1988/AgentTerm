@@ -813,3 +813,6 @@ The handoff order editor supports explicit v3 preference exchange, with compatib
 The handoff picker highlights the first live eligible alternate when recent output suggests quota exhaustion. It retains owner review and existing cooldown, attempt and task identity checks. Unknown numeric balances cannot trigger eligibility; verified provider quota APIs and automatic resumption remain unverified.
 ### Recovery metadata export evidence
 The checkpoint recovery drill exposes reviewed export of one retained revision and Git fingerprint. It excludes notes and commands and requires a destination confirmation. The declared agent label is unverified. Android CI and owner UI acceptance remain pending.
+
+### Progress — task dispatch dry run
+Queued requests have a separate read-only preview of the exact prompt, available agent tabs, prerequisite and scheduling gates, and explicit approval sequence. Generated agent commands and files remain unknown. The preview does not launch or prepare anything.
