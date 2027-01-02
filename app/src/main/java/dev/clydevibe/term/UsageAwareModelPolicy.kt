@@ -71,16 +71,26 @@ internal object UsageAwareModelPolicy {
         require(kind in ProviderOrder.defaults) {
             "Unsupported session kind for model guidance: ${kind.name}"
         }
-        require(usageClass != null) { "Usage class must not be empty for model guidance on ${kind.name}" }
+        usageClass ?: run {
+            throw IllegalArgumentException("Usage class must not be null for model guidance on ${kind.name}")
+        }
 
         // Manual override takes precedence and never carries a verification claim.
         if (manualOverride.isNotBlank()) {
             return "Owner override: $manualOverride — no verification claim"
         }
 
-        val preference = defaultPreferences.getValue(kind)
+        val preference = defaultPreferences[kind]!!
 
-        if (usageClass == UsageClass.ROUTINE && !preference.verified) {
+        if (preference.verified) {
+            // Verified model available — bounded recommendation.
+            val model = preference.preferredModel ?: "no configured model"
+            return "Verified model guidance for ${kind.displayName} (${usageClass.label}): $model — " +
+                "${preference.costAssumption}; owner chooses inside CLI."
+        }
+
+        // Unverified model — routine work gets a strong hint; others get bounded text.
+        if (usageClass == UsageClass.ROUTINE) {
             return "No verified low-cost model for ${kind.name}; choose inside CLI"
         }
 
@@ -101,7 +111,7 @@ internal object UsageAwareModelPolicy {
         val text = selectModelGuidance(kind, usageClass, manualOverride)
         return Guidance(
             kind = kind,
-            usageClass = usageClass ?: UsageClass.ROUTINE,
+            usageClass = usageClass!!,
             manualOverride = manualOverride,
             text = text,
             usesManualOverride = manualOverride.isNotBlank(),
