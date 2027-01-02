@@ -19,10 +19,11 @@ class WorkspaceProfileV3Test {
         val encoded = WorkspaceProfileV3.encode(original)
         val decoded = WorkspaceProfileV3.decode(encoded)
         assertNotNull("decode not null", decoded)
-        assertEquals("layout", original.layout, decoded.get().layout)
-        assertEquals("preferredAgents", original.preferredAgents.size, decoded.get().preferredAgents.size)
-        assertEquals("failoverOrder", original.failoverOrder, decoded.get().failoverOrder)
-        assertEquals("toolSettings", original.toolSettings, decoded.get().toolSettings)
+        val d = decoded!!
+        assertEquals("layout", original.layout, d.layout)
+        assertEquals("preferredAgents", original.preferredAgents.size, d.preferredAgents.size)
+        assertEquals("failoverOrder", original.failoverOrder, d.failoverOrder)
+        assertEquals("toolSettings", original.toolSettings, d.toolSettings)
     }
 
     @Test fun decode_version_mismatch() {
@@ -47,8 +48,9 @@ class WorkspaceProfileV3Test {
         val encoded = WorkspaceProfileV3.encode(profile)
         val decoded = WorkspaceProfileV3.decode(encoded)
         assertNotNull("decode not null", decoded)
-        assertTrue("SHELL filtered out", decoded.get().preferredAgents.contains(SessionKind.OPENCODE))
-        assertFalse("SHELL present", decoded.get().preferredAgents.contains(SessionKind.SHELL))
+        val d = decoded!!
+        assertTrue("SHELL filtered out", d.preferredAgents.contains(SessionKind.OPENCODE))
+        assertFalse("SHELL present", d.preferredAgents.contains(SessionKind.SHELL))
     }
 
     @Test fun too_many_tool_settings() {
@@ -68,10 +70,11 @@ class WorkspaceProfileV3Test {
         val encoded = WorkspaceProfileV3.encode(original)
         val decoded = WorkspaceProfileV3.decode(encoded)
         assertNotNull("decode not null", decoded)
-        assertEquals("default layout", WorkspaceProfileV3.LayoutPreference.DEFAULT, decoded.get().layout)
-        assertTrue("empty preferred agents", decoded.get().preferredAgents.isEmpty())
-        assertTrue("empty failover order", decoded.get().failoverOrder.isEmpty())
-        assertTrue("empty tool settings", decoded.get().toolSettings.isEmpty())
+        val d = decoded!!
+        assertEquals("default layout", WorkspaceProfileV3.LayoutPreference.DEFAULT, d.layout)
+        assertTrue("empty preferred agents", d.preferredAgents.isEmpty())
+        assertTrue("empty failover order", d.failoverOrder.isEmpty())
+        assertTrue("empty tool settings", d.toolSettings.isEmpty())
     }
 
     @Test fun compatibility_compatible() {
