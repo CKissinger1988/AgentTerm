@@ -57,6 +57,7 @@ import dev.clydevibe.term.ProviderOrder
 import dev.clydevibe.term.TaskDispatchPreview
 import dev.clydevibe.term.AutoFailoverPolicy
 import dev.clydevibe.term.WorkspaceProfileV3
+import dev.clydevibe.term.WorkspaceAgentOrder
 import dev.clydevibe.term.RecoveryBundleExport
 import dev.clydevibe.term.RecoveryExportMarker
 import dev.clydevibe.term.RecoveryChoiceHistory
@@ -3843,6 +3844,7 @@ jobs:
             option("Move pending profiles") { showPendingProfileTransfer(name) }
         }
         if (group.live + group.pending > 0) option("Export launch profiles") { exportPortableWorkspace(name) }
+        option("Preferred agent order") { editWorkspacePreferredAgents(name) }
         if (!dev.clydevibe.term.WorkspaceNamePolicy.isReserved(name)) {
             option("Rename workspace") { editWorkspaceName(name) }
             if (group.live == 0 && group.pending == 0) option("Remove empty workspace") {
@@ -3861,6 +3863,85 @@ jobs:
         } else AlertDialog.Builder(this).setTitle(name)
             .setItems(actions.map { it.first }.toTypedArray()) { _, index -> actions.getOrNull(index)?.second?.invoke() }
             .setNegativeButton("Back") { _, _ -> showWorkspaceManager() }.show()
+    }
+
+    private fun editWorkspacePreferredAgents(name: String) {
+        val svc = service ?: return
+        val expected = svc.preferredWorkspaceAgents(name)
+        val order = (expected + ProviderOrder.defaults).distinct().toMutableList()
+        val selected = expected.toMutableSet()
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), 0)
+        }
+        panel.addView(TextView(this).apply {
+            text = "Rank checked agents first when reviewing handoffs in this workspace. Global enabled order, pause, cooldown and attempt filters still apply."
+        })
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        panel.addView(rows)
+        fun render() {
+            rows.removeAllViews()
+            order.forEachIndexed { index, kind ->
+                val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+                row.addView(CheckBox(this).apply {
+                    text = kind.displayName
+                    isChecked = kind in selected
+                    setOnCheckedChangeListener { _, checked -> if (checked) selected.add(kind) else selected.remove(kind) }
+                }, LinearLayout.LayoutParams(0, (48 * dp).toInt(), 1f))
+                row.addView(Button(this).apply {
+                    text = "↑"
+                    contentDescription = "Move ${kind.displayName} earlier"
+                    isEnabled = index > 0
+                    setOnClickListener {
+                        java.util.Collections.swap(order, index, index - 1)
+                        render()
+                    }
+                }, LinearLayout.LayoutParams((52 * dp).toInt(), (48 * dp).toInt()))
+                rows.addView(row)
+            }
+        }
+        panel.addView(Button(this).apply {
+            text = "Copy preferred agents"
+            setOnClickListener {
+                val payload = WorkspaceAgentOrder.export(order.filter { it in selected }) ?: return@setOnClickListener
+                (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("ClydeVibe workspace agents v3", payload))
+                Toast.makeText(this@MainActivity, "Copied only agent names and order.", Toast.LENGTH_SHORT).show()
+            }
+        })
+        panel.addView(Button(this).apply {
+            text = "Review pasted preferred agents"
+            setOnClickListener {
+                val input = EditText(this@MainActivity).apply {
+                    hint = "Paste v3 preferred agents"
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(2049))
+                    isSaveEnabled = false
+                }
+                AlertDialog.Builder(this@MainActivity).setTitle("Import preferred agents")
+                    .setView(input).setNegativeButton("Cancel", null).setPositiveButton("Review") { _, _ ->
+                        val imported = WorkspaceAgentOrder.decodePreferences(input.text.toString())
+                        if (imported == null) {
+                            Toast.makeText(this@MainActivity, "Unsupported or malformed agent preferences.", Toast.LENGTH_LONG).show()
+                        } else AlertDialog.Builder(this@MainActivity).setTitle("Stage preferred order?")
+                            .setMessage(imported.joinToString(" → ") { it.displayName }.ifEmpty { "No workspace preferences. Use global order." })
+                            .setNegativeButton("Cancel", null).setPositiveButton("Stage") { _, _ ->
+                                order.clear()
+                                order.addAll((imported + ProviderOrder.defaults).distinct())
+                                selected.clear()
+                                selected.addAll(imported)
+                                render()
+                            }.show()
+                    }.show()
+            }
+        })
+        render()
+        AlertDialog.Builder(this).setTitle("Preferred agents · $name")
+            .setView(ScrollView(this).apply { addView(panel) })
+            .setNegativeButton("Cancel", null).setPositiveButton("Save") { _, _ ->
+                val saved = service === svc && svc.savePreferredWorkspaceAgents(name, expected, order.filter { it in selected })
+                Toast.makeText(this, if (saved) "Workspace agent order saved." else "Workspace or preferences changed; review again.", Toast.LENGTH_LONG).show()
+                showWorkspaceManager()
+            }.show()
     }
 
     private fun showWorkspaceStop(name: String) {
@@ -4219,7 +4300,8 @@ jobs:
 
     private val handoffPreferences by lazy { getSharedPreferences(ProviderFailoverState.PREFS, MODE_PRIVATE) }
 
-    private fun handoffTargets(kind: SessionKind, taskId: String? = null, nowMs: Long = System.currentTimeMillis()): List<SessionKind> {
+    private fun handoffTargets(kind: SessionKind, taskId: String? = null, nowMs: Long = System.currentTimeMillis(),
+                               workspace: String? = null): List<SessionKind> {
         if (handoffPreferences.getBoolean(ProviderFailoverState.KEY_PAUSED, false)) return emptyList()
         val order = ProviderOrder.decode(handoffPreferences.getString(ProviderFailoverState.KEY_ORDER, null))
         val cooldowns = ProviderFailoverState.activeCooldowns(
@@ -4233,7 +4315,8 @@ jobs:
             val next = ProviderFailoverPolicy.next(providers, kind, nowMs, attempted + result) ?: break
             result += next
         }
-        return result.toList()
+        val preferred = workspace?.let { service?.preferredWorkspaceAgents(it) }.orEmpty()
+        return WorkspaceAgentOrder.rank(result.toList(), preferred)
     }
 
     private fun saveHandoffCheckpoint(lineageId: String, sourceKind: SessionKind, checkpoint: ProviderFailoverCheckpoint, attempted: Set<SessionKind> = emptySet(),
@@ -4570,7 +4653,7 @@ jobs:
         val directory = source.workingDirectory
         val taskId = AgentTaskIdentity.create(service?.stableSessionProfileId(source), revision) ?: return
         val now = System.currentTimeMillis()
-        val targets = handoffTargets(source.kind, lineageId, now)
+        val targets = handoffTargets(source.kind, lineageId, now, workspace)
         if (targets.isEmpty()) {
             editHandoffOrder()
             return
@@ -4586,7 +4669,7 @@ jobs:
                 val kind = targets[index]
                 val selectedAtMs = System.currentTimeMillis()
                 if (!handoffSourceIsCurrent(source, taskId, lineageId, title, state, notes, workspace, directory) ||
-                    kind !in handoffTargets(source.kind, lineageId, selectedAtMs)) {
+                    kind !in handoffTargets(source.kind, lineageId, selectedAtMs, workspace)) {
                     Toast.makeText(this, "Task changed or handoff is no longer available. Review again.", Toast.LENGTH_LONG).show()
                     return@setItems
                 }
@@ -4631,7 +4714,7 @@ jobs:
                 editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                     val previewNowMs = System.currentTimeMillis()
                     if (!handoffSourceIsCurrent(source, taskId, lineageId, title, state, notes, workspace, directory) ||
-                        kind !in handoffTargets(source.kind, lineageId, previewNowMs)) {
+                        kind !in handoffTargets(source.kind, lineageId, previewNowMs, workspace)) {
                         editor.dismiss()
                         Toast.makeText(this, "Task changed or handoff is no longer available. Review again.", Toast.LENGTH_LONG).show()
                         return@setOnClickListener
@@ -4701,7 +4784,7 @@ jobs:
                                     }
                                     if (svc == null || currentTaskId == null ||
                                         !handoffSourceIsCurrent(source, taskId, lineageId, title, state, notes, workspace, directory) ||
-                                        kind !in handoffTargets(source.kind, lineageId) ||
+                                        kind !in handoffTargets(source.kind, lineageId, workspace = workspace) ||
                                         !checkpoint.isCurrent(currentTaskId, System.currentTimeMillis(), 300_000L)) {
                                         editor.dismiss()
                                         Toast.makeText(this, "Task changed, cooldown/attempt blocked, or preview expired. Review again.", Toast.LENGTH_LONG).show()
@@ -6098,7 +6181,54 @@ jobs:
             }.ifEmpty { "None" }
         AlertDialog.Builder(this).setTitle("Dependency impact")
             .setView(taskMetadataReviewView("Direct blockers\n${describe(report.directBlockers)}\n\nRoot blockers\n${describe(report.rootBlockers)}\n\nPrerequisites\n${describe(report.prerequisites)}\n\nDependent tasks\n${describe(report.dependents)}\n\nDepth is the shortest path. Only incomplete direct prerequisites block preparation."))
+            .setNeutralButton("Explore graph") { _, _ -> showDependencyGraph(entry, entry.id) }
             .setPositiveButton("Back") { _, _ -> showTaskInbox() }.show()
+    }
+
+    /** Accessible adjacency navigation through the actual task graph, with current state rechecked. */
+    private fun showDependencyGraph(root: TaskInbox.Entry, focusId: String) {
+        val entries = TaskInbox.decode(inboxPrefs.getString("entries", null))
+        val graph = entries?.let { TaskDependencyImpact.graph(it, root) }
+        if (entries == null || graph == null || focusId !in graph.nodes) {
+            Toast.makeText(this, "Dependency graph changed. Review again.", Toast.LENGTH_LONG).show()
+            showTaskInbox()
+            return
+        }
+        val byId = entries.associateBy { it.id }
+        val focus = byId.getValue(focusId)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), 0)
+        }
+        panel.addView(TextView(this).apply {
+            text = "${focus.text.take(160)}\n${focus.state.name.lowercase()} · ${graph.nodes.size} related tasks"
+        })
+        var graphDialog: AlertDialog? = null
+        fun links(title: String, edges: List<TaskDependencyImpact.Edge>, incoming: Boolean) {
+            panel.addView(TextView(this).apply { text = title; typeface = Typeface.DEFAULT_BOLD })
+            if (edges.isEmpty()) panel.addView(TextView(this).apply { text = "None" })
+            edges.forEach { edge ->
+                val linked = byId.getValue(if (incoming) edge.prerequisite else edge.dependent)
+                panel.addView(Button(this).apply {
+                    val relation = if (edge.blocksPreparation) "Incomplete prerequisite · blocks preparation" else
+                        "Dependency · not currently blocking preparation"
+                    text = "${linked.text.take(120)}\n${linked.state.name.lowercase()} · $relation"
+                    isAllCaps = false
+                    contentDescription = (if (incoming) "Prerequisite: " else "Dependent: ") + text
+                    setOnClickListener {
+                        graphDialog?.dismiss()
+                        showDependencyGraph(root, linked.id)
+                    }
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                })
+            }
+        }
+        links("Direct prerequisites", graph.edges.filter { it.dependent == focusId }, true)
+        links("Direct dependents", graph.edges.filter { it.prerequisite == focusId }, false)
+        graphDialog = AlertDialog.Builder(this).setTitle("Task dependency graph")
+            .setView(ScrollView(this).apply { addView(panel) })
+            .setNeutralButton("Selected task") { _, _ -> showDependencyGraph(root, root.id) }
+            .setPositiveButton("Back") { _, _ -> showDependencyImpact(root) }.show()
     }
 
     private fun reviewTemplateSteps(entry: TaskInbox.Entry) {
@@ -7055,7 +7185,7 @@ jobs:
                         menu.menu.add("Set / edit task")
                         menu.menu.add("Review with another agent").isEnabled = target.taskTitle != null &&
                             !target.userClosed && target.taskState != AgentTaskState.COMPLETE &&
-                            service?.taskLineageId(target)?.let { handoffTargets(target.kind, it).isNotEmpty() } == true
+                            service?.taskLineageId(target)?.let { handoffTargets(target.kind, it, workspace = target.workspaceName).isNotEmpty() } == true
                         menu.menu.add("View saved checkpoint").isEnabled = target.taskTitle != null
                         menu.menu.add("Update task state").isEnabled = target.taskTitle != null
                         menu.menu.add("Claim task").isEnabled = target.taskTitle != null &&

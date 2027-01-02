@@ -106,7 +106,8 @@ def snapshot():
     tracked = git(*diff_args, "HEAD", "--")
     staged = git(*diff_args, "--cached", "HEAD", "--")
     # Reject observed concurrent status/HEAD changes while collecting.
-    if head != git("rev-parse", "--verify", "HEAD", limit=128).strip() or status != git(*status_args):
+    if (head != git("rev-parse", "--verify", "HEAD", limit=128).strip() or status != git(*status_args) or
+        tracked != git(*diff_args, "HEAD", "--") or staged != git(*diff_args, "--cached", "HEAD", "--")):
         raise ValueError("changed during snapshot")
     print("CV_GIT_SNAPSHOT_1", digest(root), head.decode("ascii"), changes,
           digest(status), digest(tracked), digest(staged))
@@ -131,6 +132,9 @@ def change_budget(areas):
     status = git(*status_args)
     staged = git(*diff_args, "--cached", "HEAD", "--")
     unstaged = git(*diff_args, "--")
+    patch_args = ("diff", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none")
+    staged_patch = digest(git(*patch_args, "--cached", "HEAD", "--"))
+    unstaged_patch = digest(git(*patch_args, "--"))
     entries = status.split(b"\0")
     if entries[-1] != b"" or any(len(x) < 4 or x[2:3] != b" " for x in entries[:-1]):
         raise ValueError("invalid status")
@@ -160,10 +164,12 @@ def change_budget(areas):
     protected = [area.encode("ascii") for area in areas]
     hits = sum(any(p == area or p.startswith(area + b"/") for area in protected) for p in changes)
     if (head != git("rev-parse", "--verify", "HEAD", limit=128).strip() or status != git(*status_args) or
-        staged != git(*diff_args, "--cached", "HEAD", "--") or unstaged != git(*diff_args, "--")):
+        staged != git(*diff_args, "--cached", "HEAD", "--") or unstaged != git(*diff_args, "--") or
+        staged_patch != digest(git(*patch_args, "--cached", "HEAD", "--")) or
+        unstaged_patch != digest(git(*patch_args, "--"))):
         raise ValueError("changed during measurement")
     fingerprint = digest(b"\0".join([head, digest(status).encode(), digest(staged).encode(),
-                                      digest(unstaged).encode(), *protected]))
+                                      digest(unstaged).encode(), staged_patch.encode(), unstaged_patch.encode(), *protected]))
     print("CV_CHANGE_BUDGET_1", head.decode("ascii"), len(changes), lines, len(unknown), hits, fingerprint)
 
 

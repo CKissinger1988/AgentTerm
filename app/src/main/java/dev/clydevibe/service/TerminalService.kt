@@ -26,6 +26,8 @@ import dev.clydevibe.term.AgentTaskHealth
 import dev.clydevibe.term.TaskAttentionPolicy
 import dev.clydevibe.term.ProviderFailoverPolicy
 import dev.clydevibe.term.WorkspaceNamePolicy
+import dev.clydevibe.term.WorkspaceAgentOrder
+import dev.clydevibe.term.ProviderOrder
 import dev.clydevibe.term.PendingProfileTransfer
 import dev.clydevibe.term.PortableWorkspaceProfiles
 import dev.clydevibe.term.WorkspaceProfileCompatibility
@@ -562,6 +564,17 @@ class TerminalService : Service(), TerminalSession.Listener {
         }
     }
 
+    private fun preferredAgentKey(name: String) = "preferred_agents:$name"
+
+    fun preferredWorkspaceAgents(name: String): List<SessionKind> =
+        workspacePrefs.getString(preferredAgentKey(name), null)?.let(ProviderOrder::decode).orEmpty()
+
+    fun savePreferredWorkspaceAgents(name: String, expected: List<SessionKind>, order: List<SessionKind>): Boolean {
+        if (workspaceSummaries().none { it.name == name } || !WorkspaceAgentOrder.valid(order) ||
+            preferredWorkspaceAgents(name) != expected) return false
+        return workspacePrefs.edit().putString(preferredAgentKey(name), ProviderOrder.encode(order)).commit()
+    }
+
     fun createWorkspace(name: String): Boolean {
         val normalized = WorkspaceNamePolicy.normalize(name) ?: return false
         if (workspaceSummaries().any { it.name.equals(normalized, ignoreCase = true) }) return false
@@ -585,7 +598,9 @@ class TerminalService : Service(), TerminalSession.Listener {
                 } else raw
             }.getOrDefault(raw)
         }.toSet()
-        workspacePrefs.edit().putStringSet("names", names).putStringSet("session_profiles", profiles).apply()
+        workspacePrefs.edit().putStringSet("names", names).putStringSet("session_profiles", profiles)
+            .putString(preferredAgentKey(normalized), ProviderOrder.encode(preferredWorkspaceAgents(old)))
+            .remove(preferredAgentKey(old)).apply()
         sessions.filter { !it.userClosed && it.workspaceName == old }.forEach { session ->
             session.remoteLaunchRequiresReview = SessionRecoveryPolicy.needsRemoteReconnect(
                 session.remoteLaunchRequiresReview, old, session.displayTitle)
@@ -603,7 +618,7 @@ class TerminalService : Service(), TerminalSession.Listener {
         val selected = summaries.firstOrNull { it.name == name } ?: return false
         if (!WorkspaceNamePolicy.canRemove(name, summaries.map { it.name }, selected.live, selected.pending)) return false
         val names = savedWorkspaceNames().toMutableSet().apply { remove(name) }
-        workspacePrefs.edit().putStringSet("names", names).apply()
+        workspacePrefs.edit().putStringSet("names", names).remove(preferredAgentKey(name)).apply()
         notifySessionsChanged()
         return true
     }

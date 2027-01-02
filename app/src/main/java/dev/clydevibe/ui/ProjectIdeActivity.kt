@@ -5310,10 +5310,13 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 AlertDialog.Builder(this).setTitle("Apply to ${projectRoot.name}?")
                     .setMessage("Current\n${describe(previous)}\n\nProposed\n${describe(candidate)}\n\nRequired-tool checks may become stricter or weaker. Actual tools and target are unverified. No commands will run; no agent, files or credentials are changed.")
                     .setNegativeButton("Cancel", null).setPositiveButton("Apply") { _, _ ->
-                        if (projectRoot.absolutePath != root || previous != currentPortableProjectPreferences() || activeTaskName != null) {
+                        if (projectRoot.absolutePath != root || previous != currentPortableProjectPreferences() || activeTaskName != null ||
+                            environmentRunner != null || budgetRunner != null) {
                             Toast.makeText(this, "Project preferences changed or a task is active; review again.", Toast.LENGTH_LONG).show()
                             return@setPositiveButton
                         }
+                        // Invalidate any outstanding approval dialogs, even if their runner has finished.
+                        taskLaunchEpoch++
                         // Each preference already has its own store. Report any partial save explicitly.
                         val captureSaved = getSharedPreferences("run_tool_capture", MODE_PRIVATE).edit()
                             .putBoolean(root, candidate.captureTools).commit()
@@ -5340,6 +5343,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .setMultiChoiceItems(tools.toTypedArray(), tools.map { it in selected }.toBooleanArray()) { _, index, checked ->
                 if (checked) selected.add(tools[index]) else selected.remove(tools[index])
             }.setNegativeButton("Cancel", null).setPositiveButton("Save") { _, _ ->
+                taskLaunchEpoch++
                 getSharedPreferences("run_required_tools", MODE_PRIVATE).edit().putStringSet(root, selected.toSet()).apply()
             }.show()
     }
@@ -5357,6 +5361,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         AlertDialog.Builder(this).setTitle("Declare target · label only")
             .setSingleChoiceItems(targets.map { it.name.lowercase().replace('_', ' ') }.toTypedArray(),
                 targets.indexOf(declaredRunTarget())) { dialog, index ->
+                taskLaunchEpoch++
                 getSharedPreferences("run_declared_target", MODE_PRIVATE).edit()
                     .putString(root, targets[index].name).apply()
                 dialog.dismiss()
@@ -5374,6 +5379,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .setNegativeButton("Cancel", null)
             .setNeutralButton("Build target") { _, _ -> selectDeclaredRunTarget() }
             .setPositiveButton(if (enabled) "Disable" else "Enable") { _, _ ->
+                taskLaunchEpoch++
                 getSharedPreferences("run_tool_capture", MODE_PRIVATE).edit().putBoolean(root, !enabled).apply()
             }.show()
     }
@@ -5583,7 +5589,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             val root = projectRoot.absolutePath
             captureBeforeRun { sample ->
                 if (taskLaunchEpoch != epoch || projectRoot.absolutePath != root || activeTaskName != null ||
-                    isFinishing || isDestroyed) return@captureBeforeRun
+                    requiredRunTools() != requiredTools || isFinishing || isDestroyed) return@captureBeforeRun
                 fun proceed() = launchProjectCommand(task, reproductionOf, repair, verificationPrefix, recipeCursor,
                     environmentChecked = true, environment = sample)
                 val missing = RunEnvironmentObservation.missingRequired(requiredTools, sample)
@@ -5593,13 +5599,13 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                         "Executable behavior remains unverified. Review before continuing.")
                     .setNegativeButton("Stop", null).setPositiveButton("Continue once") { _, _ ->
                         if (taskLaunchEpoch == epoch && projectRoot.absolutePath == root && activeTaskName == null &&
-                            !isFinishing && !isDestroyed) proceed()
+                            requiredRunTools() == requiredTools && !isFinishing && !isDestroyed) proceed()
                     }.show()
                 else AlertDialog.Builder(this).setTitle("Tool capture unavailable")
                     .setMessage("The current system versions could not be captured. Continue this run without tool evidence?")
                     .setNegativeButton("Stop", null).setPositiveButton("Continue") { _, _ ->
                         if (taskLaunchEpoch == epoch && projectRoot.absolutePath == root && activeTaskName == null &&
-                            !isFinishing && !isDestroyed) proceed()
+                            requiredRunTools() == requiredTools && !isFinishing && !isDestroyed) proceed()
                     }.show()
             }
             return

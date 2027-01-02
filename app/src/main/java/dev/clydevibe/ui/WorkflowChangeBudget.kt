@@ -84,6 +84,6 @@ internal object WorkflowChangeBudget {
             appendLine("Paths with unmeasured lines: ${value.unknown} · protected paths: ${value.protectedHits}")
         }
         reasons(config, value).forEach { appendLine(it) }
-        append("Git index and worktree diff stats are combined as activity counts, not unique lines. Untracked/binary contents and submodule internals are not measured. Checks occur before recipe steps, not during running commands.")
+        append("Git index and worktree diff stats are combined as activity counts, not unique lines. Tracked patch fingerprints are bounded and rechecked; untracked contents and submodule internals are not measured. Binary line counts remain unknown. Checks occur before recipe steps, not during running commands.")
     }
 }

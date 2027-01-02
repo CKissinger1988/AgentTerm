@@ -693,3 +693,17 @@ Phase 17–20: Provider capability policy, offline request queue, handoff resume
 - A paused IDE recipe now shows bounded local Git path/status details alongside budget counts. The same bounded Git helper supplies the status. The app remeasures before presenting the review and again before approving a single step.
 - Invalid or oversized path evidence prevents approval. Only the first 100 sorted paths are displayed, with the remaining count. Paths stay in the local review UI and are not saved to task history. Untracked content and submodule internals remain unmeasured.
 - Post-integration review found two unbalanced nested assertions in the added duplicate metadata test; corrected before the next exact-tree CI run.
+
+## Workspace preferred agent routing
+- Terminal workspace actions can persist an ordered preferred-agent list, exchange preference-only v3 metadata and stage imports before Save. Rename carries preferences forward; removal of an empty group removes only its own preference entry.
+- The live handoff picker ranks only providers already eligible under global order, current source, cooldown, attempted-provider constraints and pause. Preferences cannot enable disabled agents, bypass gates, launch or submit work.
+- Added filtering and metadata tests. Android CI and owner UI acceptance remain required.
+
+## Post-integration race and fingerprint hardening
+- Tool-preference changes invalidate outstanding IDE launch approvals, including capture and budget preflights; portable application is blocked while those runners or a task are active.
+- Budget fingerprints now incorporate bounded staged and unstaged tracked patches as well as status and line counts; same-count tracked edits invalidate approval. The checkpoint helper also rechecks its tracked and staged diff evidence. Untracked contents remain unmeasured and oversized evidence fails closed.
+- Host fixtures passed including a same-count tracked-content change; Android CI remains required.
+
+## Navigable dependency graph
+- Task inbox → Dependency impact → Explore graph exposes interactive, keyboard-accessible direct prerequisite and dependent edges for the selected task's reachable component. Selecting an adjacent task rechecks the current canonical graph and shows its observed task state and whether that direct edge currently blocks preparation.
+- The view makes no queue mutation, ignores no prerequisite rules, and preserves diamond edges rather than collapsing them into shortest-path counts. Added graph edge/blocking tests. Android CI and accessibility acceptance remain pending.

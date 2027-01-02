@@ -823,3 +823,9 @@ Recovery metadata writes use a local timestamp-only marker. An unresolved marker
 The IDE can exchange allowlisted split layout, fixed tool capture, required-tool gates and declared target metadata through v3 profiles. The current and proposed values are reviewed before applying to the current project. Provider preferences remain a separately reviewed handoff-order operation.
 ### Progress — changed paths in IDE budget review
 Paused recipe steps show bounded Git status paths alongside budget measurements. The app rechecks the measurement before review and before one-step approval. Missing or oversized path evidence prevents approval. Broader agent budgets and live enforcement remain open.
+
+### Progress — preferred agents per terminal workspace
+The workspace manager saves ranked preferred agents and supports reviewed portable preference exchange. Handoff suggestions honor the workspace preference only among already eligible providers; global disable, cooldown, pause and attempt constraints remain authoritative.
+
+### Progress — navigable dependency graph
+The dependency impact screen now supports direct-edge navigation through the selected task's connected upstream/downstream graph, with current preparation-blocking state on each edge and a return to the selected task. This is a read-only accessible adjacency view; physical keyboard, screen-reader and DeX checks remain required.

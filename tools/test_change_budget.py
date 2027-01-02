@@ -31,6 +31,11 @@ class ChangeBudgetTest(unittest.TestCase):
             self.assertEqual(measured[2:6], ["2", "2", "1", "1"])
             self.assertEqual(before, git("status", "--porcelain=v1", "-z"))
             self.assertEqual(measured, subprocess.check_output(args, cwd=directory).decode().strip().split())
+            # Same path and line counts, different tracked contents must invalidate approval.
+            (root / "src/a").write_text("one\ntwo\nother\n")
+            updated = subprocess.check_output(args, cwd=directory).decode().strip().split()
+            self.assertEqual(measured[:6], updated[:6])
+            self.assertNotEqual(measured[6], updated[6])
             self.assertNotEqual(0, subprocess.run(args, cwd=root / "src", capture_output=True).returncode)
             self.assertNotEqual(0, subprocess.run(args + ["../escape"], cwd=directory, capture_output=True).returncode)
 

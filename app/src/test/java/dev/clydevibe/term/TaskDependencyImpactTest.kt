@@ -21,6 +21,18 @@ class TaskDependencyImpactTest {
         assertTrue(up.dependents.isEmpty())
     }
 
+    @Test fun graphPreservesDiamondEdgesAndBlockingStates() {
+        val a = task("A").copy(state = TaskInbox.State.COMPLETE)
+        val b = task("B").copy(prerequisites = setOf(a.id))
+        val c = task("C").copy(prerequisites = setOf(a.id))
+        val d = task("D").copy(prerequisites = setOf(b.id, c.id))
+        val graph = TaskDependencyImpact.graph(listOf(a, b, c, d), d)!!
+        assertEquals(setOf(a.id, b.id, c.id, d.id), graph.nodes.toSet())
+        assertEquals(setOf(TaskDependencyImpact.Edge(a.id, b.id, false),
+            TaskDependencyImpact.Edge(a.id, c.id, false), TaskDependencyImpact.Edge(b.id, d.id, true),
+            TaskDependencyImpact.Edge(c.id, d.id, true)), graph.edges.toSet())
+    }
+
     @Test fun rejectsCyclesMissingAndStaleEntries() {
         val a = task("A")
         val b = task("B").copy(prerequisites = setOf(a.id))
