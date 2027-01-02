@@ -793,3 +793,6 @@ The IDE Android panel and `clydevibe-android preflight [DIR]` check Gradle proje
 
 ### Progress — retained raw calibration layouts
 The calibration workbench can retain owner-defined raw numeric table layouts, bound to the SHA-256 and size of the exact imported image or ordered comparison pair. Loading requires the same binding and a fresh explicit inspection; the underlying reader still verifies full file digest. Layouts are read-only local definitions, not vendor-validated map semantics, physical units, checksum algorithms or programming addresses.
+
+### Progress — retained restore point comparison
+A live task's retained checkpoint can now be compared against the configured local project using current bounded Git fingerprints. Differences in HEAD, repository, status, staged or tracked fingerprints are reported, and stale/unavailable comparisons remain explicit. The operation is read-only; isolated restore and external device validation remain required.

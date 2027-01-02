@@ -65,6 +65,7 @@ import dev.clydevibe.term.AgentActivityJournal
 import dev.clydevibe.term.AgentProfileRules
 import dev.clydevibe.term.HandoffGitSnapshot
 import dev.clydevibe.term.HandoffResumeReview
+import dev.clydevibe.term.RestorePointIndex
 import dev.clydevibe.term.ProviderLocalStatus
 import dev.clydevibe.term.ProviderSetupAssistant
 import dev.clydevibe.term.TaskProviderVersions
@@ -4541,6 +4542,37 @@ jobs:
                 "\n\nCaptured Git metadata:\n" + (stored.snapshot?.describe() ?: "Unavailable") +
                 "\n\nOwner-reviewed notes, not verified project state. Stale notes are for inspection only.")
             .setNegativeButton("Back") { _, _ -> showAgentOperationsCenter() }
+            .setPositiveButton("Compare Git state") { _, _ ->
+                val destination = readinessDestination(target)
+                val point = runCatching {
+                    RestorePointIndex.fromStoredCheckpoints(listOf(stored)).points.single()
+                }.getOrNull()
+                if (point == null || destination.remoteBinding != null || destination.remoteProject != null || destination.remoteReview) {
+                    Toast.makeText(this, "Local checkpoint comparison unavailable for this session.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                captureHandoffGit(destination.directory) { current ->
+                    if (readinessDestination(target) != destination || AgentTaskIdentity.create(
+                            svc.stableSessionProfileId(target), target.taskUpdatedAtMs) != id ||
+                        ProviderFailoverState.checkpointForTask(handoffPreferences.getString(
+                            ProviderFailoverState.KEY_CHECKPOINT, null), id) != stored) {
+                        Toast.makeText(this, "Task or checkpoint changed. Review again.", Toast.LENGTH_LONG).show()
+                    } else {
+                        val comparison = RestorePointIndex.compare(point, current, System.currentTimeMillis())
+                        val summary = when (comparison) {
+                            RestorePointIndex.Comparison.SAME_HEAD -> "Recorded Git fingerprints match."
+                            RestorePointIndex.Comparison.CHANGED -> "Recorded Git fingerprints differ."
+                            RestorePointIndex.Comparison.UNAVAILABLE -> "Git comparison unavailable."
+                            RestorePointIndex.Comparison.STALE -> "Checkpoint is stale or its timestamp is invalid."
+                        }
+                        AlertDialog.Builder(this).setTitle("Restore point comparison")
+                            .setMessage(summary + "\n\nRecorded:\n" + (point.git?.describe() ?: "Unavailable") +
+                                "\n\nCurrent:\n" + (current?.describe() ?: "Unavailable") +
+                                "\n\nUntracked file contents and submodule internals are unverified. No files changed.")
+                            .setPositiveButton("Back") { _, _ -> viewTaskCheckpoint(target) }.show()
+                    }
+                }
+            }
             .setNeutralButton("Clear checkpoint") { _, _ ->
                 AlertDialog.Builder(this).setTitle("Clear this checkpoint?")
                     .setMessage("Only this exact task revision's saved notes will be removed.")

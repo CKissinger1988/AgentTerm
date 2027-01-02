@@ -631,3 +631,7 @@ Phase 17–20: Provider capability policy, offline request queue, handoff resume
 - Synced upstream 4411424c by verifying GitHub blob identities. Android CI 53232559086 failed compiling unit tests. Local repairs cover affected tests, policy codecs and validation, plus advisory task health context. These changes require Android CI before merge.
 - Host script suite is running. Review all unstaged changes and record exact test results before publication. Remaining roadmap features and real-device acceptance remain open.
 - Host shell and Python helper suite passed after resumption. Five newer policy modules have no production consumers and remain unfinished roadmap work. A nullable-provider branch in capability policy was simplified; Android CI is needed to confirm all Kotlin test repairs.
+
+## Retained restore point comparison
+- The live-session checkpoint dialog now reads the configured local project's current Git fingerprint through the existing bounded helper and compares it with the retained restore-point index. It rechecks the same session, task revision and checkpoint after collection. Remote sessions remain unverified.
+- A matching HEAD alone no longer counts as a matching restore point: changed status, staged or tracked fingerprints are differences. The dialog does not write or restore files. Focused test expectation updated; Android CI required.
