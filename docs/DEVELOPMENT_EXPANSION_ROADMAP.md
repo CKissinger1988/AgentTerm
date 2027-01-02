@@ -829,3 +829,10 @@ The workspace manager saves ranked preferred agents and supports reviewed portab
 
 ### Progress — navigable dependency graph
 The dependency impact screen now supports direct-edge navigation through the selected task's connected upstream/downstream graph, with current preparation-blocking state on each edge and a return to the selected task. This is a read-only accessible adjacency view; physical keyboard, screen-reader and DeX checks remain required.
+### Task attention routing evidence
+Per-event routing now supports Android alerts and compact in-app or desktop-layout counts. Existing Android settings remain effective. Quiet hours apply to all routes, and the existing service tick supplies counts without a new wake lock. Android CI and DeX acceptance remain pending.
+### Progress — isolated checkpoint committed-tree inspection
+The recovery drill can inspect bounded local committed-tree metadata and small regular text blobs for an exact retained repository and task binding. It refuses partial repositories and never checks out files or replays commands. Dirty, staged and untracked content remains unavailable. Full isolated session recovery and device acceptance remain open.
+
+### Progress — live recipe budget monitoring
+IDE recipe commands now periodically remeasure enabled Git change budgets while running. New over-budget evidence or unavailable measurements stop the owned runner and the recipe. This is sampled enforcement, with limits on detached processes and untracked contents. External agent sessions still need separate enforcement.

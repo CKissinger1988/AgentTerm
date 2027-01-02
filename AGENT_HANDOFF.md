@@ -707,3 +707,15 @@ Phase 17–20: Provider capability policy, offline request queue, handoff resume
 ## Navigable dependency graph
 - Task inbox → Dependency impact → Explore graph exposes interactive, keyboard-accessible direct prerequisite and dependent edges for the selected task's reachable component. Selecting an adjacent task rechecks the current canonical graph and shows its observed task state and whether that direct edge currently blocks preparation.
 - The view makes no queue mutation, ignores no prerequisite rules, and preserves diamond edges rather than collapsing them into shortest-path counts. Added graph edge/blocking tests. Android CI and accessibility acceptance remain pending.
+## Per-event task attention routing
+- Task attention settings now choose Android, in-app and desktop destinations independently per event. Existing Android event preferences migrate as Android-only. Quiet hours suppress all routes.
+- The existing service tick supplies compact actionable counts to the main activity. Desktop routes appear in desktop layout, including DeX. An event routed to both visible surfaces is counted once. Android uses the existing single notification channel and ID.
+- No additional service or wake lock is started. Added routing, legacy-default and deduplication tests. Android CI and phone/DeX acceptance remain required.
+## Checkpoint committed-tree preview
+- Recovery drill can inspect the retained commit only when the exact task revision resolves to a unique local project and the Git repository hash matches. The app rechecks checkpoint and project binding before showing each result.
+- The fixed helper reads local Git objects with lazy fetching and replacement objects disabled. Partial/promisor repositories are refused. It lists up to 100 committed entries and previews regular UTF-8 text blobs up to 8 KiB. Symlinks and submodules are never followed.
+- Dirty, staged and untracked content cannot be recovered from the commit. No checkout, restore, network fetch, command replay or repository write is performed. Runtime revision 21 refreshes the helper. Host fixture and policy tests added; Android CI and device acceptance remain required.
+
+## Live IDE recipe budget monitoring
+- Enabled recipe budgets are sampled every 15 seconds while an IDE recipe command runs. Unavailable measurements or newly changed over-budget evidence stop the owned command runner and prevent the next recipe step. Existing reviewed unchanged evidence can continue.
+- Monitoring is periodic and uses the existing bounded Git helper. It cannot guarantee prevention of writes between samples, terminate detached children, or observe untracked contents. External agent PTYs remain outside this monitor. Android CI and device validation remain required.

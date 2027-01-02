@@ -141,6 +141,60 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var activeTaskCommandDigest: String? = null
     private var activeTaskEnvironment: RunEnvironmentObservation.Sample? = null
     private var budgetRunner: ProjectCommandRunner? = null
+    private var liveBudgetRunner: ProjectCommandRunner? = null
+    private val liveBudgetHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var liveBudgetConfig: WorkflowChangeBudget.Config? = null
+    private var liveBudgetPrevious: WorkflowChangeBudget.Measurement? = null
+    private val liveBudgetPoll: Runnable = object : Runnable {
+        override fun run() {
+            val config = liveBudgetConfig ?: return
+            if (activeTaskName == null || isFinishing || isDestroyed || liveBudgetRunner != null) return
+            val runner = ProjectCommandRunner(env, projectRoot)
+            liveBudgetRunner = runner
+            val output = StringBuilder()
+            var overflow = false
+            val command = "/usr/bin/python3 -I /usr/local/bin/clydevibe-handoff-snapshot --change-budget" +
+                config.protectedAreas.joinToString("") { " " + shellQuote(it) }
+            runner.run(command, object : ProjectCommandRunner.Listener {
+                override fun onOutput(text: String) {
+                    if (output.length + text.length > 256) overflow = true
+                    else if (!overflow) output.append(text)
+                }
+                override fun onFinished(exitCode: Int?, error: String?) {
+                    if (liveBudgetRunner !== runner) return
+                    liveBudgetRunner = null
+                    runner.close()
+                    if (liveBudgetConfig != config || activeTaskName == null) return
+                    val measured = if (exitCode == 0 && error == null && !overflow)
+                        WorkflowChangeBudget.parse(output.toString()) else null
+                    val previous = liveBudgetPrevious
+                    val reasons = WorkflowChangeBudget.reasons(config, measured)
+                    if (measured == null || (reasons.isNotEmpty() && measured != previous)) {
+                        taskRunner.stop()
+                        finishActiveTask(null, "Stopped")
+                        taskStatus?.text = "Recipe stopped for change-budget review."
+                        if (!isFinishing && !isDestroyed) AlertDialog.Builder(this@ProjectIdeActivity)
+                            .setTitle("Change budget reached")
+                            .setMessage(WorkflowChangeBudget.describe(config, measured) +
+                                "\n" + reasons.joinToString("\n") + "\nReview changes before starting another task.")
+                            .setPositiveButton("Close", null).show()
+                        return
+                    }
+                    liveBudgetPrevious = measured
+                    liveBudgetHandler.postDelayed(this@ProjectIdeActivity.liveBudgetPoll, 15_000L)
+                }
+            })
+        }
+    }
+
+    private fun stopLiveBudgetMonitor() {
+        liveBudgetConfig = null
+        liveBudgetPrevious = null
+        liveBudgetHandler.removeCallbacks(liveBudgetPoll)
+        liveBudgetRunner?.close()
+        liveBudgetRunner = null
+    }
+
     private var environmentRunner: ProjectCommandRunner? = null
     private var resolutionRunner: ProjectCommandRunner? = null
     private var activeTaskReproductionOf: String? = null
@@ -5534,6 +5588,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             if (!stillValid()) { stop(); return@measureWorkflowBudget }
             val reasons = WorkflowChangeBudget.reasons(config, measurement)
             if (reasons.isEmpty()) {
+                liveBudgetPrevious = measurement
                 proceed()
             } else {
                 taskStatus?.text = "Recipe paused for change-budget review · ${cursor.display}"
@@ -5548,7 +5603,10 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                         builder.setPositiveButton("Approve one step") { _, _ ->
                             if (!stillValid()) { stop(); return@setPositiveButton }
                             measureWorkflowBudget(config) { current ->
-                                if (stillValid() && current == measurement) proceed()
+                                if (stillValid() && current == measurement) {
+                                    liveBudgetPrevious = current
+                                    proceed()
+                                }
                                 else {
                                     stop()
                                     Toast.makeText(this, "Budget, measurements or workspace changed. Start a new review.", Toast.LENGTH_LONG).show()
@@ -5642,6 +5700,12 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         taskStatus?.text = recipeCursor?.let { "Running ${it.display} · ${WorkflowRecipe.label(task)}" } ?: "Running ${task.replaceFirstChar { it.uppercase() }}…"
         taskOutput?.text = ""
         renderTaskHistory()
+        if (recipeCursor != null) {
+            WorkflowChangeBudget.decode(budgetRaw())?.takeIf { it.enabled }?.let {
+                liveBudgetConfig = it
+                liveBudgetHandler.postDelayed(liveBudgetPoll, 15_000L)
+            }
+        }
         taskRunner.run(command, object : ProjectCommandRunner.Listener {
             override fun onOutput(text: String) {
                 activeTaskOutput.append(text)
@@ -5700,6 +5764,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     private fun finishActiveTask(exitCode: Int?, error: String?) {
         val task = activeTaskName ?: return
+        stopLiveBudgetMonitor()
         val started = activeTaskStartedAt
         val standalone = activeRecipe == null && activeTaskReproductionOf == null && activeTaskRepair == null
         val status = when {
@@ -8360,6 +8425,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             taskRunner.stop()
             finishActiveTask(null, "Stopped")
         }
+        stopLiveBudgetMonitor()
         budgetRunner?.close()
         budgetRunner = null
         environmentRunner?.close()

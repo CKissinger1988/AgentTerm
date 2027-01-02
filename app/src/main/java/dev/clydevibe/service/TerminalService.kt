@@ -64,6 +64,11 @@ class TerminalService : Service(), TerminalSession.Listener {
     }
 
     private val attentionPrefs by lazy { TaskAttentionPreferences(this) }
+    internal var attentionKeys: Map<String, TaskAttentionPolicy.Event> = emptyMap()
+        private set
+    internal var attentionSettings = TaskAttentionPolicy.Settings()
+        private set
+    internal var onAttentionChanged: (() -> Unit)? = null
     private val attentionHandler = Handler(Looper.getMainLooper())
     private val attentionTick = object : Runnable {
         override fun run() {
@@ -79,11 +84,11 @@ class TerminalService : Service(), TerminalSession.Listener {
             dev.clydevibe.term.TaskInboxStore.advanceRepeats(this, System.currentTimeMillis(), java.time.ZoneId.systemDefault())
             val settings = attentionPrefs.load()
             val now = System.currentTimeMillis()
-            val keys = mutableSetOf<String>()
+            val keys = mutableMapOf<String, TaskAttentionPolicy.Event>()
             fun collect(profile: String?, revision: Long, state: AgentTaskState, available: Boolean) {
                 val identity = AgentTaskIdentity.create(profile, revision) ?: return
                 val event = TaskAttentionPolicy.event(AgentTaskHealth.evaluate(state, available, revision, now)) ?: return
-                if (event in settings.events) keys.add("$identity:${event.name}")
+                if (event in settings.events) keys["$identity:${event.name}"] = event
             }
             if (settings.events.isNotEmpty()) {
                 sessions.filter { it.taskTitle != null && !it.userClosed }.forEach {
@@ -97,20 +102,30 @@ class TerminalService : Service(), TerminalSession.Listener {
                 dev.clydevibe.term.TaskInboxStore.load(this)?.filter {
                     TaskAttentionPolicy.awaitsDecision(it.state)
                 }?.forEach {
-                    keys.add("inbox:${it.id}:${it.updatedAt}:${TaskAttentionPolicy.Event.DECISION.name}")
+                    keys["inbox:${it.id}:${it.updatedAt}:${TaskAttentionPolicy.Event.DECISION.name}"] = TaskAttentionPolicy.Event.DECISION
                 }
             }
             val clock = java.util.Calendar.getInstance()
             val minute = clock.get(java.util.Calendar.HOUR_OF_DAY) * 60 + clock.get(java.util.Calendar.MINUTE)
-            // Create the second channel only after explicit opt-in.
-            if (settings.events.isNotEmpty() && manager.getNotificationChannel(ATTENTION_CHANNEL) == null) {
+            val visibleKeys = if (settings.quiet(minute)) emptyMap() else keys.toMap()
+            if (attentionKeys != visibleKeys || attentionSettings != settings) {
+                attentionKeys = visibleKeys
+                attentionSettings = settings
+                onAttentionChanged?.invoke()
+            }
+            val androidKeys = TaskAttentionPolicy.androidKeys(keys, settings)
+            val androidEnabled = settings.events.any {
+                TaskAttentionPolicy.Surface.ANDROID in settings.routesFor(it)
+            }
+            // Create the second channel only after explicit Android opt-in.
+            if (androidEnabled && manager.getNotificationChannel(ATTENTION_CHANNEL) == null) {
                 manager.createNotificationChannel(NotificationChannel(ATTENTION_CHANNEL, "Task attention",
                     NotificationManager.IMPORTANCE_DEFAULT))
             }
-            val allowed = settings.events.isNotEmpty() && !settings.quiet(minute) &&
+            val allowed = androidEnabled && !settings.quiet(minute) &&
                 manager.areNotificationsEnabled() &&
                 manager.getNotificationChannel(ATTENTION_CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
-            val change = TaskAttentionPolicy.transition(keys, attentionPrefs.delivered(), allowed)
+            val change = TaskAttentionPolicy.transition(androidKeys, attentionPrefs.delivered(), allowed)
             if (change.cancel) manager.cancel(ATTENTION_ID)
             if (change.post) {
                 val open = PendingIntent.getActivity(this, 17, Intent(this, MainActivity::class.java)

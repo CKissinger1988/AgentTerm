@@ -212,7 +212,7 @@ class BuildEnvironmentSnapshotTest {
         assertNull(BuildEnvironmentSnapshot.decode(bogus))
     }
     @Test fun unknownPresenceIsDistinctFromAbsent() {
-        val unknown = snapshot(envPresent = BuildEnvironmentSnapshot.envKeys.associateWith { null })
+        val unknown = snapshot(envPresent = BuildEnvironmentSnapshot.envKeys.associateWith { null as Boolean? })
         val absent = snapshot(envPresent = BuildEnvironmentSnapshot.envKeys.associateWith { false })
         assertEquals(unknown, BuildEnvironmentSnapshot.decode(BuildEnvironmentSnapshot.encode(unknown)))
         val diff = BuildEnvironmentSnapshot.compare(unknown, absent)!!

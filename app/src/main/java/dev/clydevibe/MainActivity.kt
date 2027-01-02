@@ -53,6 +53,7 @@ import dev.clydevibe.env.SessionKind
 import dev.clydevibe.env.SessionLaunchAuthority
 import dev.clydevibe.service.TerminalService
 import dev.clydevibe.term.AgentTaskState
+import dev.clydevibe.term.TaskAttentionPolicy
 import dev.clydevibe.term.ProviderOrder
 import dev.clydevibe.term.TaskDispatchPreview
 import dev.clydevibe.term.AutoFailoverPolicy
@@ -96,6 +97,7 @@ import dev.clydevibe.term.PortableTaskMetadata
 import dev.clydevibe.term.TaskRecoveryBundle
 import dev.clydevibe.term.HandoffRehearsalPolicy
 import dev.clydevibe.term.HandoffRehearsalReview
+import dev.clydevibe.term.CheckpointCommittedTree
 import dev.clydevibe.term.CheckpointRecoveryDrill
 import dev.clydevibe.term.TaskTimeSummary
 import dev.clydevibe.term.TaskIntake
@@ -210,6 +212,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var pendingTaskExport: TaskExport? = null
     private var suppressAutoOpen = false
     private var isDesktopLayout = false
+    private var attentionBar: TextView? = null
     private var pendingGitOperation: GitOperation? = null
     private var dashboardGuidance: LinearLayout? = null
     private var dashboardProject: TextView? = null
@@ -252,6 +255,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 }
                 svc.uiListener = this@MainActivity
                 svc.onSessionsChanged = { refreshTabs(); refreshSplitTerminal() }
+                svc.onAttentionChanged = { refreshAttentionBar() }
+                svc.refreshTaskAttention()
+                refreshAttentionBar()
                 svc.onExitRequested = { finish() }
                 if (current?.let { candidate -> candidate in svc.sessions && candidate.isRunning } != true) {
                     current = svc.savedActiveSession() ?: svc.sessions.lastOrNull { !it.userClosed }
@@ -1413,6 +1419,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             if (it.uiListener === this) {
                 it.uiListener = null
                 it.onSessionsChanged = null
+                it.onAttentionChanged = null
                 it.onExitRequested = null
             }
         }
@@ -1563,6 +1570,19 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         bar.addView(plus)
         bar.addView(more)
         root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        attentionBar = TextView(this).apply {
+            visibility = View.GONE
+            setTextColor(0xff8bd5ff.toInt())
+            setBackgroundColor(0xff183044.toInt())
+            setPadding((12 * dp).toInt(), (6 * dp).toInt(), (12 * dp).toInt(), (6 * dp).toInt())
+            isFocusable = true
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setOnClickListener { showAttentionActions() }
+        }
+        root.addView(attentionBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        refreshAttentionBar()
+
         root.addView(View(this).apply { setBackgroundColor(0xFF26313D.toInt()) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (1 * dp).toInt()))
 
@@ -5050,12 +5070,119 @@ jobs:
                 if (preview == null) {
                     Toast.makeText(this, "Checkpoint changed or invalid. Select again.", Toast.LENGTH_LONG).show()
                     showCheckpointRecoveryDrill()
-                } else AlertDialog.Builder(this).setTitle("Recovery drill · isolated review")
-                    .setView(taskMetadataReviewView(CheckpointRecoveryDrill.describe(preview)))
-                    .setNegativeButton("Back") { _, _ -> showCheckpointRecoveryDrill() }
-                    .setNeutralButton("Export metadata") { _, _ -> reviewRecoveryMetadataExport(selected) }
-                    .setPositiveButton("Close preview") { _, _ -> showAgentOperationsCenter() }.show()
+                } else {
+                    val project = checkpointLocalProject(selected.taskId)
+                    val dialog = AlertDialog.Builder(this).setTitle("Recovery drill · isolated review")
+                        .setView(taskMetadataReviewView(CheckpointRecoveryDrill.describe(preview) +
+                            "\n\nCommitted-tree preview requires an exact local task project and retained Git identity. " +
+                            "Dirty, staged and untracked content cannot be recovered from the commit."))
+                        .setNegativeButton("Back") { _, _ -> showCheckpointRecoveryDrill() }
+                        .setNeutralButton("Export metadata") { _, _ -> reviewRecoveryMetadataExport(selected) }
+                    if (project != null && selected.snapshot != null) {
+                        dialog.setPositiveButton("Committed tree") { _, _ -> reviewCheckpointTree(selected, project) }
+                    } else dialog.setPositiveButton("Close preview") { _, _ -> showAgentOperationsCenter() }
+                    dialog.show()
+                }
             }.setNegativeButton("Back") { _, _ -> showAgentOperationsCenter() }.show()
+    }
+
+    /** Resolve only an exact local task revision. Remote and ambiguous bindings are never inferred. */
+    private fun checkpointLocalProject(taskId: String): File? {
+        val svc = service ?: return null
+        if (AgentTaskIdentity.validLineage(taskId) == null || !env.isInstalled()) return null
+        val directories = mutableListOf<String?>()
+        svc.sessions.filter { it.taskTitle != null && !it.userClosed }.forEach { session ->
+            if (AgentTaskIdentity.create(svc.stableSessionProfileId(session), session.taskUpdatedAtMs) == taskId) {
+                val remote = session.remoteLaunchRequiresReview || session.remoteProfileBinding != null || session.remoteProjectPath != null
+                directories += session.workingDirectory.takeUnless { remote }
+            }
+        }
+        svc.recoveryProfiles().filter { it.taskTitle != null }.forEach { profile ->
+            if (AgentTaskIdentity.create(profile.id, profile.taskUpdatedAtMs) == taskId) {
+                val remote = profile.needsRemoteReconnect || profile.remoteProfileBinding != null || profile.remoteProjectPath != null
+                directories += profile.workingDirectory.takeUnless { remote }
+            }
+        }
+        if (directories.isEmpty() || directories.any { it == null }) return null
+        val resolved = directories.map { directory -> runCatching {
+            val linux = LinuxWorkingDirectory.resolve(env.rootfs, requireNotNull(directory))
+            File(env.rootfs, linux.trimStart('/'))
+        }.getOrNull() }.distinct()
+        return resolved.singleOrNull()
+    }
+
+    private fun reviewCheckpointTree(checkpoint: ProviderFailoverState.StoredCheckpoint, project: File) {
+        val snapshot = checkpoint.snapshot ?: return
+        AlertDialog.Builder(this).setTitle("Review committed tree")
+            .setMessage("Inspect the retained commit in the matching local project? This reads Git objects only. " +
+                "No checkout, fetch, restore or command replay occurs. Dirty, staged and untracked contents are unavailable.")
+            .setNegativeButton("Cancel", null).setPositiveButton("Inspect") { _, _ ->
+                readCheckpointTree(checkpoint, project, null) { output ->
+                    val tree = CheckpointCommittedTree.tree(output, snapshot)
+                    if (tree == null || tree.entries.isEmpty()) {
+                        Toast.makeText(this, "Committed tree unavailable or empty. No files were changed.", Toast.LENGTH_LONG).show()
+                    } else {
+                        AlertDialog.Builder(this).setTitle("Committed files · ${tree.entries.size}/${tree.total}")
+                            .setItems(tree.entries.map { "${it.mode} · ${it.path}" }.toTypedArray()) { _, index ->
+                                val entry = tree.entries[index]
+                                if (!entry.regular) {
+                                    Toast.makeText(this, "Symlinks and submodules are not opened.", Toast.LENGTH_LONG).show()
+                                } else readCheckpointTree(checkpoint, project, entry.oid) { blobOutput ->
+                                    val blob = CheckpointCommittedTree.blob(blobOutput, snapshot, entry)
+                                    if (blob == null) Toast.makeText(this, "Text preview unavailable or exceeds 8 KiB.", Toast.LENGTH_LONG).show()
+                                    else AlertDialog.Builder(this).setTitle("Committed text · ${entry.path}")
+                                        .setView(taskMetadataReviewView(blob.text))
+                                        .setNegativeButton("Back to files") { _, _ -> reviewCheckpointTree(checkpoint, project) }
+                                        .setPositiveButton("Close", null).show()
+                                }
+                            }.setNegativeButton("Close", null).show()
+                    }
+                }
+            }.show()
+    }
+
+    private fun readCheckpointTree(checkpoint: ProviderFailoverState.StoredCheckpoint, project: File,
+                                   blob: String?, result: (String) -> Unit) {
+        fun current() = ProviderFailoverState.checkpointForTask(
+            handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null), checkpoint.taskId) == checkpoint &&
+            checkpointLocalProject(checkpoint.taskId) == project
+        val command = checkpoint.snapshot?.let { CheckpointCommittedTree.command(it, blob) }
+        if (command == null || !current()) {
+            Toast.makeText(this, "Checkpoint or local project binding changed.", Toast.LENGTH_LONG).show()
+            return
+        }
+        handoffSnapshotRunner?.close()
+        val runner = ProjectCommandRunner(env, project)
+        handoffSnapshotRunner = runner
+        val progress = AlertDialog.Builder(this).setTitle("Inspecting committed objects")
+            .setMessage("Reading the retained local commit without changing the checkout.")
+            .setNegativeButton("Cancel", null).create()
+        progress.setOnDismissListener {
+            if (handoffSnapshotRunner === runner) {
+                handoffSnapshotRunner = null
+                runner.close()
+            }
+        }
+        progress.show()
+        val output = StringBuilder()
+        var overflow = false
+        runner.run(command, object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) {
+                if (output.length + text.length > CheckpointCommittedTree.MAX_OUTPUT) overflow = true
+                else if (!overflow) output.append(text)
+            }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (handoffSnapshotRunner !== runner) return
+                handoffSnapshotRunner = null
+                runner.close()
+                progress.dismiss()
+                if (isFinishing || isDestroyed) return
+                if (exitCode != 0 || error != null || overflow || !current()) {
+                    Toast.makeText(this@MainActivity,
+                        "Local commit unavailable, repository mismatch, or checkpoint binding changed.", Toast.LENGTH_LONG).show()
+                } else result(output.toString())
+            }
+        })
     }
 
     private fun recoveryMetadataCurrent(reviewed: RecoveryMetadataExport): Boolean =
@@ -5137,6 +5264,35 @@ jobs:
         dialog.show()
     }
 
+    private fun refreshAttentionBar() {
+        val bar = attentionBar ?: return
+        val svc = service
+        val counts = if (svc == null) emptyMap() else
+            TaskAttentionPolicy.visibleCounts(svc.attentionKeys, svc.attentionSettings, isDesktopLayout)
+        bar.visibility = if (counts.isEmpty()) View.GONE else View.VISIBLE
+        if (counts.isNotEmpty()) {
+            val summary = TaskAttentionPolicy.Event.entries.mapNotNull { event ->
+                counts[event]?.let { count -> "${event.label}: $count" }
+            }.joinToString(" · ")
+            bar.text = "Task board · $summary"
+            bar.contentDescription = "Open task board. $summary"
+        }
+    }
+
+    private fun showAttentionActions() {
+        val svc = service ?: return
+        val counts = TaskAttentionPolicy.visibleCounts(svc.attentionKeys, svc.attentionSettings, isDesktopLayout)
+        if (counts.isEmpty()) return
+        val message = TaskAttentionPolicy.Event.entries.mapNotNull { event ->
+            counts[event]?.let { "${event.label}: $it" }
+        }.joinToString("\n")
+        AlertDialog.Builder(this).setTitle("Task attention")
+            .setMessage(message + "\n\nCounts describe retained metadata only.")
+            .setNegativeButton("Close", null)
+            .setNeutralButton("Task inbox") { _, _ -> showTaskInbox() }
+            .setPositiveButton("Task board") { _, _ -> showTaskBoard() }.show()
+    }
+
     private fun editTaskAttention() {
         val prefs = dev.clydevibe.service.TaskAttentionPreferences(this)
         val saved = prefs.load()
@@ -5145,12 +5301,25 @@ jobs:
             setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
         }
         panel.addView(TextView(this).apply {
-            text = "Android alerts are optional and contain no task, project or provider text. " +
-                "The Task board remains available. Alerts are checked while the terminal service runs; " +
-                "old metadata is not proof of a stalled agent. Android may delay or suppress alerts."
+            text = "Choose destinations for each event. Quiet hours suppress all attention routes. " +
+                "Desktop applies to the desktop layout, including DeX. The Task board remains available. " +
+                "Checks run while the terminal service runs. Android may delay or suppress alerts."
         })
-        val choices = dev.clydevibe.term.TaskAttentionPolicy.Event.entries.map { event ->
-            event to CheckBox(this).apply { text = event.label; isChecked = event in saved.events; panel.addView(this) }
+        val choices = TaskAttentionPolicy.Event.entries.associateWith { event ->
+            panel.addView(TextView(this).apply { text = event.label })
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            panel.addView(row)
+            TaskAttentionPolicy.Surface.entries.associateWith { surface ->
+                CheckBox(this).apply {
+                    text = when (surface) {
+                        TaskAttentionPolicy.Surface.ANDROID -> "Android"
+                        TaskAttentionPolicy.Surface.IN_APP -> "In app"
+                        TaskAttentionPolicy.Surface.DESKTOP -> "DeX / desktop"
+                    }
+                    isChecked = surface in saved.routesFor(event)
+                    row.addView(this)
+                }
+            }
         }
         val start = EditText(this).apply {
             hint = "Quiet start (HH:mm, local time)"
@@ -5181,11 +5350,13 @@ jobs:
                     end.error = "Enter two distinct times in 24-hour HH:mm format, or leave both blank"
                     return@setOnClickListener
                 }
-                val events = choices.filter { it.second.isChecked }.map { it.first }.toSet()
-                prefs.save(dev.clydevibe.term.TaskAttentionPolicy.Settings(events, from, to))
+                val routes = choices.mapValues { (_, boxes) -> boxes.filterValues { it.isChecked }.keys.toSet() }
+                    .filterValues { it.isNotEmpty() }
+                prefs.save(TaskAttentionPolicy.Settings(routes.keys, from, to, routes))
                 service?.refreshTaskAttention()
+                refreshAttentionBar()
                 dialog.dismiss()
-                if (events.isNotEmpty()) requestNotificationPermissionIfNeeded()
+                if (routes.values.any { TaskAttentionPolicy.Surface.ANDROID in it }) requestNotificationPermissionIfNeeded()
             }
         }
         dialog.show()

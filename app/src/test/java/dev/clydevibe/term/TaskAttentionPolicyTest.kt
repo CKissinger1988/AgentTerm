@@ -56,4 +56,26 @@ class TaskAttentionPolicyTest {
         assertFalse(TaskAttentionPolicy.awaitsDecision(TaskInbox.State.PREPARING))
         assertFalse(TaskAttentionPolicy.awaitsDecision(TaskInbox.State.COMPLETE))
     }
+    @Test fun routesPreserveLegacyAndroidAndCountVisibleIdentitiesOnce() {
+        val blocked = TaskAttentionPolicy.Event.BLOCKED
+        val review = TaskAttentionPolicy.Event.REVIEW
+        val decision = TaskAttentionPolicy.Event.DECISION
+        val android = TaskAttentionPolicy.Surface.ANDROID
+        val inApp = TaskAttentionPolicy.Surface.IN_APP
+        val desktop = TaskAttentionPolicy.Surface.DESKTOP
+        val legacy = TaskAttentionPolicy.Settings(events = setOf(blocked))
+        assertEquals(setOf(android), legacy.routesFor(blocked))
+        val settings = TaskAttentionPolicy.Settings(
+            events = setOf(blocked, review, decision),
+            routes = mapOf(blocked to setOf(android, inApp, desktop),
+                review to setOf(desktop), decision to setOf(inApp)),
+        )
+        val keys = mapOf("a" to blocked, "b" to blocked, "c" to review, "d" to decision)
+        assertEquals(setOf("a", "b"), TaskAttentionPolicy.androidKeys(keys, settings))
+        assertEquals(mapOf(blocked to 2, decision to 1), TaskAttentionPolicy.visibleCounts(keys, settings, false))
+        assertEquals(mapOf(blocked to 2, review to 1, decision to 1),
+            TaskAttentionPolicy.visibleCounts(keys, settings, true))
+        assertTrue(TaskAttentionPolicy.visibleCounts(keys, legacy, true).isEmpty())
+        assertTrue(TaskAttentionPolicy.androidKeys(keys, TaskAttentionPolicy.Settings()).isEmpty())
+    }
 }
