@@ -58,6 +58,7 @@ import dev.clydevibe.term.TaskDispatchPreview
 import dev.clydevibe.term.AutoFailoverPolicy
 import dev.clydevibe.term.WorkspaceProfileV3
 import dev.clydevibe.term.RecoveryBundleExport
+import dev.clydevibe.term.RecoveryExportMarker
 import dev.clydevibe.term.RecoveryChoiceHistory
 import dev.clydevibe.term.RecoveryChoicePolicy
 import dev.clydevibe.term.ProviderCapabilityPolicy
@@ -712,15 +713,19 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                     .setNegativeButton("Cancel", null).setPositiveButton("Write reviewed file") { _, _ ->
                         if (!recoveryMetadataCurrent(reviewed)) {
                             Toast.makeText(this, "Checkpoint changed. No data was written.", Toast.LENGTH_LONG).show()
+                        } else if (!RecoveryExportMarker.begin(this, System.currentTimeMillis())) {
+                            Toast.makeText(this, "An export is pending or its outcome is uncertain. Review the export status first.", Toast.LENGTH_LONG).show()
                         } else Thread {
                             val saved = runCatching {
                                 contentResolver.openOutputStream(destination, "wt")?.use {
                                     it.write(reviewed.payload.toByteArray(Charsets.UTF_8))
                                 } ?: error("Document unavailable")
                             }.isSuccess
+                            val cleared = RecoveryExportMarker.finish(applicationContext, saved)
                             runOnUiThread {
                                 if (!isFinishing && !isDestroyed) Toast.makeText(this,
-                                    if (saved) "Reviewed metadata written." else "Export failed or incomplete. Inspect the document before retrying.",
+                                    if (saved && cleared) "Reviewed metadata written." else
+                                        "Export outcome uncertain. Inspect the document and review export status before retrying.",
                                     Toast.LENGTH_LONG).show()
                             }
                         }.start()
@@ -4977,6 +4982,10 @@ jobs:
 
     private fun reviewRecoveryMetadataExport(checkpoint: ProviderFailoverState.StoredCheckpoint) {
         if (pendingRecoveryMetadataExport != null) return
+        if (RecoveryExportMarker.state(this) != RecoveryExportMarker.State.CLEAR) {
+            showRecoveryExportStatus()
+            return
+        }
         val snapshot = checkpoint.snapshot
         if (snapshot == null || AgentTaskIdentity.validLineage(checkpoint.taskId) == null) {
             Toast.makeText(this, "A valid task revision and retained Git fingerprint are required.", Toast.LENGTH_LONG).show()
@@ -5015,6 +5024,34 @@ jobs:
                         }
                     }.show()
             }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun showRecoveryExportStatus() {
+        val state = RecoveryExportMarker.state(this)
+        val message = when (state) {
+            RecoveryExportMarker.State.CLEAR -> "No unresolved recovery metadata export is recorded."
+            RecoveryExportMarker.State.WRITING -> "A recovery metadata write is in progress. Wait for it to finish."
+            RecoveryExportMarker.State.UNCERTAIN ->
+                "A prior recovery metadata write may have failed or been interrupted. " +
+                    "The document may also have completed before the app stopped. " +
+                    "Inspect the document you selected in its document provider. " +
+                    "SAF cannot guarantee atomic rename or establish completion after a crash. " +
+                    "No document location or contents are retained. No automatic retry will occur."
+        }
+        val time = RecoveryExportMarker.attemptTime(this)?.let {
+            java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it))
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Recovery export status")
+            .setMessage(message + (time?.let { "\n\nAttempt recorded: $it" } ?: ""))
+            .setNegativeButton("Close", null)
+        if (state == RecoveryExportMarker.State.UNCERTAIN) {
+            dialog.setPositiveButton("Acknowledge uncertainty") { _, _ ->
+                val cleared = RecoveryExportMarker.acknowledge(this)
+                Toast.makeText(this, if (cleared) "Local marker cleared. No document was changed." else
+                    "Marker could not be cleared.", Toast.LENGTH_LONG).show()
+            }
+        }
+        dialog.show()
     }
 
     private fun editTaskAttention() {
@@ -6716,6 +6753,12 @@ jobs:
         }
         var dialog: AlertDialog? = null
         panel.addView(intro)
+        if (RecoveryExportMarker.state(this) != RecoveryExportMarker.State.CLEAR) {
+            panel.addView(Button(this).apply {
+                text = "Review recovery export status"
+                setOnClickListener { showRecoveryExportStatus() }
+            })
+        }
         val recoveryCount = service?.recoveryProfiles()?.size ?: 0
         if (recoveryCount > 0) panel.addView(TextView(this).apply {
             text = "Recover saved terminal sessions · $recoveryCount pending"

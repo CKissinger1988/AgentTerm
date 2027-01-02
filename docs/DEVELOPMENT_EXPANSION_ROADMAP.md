@@ -816,3 +816,10 @@ The checkpoint recovery drill exposes reviewed export of one retained revision a
 
 ### Progress — task dispatch dry run
 Queued requests have a separate read-only preview of the exact prompt, available agent tabs, prerequisite and scheduling gates, and explicit approval sequence. Generated agent commands and files remain unknown. The preview does not launch or prepare anything.
+### Recovery export interruption evidence
+Recovery metadata writes use a local timestamp-only marker. An unresolved marker requires owner acknowledgement after document inspection. SAF cannot guarantee atomic rename or establish completion after process death. Android CI and provider testing remain pending.
+
+### Progress — project-specific portable preferences
+The IDE can exchange allowlisted split layout, fixed tool capture, required-tool gates and declared target metadata through v3 profiles. The current and proposed values are reviewed before applying to the current project. Provider preferences remain a separately reviewed handoff-order operation.
+### Progress — changed paths in IDE budget review
+Paused recipe steps show bounded Git status paths alongside budget measurements. The app rechecks the measurement before review and before one-step approval. Missing or oversized path evidence prevents approval. Broader agent budgets and live enforcement remain open.

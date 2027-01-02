@@ -5265,6 +5265,73 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         getSharedPreferences("run_required_tools", MODE_PRIVATE).getStringSet(projectRoot.absolutePath, emptySet())
             .orEmpty().intersect(RunEnvironmentObservation.tools.toSet())
 
+    private fun currentPortableProjectPreferences() = ProjectPortablePreferences.Settings(
+        splitWorkspace, runToolCaptureEnabled(), requiredRunTools(), declaredRunTarget())
+
+    private fun showPortableProjectPreferences() {
+        AlertDialog.Builder(this).setTitle("Portable project preferences")
+            .setItems(arrayOf("Copy current preferences", "Review pasted preferences")) { _, index ->
+                when (index) {
+                    0 -> {
+                        val payload = ProjectPortablePreferences.encode(currentPortableProjectPreferences())
+                        if (payload == null) {
+                            Toast.makeText(this, "Current preferences cannot be represented.", Toast.LENGTH_LONG).show()
+                        } else {
+                            (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                                .setPrimaryClip(ClipData.newPlainText("ClydeVibe project preferences v3", payload))
+                            Toast.makeText(this, "Copied layout and fixed tool preferences only.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    1 -> reviewPortableProjectPreferences()
+                }
+            }.setNegativeButton("Close", null).show()
+    }
+
+    private fun reviewPortableProjectPreferences() {
+        val input = EditText(this).apply {
+            hint = "Paste project preference text"
+            filters = arrayOf(android.text.InputFilter.LengthFilter(2049))
+            isSaveEnabled = false
+            minLines = 3
+        }
+        AlertDialog.Builder(this).setTitle("Review project preferences").setView(input)
+            .setNegativeButton("Cancel", null).setPositiveButton("Review") { _, _ ->
+                val candidate = ProjectPortablePreferences.decode(input.text.toString())
+                if (candidate == null) {
+                    Toast.makeText(this, "Unsupported or malformed project preference profile.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val previous = currentPortableProjectPreferences()
+                val root = projectRoot.absolutePath
+                fun describe(settings: ProjectPortablePreferences.Settings) =
+                    "Split on wide screens: ${settings.split}\nCapture tools: ${settings.captureTools}\n" +
+                        "Required tools: ${settings.required.sorted().joinToString().ifEmpty { "None" }}\n" +
+                        "Declared target: ${settings.target.name.lowercase()}"
+                AlertDialog.Builder(this).setTitle("Apply to ${projectRoot.name}?")
+                    .setMessage("Current\n${describe(previous)}\n\nProposed\n${describe(candidate)}\n\nRequired-tool checks may become stricter or weaker. Actual tools and target are unverified. No commands will run; no agent, files or credentials are changed.")
+                    .setNegativeButton("Cancel", null).setPositiveButton("Apply") { _, _ ->
+                        if (projectRoot.absolutePath != root || previous != currentPortableProjectPreferences() || activeTaskName != null) {
+                            Toast.makeText(this, "Project preferences changed or a task is active; review again.", Toast.LENGTH_LONG).show()
+                            return@setPositiveButton
+                        }
+                        // Each preference already has its own store. Report any partial save explicitly.
+                        val captureSaved = getSharedPreferences("run_tool_capture", MODE_PRIVATE).edit()
+                            .putBoolean(root, candidate.captureTools).commit()
+                        val requiredSaved = getSharedPreferences("run_required_tools", MODE_PRIVATE).edit()
+                            .putStringSet(root, candidate.required).commit()
+                        val targetSaved = getSharedPreferences("run_declared_target", MODE_PRIVATE).edit()
+                            .putString(root, candidate.target.name).commit()
+                        splitWorkspace = candidate.split
+                        val layoutSaved = workspaceLayoutPreferences().edit().putBoolean("split", splitWorkspace).commit()
+                        renderWorkspace()
+                        Toast.makeText(this,
+                            if (captureSaved && requiredSaved && targetSaved && layoutSaved) "Project preferences saved."
+                            else "Some preferences may not have been saved. Inspect current settings before running a task.",
+                            Toast.LENGTH_LONG).show()
+                    }.show()
+            }.show()
+    }
+
     private fun editRequiredRunTools() {
         val root = projectRoot.absolutePath
         val tools = RunEnvironmentObservation.tools
@@ -5416,6 +5483,39 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         })
     }
 
+    private fun readWorkflowBudgetPaths(callback: (WorkflowBudgetPaths.Details?) -> Unit) {
+        budgetRunner?.close()
+        val runner = ProjectCommandRunner(env, projectRoot)
+        budgetRunner = runner
+        val progress = AlertDialog.Builder(this).setTitle("Reading changed paths")
+            .setMessage("Collecting bounded local Git status for the budget review.")
+            .setNegativeButton("Stop recipe", null).create()
+        progress.setOnDismissListener {
+            if (budgetRunner === runner) {
+                budgetRunner = null
+                runner.close()
+                taskStatus?.text = "Recipe stopped before budget review."
+            }
+        }
+        progress.show()
+        val output = StringBuilder()
+        var overflow = false
+        runner.run(WorkflowBudgetPaths.command, object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) {
+                if (output.length + text.length > WorkflowBudgetPaths.MAX_OUTPUT) overflow = true
+                else if (!overflow) output.append(text)
+            }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (budgetRunner !== runner) return
+                budgetRunner = null
+                runner.close()
+                progress.dismiss()
+                if (!isFinishing && !isDestroyed) callback(
+                    if (exitCode == 0 && error == null && !overflow) WorkflowBudgetPaths.parse(output.toString()) else null)
+            }
+        })
+    }
+
     private fun checkRecipeBudget(cursor: WorkflowRecipe.Cursor, raw: String?, config: WorkflowChangeBudget.Config,
                                   proceed: () -> Unit) {
         val epoch = taskLaunchEpoch
@@ -5431,21 +5531,38 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 proceed()
             } else {
                 taskStatus?.text = "Recipe paused for change-budget review · ${cursor.display}"
-                val builder = AlertDialog.Builder(this).setTitle("Change budget review · ${cursor.display}")
-                    .setMessage(WorkflowChangeBudget.describe(config, measurement) +
-                        "\n\nExisting changes may not belong to this recipe. Stop or explicitly approve this measured state for one next step.")
-                    .setNegativeButton("Stop recipe") { _, _ -> stop() }.setOnCancelListener { stop() }
-                if (measurement != null) builder.setPositiveButton("Approve one step") { _, _ ->
-                    if (!stillValid()) { stop(); return@setPositiveButton }
-                    measureWorkflowBudget(config) { current ->
-                        if (stillValid() && current == measurement) proceed()
+                fun showReview(details: WorkflowBudgetPaths.Details?) {
+                    if (!stillValid()) { stop(); return }
+                    val builder = AlertDialog.Builder(this).setTitle("Change budget review · ${cursor.display}")
+                        .setMessage(WorkflowChangeBudget.describe(config, measurement) + "\n\n" +
+                            (details?.let(WorkflowBudgetPaths::describe) ?: "Changed-path details unavailable.") +
+                            "\nExisting changes may not belong to this recipe. Approval applies to one next step.")
+                        .setNegativeButton("Stop recipe") { _, _ -> stop() }.setOnCancelListener { stop() }
+                    if (measurement != null && details != null && details.count == measurement.files)
+                        builder.setPositiveButton("Approve one step") { _, _ ->
+                            if (!stillValid()) { stop(); return@setPositiveButton }
+                            measureWorkflowBudget(config) { current ->
+                                if (stillValid() && current == measurement) proceed()
+                                else {
+                                    stop()
+                                    Toast.makeText(this, "Budget, measurements or workspace changed. Start a new review.", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    builder.show()
+                }
+                if (measurement == null) showReview(null) else readWorkflowBudgetPaths { details ->
+                    if (!stillValid()) { stop(); return@readWorkflowBudgetPaths }
+                    // Verify the status listing belongs to the same measured state before presenting it.
+                    if (details == null || details.count != measurement.files) showReview(null)
+                    else measureWorkflowBudget(config) { current ->
+                        if (stillValid() && current == measurement) showReview(details)
                         else {
                             stop()
-                            Toast.makeText(this, "Budget, measurements or workspace changed. Start a new review.", Toast.LENGTH_LONG).show()
+                            Toast.makeText(this, "Workspace changed while reading paths. Start a new review.", Toast.LENGTH_LONG).show()
                         }
                     }
                 }
-                builder.show()
             }
         }
     }
@@ -7284,6 +7401,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         menu.menu.add("Git changes")
         menu.menu.add("Project preview")
         menu.menu.add("Toggle split workspace")
+        menu.menu.add("Portable project preferences")
         menu.menu.add("Open terminal")
         menu.menu.add("Open split terminal pane")
         menu.menu.add("Close split terminal pane")
@@ -7304,6 +7422,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 "Git changes" -> showPanel(WorkspacePanel.CHANGES)
                 "Project preview" -> showPanel(WorkspacePanel.PREVIEW)
                 "Toggle split workspace" -> toggleSplitWorkspace()
+                "Portable project preferences" -> showPortableProjectPreferences()
                 "Open terminal" -> toggleTerminalDock()
                 "Open split terminal pane" -> showSplitTerminalDock()
                 "Close split terminal pane" -> closeSplitTerminalPane()

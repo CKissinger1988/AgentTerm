@@ -680,3 +680,15 @@ Phase 17–20: Provider capability policy, offline request queue, handoff resume
 - Queued task actions now include a read-only dispatch dry run showing the exact owner text, observed live destination tabs, current prerequisite/template/window/artifact gates and approval steps.
 - The preview is computed from current canonical queue state and does not invoke runners, allocate attempts, paste, write, or claim provider file/command effects. Actual preparation continues through its separate fresh checks.
 - Added nonmutation, stale-entry and clock-boundary tests. Android CI and owner device acceptance remain required.
+## Recovery metadata export interruption
+- A minimal local marker containing only the attempt timestamp is committed before opening the selected document for writing. It is cleared after successful stream closure. Failed writes or a surviving marker after process death require owner review.
+- The operations center exposes unresolved status. The owner can acknowledge uncertainty and clear the local marker after inspecting the document. No URI, payload or notes are retained, and no retry or overwrite is initiated automatically.
+- SAF cannot guarantee atomic rename or distinguish a completed write from a crash before marker removal. Added marker classification and timestamp tests. Android CI and document-provider interruption testing remain required.
+
+## Portable IDE project preferences
+- IDE menu → Portable project preferences copies an allowlisted v3 layout and project tool-preflight profile; paste review shows current and proposed settings and applies only after explicit confirmation.
+- Split layout adapts to wide/phone rendering. Tool capture, required tool names and declared build target use the existing project stores; no paths, model names, credentials or environment values are included. Mixed or unknown settings are rejected. Current project, preferences and active task state are rechecked.
+- Existing stores are separate, so partial persistence is explicitly reported rather than claiming an atomic application. Added strict round-trip and negative tests; Android CI/device acceptance pending.
+## Changed-path detail for recipe budget review
+- A paused IDE recipe now shows bounded local Git path/status details alongside budget counts. The same bounded Git helper supplies the status. The app remeasures before presenting the review and again before approving a single step.
+- Invalid or oversized path evidence prevents approval. Only the first 100 sorted paths are displayed, with the remaining count. Paths stay in the local review UI and are not saved to task history. Untracked content and submodule internals remain unmeasured.
