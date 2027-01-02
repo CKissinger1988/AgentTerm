@@ -40,6 +40,15 @@ Signing status run (run 53241796904, branch `ci/signing-status`, commit 103186b3
 - Not done: signing any APK with the stable key. Roadmap says releases stay alpha until stable signing is finalized, and
   an alpha signed with a different key would not update in place over a stable build (or the reverse).
 
+Release metadata
+- Renamed the two `AgentTerm-debug*.apk` assets on `v0.1.0-debug` to `ClydeVibe-0.1.0-legacy-debug*.apk` (renamed, not deleted),
+  retitled that release and marked it pre-release. No repository text has legacy branding.
+- DECISION NEEDED: `v0.1.0`, `v0.2.310`, `v1.0.0`, `v1.0.1`, `v1.0.2` are published as normal (non-pre-release) releases.
+  `ReleaseChannel` treats non-pre-release `v*` tags as the STABLE update channel and pre-release `test-v*-alpha.N` tags as the
+  ALPHA channel. The instruction "keep releases alpha until stable signing" therefore conflicts with those five. They were NOT
+  reclassified: doing so would silently stop offering them to installs on the Stable channel. Decide whether to keep them as
+  they are, or reclassify them and ship alpha builds as `test-v*` (needs the four test-signing secrets first).
+
 Blockers (owner action)
 - Add all four `CLYDEVIBE_TEST_*` secrets (a new test keystore is fine if the old one is gone; see android-ci.yml for how it is consumed), then re-run **Signing status** and expect READY.
 - Decide whether alpha builds should use the stable key. That makes every alpha update-compatible with the eventual stable release, but a leaked alpha pipeline would expose the stable key's signing power.
