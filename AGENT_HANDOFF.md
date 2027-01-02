@@ -646,3 +646,7 @@ Phase 17–20: Provider capability policy, offline request queue, handoff resume
 - In IDE Changes → Agent worktrees, Compare branches reviews two managed branch refs against their unique merge bases with the current checkout. It pins and rechecks commit identities and feeds bounded committed path sets to WorktreeOverlapDetector.
 - Rename detection is disabled so both sides of a rename appear. Untracked and uncommitted files are excluded. Invalid, oversized, ambiguous or changed evidence is rejected. Paths are transported as base64-encoded NUL-delimited UTF-8 to preserve names through the PTY.
 - Recommendations are advisory and do not establish merge safety. Android CI and owner-run device validation remain required.
+## Owner recovery choice history
+- Saved agent task profiles expose a separate review of resume, retry-last-step and start-fresh intent. Choices are explicitly confirmed and stored as bounded metadata linked to the task lineage. A review revision identifies the decision only.
+- The existing fresh-process launch and remote reconnection controls remain separate. Recording intent does not launch, replay, verify or mark work complete. Profile identity and task revision are rechecked before recording.
+- Added focused history, identity, collision and retention tests. Android CI and owner UI acceptance remain required.

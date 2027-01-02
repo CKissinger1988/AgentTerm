@@ -54,6 +54,8 @@ import dev.clydevibe.env.SessionLaunchAuthority
 import dev.clydevibe.service.TerminalService
 import dev.clydevibe.term.AgentTaskState
 import dev.clydevibe.term.ProviderOrder
+import dev.clydevibe.term.RecoveryChoiceHistory
+import dev.clydevibe.term.RecoveryChoicePolicy
 import dev.clydevibe.term.ProviderCapabilityPolicy
 import dev.clydevibe.term.UsageAwareModelPolicy
 import dev.clydevibe.term.ProviderFailoverCheckpoint
@@ -3938,6 +3940,11 @@ jobs:
                 val profile = profiles.getOrNull(index) ?: return@setItems
                 AlertDialog.Builder(this)
                     .setTitle(profile.name)
+                    .setView(if (profile.taskTitle != null && AgentActivityJournal.isAgent(profile.kind) &&
+                        AgentTaskIdentity.validLineage(profile.taskLineageId) != null) Button(this).apply {
+                        text = "Review task recovery choices"
+                        setOnClickListener { showRecoveryChoiceReview(profile.id) }
+                    } else null)
                     .setMessage(if (profile.needsRemoteReconnect) "This was a remote command session. Reconnect from the remote workbench; no previous SSH command, task or sync will be replayed." else "The saved launch profile is not attached to a running PTY. Retry starts a fresh process in the saved workspace at ${profile.workingDirectory}. Previous process state and scrollback cannot be restored.")
                     .setNegativeButton("Cancel", null)
                     .setNeutralButton("Forget profile") { _, _ ->
@@ -3988,6 +3995,64 @@ jobs:
                     }.show()
             }
             .setNegativeButton("Close", null).show()
+    }
+
+    private fun showRecoveryChoiceReview(profileId: String) {
+        val svc = service ?: return
+        val profile = svc.recoveryProfiles().singleOrNull { it.id == profileId } ?: return
+        val lineage = AgentTaskIdentity.validLineage(profile.taskLineageId) ?: return
+        if (profile.taskTitle == null || !AgentActivityJournal.isAgent(profile.kind)) return
+        val history = RecoveryChoicePolicy.decode(handoffPreferences.getString("recovery_choice_history", null).orEmpty())
+            .filter { it.taskLineage == lineage }
+        val choices = RecoveryChoicePolicy.Choice.values()
+        val labels = listOf("Resume intent", "Retry last step intent", "Start fresh intent")
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), 0, (16 * dp).toInt(), 0)
+        }
+        lateinit var review: AlertDialog
+        choices.forEachIndexed { index, choice ->
+            panel.addView(Button(this).apply {
+                text = labels[index]
+                setOnClickListener {
+                    AlertDialog.Builder(this@MainActivity).setTitle("Record ${labels[index].lowercase()}?")
+                        .setMessage("This records owner intent locally. It performs no recovery action. History is limited to the latest 32 choices.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Record choice") { _, _ ->
+                            val currentProfile = svc.recoveryProfiles().singleOrNull { it.id == profileId }
+                            if (currentProfile == null || currentProfile.taskLineageId != lineage ||
+                                currentProfile.taskUpdatedAtMs != profile.taskUpdatedAtMs ||
+                                currentProfile.kind != profile.kind || currentProfile.taskTitle != profile.taskTitle) {
+                                Toast.makeText(this@MainActivity, "Saved task changed. Review again.", Toast.LENGTH_LONG).show()
+                                return@setPositiveButton
+                            }
+                            val encoded = RecoveryChoiceHistory.record(
+                                handoffPreferences.getString("recovery_choice_history", null), lineage,
+                                profileId, profile.kind, choice, System.currentTimeMillis())
+                            if (encoded == null) {
+                                Toast.makeText(this@MainActivity, "Choice could not be recorded.", Toast.LENGTH_LONG).show()
+                            } else {
+                                handoffPreferences.edit().putString("recovery_choice_history", encoded).apply()
+                                Toast.makeText(this@MainActivity, "Owner choice recorded. No recovery action was performed.", Toast.LENGTH_LONG).show()
+                            }
+                        }.show()
+                }
+            })
+        }
+        review = AlertDialog.Builder(this).setTitle("Review recovery intent")
+            .setMessage("Records your choice for this task only. This does not resume a process, retry a step, " +
+                "launch a terminal or prove completion. Review project state and irreversible work independently. " +
+                "Retained choices for this task: ${history.size}.")
+            .setView(ScrollView(this).apply { addView(panel) })
+            .setNegativeButton("Close", null)
+            .setNeutralButton("Choice history") { _, _ ->
+                val text = history.asReversed().joinToString("\n") {
+                    "${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it.atMs))} · " +
+                        "${it.choice.name.replace('_', ' ')} · owner reviewed"
+                }.ifEmpty { "No retained choices for this task." }
+                AlertDialog.Builder(this).setTitle("Recovery choice history")
+                    .setMessage(text).setPositiveButton("Back") { _, _ -> showRecoveryChoiceReview(profileId) }.show()
+            }.show()
     }
 
     private fun showAgentActivityTimeline(handoffOutcomesOnly: Boolean = false) {

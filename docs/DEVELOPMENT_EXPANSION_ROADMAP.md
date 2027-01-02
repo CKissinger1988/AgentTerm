@@ -803,3 +803,5 @@ The task inbox observes Android network validation and reports actual queued wor
 
 ### Progress — worktree overlap review
 The IDE can compare bounded committed changed paths for two managed worktree branches against their merge bases, rechecking branch and HEAD identities. It reports overlap and shared directories without merging. Uncommitted work and future merge conflicts remain unverified.
+### Recovery choice review evidence
+Saved agent task profiles now offer explicit, persisted recovery intent and a bounded per-lineage history. This records owner review only. It does not execute recovery or establish completion. Android CI and UI acceptance remain pending.
