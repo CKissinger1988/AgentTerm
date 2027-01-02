@@ -800,3 +800,6 @@ A live task's retained checkpoint can now be compared against the configured loc
 
 ### Progress — offline request review
 The task inbox observes Android network validation and reports actual queued work, prerequisite and work-window restrictions, required template review and uncertain delivery states from the canonical queue. Preparing a queued request remains an explicit owner action.
+
+### Progress — worktree overlap review
+The IDE can compare bounded committed changed paths for two managed worktree branches against their merge bases, rechecking branch and HEAD identities. It reports overlap and shared directories without merging. Uncommitted work and future merge conflicts remain unverified.
