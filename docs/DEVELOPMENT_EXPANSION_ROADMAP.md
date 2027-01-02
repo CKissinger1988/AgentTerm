@@ -844,3 +844,13 @@ Agent operations now offers opt-in per-directory Git path, line and protected-ar
 
 ### Progress — Android instrumentation execution
 The Android device panel and CLI can run an explicitly selected installed instrumentation component on an authorized device. Results require a recognized passing test count and completion marker. Device-side test installation, coverage and physical acceptance remain required.
+
+### Progress — remote project file organization
+Remote browsing now offers explicit folder creation and same-directory rename of a fully previewed regular text file, with trusted SSH, no-follow traversal, digest revalidation and atomic no-overwrite publication. Unsupported or ambiguous outcomes require manual inspection.
+
+### Progress — encrypted task metadata transfer
+The task inbox can export reviewed selected-task metadata as a passphrase-protected authenticated encrypted file and import it through the existing document provider flow. Cloud storage is available through the owner's Android provider. Imported tasks require explicit fresh review and receive local identities. Continuous synchronization and conflict merging remain open.
+### Progress — offline raw table edit proposals
+The calibration workbench supports explicitly reviewed, data-only proposals for user-defined raw integer table cells in an imported binary. It validates encoding ranges and binds the report to the exact image digest, size, layout and original values, with a fresh digest check before export. Reports show file offsets and encoded before/after bytes. No image modification, checksum verification, ECU communication or flashing is implemented. Trusted map definitions, physical scaling, vendor checksum validation and programming acceptance remain open.
+### Instrumentation result evidence
+The Android device workflow retains bounded, digest-checked instrumentation result metadata for the exact serial and component. Unconfirmed results remain explicit. No raw runner output or logcat is retained. Host mock tests cover the report and history; physical device acceptance remains pending.

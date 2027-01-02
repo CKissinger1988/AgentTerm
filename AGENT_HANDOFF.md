@@ -732,3 +732,21 @@ Phase 17–20: Provider capability policy, offline request queue, handoff resume
 ## Android instrumentation execution
 - Android device panel can explicitly run an installed instrumentation component on a pinned authorized serial after confirmation. The CLI validates component/serial, bounds output and times out after five minutes.
 - Runner output must report a nonzero passing test count and instrumentation completion. Failure or unrecognized output remains unconfirmed. Tests can mutate device app data. Runtime revision 23 refreshes the helper. Physical device and Android CI validation remain pending.
+
+## Remote project file organization
+- Remote browser supports reviewed folder creation and renaming of a fully previewed regular UTF-8 file within its existing directory. Exact SSH profile and local project binding are rechecked before execution.
+- The helper traverses every directory with no-follow handles, verifies the source digest and identity under a cooperative lock, and uses Linux atomic no-replace rename. Existing destinations are preserved; unsupported hosts or uncertain operations require refresh and inspection. No automatic retry.
+- Host helper fixture passed and Kotlin regression tests added. Android CI and authorized SSH host acceptance remain required.
+
+## Encrypted cross-device task metadata
+- Task portability offers password-protected export and import through Android's document picker, including cloud document providers selected by the owner. AES-256-GCM authenticates the bounded selected-task metadata using a fresh salt and IV and PBKDF2-HMAC-SHA256 with 600,000 iterations.
+- Exact plaintext task scope is reviewed before encryption, the queue is rechecked before selecting and writing the destination, and the decrypted tasks receive a fresh import review. Passphrases are not persisted. No project files, credentials or session authority are included.
+- This is owner-initiated encrypted transfer rather than continuous synchronization or conflict merging. Android CI and cross-device provider acceptance pending.
+## Offline raw table edit proposals
+- After inspecting an imported binary with an explicitly supplied layout, Raw table → Actions → Propose data-only edits allows distinct, one-based cell proposals. Integer values must fit the selected signed/unsigned encoding. Remove proposals before review as needed.
+- Review rechecks the entire local image SHA-256, size, exact layout and original cell values. The report shows file offsets, original/proposed integers and encoded bytes. Export requires an explicit review action and another digest check.
+- Only a text report is shared through the Android chooser. No image is written, no checksum is verified or corrected, and no vehicle transport or flashing is provided. A digest identifies imported bytes and does not establish trusted map definitions, physical units or safe values. Added focused boundary, endian, binding and nonmutation tests. Android CI and device acceptance remain required.
+## Android instrumentation result evidence
+- The pinned instrumentation command captures bounded runner output temporarily and saves a metadata-only report with exact serial, component, timestamp, ADB exit, reported test count and PASSED/FAILED/UNCONFIRMED outcome. Timeout, oversized output, incomplete results or an unavailable device remain unconfirmed.
+- No raw test output, stack traces or logcat are retained. Instrumentation history checks report digest and exact metadata before displaying entries. Reports do not establish device health or independent test authenticity.
+- IDE device testing offers instrumentation history. Runtime revision 24 refreshes the helper. Mock ADB tests cover outcomes, output bounds, digest, tampering and invalid targets. Android CI and real-device acceptance remain required.
