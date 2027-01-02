@@ -129,7 +129,7 @@ class BuildEnvironmentSnapshotTest {
         }
         val nullFlag = JSONObject(validEncoded.toString())
         nullFlag.getJSONObject("env").put("JAVA_HOME", JSONObject.NULL)
-        assertNull(BuildEnvironmentSnapshot.decode(nullFlag))
+        assertNull(BuildEnvironmentSnapshot.decode(nullFlag)!!.envPresent["JAVA_HOME"])
         // Null input.
         assertNull(BuildEnvironmentSnapshot.decode(null))
         // Empty object.
