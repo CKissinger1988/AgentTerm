@@ -576,3 +576,19 @@ Added read-only project and configured SDK checks, including aapt2 ELF architect
 - PR #476 (`feature/worktree-overlap-policy`, head 426e8d05, CI 53216637688 SUCCESS) merged as 04fd90a4: `WorktreeOverlapDetector` advisory path-overlap analysis with no Git execution and fail-closed bounds. Main CI on d431f360 (53215883669) SUCCESS.
 - Local `lab-build :app:compileDebugKotlin` now succeeds on Termux (55s, 14 tasks) when dependencies are available, despite earlier native-registration aborts; Android CI remains required for full verification.
 - Branch `feature/resume-review-ui` wires `HandoffResumeReview` into Handoff order: unchecking Pause when pending task revisions or retained checkpoints exist now shows a bounded review dialog with reason counts, a Task board shortcut, and an explicit Resume with review / Keep paused choice before saving. Compile verified locally; PR pending.
+
+### Full roadmap integration — 2027-01-01
+- All parallel Phase 16-20 policy units delivered as pure `dev.clydevibe.term` metadata-only units on isolated worktrees, each with focused JUnit4 tests and verified exact-head Android CI:
+  - #473 (`ProviderCapabilityPolicy`, ffac4c64): unverified/empty defaults, explicit owner override and routing reasons; no live capability claims.
+  - #474 (`OfflineRequestQueue`, d2890f8d): bounded metadata-only queue with connectivity-return review, no automatic dispatch; MAX_ENTRIES=16, strict fixed-field encode/decode.
+  - #475 (`HandoffResumeReview`, ba1cf4f6): pure paused/resume pending-work and stale-checkpoint review decision; bounded Reason enum (PENDING_WORK/STALE_CHECKPOINT/UNKNOWN_AGE/CLOCK_UNCERTAIN/NO_RETAINED_CHECKPOINT/INVALID_PENDING_REVISION).
+  - #476 (`WorktreeOverlapDetector`, 426e8d05): advisory path-overlap analysis ISOLATE/REVIEW/INDEPENDENT, no Git execution, fail-closed bounds, advisory only.
+  - #477 (`ProviderSetupAssistant`, 058808e4): observation-only guidance per SessionKind, SetupState (MISSING_COMMAND/ARCHITECTURE_MISMATCH/VERSION_UNKNOWN/PRESENT_UNVERIFIED/AUTH_UNVERIFIED), diagnostics and up to 4 owner steps; no install execution, no credential access.
+  - #478 (`Show pending-work review when resuming`, 00df9d5a): bounded review dialog in Handoff order with reason counts, Task board shortcut, Keep paused / Resume with review choices.
+  - #479 (`RecoveryChoicePolicy`, 11911a1f): explicit owner choices RESUME/RETRY_LAST_STEP/START_FRESH, bounded outcome log, fail-closed on invalid/duplicate/malformed input; `canReplaySuccessfulStep` always false for RESUME/COMPLETED/CLEARED when irreversible flag set.
+  - #480 (`RestorePointIndex`, 4d900ffe): read-only bounded metadata index over retained checkpoint snapshots; comparison same-head/changed/unavailable/stale; explicit restore-eligibility decision with owner override recording (metadata only, no file writes).
+- Merged in order (#473→#474→#475→#476→#477→#478→#479→#480).
+- Local `lab-build :app:compileDebugKotlin` passes on Termux (warnings only); exact-head Android CI required for full verification.
+- README.md: documents Recent handoffs and unsupported model flag rejection.
+- AGENT_HANDOFF.md: canonical handoff record; `~/agent_handoff_current.md`, `docs/CODEX_HANDOFF.md`, `~/projects/dex-lab/HANDOFF.md` are not used for ClydeVibe work.
+- DEVELOPMENT_EXPANSION_ROADMAP.md: updated Phase 15/16 wording to distinguish implemented policy units from still-required UI wiring, live evidence, and enforcement; Phase 15 notes AgentProfileRules, HANDOFF_OUTCOMES, ProviderSetupAssistant verified.
