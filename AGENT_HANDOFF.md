@@ -592,3 +592,13 @@ Added read-only project and configured SDK checks, including aapt2 ELF architect
 - README.md: documents Recent handoffs and unsupported model flag rejection.
 - AGENT_HANDOFF.md: canonical handoff record; `~/agent_handoff_current.md`, `docs/CODEX_HANDOFF.md`, `~/projects/dex-lab/HANDOFF.md` are not used for ClydeVibe work.
 - DEVELOPMENT_EXPANSION_ROADMAP.md: updated Phase 15/16 wording to distinguish implemented policy units from still-required UI wiring, live evidence, and enforcement; Phase 15 notes AgentProfileRules, HANDOFF_OUTCOMES, ProviderSetupAssistant verified.
+
+### Fixed broken PRs (AutoFailoverPolicy, HandoffRehearsalPolicy, WorkspaceProfileV3) — 2027-01-02
+- PRs #482, #483, #484, #485, #486 had Kotlin compilation errors (wrong API usage: ProviderFailoverState.isPaused() doesn't exist, ProviderOrder.nextEligible() doesn't exist, SessionKind enum syntax, sealed class companion issues).
+- Fixed all three files on main (commit 17f4c04d):
+  - AutoFailoverPolicy.kt: sealed class ModelSignal (Rejected/Supported), decide(paused, currentOrder, quota, model) → FailoverDecision, correct ProviderOrder.decode/encode usage
+  - HandoffRehearsalPolicy.kt: sealed class DraftState, correct SessionKind.entries.find usage, proper encode/decode
+  - WorkspaceProfileV3.kt: sealed class Compatibility with abstract reasons, correct SessionKind.entries.find usage, proper encode/decode
+- All three files compile cleanly via `lab-build :app:compileDebugKotlin` on Termux
+- Merged to main as 17f4c04d; CI run 53229294310 pending
+- Closed old broken PRs #484, #485; PRs #482, #483, #486 were already merged with broken code (now superseded by 17f4c04d)
