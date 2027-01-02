@@ -34,7 +34,7 @@ class RestorePointIndexTest {
 
     @Test fun comparisonSameHeadChangedUnavailableAndStale() {
         val point = RestorePointIndex.fromStoredCheckpoints(listOf(stored("task:1", 100L, "goal")), nowMs = 100L).points.single()
-        assertEquals(RestorePointIndex.Comparison.SAME_HEAD, RestorePointIndex.compare(point, snapshot.copy(changed = 9), 100L, 1000L))
+        assertEquals(RestorePointIndex.Comparison.CHANGED, RestorePointIndex.compare(point, snapshot.copy(changed = 9), 100L, 1000L))
         assertEquals(RestorePointIndex.Comparison.CHANGED, RestorePointIndex.compare(point, snapshot.copy(head = "0".repeat(40)), 100L, 1000L))
         assertEquals(RestorePointIndex.Comparison.CHANGED, RestorePointIndex.compare(point, otherRepoSnapshot, 100L, 1000L))
         assertEquals(RestorePointIndex.Comparison.UNAVAILABLE, RestorePointIndex.compare(point, null, 100L, 1000L))

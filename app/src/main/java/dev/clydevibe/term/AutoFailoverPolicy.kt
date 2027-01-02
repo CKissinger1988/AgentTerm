@@ -4,7 +4,7 @@ import dev.clydevibe.env.SessionKind
 
 /**
  * Pure policy coordinator for user-controlled automatic failover.
- * Defaults: failover only when quota is exhausted (remaining <= 0) AND the model
+ * Defaults: failover only when quota is exhausted (remaining == 0) AND the model
  * has been rejected by AgentProfileRules (i.e. the agent kind does not support --model).
  * Never auto-sends, never auto-claims, never executes providers, never claims progress.
  */
@@ -32,6 +32,7 @@ internal object AutoFailoverPolicy {
     /** Human-readable reason string. */
     fun reasonString(signal: ModelSignal, quota: QuotaStatus): String {
         return when {
+            quota.remaining < 0 -> "Remaining quota is unknown; no failover."
             quota.remaining > 0 -> "Quota has ${quota.remaining} ${quota.unit} remaining; no failover."
             signal is ModelSignal.Rejected -> signal.reason ?: "Model not supported for this agent kind; failover eligible."
             else -> "Quota exhausted but model is supported; no failover."
@@ -53,7 +54,7 @@ internal object AutoFailoverPolicy {
             reason = "Workspace-wide pause is active; resume before considering failover.", shouldPause = true)
 
         // Failover only when quota is exhausted AND model is rejected.
-        if (quota.remaining <= 0 && model is ModelSignal.Rejected) {
+        if (quota.remaining == 0 && model is ModelSignal.Rejected) {
             // The saved order starts with the current provider for this decision.
             val current = currentOrder.firstOrNull()
             val next = if (current == null || current !in ProviderOrder.defaults) null
@@ -64,9 +65,30 @@ internal object AutoFailoverPolicy {
         }
 
         // Otherwise not eligible.
-        val r = if (quota.remaining > 0) "Quota has ${quota.remaining} ${quota.unit} remaining."
-            else "Model is supported for this agent kind; no failover needed."
+        val r = reasonString(model, quota)
         return FailoverDecision(eligible = false, nextProvider = null, reason = r, shouldPause = false)
+    }
+
+    /** Quota-classified output is an advisory failure signal, not a verified numeric balance.
+     * Use only live, already-filtered targets (pause, attempts and cooldown checks).
+     * A recommendation does not authorize opening a provider or replaying a task.
+     */
+    fun suggestFromObservedFailure(
+        paused: Boolean,
+        current: SessionKind,
+        eligibleTargets: List<SessionKind>,
+        failure: ProviderFailoverPolicy.FailureClass?
+    ): FailoverDecision {
+        if (paused) return FailoverDecision(false, null, "Handoffs are paused.", true)
+        if (failure != ProviderFailoverPolicy.FailureClass.QUOTA)
+            return FailoverDecision(false, null, "No recent quota-classified output.", false)
+        if (current !in ProviderOrder.defaults || eligibleTargets.any { it !in ProviderOrder.defaults || it == current } ||
+            eligibleTargets.distinct().size != eligibleTargets.size)
+            return FailoverDecision(false, null, "Ambiguous provider routing.", true)
+        val next = eligibleTargets.firstOrNull()
+            ?: return FailoverDecision(false, null, "No eligible alternate provider.", true)
+        return FailoverDecision(true, next,
+            "Recent output suggests a quota limit. Review the failure and alternate before continuing.", false)
     }
 
     /** Encode a decision for persistence (tab-delimited fixed fields). */

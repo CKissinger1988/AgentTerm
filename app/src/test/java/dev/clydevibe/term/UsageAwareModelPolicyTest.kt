@@ -48,6 +48,15 @@ class UsageAwareModelPolicyTest {
     }
 
     @Test
+    fun temporaryModelOverrideRejectsUnboundedOrMultilineInput() {
+        for (invalid in listOf("a".repeat(81), "model\ncommand", "model name")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                UsageAwareModelPolicy.guidance(SessionKind.CODEX, UsageAwareModelPolicy.UsageClass.ROUTINE, invalid)
+            }
+        }
+    }
+
+    @Test
     fun routineWorkOnUnverifiedKindDirectsOwnerToCLI() {
         agentKinds.forEach { kind ->
             val text = UsageAwareModelPolicy.selectModelGuidance(

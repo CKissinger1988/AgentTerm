@@ -644,6 +644,7 @@ See [AGENT_HANDOFF.md](../AGENT_HANDOFF.md) for the active handoff, tested scope
 - Failure classification for quota, authentication, network, service outage and tool/runtime errors. Only quota and configured model-availability failures trigger automatic failover by default. Other categories show a targeted recovery action.
 - Handoff preview that displays the exact checkpoint fields and lets the owner redact or remove them before transfer.
 - Usage-aware model selection that prefers configured free or lower-cost models for routine work, supports manual overrides, and makes provider-reported costs and model assumptions visible.
+  - Handoff order now exposes temporary usage and provider guidance. Default cost and capability evidence is unverified. Provider-reported cost capture and verified recommendations remain open pending evidence integration and Android acceptance.
 
 **Dependencies and acceptance:** deliver after Phase 14 has verified provider installs, supported authentication, persistent sessions, quota signals and basic checkpoint continuation. Add unit coverage for provider error classification, failover order, cooldown, checkpoint redaction and stale-task protection. Verify on Android ARM64 and owner-run Galaxy DeX. Keep this phase proposed until each behavior has working implementation and validation evidence.
 
@@ -652,7 +653,7 @@ See [AGENT_HANDOFF.md](../AGENT_HANDOFF.md) for the active handoff, tested scope
 - Task-level health signals for last useful activity, progress, blocked state and suspected stalls. Keep stalled-session detection distinct from provider quota exhaustion and avoid treating terminal output volume as proof of agent progress.
 - Shared task board across persistent sessions, showing owner, provider, checkpoint age, state and handoff history. Support filtering and direct navigation to the session without restarting its PTY.
 - Provider capability matching for visual, Android, research and coding tasks. Base recommendations on verified provider/model capabilities, show the routing reason, and allow owner override. A pure `ProviderCapabilityPolicy` defaults to no verified recommendations and supports explicit owner override; UI wiring and verified live capability evidence remain required.
-- Handoff rehearsal in a temporary session with a reviewable checkpoint, so the owner can correct missing or inaccurate context before retrying the active task. Clearly separate rehearsal output from the original task.
+- Handoff rehearsal provides a separate, expiring review draft bound to the retained checkpoint and destination. Owners can flag missing or inaccurate context, then correct it in the normal handoff editor. The draft creates no terminal or task execution. Temporary-session rehearsal and device acceptance remain open. Clearly separate rehearsal output from the original task.
 - Recovery snapshots at each handoff with Git revision and changed-file summary. Initial read-only Alpha implementation captures HEAD, changed-path count and bounded status/tracked/staged fingerprints, stores them with exact-revision checkpoint metadata, compares both retained and rechecked state before opening a reviewed target, and flags changes. It does not store whole patches or untracked contents; full restore/recovery evidence remains open.
 - Offline request queue stores bounded owner-authored requests privately, shows queue age/priority and Android network-validation status while visible, and permits review, edit, explicit preparation or discard. Preparation pastes reviewed one-line text to a selected running CLI with no Enter and distinguishes local transport from submission. Interrupted/unconfirmed attempts require explicit review before retry; no automatic dispatch. Background connectivity notification and submitted-task receipts remain required.
 - Failover simulation using synthetic quota, network and provider errors. Do not consume model usage, alter live sessions or touch project files during simulation. Synthetic policy rehearsal is implemented in Alpha (`ProviderFailoverSimulation`); live-signal automation and end-to-end owner validation remain required. `ProviderCapabilityPolicy`, `OfflineRequestQueue`, and `HandoffResumeReview` are implemented in Alpha; exact-head Android CI verified; no live capability/quota claims.
@@ -793,3 +794,22 @@ The IDE Android panel and `clydevibe-android preflight [DIR]` check Gradle proje
 
 ### Progress — retained raw calibration layouts
 The calibration workbench can retain owner-defined raw numeric table layouts, bound to the SHA-256 and size of the exact imported image or ordered comparison pair. Loading requires the same binding and a fresh explicit inspection; the underlying reader still verifies full file digest. Layouts are read-only local definitions, not vendor-validated map semantics, physical units, checksum algorithms or programming addresses.
+
+### Progress — retained restore point comparison
+A live task's retained checkpoint can now be compared against the configured local project using current bounded Git fingerprints. Differences in HEAD, repository, status, staged or tracked fingerprints are reported, and stale/unavailable comparisons remain explicit. The operation is read-only; isolated restore and external device validation remain required.
+
+### Progress — offline request review
+The task inbox observes Android network validation and reports actual queued work, prerequisite and work-window restrictions, required template review and uncertain delivery states from the canonical queue. Preparing a queued request remains an explicit owner action.
+
+### Progress — worktree overlap review
+The IDE can compare bounded committed changed paths for two managed worktree branches against their merge bases, rechecking branch and HEAD identities. It reports overlap and shared directories without merging. Uncommitted work and future merge conflicts remain unverified.
+### Recovery choice review evidence
+Saved agent task profiles now offer explicit, persisted recovery intent and a bounded per-lineage history. This records owner review only. It does not execute recovery or establish completion. Android CI and UI acceptance remain pending.
+
+### Progress — portable handoff preference metadata
+The handoff order editor supports explicit v3 preference exchange, with compatibility review and a separate Save action. Only the enabled agent order is applied; layout and other tool preferences remain unsupported for portable application.
+
+### Progress — quota-classified alternate suggestion
+The handoff picker highlights the first live eligible alternate when recent output suggests quota exhaustion. It retains owner review and existing cooldown, attempt and task identity checks. Unknown numeric balances cannot trigger eligibility; verified provider quota APIs and automatic resumption remain unverified.
+### Recovery metadata export evidence
+The checkpoint recovery drill exposes reviewed export of one retained revision and Git fingerprint. It excludes notes and commands and requires a destination confirmation. The declared agent label is unverified. Android CI and owner UI acceptance remain pending.

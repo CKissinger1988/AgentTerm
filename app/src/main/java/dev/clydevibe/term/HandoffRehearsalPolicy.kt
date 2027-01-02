@@ -51,6 +51,7 @@ internal object HandoffRehearsalPolicy {
         return validRevisionId(draft.revisionId)
             && isAgentKind(draft.sourceKind)
             && isAgentKind(draft.destKind)
+            && draft.sourceKind != draft.destKind
             && draft.createdAtMs > 0
             && draft.expiresAtMs > draft.createdAtMs
             && draft.expiresAtMs - draft.createdAtMs <= MAX_EXPIRY_MS
@@ -71,7 +72,7 @@ internal object HandoffRehearsalPolicy {
     }
 
     fun decode(text: String?): RehearsalDraft? {
-        if (text.isNullOrBlank()) return null
+        if (text.isNullOrBlank() || text.length > 1024) return null
         val parts = text.split('\t')
         if (parts.size != 7) return null
         val revisionId = parts[0]

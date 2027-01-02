@@ -211,4 +211,14 @@ class BuildEnvironmentSnapshotTest {
             .put("evidence", "PRODUCTION_DEPLOYMENT")
         assertNull(BuildEnvironmentSnapshot.decode(bogus))
     }
+    @Test fun unknownPresenceIsDistinctFromAbsent() {
+        val unknown = snapshot(envPresent = BuildEnvironmentSnapshot.envKeys.associateWith { null })
+        val absent = snapshot(envPresent = BuildEnvironmentSnapshot.envKeys.associateWith { false })
+        assertEquals(unknown, BuildEnvironmentSnapshot.decode(BuildEnvironmentSnapshot.encode(unknown)))
+        val diff = BuildEnvironmentSnapshot.compare(unknown, absent)!!
+        assertEquals(null to false, diff.changedFlags["JAVA_HOME"])
+        val invalid = unknown.copy(tools = emptyMap())
+        assertNull(BuildEnvironmentSnapshot.compare(invalid, unknown))
+    }
+
 }

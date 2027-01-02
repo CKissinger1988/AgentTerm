@@ -35,6 +35,18 @@ internal object RecoveryBundleExport {
         val checkpointFingerprints: List<String>,
     )
 
+    /** Select only the validated revision and Git metadata. Checkpoint notes never enter the bundle. */
+    fun forCheckpoint(
+        checkpoint: ProviderFailoverState.StoredCheckpoint,
+        exportedBy: SessionKind,
+        nowMs: Long,
+    ): RecoveryBundle? {
+        val snapshot = checkpoint.snapshot ?: return null
+        val bundle = RecoveryBundle(FORMAT_VERSION, nowMs, exportedBy,
+            listOf(checkpoint.taskId), listOf(snapshot.encode()))
+        return bundle.takeIf { encode(it) != null }
+    }
+
     /** Strict encode to bounded JSON. Fail closed on any out-of-bound or malformed input. */
     fun encode(bundle: RecoveryBundle): String? = runCatching {
         require(bundle.formatVersion == FORMAT_VERSION) { "unsupported format version" }
@@ -163,7 +175,7 @@ internal object RecoveryBundleExport {
      * This module only reports the pattern; it never writes any file, never imports, never auto-restores.
      */
     fun exportMarkerPlan(tempPath: String, finalPath: String): String =
-        "WRITE $tempPath → RENAME $tempPath $finalPath (atomic marker; never imported or auto-restored)"
+        "WRITE $tempPath → RENAME $tempPath $finalPath (atomic marker plan only; no I/O performed)"
 
     /**
      * Interrupted-export detection: a marker exists but no completed bundle.

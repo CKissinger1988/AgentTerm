@@ -9,6 +9,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WorkspaceProfileV3Test {
+    @Test fun portableHandoffPreferencesContainOnlySupportedOrder() {
+        val order = listOf(SessionKind.CLAUDE, SessionKind.CODEX)
+        val profile = WorkspaceProfileV3.handoffPreferences(order)!!
+        assertEquals(order, WorkspaceProfileV3.reviewedHandoffOrder(
+            WorkspaceProfileV3.decode(WorkspaceProfileV3.encode(profile))!!))
+        assertTrue(profile.toolSettings.isEmpty())
+        assertNull(WorkspaceProfileV3.handoffPreferences(emptyList()))
+        assertNull(WorkspaceProfileV3.handoffPreferences(listOf(SessionKind.SHELL)))
+        assertNull(WorkspaceProfileV3.reviewedHandoffOrder(WorkspaceProfileV3.Profile()))
+    }
+
     @Test fun encodeDecodeRoundTrip() {
         val original = WorkspaceProfileV3.Profile(
             layout = WorkspaceProfileV3.LayoutPreference.WORKBENCH,

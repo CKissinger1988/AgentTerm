@@ -106,6 +106,20 @@ internal object WorkspaceProfileV3 {
         return Profile(layout, agents, parts[3], tools).takeIf(::valid)
     }
 
+    /** Portable handoff preferences never contain arbitrary tool settings or project data.
+     * An empty encoded order means unspecified in v3, so disabled-all cannot be exported.
+     */
+    fun handoffPreferences(order: List<SessionKind>): Profile? =
+        order.takeIf { it.isNotEmpty() && it.all { kind -> kind in ProviderOrder.defaults } &&
+            it.distinct().size == it.size }?.let {
+            Profile(preferredAgents = it, failoverOrder = ProviderOrder.encode(it))
+        }
+
+    /** Only apply the supported, explicitly supplied order. Other profile fields are advisory. */
+    fun reviewedHandoffOrder(profile: Profile): List<SessionKind>? =
+        profile.takeIf(::valid)?.failoverOrder?.takeIf { it.isNotEmpty() }
+            ?.let(ProviderOrder::decode)?.takeIf { it.isNotEmpty() }
+
     /** Layout or enabled-order differences require review before applying a profile. */
     fun compatibility(currentLayout: LayoutPreference, currentOrder: List<SessionKind>, candidate: Profile): Compatibility {
         if (!valid(candidate)) return Compatibility.Incompatible(listOf("Unsupported or invalid profile settings"))

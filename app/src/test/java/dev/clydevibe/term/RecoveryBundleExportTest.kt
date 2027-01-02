@@ -77,9 +77,26 @@ class RecoveryBundleExportTest {
         assertNull(RecoveryBundleExport.encode(bundle(checkpointFingerprints = tooMany)))
     }
 
+    @Test fun checkpointExportExcludesPrivateNotes() {
+        val snapshot = HandoffGitSnapshot.parse(fingerprint)!!
+        val checkpoint = ProviderFailoverState.StoredCheckpoint(
+            revisionId, 100L, SessionKind.CODEX,
+            mapOf(ProviderFailoverCheckpoint.Field.GOAL to "private note token=secret"), snapshot,
+        )
+        val selected = RecoveryBundleExport.forCheckpoint(checkpoint, SessionKind.CLAUDE, 200L)!!
+        val payload = RecoveryBundleExport.encode(selected)!!
+        assertEquals(listOf(revisionId), selected.taskRevisionIds)
+        assertEquals(listOf(fingerprint), selected.checkpointFingerprints)
+        assertFalse(payload.contains("private note"))
+        assertFalse(payload.contains("token=secret"))
+        assertNull(RecoveryBundleExport.forCheckpoint(checkpoint.copy(snapshot = null), SessionKind.CLAUDE, 200L))
+        assertNull(RecoveryBundleExport.forCheckpoint(checkpoint, SessionKind.SHELL, 200L))
+        assertNull(RecoveryBundleExport.forCheckpoint(checkpoint.copy(taskId = "invalid"), SessionKind.CLAUDE, 200L))
+    }
+
     @Test fun rejectsDuplicateMetadata() {
-        assertNull(RecoveryBundleExport.encode(bundle(taskRevisionIds = listOf(revisionId, revisionId))))
-        assertNull(RecoveryBundleExport.encode(bundle(checkpointFingerprints = listOf(fingerprint, fingerprint))))
+        assertNull(RecoveryBundleExport.encode(bundle(taskRevisionIds = listOf(revisionId, revisionId)))
+        assertNull(RecoveryBundleExport.encode(bundle(checkpointFingerprints = listOf(fingerprint, fingerprint)))
     }
 
     @Test fun rejectsMalformedJson() {

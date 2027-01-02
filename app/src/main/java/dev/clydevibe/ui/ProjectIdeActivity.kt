@@ -53,6 +53,7 @@ import dev.clydevibe.env.AppEnv
 import dev.clydevibe.env.SessionKind
 import dev.clydevibe.env.SessionLaunchAuthority
 import dev.clydevibe.service.TerminalService
+import dev.clydevibe.term.WorktreeOverlapDetector
 import dev.clydevibe.term.TerminalSession
 import org.json.JSONArray
 import org.json.JSONObject
@@ -196,6 +197,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val commandDigest: String? = null,
         val environment: RunEnvironmentObservation.Sample? = null,
         val environmentAfter: RunEnvironmentObservation.Sample? = null,
+        val buildSnapshotReviewed: Boolean = false,
     )
 
     private val terminalConnection = object : ServiceConnection {
@@ -2014,10 +2016,114 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     .setItems(labels.toTypedArray()) { _, which ->
                         showAgentWorktreeActions(worktrees[which])
                     }
+                    .setNeutralButton("Compare branches") { _, _ ->
+                        val branches = worktrees.map { it.branch }.filter(WorktreeOverlapReview::validBranch).distinct()
+                        chooseOverlapBranches(branches)
+                    }
                     .setNegativeButton("Close", null)
                     .show()
             }
         })
+    }
+
+    private fun chooseOverlapBranches(branches: List<String>) {
+        if (branches.size < 2 || branches.size > 128) {
+            Toast.makeText(this, "Two to 128 identifiable managed branches are required.", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Compare committed changes · first branch")
+            .setItems(branches.toTypedArray()) { _, index ->
+                val left = branches[index]
+                val others = branches.filter { it != left }
+                AlertDialog.Builder(this).setTitle("Second branch")
+                    .setItems(others.toTypedArray()) { _, second -> reviewBranchOverlap(left, others[second]) }
+                    .setNegativeButton("Cancel", null).show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun reviewBranchOverlap(left: String, right: String) {
+        AlertDialog.Builder(this).setTitle("Review branch overlap")
+            .setMessage("Compare committed paths in $left and $right against their merge bases with the current checkout? " +
+                "Uncommitted and untracked files are excluded. This read-only check cannot predict merge conflicts.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Compare") { _, _ -> runBranchOverlapReview(left, right) }.show()
+    }
+
+    private fun runBranchOverlapReview(left: String, right: String) {
+        var cancelled = false
+        val progress = AlertDialog.Builder(this).setTitle("Comparing branches")
+            .setMessage("Reading committed Git paths…").setCancelable(false)
+            .setNegativeButton("Stop") { _, _ -> cancelled = true; gitRunner.stop() }.show()
+        fun fail() {
+            if (cancelled || isFinishing || isDestroyed) return
+            progress.dismiss()
+            Toast.makeText(this, "Comparison unavailable or changed. Check Git state and retry.", Toast.LENGTH_LONG).show()
+        }
+        fun read(command: String, limit: Int, done: (String) -> Unit) {
+            gitRunner.run(command, object : ProjectCommandRunner.Listener {
+                private val output = StringBuilder()
+                private var stopped = false
+                override fun onOutput(text: String) {
+                    if (stopped || cancelled) return
+                    if (output.length + text.length > limit) {
+                        stopped = true
+                        gitRunner.stop()
+                        fail()
+                    } else output.append(text)
+                }
+                override fun onFinished(exitCode: Int?, error: String?) {
+                    if (stopped || cancelled || isFinishing || isDestroyed) return
+                    if (exitCode != 0 || error != null) fail() else done(output.toString())
+                }
+            })
+        }
+        val inspect = WorktreeOverlapReview.inspect(left, right)
+        read(inspect, 512) { raw ->
+            val identity = WorktreeOverlapReview.identity(raw)
+            if (identity == null) fail() else {
+                read(WorktreeOverlapReview.pathsCommand(identity.leftBase, identity.left), WorktreeOverlapReview.MAX_OUTPUT) { l ->
+                    val leftPaths = WorktreeOverlapReview.paths(l)
+                    if (leftPaths == null) fail() else {
+                        read(WorktreeOverlapReview.pathsCommand(identity.rightBase, identity.right), WorktreeOverlapReview.MAX_OUTPUT) { r ->
+                            val rightPaths = WorktreeOverlapReview.paths(r)
+                            val report = rightPaths?.let { WorktreeOverlapDetector.analyze(leftPaths, it) }
+                            if (report == null) fail() else {
+                                read(inspect, 512) { latest ->
+                                    if (WorktreeOverlapReview.identity(latest) != identity) fail() else {
+                                        progress.dismiss()
+                                        val details = buildString {
+                                            appendLine("$left · ${identity.left}")
+                                            appendLine("Base: ${identity.leftBase}")
+                                            appendLine("$right · ${identity.right}")
+                                            appendLine("Base: ${identity.rightBase}")
+                                            appendLine("Checkout HEAD: ${identity.head}")
+                                            appendLine()
+                                            appendLine("${leftPaths.size} and ${rightPaths.size} committed paths")
+                                            appendLine("Recommendation: ${report.recommendation}")
+                                            fun listPaths(label: String, paths: List<String>) {
+                                                appendLine(label + " (" + paths.size + ")")
+                                                paths.take(40).forEach { appendLine("• " + it.take(160)) }
+                                                if (paths.size > 40) appendLine("… " + (paths.size - 40) + " more")
+                                            }
+                                            listPaths("Exact overlaps", report.exactOverlaps)
+                                            listPaths("Shared top-level directories", report.sharedTopLevelDirectories)
+                                            appendLine()
+                                            listPaths(left, leftPaths)
+                                            listPaths(right, rightPaths)
+                                            appendLine()
+                                            append(report.advisory)
+                                            append("\nUncommitted changes and untracked files are excluded.")
+                                        }
+                                        AlertDialog.Builder(this@ProjectIdeActivity).setTitle("Branch overlap review")
+                                            .setMessage(boundedText(details)).setPositiveButton("Close", null).show()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun showMergedAgentBranchCleanup() {
@@ -5958,6 +6064,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     commandDigest = (item.opt("commandDigest") as? String)?.takeIf { it.matches(Regex("[0-9a-f]{64}")) },
                     environment = RunEnvironmentObservation.decode(item.optJSONObject("environment")),
                     environmentAfter = RunEnvironmentObservation.decode(item.optJSONObject("environmentAfter")),
+                    buildSnapshotReviewed = item.opt("buildSnapshotReviewed") == true,
                 )
             }
         }
@@ -5978,6 +6085,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 entry.commandDigest?.let { put("commandDigest", it) }
                 entry.environment?.let { put("environment", RunEnvironmentObservation.encode(it)) }
                 entry.environmentAfter?.let { put("environmentAfter", RunEnvironmentObservation.encode(it)) }
+                if (entry.buildSnapshotReviewed) put("buildSnapshotReviewed", true)
                 put("startedAt", entry.startedAt)
                 put("durationMs", entry.durationMs)
                 if (entry.exitCode == null) put("exitCode", JSONObject.NULL) else put("exitCode", entry.exitCode)
@@ -6148,6 +6256,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 })
             }
             row.addView(actionItem("Tools") { reviewRunEnvironment(entry) })
+            row.addView(actionItem("Snapshot") { reviewBuildSnapshot(entry) })
             if (entry.status == "failed") {
                 row.addView(actionItem("Triage") { showTaskLogTriage(entry) })
                 row.addView(actionItem("Diagnose") { copyTaskDiagnosis(entry) })
@@ -6170,6 +6279,43 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         WorkflowExecutionEvidence.graph(taskHistory.map {
             WorkflowExecutionEvidence.Run(it.id, it.task, it.status, it.exitCode, it.workflowLink)
         }, taskHistory.indexOf(entry))
+
+    private fun reviewBuildSnapshot(entry: TaskHistoryEntry) {
+        val before = IdeBuildEnvironmentSnapshot.from(entry.id, entry.startedAt, entry.environment, entry.buildSnapshotReviewed)
+        val after = IdeBuildEnvironmentSnapshot.from(entry.id, entry.startedAt, entry.environmentAfter)
+        if (before == null && after == null) {
+            AlertDialog.Builder(this).setTitle("Build environment snapshot")
+                .setMessage("No usable observation was retained for this run. Enable tool capture before running a task, or use Tools to capture a later observation.")
+                .setPositiveButton("Close", null).show()
+            return
+        }
+        val report = buildString {
+            appendLine("Run result: ${entry.status} · exit ${entry.exitCode ?: "unknown"}")
+            appendLine("This is the IDE task result. No CI result is inferred.")
+            appendLine()
+            appendLine("Run-associated observation")
+            appendLine(before?.let(IdeBuildEnvironmentSnapshot::describe) ?: "Unavailable")
+            appendLine()
+            appendLine("Later observation")
+            append(after?.let(IdeBuildEnvironmentSnapshot::describe) ?: "Unavailable")
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Build environment snapshot")
+            .setMessage(report).setNegativeButton("Close", null)
+        if (before != null && after != null) dialog.setNeutralButton("Compare") { _, _ ->
+            AlertDialog.Builder(this).setTitle("Build snapshot comparison")
+                .setMessage(IdeBuildEnvironmentSnapshot.compare(before, after) ?: "Comparison unavailable.")
+                .setPositiveButton("Close", null).show()
+        }
+        if (before != null && !entry.buildSnapshotReviewed) dialog.setPositiveButton("Mark reviewed") { _, _ ->
+            val index = taskHistory.indexOf(entry)
+            if (index >= 0) {
+                taskHistory[index] = entry.copy(buildSnapshotReviewed = true)
+                saveTaskHistory()
+                renderTaskHistory()
+            }
+        }
+        dialog.show()
+    }
 
     private fun reviewRunEnvironment(entry: TaskHistoryEntry) {
         val dialog = AlertDialog.Builder(this).setTitle("Run tool observations")

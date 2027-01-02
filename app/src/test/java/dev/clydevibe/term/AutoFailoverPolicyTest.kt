@@ -37,6 +37,22 @@ class AutoFailoverPolicyTest {
         assertFalse(AutoFailoverPolicy.decide(false, order + order.first(), exhausted, rejected).eligible)
     }
 
+    @Test fun unknownQuotaNeverTriggersNumericDecision() {
+        assertFalse(AutoFailoverPolicy.decide(false, listOf(SessionKind.OPENCODE, SessionKind.CODEX),
+            AutoFailoverPolicy.QuotaStatus(-1), rejected).eligible)
+    }
+
+    @Test fun observedQuotaSuggestsOnlyAlreadyEligibleAlternate() {
+        val current = SessionKind.CLAUDE
+        val targets = listOf(SessionKind.CODEX, SessionKind.OPENCODE)
+        val quota = ProviderFailoverPolicy.FailureClass.QUOTA
+        assertEquals(SessionKind.CODEX, AutoFailoverPolicy.suggestFromObservedFailure(false, current, targets, quota).nextProvider)
+        assertFalse(AutoFailoverPolicy.suggestFromObservedFailure(true, current, targets, quota).eligible)
+        assertFalse(AutoFailoverPolicy.suggestFromObservedFailure(false, current, targets, ProviderFailoverPolicy.FailureClass.NETWORK).eligible)
+        assertFalse(AutoFailoverPolicy.suggestFromObservedFailure(false, current, emptyList(), quota).eligible)
+        assertFalse(AutoFailoverPolicy.suggestFromObservedFailure(false, current, targets + current, quota).eligible)
+    }
+
     @Test fun reasonReflectsSignals() {
         assertTrue(AutoFailoverPolicy.reasonString(AutoFailoverPolicy.ModelSignal.Supported,
             AutoFailoverPolicy.QuotaStatus(5)).contains("5 tasks remaining"))

@@ -37,14 +37,14 @@ internal object BuildEnvironmentSnapshot {
         val lineage: String,
         val tools: Map<String, String?>,
         val target: String?,
-        val envPresent: Map<String, Boolean>,
+        val envPresent: Map<String, Boolean?>,
         val evidence: EvidenceTag,
     )
 
     /** Bounded comparison between two snapshots: only changed tools/flags are reported. */
     data class Diff(
         val changedTools: Map<String, Pair<String?, String?>>,
-        val changedFlags: Map<String, Pair<Boolean, Boolean>>,
+        val changedFlags: Map<String, Pair<Boolean?, Boolean?>>,
         val targetChanged: Boolean,
     ) {
         val isEmpty: Boolean = changedTools.isEmpty() && changedFlags.isEmpty() && !targetChanged
@@ -65,12 +65,13 @@ internal object BuildEnvironmentSnapshot {
         }
     }.getOrNull()
 
-    private fun sanitizeEnvPresent(row: JSONObject?): Map<String, Boolean>? = runCatching {
+    private fun sanitizeEnvPresent(row: JSONObject?): Map<String, Boolean?>? = runCatching {
         requireNotNull(row) { "Missing env presence flags" }
         require(row.keys().asSequence().toSet() == envKeys.toSet()) { "Env key set must be exactly $envKeys" }
         envKeys.associateWith { key ->
             val raw = row.opt(key)
             when (raw) {
+                JSONObject.NULL -> null
                 is Boolean -> raw
                 else -> error("Invalid presence flag for $key")
             }
@@ -102,7 +103,7 @@ internal object BuildEnvironmentSnapshot {
             })
             snapshot.target?.let { put("target", it) }
             put("env", JSONObject().apply {
-                snapshot.envPresent.forEach { (key, present) -> put(key, present) }
+                snapshot.envPresent.forEach { (key, present) -> put(key, present ?: JSONObject.NULL) }
             })
             put("evidence", snapshot.evidence.name)
         }
@@ -129,16 +130,17 @@ internal object BuildEnvironmentSnapshot {
     fun compare(before: Snapshot, after: Snapshot): Diff? = runCatching {
         require(AgentTaskIdentity.validLineage(before.lineage) != null &&
             before.lineage == after.lineage) { "Snapshots must share a valid lineage" }
+        require(encode(before) != null && encode(after) != null) { "Invalid snapshot" }
         val changedTools = mutableMapOf<String, Pair<String?, String?>>()
         tools.forEach { tool ->
             val a = before.tools[tool]
             val b = after.tools[tool]
             if (a != b) changedTools[tool] = a to b
         }
-        val changedFlags = mutableMapOf<String, Pair<Boolean, Boolean>>()
+        val changedFlags = mutableMapOf<String, Pair<Boolean?, Boolean?>>()
         envKeys.forEach { key ->
-            val a = before.envPresent[key] ?: false
-            val b = after.envPresent[key] ?: false
+            val a = before.envPresent[key]
+            val b = after.envPresent[key]
             if (a != b) changedFlags[key] = a to b
         }
         val targetChanged = before.target != after.target

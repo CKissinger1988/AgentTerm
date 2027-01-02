@@ -37,6 +37,26 @@ internal object OfflineRequestQueue {
         val canDispatchAutomatically: Boolean = false
     }
 
+    /** Review the canonical inbox; never create a second persisted queue or infer delivery. */
+    data class InboxReview(val queued: Int, val blocked: Int, val windowRestricted: Int,
+                           val templateRestricted: Int, val interruptedOrUnconfirmed: Int,
+                           val prepared: Int, val oldestQueuedAt: Long?) {
+        val canDispatchAutomatically = false
+    }
+
+    fun reviewInbox(entries: List<TaskInbox.Entry>, nowMs: Long): InboxReview {
+        val queued = entries.filter { it.state == TaskInbox.State.QUEUED }
+        return InboxReview(
+            queued.size,
+            queued.count { TaskInbox.blockers(entries, it)?.isNotEmpty() != false },
+            queued.count { TaskWorkWindow.review(it.schedule, it.updatedAt, nowMs, false).window != TaskWorkWindow.Window.OPEN },
+            queued.count { !TaskTemplates.canPrepare(it.template) },
+            entries.count { it.state == TaskInbox.State.PREPARING || it.state == TaskInbox.State.UNCONFIRMED },
+            entries.count { it.state == TaskInbox.State.PREPARED },
+            queued.minOfOrNull { it.createdAt },
+        )
+    }
+
     private fun validTimestamp(value: Long): Boolean = value > 0L && value <= MAX_EPOCH_MS
 
     private fun validKind(kind: SessionKind): Boolean = AgentActivityJournal.isAgent(kind)
