@@ -635,3 +635,7 @@ Phase 17–20: Provider capability policy, offline request queue, handoff resume
 ## Retained restore point comparison
 - The live-session checkpoint dialog now reads the configured local project's current Git fingerprint through the existing bounded helper and compares it with the retained restore-point index. It rechecks the same session, task revision and checkpoint after collection. Remote sessions remain unverified.
 - A matching HEAD alone no longer counts as a matching restore point: changed status, staged or tracked fingerprints are differences. The dialog does not write or restore files. Focused test expectation updated; Android CI required.
+## Provider selection guidance
+- Handoff order offers a read-only guidance dialog using the current enabled order, including unsaved edits. The owner selects task domain, usage class and a provider for model guidance. An optional temporary model identifier overrides default guidance without saving or launching anything.
+- Capability recommendations use conservative default records. No provider capability, model availability, price or authentication has been verified. Model guidance makes no cost-savings claim. Invalid overrides are rejected.
+- Added a bounded override regression test. Android CI and owner UI acceptance remain required.

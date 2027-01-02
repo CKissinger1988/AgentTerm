@@ -644,6 +644,7 @@ See [AGENT_HANDOFF.md](../AGENT_HANDOFF.md) for the active handoff, tested scope
 - Failure classification for quota, authentication, network, service outage and tool/runtime errors. Only quota and configured model-availability failures trigger automatic failover by default. Other categories show a targeted recovery action.
 - Handoff preview that displays the exact checkpoint fields and lets the owner redact or remove them before transfer.
 - Usage-aware model selection that prefers configured free or lower-cost models for routine work, supports manual overrides, and makes provider-reported costs and model assumptions visible.
+  - Handoff order now exposes temporary usage and provider guidance. Default cost and capability evidence is unverified. Provider-reported cost capture and verified recommendations remain open pending evidence integration and Android acceptance.
 
 **Dependencies and acceptance:** deliver after Phase 14 has verified provider installs, supported authentication, persistent sessions, quota signals and basic checkpoint continuation. Add unit coverage for provider error classification, failover order, cooldown, checkpoint redaction and stale-task protection. Verify on Android ARM64 and owner-run Galaxy DeX. Keep this phase proposed until each behavior has working implementation and validation evidence.
 

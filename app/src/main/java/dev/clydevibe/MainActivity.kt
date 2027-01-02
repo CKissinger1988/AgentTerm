@@ -54,6 +54,8 @@ import dev.clydevibe.env.SessionLaunchAuthority
 import dev.clydevibe.service.TerminalService
 import dev.clydevibe.term.AgentTaskState
 import dev.clydevibe.term.ProviderOrder
+import dev.clydevibe.term.ProviderCapabilityPolicy
+import dev.clydevibe.term.UsageAwareModelPolicy
 import dev.clydevibe.term.ProviderFailoverCheckpoint
 import dev.clydevibe.term.ProviderFailoverPolicy
 import dev.clydevibe.term.ProviderFailoverState
@@ -4212,6 +4214,10 @@ jobs:
         panel.addView(TextView(this).apply {
             text = "Choose eligible agents. Suggestions start after the current agent and wrap to the top. Each handoff still requires your review."
         })
+        panel.addView(Button(this).apply {
+            text = "Review provider and model guidance"
+            setOnClickListener { showProviderSelectionGuidance(order.filter { it in enabled }) }
+        })
         val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         panel.addView(rows)
         fun render(focus: SessionKind? = null) {
@@ -4276,6 +4282,60 @@ jobs:
                 resetRecovery = true
                 render()
             }
+    }
+
+    private fun showProviderSelectionGuidance(enabledOrder: List<SessionKind>) {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), 0)
+        }
+        fun label(value: String) = TextView(this).apply { text = value }
+        fun picker(title: String, choices: List<String>): Spinner {
+            panel.addView(label(title))
+            return Spinner(this).apply {
+                contentDescription = title
+                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, choices)
+                panel.addView(this)
+            }
+        }
+        panel.addView(label("Uses the current handoff order, including unsaved changes. Capability and cost evidence is unverified. No provider is contacted or selected."))
+        val domains = ProviderCapabilityPolicy.TaskDomain.values().toList()
+        val usages = UsageAwareModelPolicy.UsageClass.values().toList()
+        val domain = picker("Task domain", domains.map { it.label })
+        val usage = picker("Usage class", usages.map { it.label })
+        val kinds = enabledOrder.distinct().filter { it in ProviderOrder.defaults }
+        if (kinds.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("Provider guidance")
+                .setMessage("Enable at least one agent in the handoff order to review guidance.")
+                .setPositiveButton("Close", null).show()
+            return
+        }
+        val provider = picker("Provider for model guidance", kinds.map { it.displayName })
+        panel.addView(label("Optional model override (temporary, model name only)"))
+        val modelOverride = EditText(this).apply {
+            hint = "Leave blank for default guidance"
+            setSingleLine()
+            filters = arrayOf(android.text.InputFilter.LengthFilter(80))
+        }
+        panel.addView(modelOverride)
+        val result = label("")
+        panel.addView(Button(this).apply {
+            text = "Review guidance"
+            setOnClickListener {
+                val recommendation = ProviderCapabilityPolicy.recommend(domains[domain.selectedItemPosition], kinds)
+                val manual = modelOverride.text.toString().trim().takeIf { it.isNotEmpty() }
+                val model = runCatching {
+                    UsageAwareModelPolicy.guidance(kinds[provider.selectedItemPosition], usages[usage.selectedItemPosition], manual)
+                }.getOrNull()
+                result.text = domains[domain.selectedItemPosition].label + " · " + usages[usage.selectedItemPosition].label +
+                    "\n" + recommendation.reason + "\n\n" + kinds[provider.selectedItemPosition].displayName + "\n" +
+                    (model?.text ?: "Invalid model name. Use a short model identifier without spaces.")
+            }
+        })
+        panel.addView(result)
+        AlertDialog.Builder(this).setTitle("Provider guidance")
+            .setView(ScrollView(this).apply { addView(panel) })
+            .setPositiveButton("Close", null).show()
     }
 
     private fun handoffSourceIsCurrent(
