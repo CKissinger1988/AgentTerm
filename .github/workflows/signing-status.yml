@@ -1,0 +1,126 @@
+name: Signing status
+
+# Reports whether the persistent test-signing and stable release-signing secrets are configured and
+# usable. It prints secret NAMES, pass/fail checks and public certificate fingerprints only. It never
+# prints a password, key or keystore, and it never modifies a secret. Run it from the Actions tab
+# (workflow_dispatch) after changing signing secrets.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci/signing-status]
+
+permissions:
+  contents: read
+
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Report signing configuration
+        shell: bash
+        env:
+          T_B64: ${{ secrets.CLYDEVIBE_TEST_KEYSTORE_BASE64 }}
+          T_PASS: ${{ secrets.CLYDEVIBE_TEST_KEYSTORE_PASSWORD }}
+          T_ALIAS: ${{ secrets.CLYDEVIBE_TEST_KEY_ALIAS }}
+          T_KPASS: ${{ secrets.CLYDEVIBE_TEST_KEY_PASSWORD }}
+          R_B64: ${{ secrets.CLYDEVIBE_KEYSTORE_BASE64 }}
+          R_PASS: ${{ secrets.CLYDEVIBE_KEYSTORE_PASSWORD }}
+          R_ALIAS: ${{ secrets.CLYDEVIBE_KEY_ALIAS }}
+          R_KPASS: ${{ secrets.CLYDEVIBE_KEY_PASSWORD }}
+        run: |
+          set -u +x
+          for v in T_PASS T_KPASS R_PASS R_KPASS; do
+            if [ -n "${!v}" ]; then echo "::add-mask::${!v}"; fi
+          done
+
+          cat > "$RUNNER_TEMP/KeyCheck.java" <<'JAVA'
+          import java.io.File;
+          import java.security.Key;
+          import java.security.KeyStore;
+
+          public class KeyCheck {
+              public static void main(String[] args) {
+                  String storePass = System.getenv().getOrDefault("KS_PASS", "");
+                  String keyPass = System.getenv().getOrDefault("KEY_PASS", "");
+                  String alias = System.getenv().getOrDefault("KS_ALIAS", "");
+                  String store = "no", al = "no", key = "no";
+                  try {
+                      KeyStore ks = KeyStore.getInstance(new File(args[0]), storePass.toCharArray());
+                      store = "yes";
+                      if (!alias.isEmpty() && ks.isKeyEntry(alias)) {
+                          al = "yes";
+                          try {
+                              Key k = ks.getKey(alias, keyPass.toCharArray());
+                              if (k != null) key = "yes";
+                          } catch (Exception e) { }
+                      }
+                  } catch (Exception e) { }
+                  System.out.println("store=" + store + " alias=" + al + " key=" + key);
+              }
+          }
+          JAVA
+
+          flag() { if [ -n "$2" ]; then echo "  $1: set"; else echo "  $1: MISSING"; fi; }
+
+          report() {
+            label="$1"; b64="$2"; pass="$3"; alias="$4"; kpass="$5"; prefix="$6"
+            echo "== $label"
+            flag "${prefix}_KEYSTORE_BASE64" "$b64"
+            flag "${prefix}_KEYSTORE_PASSWORD" "$pass"
+            flag "${prefix}_KEY_ALIAS" "$alias"
+            flag "${prefix}_KEY_PASSWORD" "$kpass"
+            missing=""
+            [ -n "$b64" ] || missing="$missing KEYSTORE_BASE64"
+            [ -n "$pass" ] || missing="$missing KEYSTORE_PASSWORD"
+            [ -n "$alias" ] || missing="$missing KEY_ALIAS"
+            [ -n "$kpass" ] || missing="$missing KEY_PASSWORD"
+            if [ -z "$b64" ]; then
+              echo "::warning title=$label signing::keystore secret missing; missing:$missing"
+              return
+            fi
+            ks="$(mktemp)"
+            if ! printf '%s' "$b64" | base64 --decode > "$ks" 2>/dev/null || [ ! -s "$ks" ]; then
+              echo "  keystore: NOT valid base64"
+              echo "::error title=$label signing::keystore secret is not valid base64"
+              return
+            fi
+            # Certificates are public; keytool can list them even without the store password.
+            details="$(keytool -list -v -keystore "$ks" ${pass:+-storepass "$pass"} </dev/null 2>&1 || true)"
+            type="$(printf '%s\n' "$details" | sed -n 's/^Keystore type: *//p' | head -1)"
+            aliases="$(printf '%s\n' "$details" | sed -n 's/^Alias name: *//p' | paste -sd, -)"
+            sha256="$(printf '%s\n' "$details" | sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p' | head -1)"
+            until="$(printf '%s\n' "$details" | sed -n 's/^Valid from:.*until: *//p' | head -1)"
+            echo "  keystore type: ${type:-unreadable}"
+            echo "  alias(es) in keystore: ${aliases:-none readable}"
+            echo "  certificate SHA-256: ${sha256:-unavailable}"
+            echo "  certificate valid until: ${until:-unavailable}"
+
+            # Same operation Gradle/AGP performs when signing; keytool ignores a wrong key password on PKCS12.
+            chk="$(KS_PASS="$pass" KS_ALIAS="$alias" KEY_PASS="$kpass" java "$RUNNER_TEMP/KeyCheck.java" "$ks" 2>/dev/null || true)"
+            store_ok="$(printf '%s' "$chk" | sed -n 's/.*store=\([a-z]*\).*/\1/p')"; store_ok="${store_ok:-no}"
+            alias_ok="$(printf '%s' "$chk" | sed -n 's/.*alias=\([a-z]*\).*/\1/p')"; alias_ok="${alias_ok:-no}"
+            key_ok="$(printf '%s' "$chk" | sed -n 's/.*key=\([a-z]*\).*/\1/p')"; key_ok="${key_ok:-no}"
+            echo "  store password accepted: $store_ok"
+            echo "  configured alias exists: $alias_ok"
+            echo "  key password accepted:   $key_ok"
+            rm -f "$ks"
+
+            if [ -z "$missing" ] && [ "$store_ok" = yes ] && [ "$alias_ok" = yes ] && [ "$key_ok" = yes ]; then
+              verdict="READY"
+            else
+              verdict="NOT READY (missing:${missing:- none}; store=$store_ok alias=$alias_ok key=$key_ok)"
+            fi
+            echo "  verdict: $verdict"
+            echo "::notice title=$label signing::$verdict; type=${type:-?}; aliases=${aliases:-?}; SHA-256=${sha256:-?}; valid until=${until:-?}"
+          }
+
+          report "Persistent test signing (Alpha)" "$T_B64" "$T_PASS" "$T_ALIAS" "$T_KPASS" CLYDEVIBE_TEST
+          report "Stable release signing" "$R_B64" "$R_PASS" "$R_ALIAS" "$R_KPASS" CLYDEVIBE
