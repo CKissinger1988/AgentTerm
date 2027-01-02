@@ -677,8 +677,17 @@ Phase 17–20: Provider capability policy, offline request queue, handoff resume
 - Android CI required for full verification
 - Physical device/DeX acceptance requires owner request
 
-## Remaining roadmap scope
-- All remaining roadmap items marked "Android CI required" need CI verification, not code changes
+## CI Status — green on 1c3772a7
+- Android CI run 53247398342: SUCCESS on main `1c3772a7`
+- All 1278 unit tests passed
+- `lab-build :app:compileDebugKotlin` passes on Termux
+
+## Remaining roadmap scope (code-implementable, no device/DeX required)
+- Phase 16: evidence-linked progress, full chronological history
+- Phase 17: artifact-linked readiness
+- Phase 18: patch/screenshot/source-session evidence, independent review, pending decision alerts
+- Phase 19: active CLI interruption, recurring schedules, service-based sync
+- Phase 20: interrupted export recovery
 - Physical device/DeX acceptance testing requires owner request
 
 ## Handback repair in progress

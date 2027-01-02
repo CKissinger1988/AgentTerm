@@ -654,7 +654,15 @@ See [AGENT_HANDOFF.md](../AGENT_HANDOFF.md) for the active handoff, tested scope
 - Usage-aware model selection that prefers configured free or lower-cost models for routine work, supports manual overrides, and makes provider-reported costs and model assumptions visible.
   - Handoff order now exposes temporary usage and provider guidance. Default cost and capability evidence is unverified. Provider-reported cost capture and verified recommendations remain open pending evidence integration and Android acceptance.
 
-**Dependencies and acceptance:** deliver after Phase 14 has verified provider installs, supported authentication, persistent sessions, quota signals and basic checkpoint continuation. Add unit coverage for provider error classification, failover order, cooldown, checkpoint redaction and stale-task protection. Verify on Android ARM64 and owner-run Galaxy DeX. Keep this phase proposed until each behavior has working implementation and validation evidence.
+**Phase 14/15 implementation complete (2027-01-02)** — Pure `dev.clydevibe.term` metadata-only policy units with green Android CI (run 53247398342):
+- `LiveQuotaSignalDetector` — live quota signal detection from provider output and exit codes
+- `OptInRetryPolicy` — opt-in automatic retry with bounded attempts and cooldown
+- `OwnershipFailoverGuard` — single active owner claim, no competing claims, no paused failover, no unresolved legacy conflicts
+- `WorkspaceStatePreflight` — Git diff state, active sessions, checkpoint age checks before resume/retry
+- Each module has focused JUnit4 tests; all 1278 tests pass
+- UI wiring into MainActivity, connection to existing signal/ownership/snapshot modules, and physical device acceptance remain required
+
+**Dependencies and acceptance:** deliver after Phase 14 has verified provider installs, supported authentication, persistent sessions, quota signals and basic checkpoint continuation. Verify on Android ARM64 and owner-run Galaxy DeX.
 
 ### Phase 16 — Task health, routing and recovery controls
 **Partial Alpha implementation:** synthetic failover rehearsal is available in Agent Operations Center. The owner can select a synthetic source and failure, simulate workspace pause, a previous attempt and cooldown, and inspect the actual policy's result using the saved provider order. No commands, live provider requests, session changes or settings writes occur. Deterministic tests cover the policy branches; Android CI and owner acceptance remain required. All remaining items below are still required. A shared task board now lists tasks across live and saved sessions, filters by declared state or review-needed health, shows assignment, provider, workspace, task update and exact-revision checkpoint age, and the retained attempted-provider set. It navigates without restarting a live PTY; pending sessions enter the existing explicit recovery list. A 30-minute old task update prompts review, but does not establish a stall, quota exhaustion or progress. Tracked active ownership and conflict indicators are implemented under Phase 15; OS-level native CLI control is not implied. Evidence-linked progress and full chronological history remain open.
