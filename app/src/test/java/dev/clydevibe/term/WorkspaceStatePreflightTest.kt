@@ -79,10 +79,14 @@ class WorkspaceStatePreflightTest {
             assertTrue(e.message!!.contains("capturedAtMs"))
         }
 
-        // nowMs = 0
+        // nowMs = 0 → rejected by require(nowMs > 0L)
         val identity2 = WorkspaceStatePreflight.captureIdentity("abc123", 3, 1, 2, 10000L)
-        val result = WorkspaceStatePreflight.evaluate(identity2, null, 2, 5000L, 0L)
-        assertFalse(result.readyForResume)
+        try {
+            WorkspaceStatePreflight.evaluate(identity2, null, 2, 5000L, 0L)
+            assertFalse(true) // should have thrown
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message!!.contains("nowMs"))
+        }
     }
 
     @Test fun evaluate_checkpointAgeNegative_meansNoCheckpoint() {

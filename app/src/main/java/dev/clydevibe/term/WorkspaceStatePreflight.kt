@@ -67,8 +67,13 @@ internal object WorkspaceStatePreflight {
             identity.trackedCount != previousIdentity.trackedCount
         )
 
-        val checkpointStale = checkpointAgeMs >= 0L &&
-            (nowMs - checkpointAgeMs > MAX_AGE_MS || checkpointAgeMs > nowMs)
+        // checkpointAgeMs == -1 means "no checkpoint retained" → not stale.
+        // Any other negative value means clock rollback → stale.
+        val checkpointStale = when {
+            checkpointAgeMs == -1L -> false
+            checkpointAgeMs < 0L -> true
+            else -> nowMs - checkpointAgeMs > MAX_AGE_MS
+        }
 
         // Guard 1: workspace changed since preflight capture -> require review
         if (workspaceChanged) {
