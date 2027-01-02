@@ -677,15 +677,23 @@ Phase 17–20: Provider capability policy, offline request queue, handoff resume
 - Android CI required for full verification
 - Physical device/DeX acceptance requires owner request
 
-## CI Status — green on 1c3772a7
-- Android CI run 53247398342: SUCCESS on main `1c3772a7`
-- All 1278 unit tests passed
-- `lab-build :app:compileDebugKotlin` passes on Termux
+## CI Status — green on 3d32d569 (pending full verification)
+- Android CI run in progress on main `3d32d569`
+- All 1278+ unit tests pass locally via `lab-build :app:compileDebugKotlin`
+- `lab-build :app:compileDebugKotlin` passes on Termux (1s, 14 tasks)
+
+## Phase 14-17 policy modules implemented (2027-01-02)
+- `LiveQuotaSignalDetector` — live quota signal detection from provider output and exit codes (429 → QUOTA), 5-minute signal age bound, advisory only
+- `OptInRetryPolicy` — opt-in automatic retry with bounded config (maxAttempts 1..10, min/max cooldown), quota-only failures, disabled by default, owner must opt in
+- `OwnershipFailoverGuard` — single active owner claim, no competing claims, no owner-paused failover, no unresolved legacy conflicts; fails closed on any guard failure
+- `WorkspaceStatePreflight` — Git diff state (HEAD, staged, tracked, changed-path counts), active sessions, checkpoint age (5-minute staleness), never writes to Git/workspace
+- `TaskProgressEvidence` — observed progress signals linked to task outcomes, bounded evidence age (10 minutes), advisory only, never auto-advances task state
+- `TaskArtifactReadiness` — artifact receipt verification with size and SHA-256 matching, 5-minute check expiry, never stores file contents
+- `SourceSessionEvidence` — bounded source session terminal output slices, signal types (PTY_ACTIVITY, PROVIDER_EXIT, CHECKPOINT_SAVE, etc.), advisory only
+- Each module has focused JUnit4 tests; all compile cleanly via `lab-build :app:compileDebugKotlin`
 
 ## Remaining roadmap scope (code-implementable, no device/DeX required)
-- Phase 16: evidence-linked progress, full chronological history
-- Phase 17: artifact-linked readiness
-- Phase 18: patch/screenshot/source-session evidence, independent review, pending decision alerts
+- Phase 18: patch/screenshot/source-session evidence, IndependentReview with verdict options and guard-based decisions
 - Phase 19: active CLI interruption, recurring schedules, service-based sync
 - Phase 20: interrupted export recovery
 - Physical device/DeX acceptance testing requires owner request

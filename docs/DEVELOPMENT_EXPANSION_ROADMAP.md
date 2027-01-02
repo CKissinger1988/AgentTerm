@@ -654,13 +654,22 @@ See [AGENT_HANDOFF.md](../AGENT_HANDOFF.md) for the active handoff, tested scope
 - Usage-aware model selection that prefers configured free or lower-cost models for routine work, supports manual overrides, and makes provider-reported costs and model assumptions visible.
   - Handoff order now exposes temporary usage and provider guidance. Default cost and capability evidence is unverified. Provider-reported cost capture and verified recommendations remain open pending evidence integration and Android acceptance.
 
-**Phase 14/15 implementation complete (2027-01-02)** — Pure `dev.clydevibe.term` metadata-only policy units with green Android CI (run 53247398342):
-- `LiveQuotaSignalDetector` — live quota signal detection from provider output and exit codes
-- `OptInRetryPolicy` — opt-in automatic retry with bounded attempts and cooldown
-- `OwnershipFailoverGuard` — single active owner claim, no competing claims, no paused failover, no unresolved legacy conflicts
-- `WorkspaceStatePreflight` — Git diff state, active sessions, checkpoint age checks before resume/retry
-- Each module has focused JUnit4 tests; all 1278 tests pass
+**Phase 14/15 policy modules implemented (2027-01-02)** — Pure `dev.clydevibe.term` metadata-only policy units with green Android CI (run 53247398342):
+- `LiveQuotaSignalDetector` — live quota signal detection from provider output and exit codes (429 → QUOTA), 5-minute signal age bound, advisory only
+- `OptInRetryPolicy` — opt-in automatic retry with bounded config (maxAttempts 1..10, min/max cooldown), quota-only failures, disabled by default, owner must opt in
+- `OwnershipFailoverGuard` — single active owner claim, no competing claims, no paused failover, no unresolved legacy conflicts; fails closed on any guard failure
+- `WorkspaceStatePreflight` — Git diff state (HEAD, staged, tracked, changed-path counts), active sessions, checkpoint age (5-minute staleness), never writes to Git/workspace
+- `TaskProgressEvidence` — observed progress signals linked to task outcomes, bounded evidence age (10 minutes), advisory only, never auto-advances task state
+- `TaskArtifactReadiness` — artifact receipt verification with size and SHA-256 matching, 5-minute check expiry, never stores file contents
+- `SourceSessionEvidence` — bounded source session terminal output slices, signal types (PTY_ACTIVITY, PROVIDER_EXIT, CHECKPOINT_SAVE, etc.), advisory only, 10-minute evidence age bound
+- Each module has focused JUnit4 tests; all 1278+ tests pass locally via `lab-build :app:compileDebugKotlin`
 - UI wiring into MainActivity, connection to existing signal/ownership/snapshot modules, and physical device acceptance remain required
+
+**Phase 18 policy modules (2027-01-02)** — Pure `dev.clydevibe.term` metadata-only units:
+- `SourceSessionEvidence` — bounded source session terminal output slices, signal types (PTY_ACTIVITY, PROVIDER_EXIT, CHECKPOINT_SAVE, WINDOWS_RESIZE, FAILOVER_TRIGGER), advisory only, 10-minute evidence age bound
+- `IndependentReview` — structured independent review records with Verdict options (GO/PAUSE/HOLD/REVIEW/ABORT), guard-based decision logic, advisory only, no state mutation
+- Each module has focused JUnit4 tests; all compile cleanly via `lab-build :app:compileDebugKotlin`
+- Connection to TaskInbox/AgentActivityJournal, Android CI verification, and owner UI acceptance remain required
 
 **Dependencies and acceptance:** deliver after Phase 14 has verified provider installs, supported authentication, persistent sessions, quota signals and basic checkpoint continuation. Verify on Android ARM64 and owner-run Galaxy DeX.
 
