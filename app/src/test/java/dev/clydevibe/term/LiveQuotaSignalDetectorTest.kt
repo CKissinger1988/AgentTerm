@@ -15,10 +15,11 @@ class LiveQuotaSignalDetectorTest {
             "rate limit reached for this model", 1000L
         )
         assertNotNull(signal)
-        assertEquals(ProviderFailoverPolicy.FailureClass.QUOTA, signal.failureClass)
-        assertNull(signal.exitCode)
-        assertEquals(1000L, signal.observedAtMs)
-        assertTrue(signal.reason!!.contains("rate limit"))
+        val s = signal!!
+        assertEquals(ProviderFailoverPolicy.FailureClass.QUOTA, s.failureClass)
+        assertNull(s.exitCode)
+        assertEquals(1000L, s.observedAtMs)
+        assertTrue(s.reason!!.contains("rate limit"))
     }
 
     @Test fun classifyOutputLine_nonQuota() {
@@ -26,7 +27,8 @@ class LiveQuotaSignalDetectorTest {
             "connection timed out", 1000L
         )
         assertNotNull(signal)
-        assertEquals(ProviderFailoverPolicy.FailureClass.NETWORK, signal.failureClass)
+        val s = signal!!
+        assertEquals(ProviderFailoverPolicy.FailureClass.NETWORK, s.failureClass)
     }
 
     @Test fun classifyOutputLine_blankOrInvalid() {
@@ -45,10 +47,11 @@ class LiveQuotaSignalDetectorTest {
             SessionKind.CODEX, 429, 2000L, prior
         )
         assertNotNull(signal)
-        assertEquals(ProviderFailoverPolicy.FailureClass.QUOTA, signal.failureClass)
-        assertEquals(429, signal.exitCode)
-        assertEquals(SessionKind.CODEX, signal.sourceKind)
-        assertEquals(2000L, signal.observedAtMs)
+        val s = signal!!
+        assertEquals(ProviderFailoverPolicy.FailureClass.QUOTA, s.failureClass)
+        assertEquals(429, s.exitCode)
+        assertEquals(SessionKind.CODEX, s.sourceKind)
+        assertEquals(2000L, s.observedAtMs)
     }
 
     @Test fun recordExitResult_cleanExitClearsSignal() {
@@ -76,6 +79,7 @@ class LiveQuotaSignalDetectorTest {
         val eval = LiveQuotaSignalDetector.evaluate(2000L, signal, false)
         assertTrue(eval.quotaExhausted)
         assertNotNull(eval.signal)
+        val s = eval.signal!!
         assertFalse(eval.autoRetryEnabled)
         assertTrue(eval.recommendation.contains("owner review"))
     }

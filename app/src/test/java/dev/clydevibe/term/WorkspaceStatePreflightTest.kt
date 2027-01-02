@@ -24,7 +24,7 @@ class WorkspaceStatePreflightTest {
         assertTrue(result.reason.contains("preflight passed"))
     }
 
-    @Test evaluate_workspaceChanged_blocked() {
+    @Test fun evaluate_workspaceChanged_blocked() {
         val previous = WorkspaceStatePreflight.captureIdentity("abc123", 3, 1, 2, 10000L)
         val current = WorkspaceStatePreflight.captureIdentity("def456", 5, 2, 3, 11000L) // HEAD changed
         val result = WorkspaceStatePreflight.evaluate(
