@@ -692,3 +692,4 @@ Phase 17–20: Provider capability policy, offline request queue, handoff resume
 ## Changed-path detail for recipe budget review
 - A paused IDE recipe now shows bounded local Git path/status details alongside budget counts. The same bounded Git helper supplies the status. The app remeasures before presenting the review and again before approving a single step.
 - Invalid or oversized path evidence prevents approval. Only the first 100 sorted paths are displayed, with the remaining count. Paths stay in the local review UI and are not saved to task history. Untracked content and submodule internals remain unmeasured.
+- Post-integration review found two unbalanced nested assertions in the added duplicate metadata test; corrected before the next exact-tree CI run.

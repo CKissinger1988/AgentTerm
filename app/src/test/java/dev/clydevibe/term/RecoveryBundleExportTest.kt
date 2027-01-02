@@ -95,8 +95,8 @@ class RecoveryBundleExportTest {
     }
 
     @Test fun rejectsDuplicateMetadata() {
-        assertNull(RecoveryBundleExport.encode(bundle(taskRevisionIds = listOf(revisionId, revisionId)))
-        assertNull(RecoveryBundleExport.encode(bundle(checkpointFingerprints = listOf(fingerprint, fingerprint)))
+        assertNull(RecoveryBundleExport.encode(bundle(taskRevisionIds = listOf(revisionId, revisionId))))
+        assertNull(RecoveryBundleExport.encode(bundle(checkpointFingerprints = listOf(fingerprint, fingerprint))))
     }
 
     @Test fun rejectsMalformedJson() {
