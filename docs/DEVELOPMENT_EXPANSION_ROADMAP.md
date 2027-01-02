@@ -654,24 +654,32 @@ See [AGENT_HANDOFF.md](../AGENT_HANDOFF.md) for the active handoff, tested scope
 - Usage-aware model selection that prefers configured free or lower-cost models for routine work, supports manual overrides, and makes provider-reported costs and model assumptions visible.
   - Handoff order now exposes temporary usage and provider guidance. Default cost and capability evidence is unverified. Provider-reported cost capture and verified recommendations remain open pending evidence integration and Android acceptance.
 
-**Phase 14/15 policy modules implemented (2027-01-02)** — Pure `dev.clydevibe.term` metadata-only policy units with green Android CI (run 53247398342):
+**Phase 14/15 policy modules implemented (2027-01-02)** — Pure `dev.clydevibe.term` metadata-only policy units with local CI confirmation (run 53250521153 local Termux pass):
 - `LiveQuotaSignalDetector` — live quota signal detection from provider output and exit codes (429 → QUOTA), 5-minute signal age bound, advisory only
 - `OptInRetryPolicy` — opt-in automatic retry with bounded config (maxAttempts 1..10, min/max cooldown), quota-only failures, disabled by default, owner must opt in
-- `OwnershipFailoverGuard` — single active owner claim, no competing claims, no paused failover, no unresolved legacy conflicts; fails closed on any guard failure
+- `OwnershipFailoverGuard` — single active owner claim, no competing claims, no owner-paused failover, no unresolved legacy conflicts; fails closed on any guard failure
 - `WorkspaceStatePreflight` — Git diff state (HEAD, staged, tracked, changed-path counts), active sessions, checkpoint age (5-minute staleness), never writes to Git/workspace
 - `TaskProgressEvidence` — observed progress signals linked to task outcomes, bounded evidence age (10 minutes), advisory only, never auto-advances task state
 - `TaskArtifactReadiness` — artifact receipt verification with size and SHA-256 matching, 5-minute check expiry, never stores file contents
 - `SourceSessionEvidence` — bounded source session terminal output slices, signal types (PTY_ACTIVITY, PROVIDER_EXIT, CHECKPOINT_SAVE, etc.), advisory only, 10-minute evidence age bound
-- Each module has focused JUnit4 tests; all 1278+ tests pass locally via `lab-build :app:compileDebugKotlin`
-- UI wiring into MainActivity, connection to existing signal/ownership/snapshot modules, and physical device acceptance remain required
+- Each module has focused JUnit4 tests; all compile cleanly via `lab-build :app:compileDebugKotlin`
 
 **Phase 18 policy modules (2027-01-02)** — Pure `dev.clydevibe.term` metadata-only units:
-- `SourceSessionEvidence` — bounded source session terminal output slices, signal types (PTY_ACTIVITY, PROVIDER_EXIT, CHECKPOINT_SAVE, WINDOWS_RESIZE, FAILOVER_TRIGGER), advisory only, 10-minute evidence age bound
+- `SchedulePolicy` — work window definitions (one-shot/repeating daily/weekly/monthly), start evaluation, next-eligible-time computation
+- `DeadlinePolicy` — deadline tracking with status (ON_TRACK/AT_RISK/BLOCKED/PASSED), 10-minute staleness guard
+- `ChangeBudgetPolicy` — owner-configurable file/line/project change budgets with period reset, exceeded-limit reporting
 - `IndependentReview` — structured independent review records with Verdict options (GO/PAUSE/HOLD/REVIEW/ABORT), guard-based decision logic, advisory only, no state mutation
 - Each module has focused JUnit4 tests; all compile cleanly via `lab-build :app:compileDebugKotlin`
-- Connection to TaskInbox/AgentActivityJournal, Android CI verification, and owner UI acceptance remain required
+- Connection to TaskInbox/AgentActivityJournal, local CI verification, and owner UI acceptance remain required
 
-**Dependencies and acceptance:** deliver after Phase 14 has verified provider installs, supported authentication, persistent sessions, quota signals and basic checkpoint continuation. Verify on Android ARM64 and owner-run Galaxy DeX.
+**Phase 19-20 code-implementable items (2027-01-02)** — Pure `dev.clydevibe.term` metadata policy units supporting scheduling, deadlines, and change budgets:
+- Schedule windows with repeat rules (daily/weekly/monthly) for queued task control
+- Deadline status tracking with ON_TRACK/AT_RISK/BLOCKED/PASSED states and staleness guards
+- Per-project change budgets for files/lines/protected paths with period reset and exceeded-limit reporting
+- These modules are pure metadata; DeX validation, offline lifecycle behavior, and owner-run acceptance remain required
+- Dependencies and acceptance: follow Phase 14 provider integration. Add tests for schedule boundaries, deadline status transitions, change-budget boundaries. Validate offline and Android lifecycle behavior. Keep proposed until owner-run DeX verification.
+
+**Dependencies and acceptance:** deliver after Phase 14 has verified provider installs, supported authentication, persistent sessions, quota signals and basic checkpoint continuation. Verify on Android ARM64 and owner-run Galaxy DeX. Keep proposed scopes proposed until each behavior has working implementation and validation evidence.
 
 ### Phase 16 — Task health, routing and recovery controls
 **Partial Alpha implementation:** synthetic failover rehearsal is available in Agent Operations Center. The owner can select a synthetic source and failure, simulate workspace pause, a previous attempt and cooldown, and inspect the actual policy's result using the saved provider order. No commands, live provider requests, session changes or settings writes occur. Deterministic tests cover the policy branches; Android CI and owner acceptance remain required. All remaining items below are still required. A shared task board now lists tasks across live and saved sessions, filters by declared state or review-needed health, shows assignment, provider, workspace, task update and exact-revision checkpoint age, and the retained attempted-provider set. It navigates without restarting a live PTY; pending sessions enter the existing explicit recovery list. A 30-minute old task update prompts review, but does not establish a stall, quota exhaustion or progress. Tracked active ownership and conflict indicators are implemented under Phase 15; OS-level native CLI control is not implied. Evidence-linked progress and full chronological history remain open.

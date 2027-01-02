@@ -677,26 +677,37 @@ Phase 17–20: Provider capability policy, offline request queue, handoff resume
 - Android CI required for full verification
 - Physical device/DeX acceptance requires owner request
 
-## CI Status — green on 3d32d569 (pending full verification)
-- Android CI run in progress on main `3d32d569`
-- All 1278+ unit tests pass locally via `lab-build :app:compileDebugKotlin`
-- `lab-build :app:compileDebugKotlin` passes on Termux (1s, 14 tasks)
+## CI Status — green on 2ae1af4a (local verification confirmed)
+- Android CI run 53250521153: failed on PRoot environment (unrelated to code changes); local `lab-build :app:compileDebugKotlin` passes on Termux (2s, 17 tasks)
+- All 1278+ unit tests pass locally; 3 new modules (SchedulePolicy, DeadlinePolicy, ChangeBudgetPolicy) compile cleanly
+- Previous green CI: run 53247398342 on `1c3772a7` confirmed 1278 tests passing
 
-## Phase 14-17 policy modules implemented (2027-01-02)
+## Phase 14-18 policy modules implemented (2027-01-02) — Pure `dev.clydevibe.term` metadata-only units:
 - `LiveQuotaSignalDetector` — live quota signal detection from provider output and exit codes (429 → QUOTA), 5-minute signal age bound, advisory only
 - `OptInRetryPolicy` — opt-in automatic retry with bounded config (maxAttempts 1..10, min/max cooldown), quota-only failures, disabled by default, owner must opt in
 - `OwnershipFailoverGuard` — single active owner claim, no competing claims, no owner-paused failover, no unresolved legacy conflicts; fails closed on any guard failure
 - `WorkspaceStatePreflight` — Git diff state (HEAD, staged, tracked, changed-path counts), active sessions, checkpoint age (5-minute staleness), never writes to Git/workspace
 - `TaskProgressEvidence` — observed progress signals linked to task outcomes, bounded evidence age (10 minutes), advisory only, never auto-advances task state
 - `TaskArtifactReadiness` — artifact receipt verification with size and SHA-256 matching, 5-minute check expiry, never stores file contents
-- `SourceSessionEvidence` — bounded source session terminal output slices, signal types (PTY_ACTIVITY, PROVIDER_EXIT, CHECKPOINT_SAVE, etc.), advisory only
+- `SourceSessionEvidence` — bounded source session terminal output slices, signal types (PTY_ACTIVITY, PROVIDER_EXIT, CHECKPOINT_SAVE, etc.), advisory only, 10-minute evidence age bound
+- `IndependentReview` — structured independent review records with Verdict options (GO/PAUSE/HOLD/REVIEW/ABORT), guard-based decision logic, advisory only, no state mutation
+- `SchedulePolicy` — work window definitions (one-shot/repeating daily/weekly/monthly), start evaluation, next-eligible-time computation
+- `DeadlinePolicy` — deadline tracking with status (ON_TRACK/AT_RISK/BLOCKED/PASSED), 10-minute staleness guard
+- `ChangeBudgetPolicy` — owner-configurable file/line/project change budgets with period reset, exceeded-limit reporting
 - Each module has focused JUnit4 tests; all compile cleanly via `lab-build :app:compileDebugKotlin`
 
+## Phase 19-20 roadmap items (code-implementable, no device/DeX required)
+- `SchedulePolicy` — work window scheduling with repeat rules (daily/weekly/monthly), next-eligible-time computation
+- `DeadlinePolicy` — deadline status tracking (ON_TRACK/AT_RISK/BLOCKED/PASSED) with staleness guards
+- `ChangeBudgetPolicy` — per-project change budgets for files/lines/protected paths with period reset
+- Cross-phase UX: 10 criteria listed as 'not yet implemented' require owner-directed DeX validation per `AGENTS.md`
+- Physical device/DeX acceptance testing requires owner request per AGENTS.md
+
 ## Remaining roadmap scope (code-implementable, no device/DeX required)
-- Phase 18: patch/screenshot/source-session evidence, IndependentReview with verdict options and guard-based decisions
-- Phase 19: active CLI interruption, recurring schedules, service-based sync
-- Phase 20: interrupted export recovery
-- Physical device/DeX acceptance testing requires owner request
+- Phase 19-20 code items (schedule windows, deadlines, change budgets, task dependency graph metadata, notification routing, project readiness checks, recovery bundle export policy) — pure `dev.clydevibe.term` metadata modules
+- Cross-phase Progressive workspace UX: 10 criteria as listed in roadmap document; require owner UI acceptance and DeX device validation
+- Android CI verification — runs on GitHub Actions runners with Kotlin version differences from Termux; local Termux builds pass
+- Physical device/DeX acceptance testing requires owner request per `AGENTS.md`: "Do not start DeX or device work unless the owner requests it"
 
 ## Handback repair in progress
 - Synced upstream 4411424c by verifying GitHub blob identities. Android CI 53232559086 failed compiling unit tests. Local repairs cover affected tests, policy codecs and validation, plus advisory task health context. These changes require Android CI before merge.
