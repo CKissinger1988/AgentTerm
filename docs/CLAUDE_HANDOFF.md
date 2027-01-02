@@ -30,7 +30,18 @@ Verified facts
 Added
 - `.github/workflows/signing-status.yml` (this log's section above).
 
+Signing status run (run 53241796904, branch `ci/signing-status`, commit 103186b3) - read from the run annotations
+- Stable release signing: READY. Keystore type PKCS12, store password accepted, alias present, key password loads the
+  key. Certificate SHA-256 `38:FA:47:01:ED:5C:95:C1:55:C7:C0:8F:97:B4:9B:94:ED:D0:86:1E:B8:0D:21:40:EE:5C:E4:ED:35:4F:49:9F`,
+  valid until 2051-12-22. Any APK signed with this key must present this fingerprint.
+- Persistent test signing (Alpha): NOT READY. All four secrets are absent (`CLYDEVIBE_TEST_KEYSTORE_BASE64`,
+  `_KEYSTORE_PASSWORD`, `_KEY_ALIAS`, `_KEY_PASSWORD`). The earlier repository secret listing showed a test keystore secret;
+  it is no longer visible to workflows, so it was removed or renamed.
+- Not done: signing any APK with the stable key. Roadmap says releases stay alpha until stable signing is finalized, and
+  an alpha signed with a different key would not update in place over a stable build (or the reverse).
+
 Blockers (owner action)
-- Add the three missing test-signing secrets with the values that belong to the existing test keystore. They cannot be derived.
+- Add all four `CLYDEVIBE_TEST_*` secrets (a new test keystore is fine if the old one is gone; see android-ci.yml for how it is consumed), then re-run **Signing status** and expect READY.
+- Decide whether alpha builds should use the stable key. That makes every alpha update-compatible with the eventual stable release, but a leaked alpha pipeline would expose the stable key's signing power.
 
 Remaining roadmap work is tracked in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md` and `docs/CODEX_HANDOFF.md`.
