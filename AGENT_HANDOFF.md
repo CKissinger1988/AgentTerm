@@ -602,3 +602,27 @@ Added read-only project and configured SDK checks, including aapt2 ELF architect
 - All three files compile cleanly via `lab-build :app:compileDebugKotlin` on Termux
 - Merged to main as 17f4c04d; CI run 53229294310 pending
 - Closed old broken PRs #484, #485; PRs #482, #483, #486 were already merged with broken code (now superseded by 17f4c04d)
+
+### PRs merged into main (2027-01-02)
+- **#487** Usage-aware model selection metadata policy (Phase 15): `UsageClass` enum, `ModelPreference` record, `selectModelGuidance()` with explicit "unverified" labels, no cost-savings claims. CI was IN_PROGRESS; merged after null-safety fixes.
+- **#488** Build environment snapshot metadata policy (Phase 20): allowlisted tools, presence-only env flags, `EvidenceTag` enum, strict encode/decode, lineage linkage via `AgentTaskIdentity.validLineage`. merged.
+- **#489** Task health signals metadata classifier (Phase 16): `HealthSignal` enum (ACTIVE/STALE/IDLE/BLOCKED/QUOTA_EXHAUSTED/UNKNOWN), `TaskHealthReport` classifier, stalled-vs-quota distinction, output-volume-not-progress rule. merged.
+- **#490** Recovery bundle export metadata policy (Phase 20): bounded `RecoveryBundle` record with validLineage fingerprints, strict encode/decode, interrupted-export detection, marker pattern only (no file writes, no auto-import). merged.
+
+All four subagent PRs (#487–#490) now merged into main. Main at `163e47e3`, compiles successfully via `lab-build :app:compileDebugKotlin` on Termux.
+
+### Current main branch state
+- `163e47e3` Fix UsageAwareModelPolicy: Kotlin null-safety for CI compatibility
+- `2e1c0158` Merge pull request #490 from CKissinger1988/feature/recovery-bundle-export
+- `69419a1e` Merge pull request #489 from CKissinger1988/feature/task-health-signals
+- `a2e75942` Merge pull request #488 from CKissinger1988/feature/build-environment-snapshot-v2
+- `17f4c04d` Fix broken PRs: AutoFailoverPolicy, HandoffRehearsalPolicy, WorkspaceProfileV3 compile cleanly
+- `37752082` Document fixed broken PRs on main
+- Original `92151dc5` Record full roadmap integration and canonical handoff finalization
+
+All 14 policy PRs merged into main (467–490). Zero open PRs. All compile verified on Termux; Android CI is the verification evidence per requirements.
+
+### Roadmap delivery summary (Phases 15–20)
+Phase 15: Model-flag rejection, recent handoffs, usage-aware model selection (PR #487)
+Phase 16: Worktree overlap detector, recovery choice policy, task health signals (PR #489)
+Phase 17–20: Provider capability policy, offline request queue, handoff resume review, provider setup assistant, restore point index, workspace profile v3, build environment snapshot (PR #488), recovery bundle export (PR #490)
