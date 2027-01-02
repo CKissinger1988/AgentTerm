@@ -746,6 +746,7 @@ class EnvironmentWorkbenchActivity : Activity() {
                         if (canEdit || canRetrieve || (tasks.isNotEmpty() && folder != null)) builder.setNeutralButton("File actions") { _, _ ->
                             val options = mutableListOf<Pair<String, () -> Unit>>()
                             if (canEdit) options += "Edit remote text…" to { editRemoteText(profile, segments, preview) }
+                            if (canEdit) options += "Rename remote file…" to { organizeRemote(profile, segments.dropLast(1), segments, preview) }
                             if (canEdit) options += "Compare local counterpart…" to { compareLocalRemoteText(segments, preview) }
                             if (canRetrieve) options += "Retrieve file…" to { promptRemoteArtifactRetrieval(profile, segments) }
                             if (tasks.isNotEmpty() && folder != null) options += "Declared tasks" to { showRemoteTaskSuggestions(folder, tasks) }
@@ -843,6 +844,10 @@ class EnvironmentWorkbenchActivity : Activity() {
                 if (candidates.isNotEmpty()) option("Select files to retrieve…") {
                     dialog.dismiss()
                     selectArtifacts(profile, candidates)
+                }
+                if (!recursive && query.isEmpty()) option("Create folder…") {
+                    dialog.dismiss()
+                    organizeRemote(profile, segments)
                 }
                 if (!recursive && query.isEmpty()) option("Create text file…") {
                     dialog.dismiss()
@@ -1406,6 +1411,60 @@ class EnvironmentWorkbenchActivity : Activity() {
                 })
             }
         }.start()
+    }
+
+    private fun organizeRemote(profile: RemoteSshProfile, directory: List<String>,
+                               source: List<String>? = null, preview: RemoteReadBrowser.Preview? = null) {
+        val rename = source != null
+        val input = EditText(this).apply {
+            hint = if (rename) "New filename" else "New folder name"
+            isSingleLine = true
+            filters = arrayOf(android.text.InputFilter.LengthFilter(128))
+            isSaveEnabled = false
+            if (source != null) setText(source.last())
+        }
+        AlertDialog.Builder(this).setTitle(if (rename) "Rename remote file" else "Create remote folder")
+            .setView(input).setNegativeButton("Cancel", null).setPositiveButton("Review") { _, _ ->
+                val name = input.text.toString()
+                val command = runCatching { RemoteFileOrganization.command(profile, directory, name, source, preview) }.getOrNull()
+                if (command == null) {
+                    Toast.makeText(this, "Invalid or unsupported destination.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                AlertDialog.Builder(this).setTitle("Confirm remote change")
+                    .setMessage("Host: ${profile.displayName}\n" +
+                        (source?.let { "From: ${profile.remotePath}/${it.joinToString("/")}\nSHA-256: ${RemoteTextEdit.digest(preview!!.text)}\n" } ?: "") +
+                        "Destination: ${profile.remotePath}/${(directory + name).joinToString("/")}\n\n" +
+                        "Existing destinations are protected. Linux/Python support is required. A lost connection leaves the outcome uncertain.")
+                    .setNegativeButton("Cancel", null).setPositiveButton(if (rename) "Rename" else "Create") { _, _ ->
+                        if (readRemoteProfile() != profile || !RemoteArtifactTransfer.projectCurrent(projectRoot)) {
+                            Toast.makeText(this, "Project or SSH profile changed. Review again.", Toast.LENGTH_LONG).show()
+                            return@setPositiveButton
+                        }
+                        val progress = AlertDialog.Builder(this).setTitle("Organizing remote files")
+                            .setMessage("Checking the reviewed path on the trusted host…").setCancelable(false).show()
+                        val output = StringBuilder()
+                        var overflow = false
+                        browseRunner.run(command, object : ProjectCommandRunner.Listener {
+                            override fun onOutput(text: String) {
+                                if (output.length + text.length > 4096) overflow = true
+                                else if (!overflow) output.append(text)
+                            }
+                            override fun onFinished(exitCode: Int?, error: String?) {
+                                if (isFinishing || isDestroyed) return
+                                progress.dismiss()
+                                val confirmed = !overflow && exitCode == 0 && error == null &&
+                                    RemoteFileOrganization.confirmed(output.toString(), rename)
+                                AlertDialog.Builder(this@EnvironmentWorkbenchActivity)
+                                    .setTitle(if (confirmed) "Remote change confirmed" else "Remote change not confirmed")
+                                    .setMessage(if (confirmed) "Refresh the folder to inspect the result." else
+                                        "Inspect the remote folder before retrying. No automatic retry was made.")
+                                    .setNegativeButton("Close", null)
+                                    .setPositiveButton("Refresh folder") { _, _ -> browseRemote(profile, directory) }.show()
+                            }
+                        })
+                    }.show()
+            }.show()
     }
 
     private fun createRemoteText(profile: RemoteSshProfile, directory: List<String>) {

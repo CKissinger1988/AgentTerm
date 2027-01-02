@@ -94,6 +94,7 @@ import dev.clydevibe.term.TaskArtifactReceipt
 import dev.clydevibe.term.TaskOverrideHistory
 import dev.clydevibe.term.TaskDecisionLog
 import dev.clydevibe.term.PortableTaskMetadata
+import dev.clydevibe.term.EncryptedTaskMetadata
 import dev.clydevibe.term.TaskRecoveryBundle
 import dev.clydevibe.term.HandoffRehearsalPolicy
 import dev.clydevibe.term.HandoffRehearsalReview
@@ -150,6 +151,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         const val REQUEST_VERIFY_ARTIFACT = 15
         const val REQUEST_PREREQUISITE_ARTIFACT = 16
         const val REQUEST_RECOVERY_METADATA_EXPORT = 17
+        const val REQUEST_IMPORT_ENCRYPTED_TASKS = 18
     }
 
     private val localDictation = OnDeviceDictation(this)
@@ -201,7 +203,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var pendingTranscriptExport: String? = null
     private var pendingWorkspaceExport: String? = null
     private data class TaskExport(val entries: List<TaskInbox.Entry>, val payload: String,
-                                  val checkpoints: Map<String, ProviderFailoverState.StoredCheckpoint>? = null)
+                                  val checkpoints: Map<String, ProviderFailoverState.StoredCheckpoint>? = null, val encrypted: Boolean = false)
     private fun taskExportCurrent(reviewed: TaskExport): Boolean =
         TaskInboxStore.load(this) == reviewed.entries &&
             (reviewed.checkpoints == null || TaskRecoveryBundle.unchanged(reviewed.checkpoints,
@@ -757,7 +759,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 if (reviewed == null || !taskExportCurrent(reviewed)) {
                     Toast.makeText(this, "Export review expired or queue changed. No data was written.", Toast.LENGTH_LONG).show()
                 } else AlertDialog.Builder(this).setTitle("Write reviewed export?")
-                    .setMessage("Destination: $destination\n\nThe selected document provider may store or sync this unencrypted data. Write the exact reviewed contents? No project files or session authority are included. Confirm that all free-form notes are safe to share.")
+                     .setMessage("Destination: $destination\n\n" + if (reviewed.encrypted)
+                        "The selected provider may store or sync the encrypted file. Keep the passphrase separately. Write the reviewed tasks?"
+                    else "The selected document provider may store or sync this unencrypted data. Write the exact reviewed contents? No project files or session authority are included. Confirm that all free-form notes are safe to share.")
                     .setNegativeButton("Cancel", null).setPositiveButton("Write reviewed file") { _, _ ->
                         if (!taskExportCurrent(reviewed)) {
                             Toast.makeText(this, "Queue or selected checkpoint changed. No data was written.", Toast.LENGTH_LONG).show()
@@ -774,6 +778,27 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                         }.start()
                     }.show()
             }
+            return
+        }
+        if (requestCode == REQUEST_IMPORT_ENCRYPTED_TASKS) {
+            val source = data?.data
+            if (resultCode == RESULT_OK && source != null) Thread {
+                val envelope = runCatching { contentResolver.openInputStream(source)?.use(EncryptedTaskMetadata::readEnvelope) }.getOrNull()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (envelope == null) Toast.makeText(this, "Invalid encrypted task file.", Toast.LENGTH_LONG).show()
+                    else requestTaskPassphrase("Unlock task metadata") { password ->
+                        Thread {
+                            val rows = try { EncryptedTaskMetadata.open(envelope, password) } finally { password.fill('\u0000') }
+                            runOnUiThread {
+                                if (isFinishing || isDestroyed) return@runOnUiThread
+                                if (rows == null) Toast.makeText(this, "Incorrect passphrase or invalid encrypted file.", Toast.LENGTH_LONG).show()
+                                else reviewImportedTasks(rows, source.toString())
+                            }
+                        }.start()
+                    }
+                }
+            }.start()
             return
         }
         if (requestCode == REQUEST_IMPORT_TASKS) {
@@ -6138,7 +6163,7 @@ jobs:
         })
     }
 
-    private fun selectTaskExport(entries: List<TaskInbox.Entry>, recovery: Boolean = false) {
+    private fun selectTaskExport(entries: List<TaskInbox.Entry>, recovery: Boolean = false, encrypted: Boolean = false) {
         if (pendingTaskExport != null) return
         val eligible = entries.filter { it.state != TaskInbox.State.PREPARING }
         if (eligible.isEmpty()) {
@@ -6166,18 +6191,21 @@ jobs:
                         if (payload == null || TaskInboxStore.load(this) != entries) {
                             Toast.makeText(this, "Select 1–16 tasks including all prerequisites, within the file limit. Queue must be unchanged.", Toast.LENGTH_LONG).show()
                             showTaskInbox()
-                        } else AlertDialog.Builder(this).setTitle("Review exact unencrypted export")
+                        } else AlertDialog.Builder(this).setTitle(if (encrypted) "Review task metadata before encryption" else "Review exact unencrypted export")
                             .setView(taskMetadataReviewView(payload))
                             .setNegativeButton("Back") { _, _ -> showTaskInbox() }
                             .setPositiveButton("Choose destination") { _, _ ->
-                                pendingTaskExport = TaskExport(entries, payload)
-                                runCatching { startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                                    addCategory(Intent.CATEGORY_OPENABLE)
-                                    type = "application/json"
-                                    putExtra(Intent.EXTRA_TITLE, "clydevibe-tasks.json")
-                                }, REQUEST_EXPORT_TASKS) }.onFailure {
-                                    pendingTaskExport = null
-                                    Toast.makeText(this, "Document picker unavailable.", Toast.LENGTH_LONG).show()
+                                if (!encrypted) chooseTaskExportDocument(TaskExport(entries, payload))
+                                else requestTaskPassphrase("Protect task metadata") { password ->
+                                    Thread {
+                                        val envelope = try { EncryptedTaskMetadata.seal(payload, password) } finally { password.fill('\u0000') }
+                                        runOnUiThread {
+                                            if (isFinishing || isDestroyed) return@runOnUiThread
+                                            if (envelope == null || TaskInboxStore.load(this) != entries)
+                                                Toast.makeText(this, "Encryption failed or queue changed. Review again.", Toast.LENGTH_LONG).show()
+                                            else chooseTaskExportDocument(TaskExport(entries, envelope, encrypted = true))
+                                        }
+                                    }.start()
                                 }
                             }.show()
                     }.show()
@@ -6260,6 +6288,52 @@ jobs:
                         }
                     }.show()
             }.show()
+    }
+
+    private fun requestTaskPassphrase(title: String, accept: (CharArray) -> Unit) {
+        val input = EditText(this).apply {
+            hint = "Passphrase (16–256 characters)"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            filters = arrayOf(android.text.InputFilter.LengthFilter(256))
+            isSaveEnabled = false
+        }
+        val dialog = AlertDialog.Builder(this).setTitle(title)
+            .setMessage("Keep this passphrase separately from the file. ClydeVibe cannot recover it.")
+            .setView(input).setNegativeButton("Cancel", null).setPositiveButton("Continue", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (input.length() !in 16..256) input.error = "Enter at least 16 characters."
+                else {
+                    val password = CharArray(input.length()) { input.text[it] }
+                    input.text.clear()
+                    dialog.dismiss()
+                    accept(password)
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun chooseTaskExportDocument(reviewed: TaskExport) {
+        if (pendingTaskExport != null || !taskExportCurrent(reviewed)) return
+        pendingTaskExport = reviewed
+        runCatching { startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = if (reviewed.encrypted) "application/octet-stream" else "application/json"
+            putExtra(Intent.EXTRA_TITLE, if (reviewed.encrypted) "clydevibe-tasks.cvenc" else "clydevibe-tasks.json")
+        }, REQUEST_EXPORT_TASKS) }.onFailure {
+            pendingTaskExport = null
+            Toast.makeText(this, "Document picker unavailable.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun openEncryptedTaskImport() {
+        runCatching { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }, REQUEST_IMPORT_ENCRYPTED_TASKS) }.onFailure {
+            Toast.makeText(this, "Document picker unavailable.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun openTaskImport() {
@@ -6577,11 +6651,13 @@ jobs:
             setOnClickListener {
                 dialog.dismiss()
                 AlertDialog.Builder(this@MainActivity).setTitle("Task metadata portability")
-                    .setItems(arrayOf("Export selected requests", "Import reviewed file", "Export recovery review bundle")) { _, index ->
+                    .setItems(arrayOf("Export selected requests", "Import reviewed file", "Export recovery review bundle", "Export encrypted tasks", "Import encrypted tasks")) { _, index ->
                         when (index) {
                             0 -> selectTaskExport(entries.orEmpty())
                             1 -> openTaskImport()
                             2 -> selectTaskExport(entries.orEmpty(), recovery = true)
+                            3 -> selectTaskExport(entries.orEmpty(), encrypted = true)
+                            4 -> openEncryptedTaskImport()
                             else -> Unit
                         }
                     }.setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
