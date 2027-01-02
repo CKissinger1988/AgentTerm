@@ -63,6 +63,9 @@ class TerminalService : Service(), TerminalSession.Listener {
         private const val TAG = "ClydeVibe.Service"
     }
 
+    internal var agentBudgets: AgentBudgetMonitor? = null
+        private set
+
     private val attentionPrefs by lazy { TaskAttentionPreferences(this) }
     internal var attentionKeys: Map<String, TaskAttentionPolicy.Event> = emptyMap()
         private set
@@ -73,6 +76,7 @@ class TerminalService : Service(), TerminalSession.Listener {
     private val attentionTick = object : Runnable {
         override fun run() {
             refreshTaskAttention()
+            agentBudgets?.tick()
             attentionHandler.postDelayed(this, 60_000L)
         }
     }
@@ -81,7 +85,7 @@ class TerminalService : Service(), TerminalSession.Listener {
     internal fun refreshTaskAttention() {
         try {
             val manager = getSystemService(NotificationManager::class.java)
-            dev.clydevibe.term.TaskInboxStore.advanceRepeats(this, System.currentTimeMillis(), java.time.ZoneId.systemDefault())
+            dev.clydevibe.term.TaskInboxStore.advanceRepeats(this, System.currentTimeMillis(), java.time.ZoneId.systemDefault(), dueOnly = true)
             val settings = attentionPrefs.load()
             val now = System.currentTimeMillis()
             val keys = mutableMapOf<String, TaskAttentionPolicy.Event>()
@@ -706,7 +710,9 @@ class TerminalService : Service(), TerminalSession.Listener {
             startForeground(NOTIF_ID, buildNotification())
 
             env = AppEnv(this)
+            agentBudgets = AgentBudgetMonitor(this, env)
             restoreSavedSessions()
+            dev.clydevibe.ui.TaskRepeatScheduler.sync(this)
             attentionHandler.post(attentionTick)
         } catch (e: Exception) {
             startupFailure = e
@@ -739,6 +745,8 @@ class TerminalService : Service(), TerminalSession.Listener {
 
     override fun onDestroy() {
         attentionHandler.removeCallbacks(attentionTick)
+        agentBudgets?.close()
+        agentBudgets = null
         runCatching { getSystemService(NotificationManager::class.java).cancel(ATTENTION_ID) }
         releaseWakeLock()
         try {

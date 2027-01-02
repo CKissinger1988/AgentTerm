@@ -113,7 +113,7 @@ def snapshot():
           digest(status), digest(tracked), digest(staged))
 
 
-def change_budget(areas):
+def change_budget(areas, repository=None):
     if len(areas) > 5 or any(not area or len(area) > 160 or
             any(part in ("", ".", "..") for part in area.split("/")) or
             any(not (c.isascii() and (c.isalnum() or c in "/._-")) for c in area)
@@ -170,7 +170,32 @@ def change_budget(areas):
         raise ValueError("changed during measurement")
     fingerprint = digest(b"\0".join([head, digest(status).encode(), digest(staged).encode(),
                                       digest(unstaged).encode(), staged_patch.encode(), unstaged_patch.encode(), *protected]))
-    print("CV_CHANGE_BUDGET_1", head.decode("ascii"), len(changes), lines, len(unknown), hits, fingerprint)
+    values = (head.decode("ascii"), len(changes), lines, len(unknown), hits, fingerprint)
+    if repository is None:
+        print("CV_CHANGE_BUDGET_1", *values)
+    else:
+        print("CV_AGENT_BUDGET_1", repository, *values)
+
+
+def agent_change_budget(areas):
+    """Sample a local repository without invoking configured filters or submodule commands."""
+    ENV.update(GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1", GIT_ALLOW_PROTOCOL="",
+               GIT_CONFIG_NOSYSTEM="1")
+    root = git("rev-parse", "--show-toplevel", limit=4096)
+    if not root.endswith(b"\n") or b"\n" in root[:-1]:
+        raise ValueError("invalid repository root")
+    keys = git("config", "--name-only", "--list", "--includes", limit=65536).lower().splitlines()
+    if any(k.startswith(b"filter.") or k == b"extensions.partialclone" or
+           (k.startswith(b"remote.") and k.endswith(b".promisor")) for k in keys):
+        raise ValueError("external filters or partial clone unavailable")
+    pack = os.fsdecode(git("rev-parse", "--git-path", "objects/pack", limit=4096).rstrip(b"\n"))
+    if os.path.isdir(pack) and any(name.endswith(".promisor") for name in os.listdir(pack)):
+        raise ValueError("promisor pack")
+    tracked = git("ls-files", "--stage", "-z")
+    if any(record.startswith(b"160000 ") for record in tracked.split(b"\0")):
+        raise ValueError("submodules unavailable")
+    os.chdir(os.fsdecode(root[:-1]))
+    change_budget(areas, digest(root))
 
 
 def committed_tree(args):
@@ -250,6 +275,8 @@ if __name__ == "__main__":
                 tool_versions()
             elif sys.argv[1] == "--change-budget":
                 change_budget(sys.argv[2:])
+            elif sys.argv[1] == "--agent-change-budget":
+                agent_change_budget(sys.argv[2:])
             elif sys.argv[1] == "--committed-tree":
                 committed_tree(sys.argv[2:])
             else:

@@ -36,5 +36,6 @@ class WorkflowReminderBootReceiver : BroadcastReceiver() {
             )
         ) return
         runCatching { WorkflowReminderScheduler.syncAll(context.applicationContext) }
+        runCatching { TaskRepeatScheduler.deliver(context.applicationContext) }
     }
 }

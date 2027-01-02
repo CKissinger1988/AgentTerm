@@ -101,6 +101,7 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
+        <receiver android:name=".ui.TaskRepeatReceiver" android:exported="false" />
         <receiver
             android:name=".ui.WorkflowReminderReceiver"
             android:exported="false" />

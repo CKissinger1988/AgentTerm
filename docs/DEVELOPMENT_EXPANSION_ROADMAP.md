@@ -836,3 +836,8 @@ The recovery drill can inspect bounded local committed-tree metadata and small r
 
 ### Progress — live recipe budget monitoring
 IDE recipe commands now periodically remeasure enabled Git change budgets while running. New over-budget evidence or unavailable measurements stop the owned runner and the recipe. This is sampled enforcement, with limits on detached processes and untracked contents. External agent sessions still need separate enforcement.
+
+### Progress — background recurring task scheduling
+Opted-in completed recurring tasks now use a private inexact Android alarm to create the next queued occurrence when due, including after reboot or clock changes. Delivery never starts an agent. Android scheduling restrictions and device validation remain relevant.
+### Progress — external agent change budgets
+Agent operations now offers opt-in per-directory Git path, line and protected-area budgets for tracked local agent sessions. The existing terminal service samples outside the interactive PTY about once a minute and retains threshold evidence for explicit owner review during service lifetime. Acknowledgement binds the measured fingerprint and configuration. Repository changes require explicit rebinding. Notifications are optional and depend on Android permission. Monitoring is advisory and cannot safely pause arbitrary external agents. Git totals include pre-existing and concurrent changes; untracked contents, ignored files and submodule internals remain unmeasured. Device acceptance and safe provider-specific pause/resume controls remain open.
