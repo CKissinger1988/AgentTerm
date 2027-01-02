@@ -1,5 +1,6 @@
 package dev.clydevibe.term
 
+import dev.clydevibe.env.SessionKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -59,13 +60,13 @@ class HandoffRehearsalPolicyTest {
         val encoded = HandoffRehearsalPolicy.encode(original)
         val decoded = HandoffRehearsalPolicy.decode(encoded)
         assertNotNull("decode not null", decoded)
-        assertEquals("round-trip revisionId", original.revisionId, decoded.get().revisionId)
-        assertEquals("round-trip sourceKind", original.sourceKind.name, decoded.get().sourceKind.name)
-        assertEquals("round-trip destKind", original.destKind.name, decoded.get().destKind.name)
-        assertEquals("round-trip createdAtMs", original.createdAtMs, decoded.get().createdAtMs)
-        assertEquals("round-trip expiresAtMs", original.expiresAtMs, decoded.get().expiresAtMs)
-        assertEquals("round-trip state", original.state, decoded.get().state)
-        assertEquals("round-trip context", original.contextSummary, decoded.get().contextSummary)
+        assertEquals("round-trip revisionId", original.revisionId, decoded.get()!!.revisionId)
+        assertEquals("round-trip sourceKind", original.sourceKind.name, decoded.get()!!.sourceKind.name)
+        assertEquals("round-trip destKind", original.destKind.name, decoded.get()!!.destKind.name)
+        assertEquals("round-trip createdAtMs", original.createdAtMs, decoded.get()!!.createdAtMs)
+        assertEquals("round-trip expiresAtMs", original.expiresAtMs, decoded.get()!!.expiresAtMs)
+        assertEquals("round-trip state", original.state, decoded.get()!!.state)
+        assertEquals("round-trip context", original.contextSummary, decoded.get()!!.contextSummary)
     }
 
     @Test fun decode_nullAndBlank() {
