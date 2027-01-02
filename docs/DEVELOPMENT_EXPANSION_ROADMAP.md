@@ -797,3 +797,6 @@ The calibration workbench can retain owner-defined raw numeric table layouts, bo
 
 ### Progress — retained restore point comparison
 A live task's retained checkpoint can now be compared against the configured local project using current bounded Git fingerprints. Differences in HEAD, repository, status, staged or tracked fingerprints are reported, and stale/unavailable comparisons remain explicit. The operation is read-only; isolated restore and external device validation remain required.
+
+### Progress — offline request review
+The task inbox observes Android network validation and reports actual queued work, prerequisite and work-window restrictions, required template review and uncertain delivery states from the canonical queue. Preparing a queued request remains an explicit owner action.

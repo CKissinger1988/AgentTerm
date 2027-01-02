@@ -639,3 +639,6 @@ Phase 17–20: Provider capability policy, offline request queue, handoff resume
 - Handoff order offers a read-only guidance dialog using the current enabled order, including unsaved edits. The owner selects task domain, usage class and a provider for model guidance. An optional temporary model identifier overrides default guidance without saving or launching anything.
 - Capability recommendations use conservative default records. No provider capability, model availability, price or authentication has been verified. Model guidance makes no cost-savings claim. Invalid overrides are rejected.
 - Added a bounded override regression test. Android CI and owner UI acceptance remain required.
+
+## Offline inbox connectivity review
+- The offline queue policy now derives an advisory review directly from the existing persisted TaskInbox. Network refresh shows queued, dependency-blocked, work-window and template restrictions, prepared and uncertain delivery counts, and oldest queue age, without duplicating task storage or dispatching. Added a focused unit test; Android CI pending.

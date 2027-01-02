@@ -75,6 +75,7 @@ import dev.clydevibe.term.ProviderInventoryHistory
 import dev.clydevibe.term.ProviderHealthRecords
 import dev.clydevibe.term.ProviderHealthSummary
 import dev.clydevibe.term.TaskInbox
+import dev.clydevibe.term.OfflineRequestQueue
 import dev.clydevibe.term.TaskDependencyImpact
 import dev.clydevibe.term.TaskWorkWindow
 import dev.clydevibe.term.TaskRepeat
@@ -5858,8 +5859,17 @@ jobs:
             val validated = runCatching {
                 cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
             }.getOrDefault(false)
-            connection.text = if (validated) "Android network validated. Review queued requests before preparing; provider connectivity is unverified."
-                else "Android network not validated. Save requests locally; nothing dispatches automatically."
+            val message = if (validated) "Android network validated. Provider connectivity is unverified."
+                else "Android network not validated. Requests can be saved locally."
+            val latest = TaskInbox.decode(inboxPrefs.getString("entries", null))
+            val now = System.currentTimeMillis()
+            val review = latest?.let { OfflineRequestQueue.reviewInbox(it, now) }
+            connection.text = if (review == null) message + "\nQueue unavailable for review."
+            else message + "\n${review.queued} queued · ${review.blocked} dependency blocked · " +
+                "${review.windowRestricted} outside work window · ${review.templateRestricted} need template review" +
+                "\n${review.interruptedOrUnconfirmed} preparing or unconfirmed · ${review.prepared} prepared" +
+                (review.oldestQueuedAt?.let { "\nOldest queued: ${AgentTaskHealth.labelAge(it, now)}" } ?: "") +
+                "\nReview each request before preparing. Nothing dispatches automatically."
         }
         panel.addView(connection)
         val entries = TaskInbox.decode(inboxPrefs.getString("entries", null))
