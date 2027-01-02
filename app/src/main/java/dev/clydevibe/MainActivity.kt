@@ -65,6 +65,7 @@ import dev.clydevibe.term.AgentProfileRules
 import dev.clydevibe.term.HandoffGitSnapshot
 import dev.clydevibe.term.HandoffResumeReview
 import dev.clydevibe.term.ProviderLocalStatus
+import dev.clydevibe.term.ProviderSetupAssistant
 import dev.clydevibe.term.TaskProviderVersions
 import dev.clydevibe.term.ProviderInventoryHistory
 import dev.clydevibe.term.ProviderHealthRecords
@@ -6125,23 +6126,44 @@ jobs:
                         text = "Sign-in, connectivity, quota and model availability are not established by local inventory. No provider process, credentials or network were accessed."
                     })
                     inventory.entries.forEach { entry ->
-                        val guide = when (entry.kind) {
-                            SessionKind.OPENCODE -> "Native version/architecture: clydevibe-opencode verify. Sign-in: opencode auth login."
-                            SessionKind.CODEX -> "Sign-in: codex login."
-                            SessionKind.CLAUDE -> "Complete provider sign-in in the CLI."
-                            SessionKind.GROK -> "Optional provider; review provenance and ARM64 support before installing. Use its own sign-in."
-                            SessionKind.FREEBUFF -> "Optional provider; review provenance and ARM64 support before installing. Use its own sign-in."
-                            SessionKind.SHELL -> ""
-                        }
+                        val guidance = ProviderSetupAssistant.guidance(entry.kind, entry, history())
                         rows.addView(TextView(this@MainActivity).apply {
                             text = buildString {
                                 appendLine(entry.kind.displayName + if (entry.found) " · command found" else " · command missing")
                                 appendLine("Package version: ${entry.packageVersion ?: "Unverified"}")
                                 appendLine(entry.architecture.label)
-                                append(guide)
+                                if (guidance == null) {
+                                    append("Local guidance unavailable for this entry.")
+                                } else {
+                                    appendLine("Setup state: ${guidance.state.name.lowercase().replace('_', ' ')}")
+                                    guidance.diagnostics.take(2).forEach { appendLine("· $it") }
+                                }
                             }
                             setPadding(0, (12 * dp).toInt(), 0, (4 * dp).toInt())
                         })
+                        if (guidance != null) {
+                            rows.addView(Button(this@MainActivity).apply {
+                                text = "${entry.kind.displayName} setup assistant"
+                                setOnClickListener {
+                                    AlertDialog.Builder(this@MainActivity)
+                                        .setTitle("${entry.kind.displayName} setup guidance")
+                                        .setMessage(buildString {
+                                            appendLine("Local observation only · ${guidance.state.name.lowercase().replace('_', ' ')}")
+                                            appendLine()
+                                            appendLine("Diagnostics")
+                                            guidance.diagnostics.forEach { appendLine("· $it") }
+                                            appendLine()
+                                            appendLine("Owner steps (no commands executed by ClydeVibe)")
+                                            guidance.steps.forEachIndexed { index, step ->
+                                                appendLine("${index + 1}. ${step.title}")
+                                                appendLine("   ${step.instruction}")
+                                            }
+                                        })
+                                        .setPositiveButton("Close", null)
+                                        .show()
+                                }
+                            })
+                        }
                         if (entry.found && entry.architecture != ProviderLocalStatus.Architecture.MISMATCH) {
                             rows.addView(Button(this@MainActivity).apply {
                                 text = "Open ${entry.kind.displayName} CLI"
