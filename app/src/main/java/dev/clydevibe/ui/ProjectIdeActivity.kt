@@ -53,6 +53,7 @@ import dev.clydevibe.env.AppEnv
 import dev.clydevibe.env.SessionKind
 import dev.clydevibe.env.SessionLaunchAuthority
 import dev.clydevibe.service.TerminalService
+import dev.clydevibe.term.WorktreeOverlapDetector
 import dev.clydevibe.term.TerminalSession
 import org.json.JSONArray
 import org.json.JSONObject
@@ -140,6 +141,60 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
     private var activeTaskCommandDigest: String? = null
     private var activeTaskEnvironment: RunEnvironmentObservation.Sample? = null
     private var budgetRunner: ProjectCommandRunner? = null
+    private var liveBudgetRunner: ProjectCommandRunner? = null
+    private val liveBudgetHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var liveBudgetConfig: WorkflowChangeBudget.Config? = null
+    private var liveBudgetPrevious: WorkflowChangeBudget.Measurement? = null
+    private val liveBudgetPoll: Runnable = object : Runnable {
+        override fun run() {
+            val config = liveBudgetConfig ?: return
+            if (activeTaskName == null || isFinishing || isDestroyed || liveBudgetRunner != null) return
+            val runner = ProjectCommandRunner(env, projectRoot)
+            liveBudgetRunner = runner
+            val output = StringBuilder()
+            var overflow = false
+            val command = "/usr/bin/python3 -I /usr/local/bin/clydevibe-handoff-snapshot --change-budget" +
+                config.protectedAreas.joinToString("") { " " + shellQuote(it) }
+            runner.run(command, object : ProjectCommandRunner.Listener {
+                override fun onOutput(text: String) {
+                    if (output.length + text.length > 256) overflow = true
+                    else if (!overflow) output.append(text)
+                }
+                override fun onFinished(exitCode: Int?, error: String?) {
+                    if (liveBudgetRunner !== runner) return
+                    liveBudgetRunner = null
+                    runner.close()
+                    if (liveBudgetConfig != config || activeTaskName == null) return
+                    val measured = if (exitCode == 0 && error == null && !overflow)
+                        WorkflowChangeBudget.parse(output.toString()) else null
+                    val previous = liveBudgetPrevious
+                    val reasons = WorkflowChangeBudget.reasons(config, measured)
+                    if (measured == null || (reasons.isNotEmpty() && measured != previous)) {
+                        taskRunner.stop()
+                        finishActiveTask(null, "Stopped")
+                        taskStatus?.text = "Recipe stopped for change-budget review."
+                        if (!isFinishing && !isDestroyed) AlertDialog.Builder(this@ProjectIdeActivity)
+                            .setTitle("Change budget reached")
+                            .setMessage(WorkflowChangeBudget.describe(config, measured) +
+                                "\n" + reasons.joinToString("\n") + "\nReview changes before starting another task.")
+                            .setPositiveButton("Close", null).show()
+                        return
+                    }
+                    liveBudgetPrevious = measured
+                    liveBudgetHandler.postDelayed(this@ProjectIdeActivity.liveBudgetPoll, 15_000L)
+                }
+            })
+        }
+    }
+
+    private fun stopLiveBudgetMonitor() {
+        liveBudgetConfig = null
+        liveBudgetPrevious = null
+        liveBudgetHandler.removeCallbacks(liveBudgetPoll)
+        liveBudgetRunner?.close()
+        liveBudgetRunner = null
+    }
+
     private var environmentRunner: ProjectCommandRunner? = null
     private var resolutionRunner: ProjectCommandRunner? = null
     private var activeTaskReproductionOf: String? = null
@@ -196,6 +251,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val commandDigest: String? = null,
         val environment: RunEnvironmentObservation.Sample? = null,
         val environmentAfter: RunEnvironmentObservation.Sample? = null,
+        val buildSnapshotReviewed: Boolean = false,
     )
 
     private val terminalConnection = object : ServiceConnection {
@@ -2014,10 +2070,114 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     .setItems(labels.toTypedArray()) { _, which ->
                         showAgentWorktreeActions(worktrees[which])
                     }
+                    .setNeutralButton("Compare branches") { _, _ ->
+                        val branches = worktrees.map { it.branch }.filter(WorktreeOverlapReview::validBranch).distinct()
+                        chooseOverlapBranches(branches)
+                    }
                     .setNegativeButton("Close", null)
                     .show()
             }
         })
+    }
+
+    private fun chooseOverlapBranches(branches: List<String>) {
+        if (branches.size < 2 || branches.size > 128) {
+            Toast.makeText(this, "Two to 128 identifiable managed branches are required.", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Compare committed changes · first branch")
+            .setItems(branches.toTypedArray()) { _, index ->
+                val left = branches[index]
+                val others = branches.filter { it != left }
+                AlertDialog.Builder(this).setTitle("Second branch")
+                    .setItems(others.toTypedArray()) { _, second -> reviewBranchOverlap(left, others[second]) }
+                    .setNegativeButton("Cancel", null).show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun reviewBranchOverlap(left: String, right: String) {
+        AlertDialog.Builder(this).setTitle("Review branch overlap")
+            .setMessage("Compare committed paths in $left and $right against their merge bases with the current checkout? " +
+                "Uncommitted and untracked files are excluded. This read-only check cannot predict merge conflicts.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Compare") { _, _ -> runBranchOverlapReview(left, right) }.show()
+    }
+
+    private fun runBranchOverlapReview(left: String, right: String) {
+        var cancelled = false
+        val progress = AlertDialog.Builder(this).setTitle("Comparing branches")
+            .setMessage("Reading committed Git paths…").setCancelable(false)
+            .setNegativeButton("Stop") { _, _ -> cancelled = true; gitRunner.stop() }.show()
+        fun fail() {
+            if (cancelled || isFinishing || isDestroyed) return
+            progress.dismiss()
+            Toast.makeText(this, "Comparison unavailable or changed. Check Git state and retry.", Toast.LENGTH_LONG).show()
+        }
+        fun read(command: String, limit: Int, done: (String) -> Unit) {
+            gitRunner.run(command, object : ProjectCommandRunner.Listener {
+                private val output = StringBuilder()
+                private var stopped = false
+                override fun onOutput(text: String) {
+                    if (stopped || cancelled) return
+                    if (output.length + text.length > limit) {
+                        stopped = true
+                        gitRunner.stop()
+                        fail()
+                    } else output.append(text)
+                }
+                override fun onFinished(exitCode: Int?, error: String?) {
+                    if (stopped || cancelled || isFinishing || isDestroyed) return
+                    if (exitCode != 0 || error != null) fail() else done(output.toString())
+                }
+            })
+        }
+        val inspect = WorktreeOverlapReview.inspect(left, right)
+        read(inspect, 512) { raw ->
+            val identity = WorktreeOverlapReview.identity(raw)
+            if (identity == null) fail() else {
+                read(WorktreeOverlapReview.pathsCommand(identity.leftBase, identity.left), WorktreeOverlapReview.MAX_OUTPUT) { l ->
+                    val leftPaths = WorktreeOverlapReview.paths(l)
+                    if (leftPaths == null) fail() else {
+                        read(WorktreeOverlapReview.pathsCommand(identity.rightBase, identity.right), WorktreeOverlapReview.MAX_OUTPUT) { r ->
+                            val rightPaths = WorktreeOverlapReview.paths(r)
+                            val report = rightPaths?.let { WorktreeOverlapDetector.analyze(leftPaths, it) }
+                            if (report == null) fail() else {
+                                read(inspect, 512) { latest ->
+                                    if (WorktreeOverlapReview.identity(latest) != identity) fail() else {
+                                        progress.dismiss()
+                                        val details = buildString {
+                                            appendLine("$left · ${identity.left}")
+                                            appendLine("Base: ${identity.leftBase}")
+                                            appendLine("$right · ${identity.right}")
+                                            appendLine("Base: ${identity.rightBase}")
+                                            appendLine("Checkout HEAD: ${identity.head}")
+                                            appendLine()
+                                            appendLine("${leftPaths.size} and ${rightPaths.size} committed paths")
+                                            appendLine("Recommendation: ${report.recommendation}")
+                                            fun listPaths(label: String, paths: List<String>) {
+                                                appendLine(label + " (" + paths.size + ")")
+                                                paths.take(40).forEach { appendLine("• " + it.take(160)) }
+                                                if (paths.size > 40) appendLine("… " + (paths.size - 40) + " more")
+                                            }
+                                            listPaths("Exact overlaps", report.exactOverlaps)
+                                            listPaths("Shared top-level directories", report.sharedTopLevelDirectories)
+                                            appendLine()
+                                            listPaths(left, leftPaths)
+                                            listPaths(right, rightPaths)
+                                            appendLine()
+                                            append(report.advisory)
+                                            append("\nUncommitted changes and untracked files are excluded.")
+                                        }
+                                        AlertDialog.Builder(this@ProjectIdeActivity).setTitle("Branch overlap review")
+                                            .setMessage(boundedText(details)).setPositiveButton("Close", null).show()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun showMergedAgentBranchCleanup() {
@@ -5159,6 +5319,76 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         getSharedPreferences("run_required_tools", MODE_PRIVATE).getStringSet(projectRoot.absolutePath, emptySet())
             .orEmpty().intersect(RunEnvironmentObservation.tools.toSet())
 
+    private fun currentPortableProjectPreferences() = ProjectPortablePreferences.Settings(
+        splitWorkspace, runToolCaptureEnabled(), requiredRunTools(), declaredRunTarget())
+
+    private fun showPortableProjectPreferences() {
+        AlertDialog.Builder(this).setTitle("Portable project preferences")
+            .setItems(arrayOf("Copy current preferences", "Review pasted preferences")) { _, index ->
+                when (index) {
+                    0 -> {
+                        val payload = ProjectPortablePreferences.encode(currentPortableProjectPreferences())
+                        if (payload == null) {
+                            Toast.makeText(this, "Current preferences cannot be represented.", Toast.LENGTH_LONG).show()
+                        } else {
+                            (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                                .setPrimaryClip(ClipData.newPlainText("ClydeVibe project preferences v3", payload))
+                            Toast.makeText(this, "Copied layout and fixed tool preferences only.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    1 -> reviewPortableProjectPreferences()
+                }
+            }.setNegativeButton("Close", null).show()
+    }
+
+    private fun reviewPortableProjectPreferences() {
+        val input = EditText(this).apply {
+            hint = "Paste project preference text"
+            filters = arrayOf(android.text.InputFilter.LengthFilter(2049))
+            isSaveEnabled = false
+            minLines = 3
+        }
+        AlertDialog.Builder(this).setTitle("Review project preferences").setView(input)
+            .setNegativeButton("Cancel", null).setPositiveButton("Review") { _, _ ->
+                val candidate = ProjectPortablePreferences.decode(input.text.toString())
+                if (candidate == null) {
+                    Toast.makeText(this, "Unsupported or malformed project preference profile.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val previous = currentPortableProjectPreferences()
+                val root = projectRoot.absolutePath
+                fun describe(settings: ProjectPortablePreferences.Settings) =
+                    "Split on wide screens: ${settings.split}\nCapture tools: ${settings.captureTools}\n" +
+                        "Required tools: ${settings.required.sorted().joinToString().ifEmpty { "None" }}\n" +
+                        "Declared target: ${settings.target.name.lowercase()}"
+                AlertDialog.Builder(this).setTitle("Apply to ${projectRoot.name}?")
+                    .setMessage("Current\n${describe(previous)}\n\nProposed\n${describe(candidate)}\n\nRequired-tool checks may become stricter or weaker. Actual tools and target are unverified. No commands will run; no agent, files or credentials are changed.")
+                    .setNegativeButton("Cancel", null).setPositiveButton("Apply") { _, _ ->
+                        if (projectRoot.absolutePath != root || previous != currentPortableProjectPreferences() || activeTaskName != null ||
+                            environmentRunner != null || budgetRunner != null) {
+                            Toast.makeText(this, "Project preferences changed or a task is active; review again.", Toast.LENGTH_LONG).show()
+                            return@setPositiveButton
+                        }
+                        // Invalidate any outstanding approval dialogs, even if their runner has finished.
+                        taskLaunchEpoch++
+                        // Each preference already has its own store. Report any partial save explicitly.
+                        val captureSaved = getSharedPreferences("run_tool_capture", MODE_PRIVATE).edit()
+                            .putBoolean(root, candidate.captureTools).commit()
+                        val requiredSaved = getSharedPreferences("run_required_tools", MODE_PRIVATE).edit()
+                            .putStringSet(root, candidate.required).commit()
+                        val targetSaved = getSharedPreferences("run_declared_target", MODE_PRIVATE).edit()
+                            .putString(root, candidate.target.name).commit()
+                        splitWorkspace = candidate.split
+                        val layoutSaved = workspaceLayoutPreferences().edit().putBoolean("split", splitWorkspace).commit()
+                        renderWorkspace()
+                        Toast.makeText(this,
+                            if (captureSaved && requiredSaved && targetSaved && layoutSaved) "Project preferences saved."
+                            else "Some preferences may not have been saved. Inspect current settings before running a task.",
+                            Toast.LENGTH_LONG).show()
+                    }.show()
+            }.show()
+    }
+
     private fun editRequiredRunTools() {
         val root = projectRoot.absolutePath
         val tools = RunEnvironmentObservation.tools
@@ -5167,6 +5397,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .setMultiChoiceItems(tools.toTypedArray(), tools.map { it in selected }.toBooleanArray()) { _, index, checked ->
                 if (checked) selected.add(tools[index]) else selected.remove(tools[index])
             }.setNegativeButton("Cancel", null).setPositiveButton("Save") { _, _ ->
+                taskLaunchEpoch++
                 getSharedPreferences("run_required_tools", MODE_PRIVATE).edit().putStringSet(root, selected.toSet()).apply()
             }.show()
     }
@@ -5184,6 +5415,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         AlertDialog.Builder(this).setTitle("Declare target · label only")
             .setSingleChoiceItems(targets.map { it.name.lowercase().replace('_', ' ') }.toTypedArray(),
                 targets.indexOf(declaredRunTarget())) { dialog, index ->
+                taskLaunchEpoch++
                 getSharedPreferences("run_declared_target", MODE_PRIVATE).edit()
                     .putString(root, targets[index].name).apply()
                 dialog.dismiss()
@@ -5201,6 +5433,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             .setNegativeButton("Cancel", null)
             .setNeutralButton("Build target") { _, _ -> selectDeclaredRunTarget() }
             .setPositiveButton(if (enabled) "Disable" else "Enable") { _, _ ->
+                taskLaunchEpoch++
                 getSharedPreferences("run_tool_capture", MODE_PRIVATE).edit().putBoolean(root, !enabled).apply()
             }.show()
     }
@@ -5310,6 +5543,39 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         })
     }
 
+    private fun readWorkflowBudgetPaths(callback: (WorkflowBudgetPaths.Details?) -> Unit) {
+        budgetRunner?.close()
+        val runner = ProjectCommandRunner(env, projectRoot)
+        budgetRunner = runner
+        val progress = AlertDialog.Builder(this).setTitle("Reading changed paths")
+            .setMessage("Collecting bounded local Git status for the budget review.")
+            .setNegativeButton("Stop recipe", null).create()
+        progress.setOnDismissListener {
+            if (budgetRunner === runner) {
+                budgetRunner = null
+                runner.close()
+                taskStatus?.text = "Recipe stopped before budget review."
+            }
+        }
+        progress.show()
+        val output = StringBuilder()
+        var overflow = false
+        runner.run(WorkflowBudgetPaths.command, object : ProjectCommandRunner.Listener {
+            override fun onOutput(text: String) {
+                if (output.length + text.length > WorkflowBudgetPaths.MAX_OUTPUT) overflow = true
+                else if (!overflow) output.append(text)
+            }
+            override fun onFinished(exitCode: Int?, error: String?) {
+                if (budgetRunner !== runner) return
+                budgetRunner = null
+                runner.close()
+                progress.dismiss()
+                if (!isFinishing && !isDestroyed) callback(
+                    if (exitCode == 0 && error == null && !overflow) WorkflowBudgetPaths.parse(output.toString()) else null)
+            }
+        })
+    }
+
     private fun checkRecipeBudget(cursor: WorkflowRecipe.Cursor, raw: String?, config: WorkflowChangeBudget.Config,
                                   proceed: () -> Unit) {
         val epoch = taskLaunchEpoch
@@ -5322,24 +5588,45 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             if (!stillValid()) { stop(); return@measureWorkflowBudget }
             val reasons = WorkflowChangeBudget.reasons(config, measurement)
             if (reasons.isEmpty()) {
+                liveBudgetPrevious = measurement
                 proceed()
             } else {
                 taskStatus?.text = "Recipe paused for change-budget review · ${cursor.display}"
-                val builder = AlertDialog.Builder(this).setTitle("Change budget review · ${cursor.display}")
-                    .setMessage(WorkflowChangeBudget.describe(config, measurement) +
-                        "\n\nExisting changes may not belong to this recipe. Stop or explicitly approve this measured state for one next step.")
-                    .setNegativeButton("Stop recipe") { _, _ -> stop() }.setOnCancelListener { stop() }
-                if (measurement != null) builder.setPositiveButton("Approve one step") { _, _ ->
-                    if (!stillValid()) { stop(); return@setPositiveButton }
-                    measureWorkflowBudget(config) { current ->
-                        if (stillValid() && current == measurement) proceed()
+                fun showReview(details: WorkflowBudgetPaths.Details?) {
+                    if (!stillValid()) { stop(); return }
+                    val builder = AlertDialog.Builder(this).setTitle("Change budget review · ${cursor.display}")
+                        .setMessage(WorkflowChangeBudget.describe(config, measurement) + "\n\n" +
+                            (details?.let(WorkflowBudgetPaths::describe) ?: "Changed-path details unavailable.") +
+                            "\nExisting changes may not belong to this recipe. Approval applies to one next step.")
+                        .setNegativeButton("Stop recipe") { _, _ -> stop() }.setOnCancelListener { stop() }
+                    if (measurement != null && details != null && details.count == measurement.files)
+                        builder.setPositiveButton("Approve one step") { _, _ ->
+                            if (!stillValid()) { stop(); return@setPositiveButton }
+                            measureWorkflowBudget(config) { current ->
+                                if (stillValid() && current == measurement) {
+                                    liveBudgetPrevious = current
+                                    proceed()
+                                }
+                                else {
+                                    stop()
+                                    Toast.makeText(this, "Budget, measurements or workspace changed. Start a new review.", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    builder.show()
+                }
+                if (measurement == null) showReview(null) else readWorkflowBudgetPaths { details ->
+                    if (!stillValid()) { stop(); return@readWorkflowBudgetPaths }
+                    // Verify the status listing belongs to the same measured state before presenting it.
+                    if (details == null || details.count != measurement.files) showReview(null)
+                    else measureWorkflowBudget(config) { current ->
+                        if (stillValid() && current == measurement) showReview(details)
                         else {
                             stop()
-                            Toast.makeText(this, "Budget, measurements or workspace changed. Start a new review.", Toast.LENGTH_LONG).show()
+                            Toast.makeText(this, "Workspace changed while reading paths. Start a new review.", Toast.LENGTH_LONG).show()
                         }
                     }
                 }
-                builder.show()
             }
         }
     }
@@ -5360,7 +5647,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             val root = projectRoot.absolutePath
             captureBeforeRun { sample ->
                 if (taskLaunchEpoch != epoch || projectRoot.absolutePath != root || activeTaskName != null ||
-                    isFinishing || isDestroyed) return@captureBeforeRun
+                    requiredRunTools() != requiredTools || isFinishing || isDestroyed) return@captureBeforeRun
                 fun proceed() = launchProjectCommand(task, reproductionOf, repair, verificationPrefix, recipeCursor,
                     environmentChecked = true, environment = sample)
                 val missing = RunEnvironmentObservation.missingRequired(requiredTools, sample)
@@ -5370,13 +5657,13 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                         "Executable behavior remains unverified. Review before continuing.")
                     .setNegativeButton("Stop", null).setPositiveButton("Continue once") { _, _ ->
                         if (taskLaunchEpoch == epoch && projectRoot.absolutePath == root && activeTaskName == null &&
-                            !isFinishing && !isDestroyed) proceed()
+                            requiredRunTools() == requiredTools && !isFinishing && !isDestroyed) proceed()
                     }.show()
                 else AlertDialog.Builder(this).setTitle("Tool capture unavailable")
                     .setMessage("The current system versions could not be captured. Continue this run without tool evidence?")
                     .setNegativeButton("Stop", null).setPositiveButton("Continue") { _, _ ->
                         if (taskLaunchEpoch == epoch && projectRoot.absolutePath == root && activeTaskName == null &&
-                            !isFinishing && !isDestroyed) proceed()
+                            requiredRunTools() == requiredTools && !isFinishing && !isDestroyed) proceed()
                     }.show()
             }
             return
@@ -5413,6 +5700,12 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         taskStatus?.text = recipeCursor?.let { "Running ${it.display} · ${WorkflowRecipe.label(task)}" } ?: "Running ${task.replaceFirstChar { it.uppercase() }}…"
         taskOutput?.text = ""
         renderTaskHistory()
+        if (recipeCursor != null) {
+            WorkflowChangeBudget.decode(budgetRaw())?.takeIf { it.enabled }?.let {
+                liveBudgetConfig = it
+                liveBudgetHandler.postDelayed(liveBudgetPoll, 15_000L)
+            }
+        }
         taskRunner.run(command, object : ProjectCommandRunner.Listener {
             override fun onOutput(text: String) {
                 activeTaskOutput.append(text)
@@ -5471,6 +5764,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
 
     private fun finishActiveTask(exitCode: Int?, error: String?) {
         val task = activeTaskName ?: return
+        stopLiveBudgetMonitor()
         val started = activeTaskStartedAt
         val standalone = activeRecipe == null && activeTaskReproductionOf == null && activeTaskRepair == null
         val status = when {
@@ -5958,6 +6252,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     commandDigest = (item.opt("commandDigest") as? String)?.takeIf { it.matches(Regex("[0-9a-f]{64}")) },
                     environment = RunEnvironmentObservation.decode(item.optJSONObject("environment")),
                     environmentAfter = RunEnvironmentObservation.decode(item.optJSONObject("environmentAfter")),
+                    buildSnapshotReviewed = item.opt("buildSnapshotReviewed") == true,
                 )
             }
         }
@@ -5978,6 +6273,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 entry.commandDigest?.let { put("commandDigest", it) }
                 entry.environment?.let { put("environment", RunEnvironmentObservation.encode(it)) }
                 entry.environmentAfter?.let { put("environmentAfter", RunEnvironmentObservation.encode(it)) }
+                if (entry.buildSnapshotReviewed) put("buildSnapshotReviewed", true)
                 put("startedAt", entry.startedAt)
                 put("durationMs", entry.durationMs)
                 if (entry.exitCode == null) put("exitCode", JSONObject.NULL) else put("exitCode", entry.exitCode)
@@ -6148,6 +6444,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 })
             }
             row.addView(actionItem("Tools") { reviewRunEnvironment(entry) })
+            row.addView(actionItem("Snapshot") { reviewBuildSnapshot(entry) })
             if (entry.status == "failed") {
                 row.addView(actionItem("Triage") { showTaskLogTriage(entry) })
                 row.addView(actionItem("Diagnose") { copyTaskDiagnosis(entry) })
@@ -6170,6 +6467,43 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         WorkflowExecutionEvidence.graph(taskHistory.map {
             WorkflowExecutionEvidence.Run(it.id, it.task, it.status, it.exitCode, it.workflowLink)
         }, taskHistory.indexOf(entry))
+
+    private fun reviewBuildSnapshot(entry: TaskHistoryEntry) {
+        val before = IdeBuildEnvironmentSnapshot.from(entry.id, entry.startedAt, entry.environment, entry.buildSnapshotReviewed)
+        val after = IdeBuildEnvironmentSnapshot.from(entry.id, entry.startedAt, entry.environmentAfter)
+        if (before == null && after == null) {
+            AlertDialog.Builder(this).setTitle("Build environment snapshot")
+                .setMessage("No usable observation was retained for this run. Enable tool capture before running a task, or use Tools to capture a later observation.")
+                .setPositiveButton("Close", null).show()
+            return
+        }
+        val report = buildString {
+            appendLine("Run result: ${entry.status} · exit ${entry.exitCode ?: "unknown"}")
+            appendLine("This is the IDE task result. No CI result is inferred.")
+            appendLine()
+            appendLine("Run-associated observation")
+            appendLine(before?.let(IdeBuildEnvironmentSnapshot::describe) ?: "Unavailable")
+            appendLine()
+            appendLine("Later observation")
+            append(after?.let(IdeBuildEnvironmentSnapshot::describe) ?: "Unavailable")
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Build environment snapshot")
+            .setMessage(report).setNegativeButton("Close", null)
+        if (before != null && after != null) dialog.setNeutralButton("Compare") { _, _ ->
+            AlertDialog.Builder(this).setTitle("Build snapshot comparison")
+                .setMessage(IdeBuildEnvironmentSnapshot.compare(before, after) ?: "Comparison unavailable.")
+                .setPositiveButton("Close", null).show()
+        }
+        if (before != null && !entry.buildSnapshotReviewed) dialog.setPositiveButton("Mark reviewed") { _, _ ->
+            val index = taskHistory.indexOf(entry)
+            if (index >= 0) {
+                taskHistory[index] = entry.copy(buildSnapshotReviewed = true)
+                saveTaskHistory()
+                renderTaskHistory()
+            }
+        }
+        dialog.show()
+    }
 
     private fun reviewRunEnvironment(entry: TaskHistoryEntry) {
         val dialog = AlertDialog.Builder(this).setTitle("Run tool observations")
@@ -7138,6 +7472,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         menu.menu.add("Git changes")
         menu.menu.add("Project preview")
         menu.menu.add("Toggle split workspace")
+        menu.menu.add("Portable project preferences")
         menu.menu.add("Open terminal")
         menu.menu.add("Open split terminal pane")
         menu.menu.add("Close split terminal pane")
@@ -7158,6 +7493,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 "Git changes" -> showPanel(WorkspacePanel.CHANGES)
                 "Project preview" -> showPanel(WorkspacePanel.PREVIEW)
                 "Toggle split workspace" -> toggleSplitWorkspace()
+                "Portable project preferences" -> showPortableProjectPreferences()
                 "Open terminal" -> toggleTerminalDock()
                 "Open split terminal pane" -> showSplitTerminalDock()
                 "Close split terminal pane" -> closeSplitTerminalPane()
@@ -8089,6 +8425,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             taskRunner.stop()
             finishActiveTask(null, "Stopped")
         }
+        stopLiveBudgetMonitor()
         budgetRunner?.close()
         budgetRunner = null
         environmentRunner?.close()

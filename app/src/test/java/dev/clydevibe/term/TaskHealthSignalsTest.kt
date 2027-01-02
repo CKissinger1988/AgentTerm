@@ -48,6 +48,7 @@ class TaskHealthSignalsTest {
         val boundary = AgentTaskHealth.REVIEW_AFTER_MS
         val report = TaskHealthSignals.classifySession(
             lastActivityMs = now - boundary,
+            now = now,
             lastCommandMs = now - boundary,
             taskState = AgentTaskState.IN_PROGRESS,
             isRunning = true,
@@ -207,5 +208,15 @@ class TaskHealthSignalsTest {
         )
         assertEquals(TaskHealthSignals.HealthSignal.UNKNOWN, invalidButExhausted.state)
         assertTrue(invalidButExhausted.quotaExhausted)
+    }
+
+    @Test fun runningTerminalDoesNotMakeFinishedTasksStalled() {
+        for (state in listOf(AgentTaskState.IDLE, AgentTaskState.COMPLETE, AgentTaskState.NEEDS_REVIEW, AgentTaskState.BLOCKED)) {
+            val signal = TaskHealthSignals.classifySession(minutesAgo(60), 0, state, true, -1, now)
+            assertFalse(signal.stalledSession)
+            assertFalse(signal.quotaExhausted)
+        }
+        assertEquals(TaskHealthSignals.HealthSignal.UNKNOWN,
+            TaskHealthSignals.classifySession(now, now + 120000, AgentTaskState.IN_PROGRESS, true, null, now).state)
     }
 }

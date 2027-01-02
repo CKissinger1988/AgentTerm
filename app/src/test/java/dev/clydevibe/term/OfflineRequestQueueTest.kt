@@ -126,4 +126,15 @@ class OfflineRequestQueueTest {
         assertTrue(OfflineRequestQueue.enqueue(empty, entry(state = OfflineRequestQueue.State.DISPATCH_REVIEWED, lastReviewedAtMs = null)).isEmpty())
         assertTrue(OfflineRequestQueue.enqueue(empty, entry(state = OfflineRequestQueue.State.QUEUED, lastReviewedAtMs = 1L)).isEmpty())
     }
+    @Test fun canonicalInboxReviewDoesNotInferDeliveryOrAutomaticallyDispatch() {
+        val first = TaskInbox.create("Prepare focused test", TaskInbox.Priority.NORMAL, 100L)!!
+        val second = TaskInbox.create("Review result", TaskInbox.Priority.NORMAL, 110L)!!
+        val preparing = TaskInbox.prepare(second, SessionKind.CODEX, 120L)!!
+        val report = OfflineRequestQueue.reviewInbox(listOf(first, preparing), 200L)
+        assertEquals(1, report.queued)
+        assertEquals(1, report.interruptedOrUnconfirmed)
+        assertEquals(0, report.prepared)
+        assertEquals(100L, report.oldestQueuedAt)
+        assertFalse(report.canDispatchAutomatically)
+    }
 }

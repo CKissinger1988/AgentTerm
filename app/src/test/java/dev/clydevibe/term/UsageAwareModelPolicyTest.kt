@@ -6,7 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.test.assertFailsWith
+import org.junit.Assert.assertThrows
 
 class UsageAwareModelPolicyTest {
     private val agentKinds = ProviderOrder.defaults
@@ -48,6 +48,15 @@ class UsageAwareModelPolicyTest {
     }
 
     @Test
+    fun temporaryModelOverrideRejectsUnboundedOrMultilineInput() {
+        for (invalid in listOf("a".repeat(81), "model\ncommand", "model name")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                UsageAwareModelPolicy.guidance(SessionKind.CODEX, UsageAwareModelPolicy.UsageClass.ROUTINE, invalid)
+            }
+        }
+    }
+
+    @Test
     fun routineWorkOnUnverifiedKindDirectsOwnerToCLI() {
         agentKinds.forEach { kind ->
             val text = UsageAwareModelPolicy.selectModelGuidance(
@@ -75,7 +84,7 @@ class UsageAwareModelPolicyTest {
 
     @Test
     fun unsupportedKindFailsClosed() {
-        val failure = assertFailsWith<IllegalArgumentException> {
+        val failure = assertThrows(IllegalArgumentException::class.java) {
             UsageAwareModelPolicy.selectModelGuidance(
                 kind = SessionKind.SHELL,
                 usageClass = UsageAwareModelPolicy.UsageClass.ROUTINE,
@@ -87,7 +96,7 @@ class UsageAwareModelPolicyTest {
 
     @Test
     fun emptyUsageClassFailsClosed() {
-        val failure = assertFailsWith<IllegalArgumentException> {
+        val failure = assertThrows(IllegalArgumentException::class.java) {
             UsageAwareModelPolicy.selectModelGuidance(
                 kind = SessionKind.OPENCODE,
                 usageClass = null,

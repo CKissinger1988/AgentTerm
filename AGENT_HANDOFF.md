@@ -626,3 +626,96 @@ All 14 policy PRs merged into main (467–490). Zero open PRs. All compile verif
 Phase 15: Model-flag rejection, recent handoffs, usage-aware model selection (PR #487)
 Phase 16: Worktree overlap detector, recovery choice policy, task health signals (PR #489)
 Phase 17–20: Provider capability policy, offline request queue, handoff resume review, provider setup assistant, restore point index, workspace profile v3, build environment snapshot (PR #488), recovery bundle export (PR #490)
+
+## Handback repair in progress
+- Synced upstream 4411424c by verifying GitHub blob identities. Android CI 53232559086 failed compiling unit tests. Local repairs cover affected tests, policy codecs and validation, plus advisory task health context. These changes require Android CI before merge.
+- Host script suite is running. Review all unstaged changes and record exact test results before publication. Remaining roadmap features and real-device acceptance remain open.
+- Host shell and Python helper suite passed after resumption. Five newer policy modules have no production consumers and remain unfinished roadmap work. A nullable-provider branch in capability policy was simplified; Android CI is needed to confirm all Kotlin test repairs.
+
+## Retained restore point comparison
+- The live-session checkpoint dialog now reads the configured local project's current Git fingerprint through the existing bounded helper and compares it with the retained restore-point index. It rechecks the same session, task revision and checkpoint after collection. Remote sessions remain unverified.
+- A matching HEAD alone no longer counts as a matching restore point: changed status, staged or tracked fingerprints are differences. The dialog does not write or restore files. Focused test expectation updated; Android CI required.
+## Provider selection guidance
+- Handoff order offers a read-only guidance dialog using the current enabled order, including unsaved edits. The owner selects task domain, usage class and a provider for model guidance. An optional temporary model identifier overrides default guidance without saving or launching anything.
+- Capability recommendations use conservative default records. No provider capability, model availability, price or authentication has been verified. Model guidance makes no cost-savings claim. Invalid overrides are rejected.
+- Added a bounded override regression test. Android CI and owner UI acceptance remain required.
+
+## Offline inbox connectivity review
+- The offline queue policy now derives an advisory review directly from the existing persisted TaskInbox. Network refresh shows queued, dependency-blocked, work-window and template restrictions, prepared and uncertain delivery counts, and oldest queue age, without duplicating task storage or dispatching. Added a focused unit test; Android CI pending.
+## Read-only worktree overlap review
+- In IDE Changes → Agent worktrees, Compare branches reviews two managed branch refs against their unique merge bases with the current checkout. It pins and rechecks commit identities and feeds bounded committed path sets to WorktreeOverlapDetector.
+- Rename detection is disabled so both sides of a rename appear. Untracked and uncommitted files are excluded. Invalid, oversized, ambiguous or changed evidence is rejected. Paths are transported as base64-encoded NUL-delimited UTF-8 to preserve names through the PTY.
+- Recommendations are advisory and do not establish merge safety. Android CI and owner-run device validation remain required.
+## Owner recovery choice history
+- Saved agent task profiles expose a separate review of resume, retry-last-step and start-fresh intent. Choices are explicitly confirmed and stored as bounded metadata linked to the task lineage. A review revision identifies the decision only.
+- The existing fresh-process launch and remote reconnection controls remain separate. Recording intent does not launch, replay, verify or mark work complete. Profile identity and task revision are rechecked before recording.
+- Added focused history, identity, collision and retention tests. Android CI and owner UI acceptance remain required.
+
+## IDE build environment snapshots
+- The IDE task history Snapshot action projects existing run-associated and later tool observations into BuildEnvironmentSnapshot. Original tool, PATH, declared target and Gradle declaration capture remains intact in history.
+- System versions are mapped only for observed allowlisted tools. Unobserved Gradle, ADB and environment setting presence remain unknown. Declared target, explicit owner review and IDE exit status are displayed separately. No CI result is inferred from a task exit.
+- Owner review is persisted per run. Comparisons require the same run lineage. Added projection and unknown-presence tests. Android CI and device acceptance remain required.
+
+## Portable handoff preference review
+- The handoff-order editor can copy v3 preference metadata and review pasted v3 metadata, staging only an explicit, validated enabled-agent order for the existing Save action.
+- The export contains agent names and order only; no paths, commands, credentials or arbitrary tool settings. Unsupported layout and tool settings are not applied, and empty-order export is rejected because the v3 empty order is unspecified. Pause, recovery and launch profiles remain separate.
+- Added round-trip and empty/invalid-order tests. Android CI and owner UI acceptance remain required.
+
+## Quota-classified alternate suggestion
+- The task handoff picker suggests the first currently eligible alternate when a recent output line has a quota classification. Existing pause, cooldown, attempted-provider and exact task checks still apply; the owner independently confirms the failure category before opening any new session.
+- Unknown numeric quota no longer qualifies as exhausted. Recent output classification is not a numeric balance, verified provider entitlement, model availability or automatic execution signal. Added focused routing tests; CI/device acceptance pending.
+## Reviewed recovery metadata export
+- Checkpoint recovery drill can export a single retained task revision and its Git fingerprint using the bounded recovery bundle format. The owner declares the agent label, reviews exact JSON and confirms the document destination before writing.
+- The export excludes checkpoint notes, paths and commands. The retained checkpoint is rechecked before writing. The document provider may sync the unencrypted file. There is no import, restore, or proof of authorship.
+- Added focused note-exclusion and validation tests and fixed duplicate-metadata test syntax. Android CI and document-provider acceptance remain required.
+## Handoff rehearsal review
+- Agent Operations Center → Handoff rehearsal creates a separate bounded draft from a retained checkpoint and an explicitly selected configured destination. Owners flag context to correct and can mark the draft reviewed or discard it.
+- Drafts bind to the retained checkpoint fingerprint and expire after 15 minutes. Changed checkpoints, disabled destinations and clock rollback invalidate review. The draft stores field names and a fingerprint, with no copied prompt text.
+- The review displays retained redacted fields for inspection. Corrections go through the normal handoff editor. Rehearsal does not start a PTY, retry a task, modify the original checkpoint or prove task progress. Android CI and device acceptance remain required.
+
+## Handback CI correction
+- Exact initial handback CI compiled Kotlin and ran 1,188 tests; the only reported failure was the recovery marker plan's negative substring assertion, because its informational suffix contained the words it was intended to exclude. The plan now describes the same two operations and explicitly states no I/O is performed. Re-run exact-head CI for the full integration.
+
+## Task dispatch dry run
+- Queued task actions now include a read-only dispatch dry run showing the exact owner text, observed live destination tabs, current prerequisite/template/window/artifact gates and approval steps.
+- The preview is computed from current canonical queue state and does not invoke runners, allocate attempts, paste, write, or claim provider file/command effects. Actual preparation continues through its separate fresh checks.
+- Added nonmutation, stale-entry and clock-boundary tests. Android CI and owner device acceptance remain required.
+## Recovery metadata export interruption
+- A minimal local marker containing only the attempt timestamp is committed before opening the selected document for writing. It is cleared after successful stream closure. Failed writes or a surviving marker after process death require owner review.
+- The operations center exposes unresolved status. The owner can acknowledge uncertainty and clear the local marker after inspecting the document. No URI, payload or notes are retained, and no retry or overwrite is initiated automatically.
+- SAF cannot guarantee atomic rename or distinguish a completed write from a crash before marker removal. Added marker classification and timestamp tests. Android CI and document-provider interruption testing remain required.
+
+## Portable IDE project preferences
+- IDE menu → Portable project preferences copies an allowlisted v3 layout and project tool-preflight profile; paste review shows current and proposed settings and applies only after explicit confirmation.
+- Split layout adapts to wide/phone rendering. Tool capture, required tool names and declared build target use the existing project stores; no paths, model names, credentials or environment values are included. Mixed or unknown settings are rejected. Current project, preferences and active task state are rechecked.
+- Existing stores are separate, so partial persistence is explicitly reported rather than claiming an atomic application. Added strict round-trip and negative tests; Android CI/device acceptance pending.
+## Changed-path detail for recipe budget review
+- A paused IDE recipe now shows bounded local Git path/status details alongside budget counts. The same bounded Git helper supplies the status. The app remeasures before presenting the review and again before approving a single step.
+- Invalid or oversized path evidence prevents approval. Only the first 100 sorted paths are displayed, with the remaining count. Paths stay in the local review UI and are not saved to task history. Untracked content and submodule internals remain unmeasured.
+- Post-integration review found two unbalanced nested assertions in the added duplicate metadata test; corrected before the next exact-tree CI run.
+
+## Workspace preferred agent routing
+- Terminal workspace actions can persist an ordered preferred-agent list, exchange preference-only v3 metadata and stage imports before Save. Rename carries preferences forward; removal of an empty group removes only its own preference entry.
+- The live handoff picker ranks only providers already eligible under global order, current source, cooldown, attempted-provider constraints and pause. Preferences cannot enable disabled agents, bypass gates, launch or submit work.
+- Added filtering and metadata tests. Android CI and owner UI acceptance remain required.
+
+## Post-integration race and fingerprint hardening
+- Tool-preference changes invalidate outstanding IDE launch approvals, including capture and budget preflights; portable application is blocked while those runners or a task are active.
+- Budget fingerprints now incorporate bounded staged and unstaged tracked patches as well as status and line counts; same-count tracked edits invalidate approval. The checkpoint helper also rechecks its tracked and staged diff evidence. Untracked contents remain unmeasured and oversized evidence fails closed.
+- Host fixtures passed including a same-count tracked-content change; Android CI remains required.
+
+## Navigable dependency graph
+- Task inbox → Dependency impact → Explore graph exposes interactive, keyboard-accessible direct prerequisite and dependent edges for the selected task's reachable component. Selecting an adjacent task rechecks the current canonical graph and shows its observed task state and whether that direct edge currently blocks preparation.
+- The view makes no queue mutation, ignores no prerequisite rules, and preserves diamond edges rather than collapsing them into shortest-path counts. Added graph edge/blocking tests. Android CI and accessibility acceptance remain pending.
+## Per-event task attention routing
+- Task attention settings now choose Android, in-app and desktop destinations independently per event. Existing Android event preferences migrate as Android-only. Quiet hours suppress all routes.
+- The existing service tick supplies compact actionable counts to the main activity. Desktop routes appear in desktop layout, including DeX. An event routed to both visible surfaces is counted once. Android uses the existing single notification channel and ID.
+- No additional service or wake lock is started. Added routing, legacy-default and deduplication tests. Android CI and phone/DeX acceptance remain required.
+## Checkpoint committed-tree preview
+- Recovery drill can inspect the retained commit only when the exact task revision resolves to a unique local project and the Git repository hash matches. The app rechecks checkpoint and project binding before showing each result.
+- The fixed helper reads local Git objects with lazy fetching and replacement objects disabled. Partial/promisor repositories are refused. It lists up to 100 committed entries and previews regular UTF-8 text blobs up to 8 KiB. Symlinks and submodules are never followed.
+- Dirty, staged and untracked content cannot be recovered from the commit. No checkout, restore, network fetch, command replay or repository write is performed. Runtime revision 21 refreshes the helper. Host fixture and policy tests added; Android CI and device acceptance remain required.
+
+## Live IDE recipe budget monitoring
+- Enabled recipe budgets are sampled every 15 seconds while an IDE recipe command runs. Unavailable measurements or newly changed over-budget evidence stop the owned command runner and prevent the next recipe step. Existing reviewed unchanged evidence can continue.
+- Monitoring is periodic and uses the existing bounded Git helper. It cannot guarantee prevention of writes between samples, terminate detached children, or observe untracked contents. External agent PTYs remain outside this monitor. Android CI and device validation remain required.

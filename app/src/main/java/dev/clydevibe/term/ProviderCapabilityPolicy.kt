@@ -90,12 +90,8 @@ internal object ProviderCapabilityPolicy {
 
         val override = ownerOverride?.takeIf { isEligibleOverride(it, safeEnabled) }
         if (override != null) {
-            val reason = if (ownerOverride != override) {
-                "Owner override unavailable; ${ownerOverride.name} is not an enabled agent provider."
-            } else {
-                "Owner override selected ${override.displayName} for ${domain.label}. " +
-                    "Capability evidence was not used to choose this provider."
-            }
+            val reason = "Owner override selected ${override.displayName} for ${domain.label}. " +
+                "Capability evidence was not used to choose this provider."
             return Recommendation(
                 domain = domain,
                 recommended = override,

@@ -37,14 +37,14 @@ internal object BuildEnvironmentSnapshot {
         val lineage: String,
         val tools: Map<String, String?>,
         val target: String?,
-        val envPresent: Map<String, Boolean>,
+        val envPresent: Map<String, Boolean?>,
         val evidence: EvidenceTag,
     )
 
     /** Bounded comparison between two snapshots: only changed tools/flags are reported. */
     data class Diff(
         val changedTools: Map<String, Pair<String?, String?>>,
-        val changedFlags: Map<String, Pair<Boolean, Boolean>>,
+        val changedFlags: Map<String, Pair<Boolean?, Boolean?>>,
         val targetChanged: Boolean,
     ) {
         val isEmpty: Boolean = changedTools.isEmpty() && changedFlags.isEmpty() && !targetChanged
@@ -58,21 +58,21 @@ internal object BuildEnvironmentSnapshot {
         tools.associateWith { key ->
             val raw = row.opt(key)
             when (raw) {
-                null -> null
+                JSONObject.NULL -> null
                 is String -> raw.takeIf { validVersion(it) } ?: error("Invalid version for $key")
                 else -> error("Invalid version type for $key")
             }
         }
     }.getOrNull()
 
-    private fun sanitizeEnvPresent(row: JSONObject?): Map<String, Boolean>? = runCatching {
+    private fun sanitizeEnvPresent(row: JSONObject?): Map<String, Boolean?>? = runCatching {
         requireNotNull(row) { "Missing env presence flags" }
         require(row.keys().asSequence().toSet() == envKeys.toSet()) { "Env key set must be exactly $envKeys" }
         envKeys.associateWith { key ->
             val raw = row.opt(key)
             when (raw) {
+                JSONObject.NULL -> null
                 is Boolean -> raw
-                null -> false
                 else -> error("Invalid presence flag for $key")
             }
         }
@@ -103,7 +103,7 @@ internal object BuildEnvironmentSnapshot {
             })
             snapshot.target?.let { put("target", it) }
             put("env", JSONObject().apply {
-                snapshot.envPresent.forEach { (key, present) -> put(key, present) }
+                snapshot.envPresent.forEach { (key, present) -> put(key, present ?: JSONObject.NULL) }
             })
             put("evidence", snapshot.evidence.name)
         }
@@ -114,33 +114,38 @@ internal object BuildEnvironmentSnapshot {
     /** Decodes a snapshot from a JSON object. Fails closed on malformed/unbounded input. */
     fun decode(row: JSONObject?): Snapshot? = runCatching {
         requireNotNull(row)
+        require(row.toString().length <= maxSnapshotSize) { "Snapshot too large" }
         require(row.keys().asSequence().all { it in allowedJsonKeys }) { "Unbounded JSON key" }
         val lineage = sanitizeLineage(row.get("lineage")) ?: error("Invalid lineage")
         val tools = sanitizeTools(row.optJSONObject("tools")) ?: error("Invalid tools")
-        val target = sanitizeTarget(row.opt("target"))
+        val rawTarget = if (row.has("target")) row.get("target") else null
+        val target = if (rawTarget == null || rawTarget === JSONObject.NULL) null
+            else sanitizeTarget(rawTarget) ?: error("Invalid target")
         val envPresent = sanitizeEnvPresent(row.optJSONObject("env")) ?: error("Invalid env flags")
         val evidence = sanitizeEvidence(row.get("evidence")) ?: error("Invalid evidence tag")
         Snapshot(lineage, tools, target, envPresent, evidence)
     }.getOrNull()
 
     /** Compares two snapshots, reporting only bounded changes. */
-    fun compare(before: Snapshot, after: Snapshot): Diff = runCatching {
-        require(before.lineage == after.lineage) { "Snapshots must share the same lineage" }
+    fun compare(before: Snapshot, after: Snapshot): Diff? = runCatching {
+        require(AgentTaskIdentity.validLineage(before.lineage) != null &&
+            before.lineage == after.lineage) { "Snapshots must share a valid lineage" }
+        require(encode(before) != null && encode(after) != null) { "Invalid snapshot" }
         val changedTools = mutableMapOf<String, Pair<String?, String?>>()
         tools.forEach { tool ->
             val a = before.tools[tool]
             val b = after.tools[tool]
             if (a != b) changedTools[tool] = a to b
         }
-        val changedFlags = mutableMapOf<String, Pair<Boolean, Boolean>>()
+        val changedFlags = mutableMapOf<String, Pair<Boolean?, Boolean?>>()
         envKeys.forEach { key ->
-            val a = before.envPresent[key] ?: false
-            val b = after.envPresent[key] ?: false
+            val a = before.envPresent[key]
+            val b = after.envPresent[key]
             if (a != b) changedFlags[key] = a to b
         }
         val targetChanged = before.target != after.target
         Diff(changedTools, changedFlags, targetChanged)
-    }.getOrDefault(Diff(emptyMap(), emptyMap(), false))
+    }.getOrNull()
 
     private val allowedJsonKeys: Set<String> =
         setOf("lineage", "tools", "target", "env", "evidence")

@@ -80,7 +80,7 @@ internal object RestorePointIndex {
         val age = ageMs(point.savedAtMs, nowMs)
         if (age == null || age > maxAgeMs) return Comparison.STALE
         if (current == null || point.git == null) return Comparison.UNAVAILABLE
-        return if (sameHead(point.git, current)) Comparison.SAME_HEAD else Comparison.CHANGED
+        return if (point.git == current) Comparison.SAME_HEAD else Comparison.CHANGED
     }
 
     fun decideRestore(
@@ -151,9 +151,6 @@ internal object RestorePointIndex {
         }
         return checkpoint.taskId + "\u0000" + checkpoint.savedAtMs + "\u0000" + fields + "\u0000" + (snapshot?.encode() ?: "")
     }
-
-    private fun sameHead(a: HandoffGitSnapshot, b: HandoffGitSnapshot): Boolean =
-        a.repository == b.repository && a.head == b.head
 
     private fun ageMs(savedAtMs: Long, nowMs: Long): Long? {
         if (savedAtMs < 0L || nowMs < 0L) return null

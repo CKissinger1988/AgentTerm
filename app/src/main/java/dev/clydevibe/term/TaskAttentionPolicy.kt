@@ -7,7 +7,15 @@ internal object TaskAttentionPolicy {
         STALE("Old or unknown task update time"), UNAVAILABLE("Task process unavailable"),
         DECISION("Queued task awaiting owner review");
     }
-    data class Settings(val events: Set<Event> = emptySet(), val quietStart: Int? = null, val quietEnd: Int? = null) {
+    enum class Surface { ANDROID, IN_APP, DESKTOP }
+    data class Settings(
+        val events: Set<Event> = emptySet(), val quietStart: Int? = null, val quietEnd: Int? = null,
+        val routes: Map<Event, Set<Surface>> = emptyMap(),
+    ) {
+        // Existing installations configured Android alerts only.
+        fun routesFor(event: Event): Set<Surface> =
+            if (event !in events) emptySet() else routes[event] ?: setOf(Surface.ANDROID)
+
         fun quiet(minute: Int): Boolean {
             val start = quietStart ?: return false
             val end = quietEnd ?: return false
@@ -15,6 +23,16 @@ internal object TaskAttentionPolicy {
             return if (start < end) minute in start until end else minute >= start || minute < end
         }
     }
+    /** Count each active identity once even when it is routed to both visible surfaces. */
+    fun visibleCounts(keys: Map<String, Event>, settings: Settings, desktop: Boolean): Map<Event, Int> =
+        keys.values.filter { event ->
+            val routes = settings.routesFor(event)
+            Surface.IN_APP in routes || desktop && Surface.DESKTOP in routes
+        }.groupingBy { it }.eachCount()
+
+    fun androidKeys(keys: Map<String, Event>, settings: Settings): Set<String> =
+        keys.filterValues { Surface.ANDROID in settings.routesFor(it) }.keys
+
     fun event(signal: AgentTaskHealth.Signal): Event? = when (signal) {
         AgentTaskHealth.Signal.BLOCKED -> Event.BLOCKED
         AgentTaskHealth.Signal.NEEDS_REVIEW -> Event.REVIEW

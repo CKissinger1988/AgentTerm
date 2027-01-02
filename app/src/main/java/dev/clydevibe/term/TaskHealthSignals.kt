@@ -9,7 +9,7 @@ package dev.clydevibe.term
  *   observe output volume at all).
  * - Stalled-session detection is distinct from provider quota exhaustion: a stall is
  *   purely "no useful activity for >30 minutes", while quota exhaustion requires an
- *   explicit provider signal (quotaRemaining <= 0) and is never inferred from output.
+ *   explicit provider signal (quotaRemaining == 0) and is never inferred from output.
  * - Fail closed on negative/invalid timestamps: report UNKNOWN rather than guessing.
  */
 internal object TaskHealthSignals {
@@ -37,7 +37,7 @@ internal object TaskHealthSignals {
      * @param state classified health signal
      * @param stalledSession true when a session expected to be active has had no useful
      *   activity for longer than [STALL_GRACE_MS]; distinct from quota exhaustion
-     * @param quotaExhausted true only when the provider explicitly reports quotaRemaining <= 0
+     * @param quotaExhausted true only when the provider explicitly reports quotaRemaining == 0
      * @param confidence qualitative confidence label ("high", "medium", "low")
      */
     data class TaskHealthReport(
@@ -56,20 +56,20 @@ internal object TaskHealthSignals {
      * @param lastCommandMs epoch ms of the last command (may be 0 when none issued)
      * @param taskState owner-declared task state
      * @param isRunning whether the session process is currently observed running
-     * @param quotaRemaining provider-reported remaining quota; <= 0 means explicitly exhausted
+     * @param quotaRemaining provider-reported remaining quota; zero means explicitly exhausted, null or negative means unavailable
      */
     fun classifySession(
         lastActivityMs: Long,
         lastCommandMs: Long,
         taskState: AgentTaskState,
         isRunning: Boolean,
-        quotaRemaining: Int
+        quotaRemaining: Int?,
+        now: Long = System.currentTimeMillis(),
     ): TaskHealthReport {
-        val now = System.currentTimeMillis()
-        val quotaExhausted = quotaRemaining <= 0
+        val quotaExhausted = quotaRemaining == 0
 
         val valid = lastActivityMs > 0 && lastCommandMs >= 0 &&
-            lastActivityMs <= now + CLOCK_SKEW_MS
+            now > 0 && lastActivityMs - now <= CLOCK_SKEW_MS && lastCommandMs - now <= CLOCK_SKEW_MS
 
         if (!valid) {
             // Fail closed: do not invent activity, stall or progress from bad timestamps.
@@ -86,7 +86,7 @@ internal object TaskHealthSignals {
         val idleMs = now - lastActivityMs
         val stalled = idleMs > STALL_GRACE_MS
         // A suspected stall only applies to a session expected to be progressing.
-        val stalledSession = stalled && (taskState == AgentTaskState.IN_PROGRESS || isRunning)
+        val stalledSession = stalled && taskState == AgentTaskState.IN_PROGRESS && isRunning
 
         val state = when {
             // Explicit quota signal is authoritative and independent of stall detection.
@@ -95,7 +95,7 @@ internal object TaskHealthSignals {
             stalledSession -> HealthSignal.STALE
             taskState == AgentTaskState.IDLE || taskState == AgentTaskState.COMPLETE -> HealthSignal.IDLE
             taskState == AgentTaskState.QUEUED || taskState == AgentTaskState.NEEDS_REVIEW -> HealthSignal.IDLE
-            taskState == AgentTaskState.IN_PROGRESS -> HealthSignal.ACTIVE
+            taskState == AgentTaskState.IN_PROGRESS -> if (isRunning) HealthSignal.ACTIVE else HealthSignal.UNKNOWN
             else -> if (stalled) HealthSignal.STALE else HealthSignal.UNKNOWN
         }
 

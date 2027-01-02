@@ -1,76 +1,62 @@
 package dev.clydevibe.term
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertTrue
+import dev.clydevibe.env.SessionKind
+import org.junit.Assert.*
 import org.junit.Test
 
 class AutoFailoverPolicyTest {
+    private val rejected = AutoFailoverPolicy.ModelSignal.Rejected("Model not supported")
+    private val exhausted = AutoFailoverPolicy.QuotaStatus(0)
+
     @Test fun encodeDecodeRoundTrip() {
-        val original = AutoFailoverPolicy.FailoverDecision(
-            eligible = true,
-            nextProvider = SessionKind.CODEX,
-            reason = "Quota exhausted and model rejected",
-            shouldPause = false
-        )
-        val encoded = AutoFailoverPolicy.encode(original)
-        val decoded = AutoFailoverPolicy.decode(encoded)
-        assertNotNull("decode not null", decoded)
-        assertEquals("eligible", original.eligible, decoded.get().eligible)
-        assertEquals("nextProvider", original.nextProvider, decoded.get().nextProvider)
-        assertEquals("reason", original.reason, decoded.get().reason)
-        assertEquals("shouldPause", original.shouldPause, decoded.get().shouldPause)
+        val original = AutoFailoverPolicy.FailoverDecision(true, SessionKind.CODEX, "Quota exhausted", false)
+        assertEquals(original, AutoFailoverPolicy.decode(AutoFailoverPolicy.encode(original)))
     }
 
-    @Test fun decodeNullAndBlank() {
-        assertNull("null input", AutoFailoverPolicy.decode(null))
-        assertNull("blank input", AutoFailoverPolicy.decode(""))
+    @Test fun decodeRejectsMalformed() {
+        listOf(null, "", "true", "yes\tCODEX\treason\tfalse", "true\tSHELL\treason\tfalse",
+            "true\tMISSING\treason\tfalse", "true\tCODEX\treason\ttrue").forEach {
+            assertNull(AutoFailoverPolicy.decode(it))
+        }
     }
 
-    @Test fun decide_quotaExhaustedModelRejected_eligible() {
-        val signal = AutoFailoverPolicy.ModelSignal.Rejected(reason = "AgentProfileRules rejected --model for this kind")
-        val quota = AutoFailoverPolicy.QuotaStatus(remaining = 0)
-        val order = ProviderOrder.defaults
-        val decision = AutoFailoverPolicy.decide(paused = false, currentOrder = order, quota = quota, model = signal)
-        assertEquals("eligible=true", true, decision.eligible)
-        assertNotNull("nextProvider set", decision.nextProvider)
-        assertEquals("reason correct", "Quota exhausted and model rejected", decision.reason)
-        assertEquals("shouldPause=false", false, decision.shouldPause)
+    @Test fun decidesOnlyWithAlternateAndExplicitRejection() {
+        val order = listOf(SessionKind.OPENCODE, SessionKind.CODEX)
+        val decision = AutoFailoverPolicy.decide(false, order, exhausted, rejected)
+        assertTrue(decision.eligible)
+        assertEquals(SessionKind.CODEX, decision.nextProvider)
+        assertEquals("Model not supported", decision.reason)
+        assertFalse(decision.shouldPause)
+        assertFalse(AutoFailoverPolicy.decide(false, order, AutoFailoverPolicy.QuotaStatus(3), rejected).eligible)
+        assertFalse(AutoFailoverPolicy.decide(false, order, exhausted, AutoFailoverPolicy.ModelSignal.Supported).eligible)
+        assertTrue(AutoFailoverPolicy.decide(true, order, exhausted, rejected).shouldPause)
+        val noAlternate = AutoFailoverPolicy.decide(false, order.take(1), exhausted, rejected)
+        assertFalse(noAlternate.eligible)
+        assertNull(noAlternate.nextProvider)
+        assertTrue(noAlternate.shouldPause)
+        assertFalse(AutoFailoverPolicy.decide(false, order + order.first(), exhausted, rejected).eligible)
     }
 
-    @Test fun decide_quotaRemaining_NotEligible() {
-        val signal = AutoFailoverPolicy.ModelSignal.Supported
-        val quota = AutoFailoverPolicy.QuotaStatus(remaining = 3)
-        val order = ProviderOrder.defaults
-        val decision = AutoFailoverPolicy.decide(paused = false, currentOrder = order, quota = quota, model = signal)
-        assertEquals("eligible=false", false, decision.eligible)
-        assertNull("nextProvider=null", decision.nextProvider)
-        assertEquals("reason has quota text", "Quota has 3 tasks remaining; no failover.", decision.reason)
-        assertEquals("shouldPause=false", false, decision.shouldPause)
+    @Test fun unknownQuotaNeverTriggersNumericDecision() {
+        assertFalse(AutoFailoverPolicy.decide(false, listOf(SessionKind.OPENCODE, SessionKind.CODEX),
+            AutoFailoverPolicy.QuotaStatus(-1), rejected).eligible)
     }
 
-    @Test fun decide_paused_NotEligible() {
-        val signal = AutoFailoverPolicy.ModelSignal.Rejected(reason = "model rejected")
-        val quota = AutoFailoverPolicy.QuotaStatus(remaining = 0)
-        val order = ProviderOrder.defaults
-        val decision = AutoFailoverPolicy.decide(paused = true, currentOrder = order, quota = quota, model = signal)
-        assertEquals("eligible=false (paused)", false, decision.eligible)
-        assertEquals("reason mentions pause", "Workspace-wide pause is active; resume before considering failover.", decision.reason)
-        assertEquals("shouldPause=true", true, decision.shouldPause)
+    @Test fun observedQuotaSuggestsOnlyAlreadyEligibleAlternate() {
+        val current = SessionKind.CLAUDE
+        val targets = listOf(SessionKind.CODEX, SessionKind.OPENCODE)
+        val quota = ProviderFailoverPolicy.FailureClass.QUOTA
+        assertEquals(SessionKind.CODEX, AutoFailoverPolicy.suggestFromObservedFailure(false, current, targets, quota).nextProvider)
+        assertFalse(AutoFailoverPolicy.suggestFromObservedFailure(true, current, targets, quota).eligible)
+        assertFalse(AutoFailoverPolicy.suggestFromObservedFailure(false, current, targets, ProviderFailoverPolicy.FailureClass.NETWORK).eligible)
+        assertFalse(AutoFailoverPolicy.suggestFromObservedFailure(false, current, emptyList(), quota).eligible)
+        assertFalse(AutoFailoverPolicy.suggestFromObservedFailure(false, current, targets + current, quota).eligible)
     }
 
-    @Test fun reasonString_quotaRemaining() {
-        val signal = AutoFailoverPolicy.ModelSignal.Supported
-        val quota = AutoFailoverPolicy.QuotaStatus(remaining = 5)
-        val r = AutoFailoverPolicy.reasonString(signal, quota)
-        assertTrue("contains quota text", r.contains("5 tasks remaining"))
-    }
-
-    @Test fun reasonString_quotaExhaustedModelRejected() {
-        val signal = AutoFailoverPolicy.ModelSignal.Rejected(reason = "Model not supported")
-        val quota = AutoFailoverPolicy.QuotaStatus(remaining = 0)
-        val r = AutoFailoverPolicy.reasonString(signal, quota)
-        assertTrue("contains exhaust+reject text", r.contains("exhausted") && r.contains("rejected"))
+    @Test fun reasonReflectsSignals() {
+        assertTrue(AutoFailoverPolicy.reasonString(AutoFailoverPolicy.ModelSignal.Supported,
+            AutoFailoverPolicy.QuotaStatus(5)).contains("5 tasks remaining"))
+        assertEquals("Model not supported", AutoFailoverPolicy.reasonString(rejected, exhausted))
+        assertTrue(AutoFailoverPolicy.reasonString(AutoFailoverPolicy.ModelSignal.Supported, exhausted).contains("supported"))
     }
 }

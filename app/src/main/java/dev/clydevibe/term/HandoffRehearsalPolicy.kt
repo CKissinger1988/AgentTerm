@@ -42,31 +42,39 @@ internal object HandoffRehearsalPolicy {
     private val MAX_EXPIRY_MS = 30L * 24 * 60 * 60 * 1000L // 30 days
 
     fun validRevisionId(id: String): Boolean {
-        return id.isNotBlank() && id.length <= MAX_REVISION_ID &&
-            !id.contains('\u0000') && !id.contains("\n") && !id.contains("\r")
+        return id.length <= MAX_REVISION_ID && AgentTaskIdentity.validLineage(id) != null
     }
 
     fun isAgentKind(kind: SessionKind): Boolean = dev.clydevibe.term.AgentActivityJournal.isAgent(kind)
 
     fun isValid(draft: RehearsalDraft): Boolean {
         return validRevisionId(draft.revisionId)
+            && isAgentKind(draft.sourceKind)
+            && isAgentKind(draft.destKind)
+            && draft.sourceKind != draft.destKind
             && draft.createdAtMs > 0
             && draft.expiresAtMs > draft.createdAtMs
             && draft.expiresAtMs - draft.createdAtMs <= MAX_EXPIRY_MS
             && draft.contextSummary.length <= MAX_CONTEXT_CHARS
+            && draft.contextSummary.none { it.isISOControl() }
     }
 
     val separationStatement: String
         get() = "Rehearsal output is a disposable draft and does not establish, prove, or count as original task progress, CLI authentication, task execution, or recovery."
 
     fun encode(draft: RehearsalDraft): String {
-        return "${draft.revisionId}\t${draft.sourceKind.name}\t${draft.destKind.name}\t${draft.createdAtMs}\t${draft.expiresAtMs}\t${draft.state.javaClass.simpleName}\t${draft.contextSummary.take(MAX_CONTEXT_CHARS)}"
+        require(isValid(draft)) { "Invalid rehearsal draft" }
+        return "${draft.revisionId}\t${draft.sourceKind.name}\t${draft.destKind.name}\t${draft.createdAtMs}\t${draft.expiresAtMs}\t${when (draft.state) {
+            DraftState.DRAFT -> "DRAFT"
+            DraftState.REVIEWED -> "REVIEWED"
+            DraftState.DISCARDED -> "DISCARDED"
+        }}\t${draft.contextSummary.take(MAX_CONTEXT_CHARS)}"
     }
 
     fun decode(text: String?): RehearsalDraft? {
-        if (text.isNullOrBlank()) return null
+        if (text.isNullOrBlank() || text.length > 1024) return null
         val parts = text.split('\t')
-        require(parts.size == 7) { "HandoffRehearsalPolicy expected 7 fields, got ${parts.size}" }
+        if (parts.size != 7) return null
         val revisionId = parts[0]
         val sourceKind = SessionKind.entries.find { it.name == parts[1] } ?: return null
         val destKind = SessionKind.entries.find { it.name == parts[2] } ?: return null
@@ -78,7 +86,7 @@ internal object HandoffRehearsalPolicy {
             "DISCARDED" -> DraftState.DISCARDED
             else -> return null
         }
-        val contextSummary = parts[6].take(MAX_CONTEXT_CHARS)
+        val contextSummary = parts[6]
         val draft = RehearsalDraft(revisionId, sourceKind, destKind, createdAtMs, expiresAtMs, state, contextSummary)
         return if (isValid(draft)) draft else null
     }

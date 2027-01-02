@@ -106,7 +106,8 @@ def snapshot():
     tracked = git(*diff_args, "HEAD", "--")
     staged = git(*diff_args, "--cached", "HEAD", "--")
     # Reject observed concurrent status/HEAD changes while collecting.
-    if head != git("rev-parse", "--verify", "HEAD", limit=128).strip() or status != git(*status_args):
+    if (head != git("rev-parse", "--verify", "HEAD", limit=128).strip() or status != git(*status_args) or
+        tracked != git(*diff_args, "HEAD", "--") or staged != git(*diff_args, "--cached", "HEAD", "--")):
         raise ValueError("changed during snapshot")
     print("CV_GIT_SNAPSHOT_1", digest(root), head.decode("ascii"), changes,
           digest(status), digest(tracked), digest(staged))
@@ -131,6 +132,9 @@ def change_budget(areas):
     status = git(*status_args)
     staged = git(*diff_args, "--cached", "HEAD", "--")
     unstaged = git(*diff_args, "--")
+    patch_args = ("diff", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none")
+    staged_patch = digest(git(*patch_args, "--cached", "HEAD", "--"))
+    unstaged_patch = digest(git(*patch_args, "--"))
     entries = status.split(b"\0")
     if entries[-1] != b"" or any(len(x) < 4 or x[2:3] != b" " for x in entries[:-1]):
         raise ValueError("invalid status")
@@ -160,11 +164,83 @@ def change_budget(areas):
     protected = [area.encode("ascii") for area in areas]
     hits = sum(any(p == area or p.startswith(area + b"/") for area in protected) for p in changes)
     if (head != git("rev-parse", "--verify", "HEAD", limit=128).strip() or status != git(*status_args) or
-        staged != git(*diff_args, "--cached", "HEAD", "--") or unstaged != git(*diff_args, "--")):
+        staged != git(*diff_args, "--cached", "HEAD", "--") or unstaged != git(*diff_args, "--") or
+        staged_patch != digest(git(*patch_args, "--cached", "HEAD", "--")) or
+        unstaged_patch != digest(git(*patch_args, "--"))):
         raise ValueError("changed during measurement")
     fingerprint = digest(b"\0".join([head, digest(status).encode(), digest(staged).encode(),
-                                      digest(unstaged).encode(), *protected]))
+                                      digest(unstaged).encode(), staged_patch.encode(), unstaged_patch.encode(), *protected]))
     print("CV_CHANGE_BUDGET_1", head.decode("ascii"), len(changes), lines, len(unknown), hits, fingerprint)
+
+
+def committed_tree(args):
+    """Inspect retained local objects only. Never checkout, fetch, or execute repository content."""
+    import json
+    import unicodedata
+    if len(args) not in (2, 3):
+        raise ValueError("invalid tree arguments")
+    expected, head = args[:2]
+    blob = args[2] if len(args) == 3 else None
+    if not re.fullmatch(r"[0-9a-f]{64}", expected) or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", head):
+        raise ValueError("invalid tree identity")
+    if blob is not None and not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", blob):
+        raise ValueError("invalid blob")
+    env = dict(ENV, GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1",
+               GIT_ALLOW_PROTOCOL="", GIT_CONFIG_NOSYSTEM="1")
+    def tree_git(*command, limit=LIMIT):
+        return bounded_output([GIT, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+                               "-c", "protocol.allow=never", *command], limit=limit, env=env)
+    root = tree_git("rev-parse", "--show-toplevel", limit=4096)
+    if digest(root) != expected:
+        raise ValueError("repository mismatch")
+    # Refuse partial/promisor repositories even on Git versions without GIT_NO_LAZY_FETCH.
+    keys = tree_git("config", "--name-only", "--list", "--includes", limit=65536).lower().splitlines()
+    if any(k == b"extensions.partialclone" or (k.startswith(b"remote.") and k.endswith(b".promisor")) for k in keys):
+        raise ValueError("partial repository")
+    pack = os.fsdecode(tree_git("rev-parse", "--git-path", "objects/pack", limit=4096).rstrip(b"\n"))
+    if os.path.isdir(pack) and any(name.endswith(".promisor") for name in os.listdir(pack)):
+        raise ValueError("promisor pack")
+    if tree_git("cat-file", "-t", head, limit=32).strip() != b"commit":
+        raise ValueError("missing commit")
+    raw = tree_git("ls-tree", "-r", "-z", "--full-tree", head)
+    records = raw.split(b"\0")
+    if records[-1] != b"":
+        raise ValueError("invalid tree")
+    entries, total, allowed = [], 0, set()
+    for record in records[:-1]:
+        meta, path = record.split(b"\t", 1)
+        mode, kind, oid = meta.split(b" ")
+        if mode not in (b"100644", b"100755", b"120000", b"160000") or kind not in (b"blob", b"commit"):
+            raise ValueError("invalid tree entry")
+        if not re.fullmatch(rb"(?:[0-9a-f]{40}|[0-9a-f]{64})", oid):
+            raise ValueError("invalid object")
+        total += 1
+        try:
+            name = path.decode("utf-8", "strict")
+        except UnicodeDecodeError:
+            continue
+        if len(name.encode("utf-16-le")) > 1024 or any(
+                unicodedata.category(c) in ("Cc", "Cf") for c in name):
+            continue
+        if len(entries) < 100:
+            entry = {"path": name, "mode": mode.decode("ascii"), "oid": oid.decode("ascii")}
+            entries.append(entry)
+            if mode in (b"100644", b"100755") and kind == b"blob":
+                allowed.add(oid.decode("ascii"))
+    result = {"repo": expected, "head": head}
+    if blob is None:
+        result.update(entries=entries, total=total)
+    else:
+        if blob not in allowed or tree_git("cat-file", "-t", blob, limit=32).strip() != b"blob":
+            raise ValueError("blob not in displayed regular files")
+        size = tree_git("cat-file", "-s", blob, limit=32).strip()
+        if not size.isdigit() or int(size) > 8192:
+            raise ValueError("blob too large")
+        data = tree_git("cat-file", "blob", blob, limit=8192)
+        if len(data) != int(size) or b"\0" in data:
+            raise ValueError("not text")
+        result.update(blob=blob, text=data.decode("utf-8", "strict"))
+    print("CV_COMMITTED_TREE_1", json.dumps(result, ensure_ascii=True, separators=(",", ":")))
 
 
 if __name__ == "__main__":
@@ -174,6 +250,8 @@ if __name__ == "__main__":
                 tool_versions()
             elif sys.argv[1] == "--change-budget":
                 change_budget(sys.argv[2:])
+            elif sys.argv[1] == "--committed-tree":
+                committed_tree(sys.argv[2:])
             else:
                 raise ValueError("invalid operation")
         else:

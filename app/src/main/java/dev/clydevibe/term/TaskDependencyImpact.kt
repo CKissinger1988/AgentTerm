@@ -6,6 +6,23 @@ internal object TaskDependencyImpact {
     data class Report(val prerequisites: List<Link>, val dependents: List<Link>,
                       val directBlockers: List<Link>, val rootBlockers: List<Link>)
 
+    data class Edge(val prerequisite: String, val dependent: String, val blocksPreparation: Boolean)
+    data class Graph(val nodes: List<String>, val edges: List<Edge>)
+
+    /** Induced graph of the selected task and all reachable upstream/downstream tasks. */
+    fun graph(entries: List<TaskInbox.Entry>, entry: TaskInbox.Entry): Graph? {
+        val impact = inspect(entries, entry) ?: return null
+        val nodes = (listOf(entry.id) + impact.prerequisites.map { it.id } + impact.dependents.map { it.id }).distinct()
+        val byId = entries.associateBy { it.id }
+        val edges = nodes.flatMap { dependent ->
+            byId.getValue(dependent).prerequisites.filter { it in nodes }.sorted().map { prerequisite ->
+                Edge(prerequisite, dependent, byId.getValue(prerequisite).state != TaskInbox.State.COMPLETE &&
+                    byId.getValue(dependent).state == TaskInbox.State.QUEUED)
+            }
+        }
+        return Graph(nodes, edges)
+    }
+
     fun inspect(entries: List<TaskInbox.Entry>, entry: TaskInbox.Entry): Report? {
         if (!TaskInbox.validGraph(entries) || entries.none { it == entry }) return null
         val byId = entries.associateBy { it.id }
