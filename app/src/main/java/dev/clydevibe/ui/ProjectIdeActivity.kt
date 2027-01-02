@@ -1255,6 +1255,35 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             "Install APK" to { reviewAndroidInstall(apk.text.toString().trim(), serial.text.toString().trim()) },
             "Install → launch → screenshot" to { reviewAndroidSmoke(apk.text.toString().trim(), appId.text.toString().trim(), serial.text.toString().trim()) },
             "Launch" to { runAndroidDeviceCommand("launch", appId.text.toString().trim()) },
+            "Instrumentation tests" to {
+                val pinned = serial.text.toString().trim()
+                val input = EditText(this).apply {
+                    hint = "Installed test package/runner"
+                    setSingleLine(true)
+                    isSaveEnabled = false
+                }
+                val dialog = AlertDialog.Builder(this).setTitle("Run Android instrumentation")
+                    .setMessage("Enter the installed instrumentation component. Tests can modify app data on the selected device.")
+                    .setView(input).setNegativeButton("Cancel", null).setPositiveButton("Review", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val component = input.text.toString().trim()
+                        val valid = component.length <= 255 && component.matches(
+                            Regex("[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+/[A-Za-z._][A-Za-z0-9._]*"))
+                        if (!valid || pinned.startsWith("-") || !pinned.matches(Regex("[A-Za-z0-9._:-]{1,128}"))) {
+                            input.error = "Enter a valid component and select an exact device serial."
+                        } else {
+                            dialog.dismiss()
+                            AlertDialog.Builder(this).setTitle("Confirm instrumentation")
+                                .setMessage("Run $component on $pinned? Tests may change device app data. The command times out after five minutes.")
+                                .setNegativeButton("Cancel", null).setPositiveButton("Run tests") { _, _ ->
+                                    runAndroidDeviceCommand("instrument", pinned, component)
+                                }.show()
+                        }
+                    }
+                }
+                dialog.show()
+            },
             "App status" to {
                 val pinned = serial.text.toString().trim()
                 val packageName = appId.text.toString().trim()

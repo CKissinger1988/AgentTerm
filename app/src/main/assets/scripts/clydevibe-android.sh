@@ -30,6 +30,7 @@ Android device bridge (ADB over USB or Android Wireless Debugging):
   clydevibe-android device disconnect [SERIAL]
   clydevibe-android device install APK
   clydevibe-android device install-reviewed APK SERIAL SHA256  Install exact reviewed APK; no launch or capture
+  clydevibe-android device instrument SERIAL PACKAGE/RUNNER  Run explicitly selected installed instrumentation
   clydevibe-android device launch APPLICATION_ID
   clydevibe-android device smoke APK APPLICATION_ID SERIAL SHA256  Install, launch, screenshot; bounded logcat after success
   clydevibe-android device logcat [TAG:PRIORITY]
@@ -651,6 +652,28 @@ device_bridge() {
       valid_serial "$1" || { echo "Invalid device serial." >&2; return 2; }
       adb_path="$(find_adb)" || { echo "ADB is unavailable." >&2; return 127; }
       /usr/bin/python3 -I /usr/local/bin/clydevibe-android-app-status "$adb_path" "$1" "$2"
+      ;;
+    instrument)
+      [ "$#" -eq 2 ] || { echo "Usage: device instrument SERIAL PACKAGE/RUNNER" >&2; return 2; }
+      approved="$1"; component="$2"
+      valid_serial "$approved" || { echo "Invalid serial." >&2; return 2; }
+      [ "${#component}" -le 255 ] && printf '%s\n' "$component" |
+        grep -Eq '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+/[A-Za-z._][A-Za-z0-9._]*$' ||
+        { echo "Invalid instrumentation component." >&2; return 2; }
+      [ "$(selected_device "$approved")" = "$approved" ] || return 3
+      adb_path="$(find_adb)" || return 127
+      output="$(mktemp)"
+      trap 'rm -f "$output"' EXIT
+      if ! (ulimit -f 4096; timeout 300 "$adb_path" -s "$approved" shell am instrument -w -r "$component" > "$output" 2>&1); then
+        cat "$output"; echo "Instrumentation failed or timed out." >&2; return 1
+      fi
+      cat "$output"
+      if grep -Eq 'INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|FAILURES!!!|INSTRUMENTATION_STATUS_CODE: -[12]' "$output"; then
+        echo "Instrumentation reported failures." >&2; return 1
+      fi
+      grep -Eq '^OK \([1-9][0-9]* tests?\)' "$output" &&
+        grep -Eq 'INSTRUMENTATION_CODE: -1' "$output" ||
+        { echo "Test result unconfirmed; inspect runner output." >&2; return 1; }
       ;;
     install-reviewed) device_install_reviewed "$@" ;;
     smoke) device_smoke "$@" ;;
