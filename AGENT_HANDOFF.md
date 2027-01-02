@@ -627,6 +627,26 @@ Phase 15: Model-flag rejection, recent handoffs, usage-aware model selection (PR
 Phase 16: Worktree overlap detector, recovery choice policy, task health signals (PR #489)
 Phase 17–20: Provider capability policy, offline request queue, handoff resume review, provider setup assistant, restore point index, workspace profile v3, build environment snapshot (PR #488), recovery bundle export (PR #490)
 
+### Cross-phase Progressive workspace UX — 2027-01-02
+- Added `WorkspaceUxPolicy`: three primary destinations (Work/Agents/Activity), consistent TaskStateLabel enums, AdvancedCapability enumeration with reveal-from-destination mapping, default hidden-by-default set
+- Added `ProgressiveDisclosure`: owner-gated capability revelation, fails closed for wrong destination or unenabled capabilities, defaultHidden set
+- Added `FirstRunGuidance`: non-blocking guidance entries with validated keys/titles/actions, dismissible by default
+- UI wiring into MainActivity: destination navigation section in main menu (ids 53-55 → Work/task inbox, Agents/task board, Activity/agent operations center), progressive disclosure in dashboard Workspace section (SCHEDULES, CHANGE_BUDGETS, DEPENDENCY_GRAPHS hidden by default), progressive disclosure in Agents section (FAILOVER_RULES hidden by default)
+- Files: `app/src/main/java/dev/clydevibe/term/WorkspaceUxPolicy.kt`, `app/src/test/java/dev/clydevibe/term/WorkspaceUxPolicyTest.kt`, `app/src/main/java/dev/clydevibe/MainActivity.kt`
+- Compiles cleanly via `lab-build :app:compileDebugKotlin` on Termux
+
+## Current main branch state
+- `1b45251a` Wire Progressive workspace UX into MainActivity
+- `c33d1001` Merge pull request #501 from CKissinger1988/ci/signing-status (origin/main synced)
+- All upstream PRs #491–#501 merged into main
+- Zero open PRs; main clean and synced with origin/main
+- `lab-build :app:compileDebugKotlin` passes on Termux; Android CI is verification evidence per requirements
+
+## Remaining roadmap scope
+- All remaining roadmap items marked "Android CI required" need CI verification, not code changes
+- Physical device/DeX acceptance testing requires owner request
+- First-run guidance display integration with existing settings/help flows can be wired similarly
+
 ## Handback repair in progress
 - Synced upstream 4411424c by verifying GitHub blob identities. Android CI 53232559086 failed compiling unit tests. Local repairs cover affected tests, policy codecs and validation, plus advisory task health context. These changes require Android CI before merge.
 - Host script suite is running. Review all unstaged changes and record exact test results before publication. Remaining roadmap features and real-device acceptance remain open.
