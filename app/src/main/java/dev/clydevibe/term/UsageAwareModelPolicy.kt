@@ -71,21 +71,22 @@ internal object UsageAwareModelPolicy {
         require(kind in ProviderOrder.defaults) {
             "Unsupported session kind for model guidance: ${kind.name}"
         }
-        usageClass ?: run {
-            throw IllegalArgumentException("Usage class must not be null for model guidance on ${kind.name}")
-        }
 
         // Manual override takes precedence and never carries a verification claim.
         if (manualOverride.isNotBlank()) {
             return "Owner override: $manualOverride — no verification claim"
         }
 
-        val preference = defaultPreferences[kind]!!
+        val preference = defaultPreferences[kind]
+
+        if (preference == null) {
+            return "No configured model for ${kind.name}; choose inside CLI"
+        }
 
         if (preference.verified) {
             // Verified model available — bounded recommendation.
             val model = preference.preferredModel ?: "no configured model"
-            return "Verified model guidance for ${kind.displayName} (${usageClass.label}): $model — " +
+            return "Verified model guidance for ${kind.name} (${usageClass.label}): $model — " +
                 "${preference.costAssumption}; owner chooses inside CLI."
         }
 
@@ -96,7 +97,7 @@ internal object UsageAwareModelPolicy {
 
         // Bounded recommendation with an explicit unverified label; owner chooses.
         val model = preference.preferredModel ?: "no configured model"
-        return "Unverified model guidance for ${kind.displayName} (${usageClass.label}): $model " +
+        return "Unverified model guidance for ${kind.name} (${usageClass.label}): $model " +
             "— ${preference.costAssumption}; owner chooses inside CLI. No cost-savings claim."
     }
 
@@ -109,9 +110,10 @@ internal object UsageAwareModelPolicy {
         manualOverride: String?,
     ): Guidance {
         val text = selectModelGuidance(kind, usageClass, manualOverride)
+        val effectiveUsageClass = if (usageClass != null) usageClass else UsageClass.ROUTINE
         return Guidance(
             kind = kind,
-            usageClass = usageClass!!,
+            usageClass = effectiveUsageClass,
             manualOverride = manualOverride,
             text = text,
             usesManualOverride = manualOverride.isNotBlank(),
