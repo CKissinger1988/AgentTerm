@@ -650,3 +650,8 @@ Phase 17–20: Provider capability policy, offline request queue, handoff resume
 - Saved agent task profiles expose a separate review of resume, retry-last-step and start-fresh intent. Choices are explicitly confirmed and stored as bounded metadata linked to the task lineage. A review revision identifies the decision only.
 - The existing fresh-process launch and remote reconnection controls remain separate. Recording intent does not launch, replay, verify or mark work complete. Profile identity and task revision are rechecked before recording.
 - Added focused history, identity, collision and retention tests. Android CI and owner UI acceptance remain required.
+
+## IDE build environment snapshots
+- The IDE task history Snapshot action projects existing run-associated and later tool observations into BuildEnvironmentSnapshot. Original tool, PATH, declared target and Gradle declaration capture remains intact in history.
+- System versions are mapped only for observed allowlisted tools. Unobserved Gradle, ADB and environment setting presence remain unknown. Declared target, explicit owner review and IDE exit status are displayed separately. No CI result is inferred from a task exit.
+- Owner review is persisted per run. Comparisons require the same run lineage. Added projection and unknown-presence tests. Android CI and device acceptance remain required.

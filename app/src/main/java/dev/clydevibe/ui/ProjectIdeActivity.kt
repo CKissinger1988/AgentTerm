@@ -197,6 +197,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         val commandDigest: String? = null,
         val environment: RunEnvironmentObservation.Sample? = null,
         val environmentAfter: RunEnvironmentObservation.Sample? = null,
+        val buildSnapshotReviewed: Boolean = false,
     )
 
     private val terminalConnection = object : ServiceConnection {
@@ -6063,6 +6064,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                     commandDigest = (item.opt("commandDigest") as? String)?.takeIf { it.matches(Regex("[0-9a-f]{64}")) },
                     environment = RunEnvironmentObservation.decode(item.optJSONObject("environment")),
                     environmentAfter = RunEnvironmentObservation.decode(item.optJSONObject("environmentAfter")),
+                    buildSnapshotReviewed = item.opt("buildSnapshotReviewed") == true,
                 )
             }
         }
@@ -6083,6 +6085,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 entry.commandDigest?.let { put("commandDigest", it) }
                 entry.environment?.let { put("environment", RunEnvironmentObservation.encode(it)) }
                 entry.environmentAfter?.let { put("environmentAfter", RunEnvironmentObservation.encode(it)) }
+                if (entry.buildSnapshotReviewed) put("buildSnapshotReviewed", true)
                 put("startedAt", entry.startedAt)
                 put("durationMs", entry.durationMs)
                 if (entry.exitCode == null) put("exitCode", JSONObject.NULL) else put("exitCode", entry.exitCode)
@@ -6253,6 +6256,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 })
             }
             row.addView(actionItem("Tools") { reviewRunEnvironment(entry) })
+            row.addView(actionItem("Snapshot") { reviewBuildSnapshot(entry) })
             if (entry.status == "failed") {
                 row.addView(actionItem("Triage") { showTaskLogTriage(entry) })
                 row.addView(actionItem("Diagnose") { copyTaskDiagnosis(entry) })
@@ -6275,6 +6279,43 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         WorkflowExecutionEvidence.graph(taskHistory.map {
             WorkflowExecutionEvidence.Run(it.id, it.task, it.status, it.exitCode, it.workflowLink)
         }, taskHistory.indexOf(entry))
+
+    private fun reviewBuildSnapshot(entry: TaskHistoryEntry) {
+        val before = IdeBuildEnvironmentSnapshot.from(entry.id, entry.startedAt, entry.environment, entry.buildSnapshotReviewed)
+        val after = IdeBuildEnvironmentSnapshot.from(entry.id, entry.startedAt, entry.environmentAfter)
+        if (before == null && after == null) {
+            AlertDialog.Builder(this).setTitle("Build environment snapshot")
+                .setMessage("No usable observation was retained for this run. Enable tool capture before running a task, or use Tools to capture a later observation.")
+                .setPositiveButton("Close", null).show()
+            return
+        }
+        val report = buildString {
+            appendLine("Run result: ${entry.status} · exit ${entry.exitCode ?: "unknown"}")
+            appendLine("This is the IDE task result. No CI result is inferred.")
+            appendLine()
+            appendLine("Run-associated observation")
+            appendLine(before?.let(IdeBuildEnvironmentSnapshot::describe) ?: "Unavailable")
+            appendLine()
+            appendLine("Later observation")
+            append(after?.let(IdeBuildEnvironmentSnapshot::describe) ?: "Unavailable")
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Build environment snapshot")
+            .setMessage(report).setNegativeButton("Close", null)
+        if (before != null && after != null) dialog.setNeutralButton("Compare") { _, _ ->
+            AlertDialog.Builder(this).setTitle("Build snapshot comparison")
+                .setMessage(IdeBuildEnvironmentSnapshot.compare(before, after) ?: "Comparison unavailable.")
+                .setPositiveButton("Close", null).show()
+        }
+        if (before != null && !entry.buildSnapshotReviewed) dialog.setPositiveButton("Mark reviewed") { _, _ ->
+            val index = taskHistory.indexOf(entry)
+            if (index >= 0) {
+                taskHistory[index] = entry.copy(buildSnapshotReviewed = true)
+                saveTaskHistory()
+                renderTaskHistory()
+            }
+        }
+        dialog.show()
+    }
 
     private fun reviewRunEnvironment(entry: TaskHistoryEntry) {
         val dialog = AlertDialog.Builder(this).setTitle("Run tool observations")
