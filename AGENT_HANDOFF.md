@@ -642,10 +642,44 @@ Phase 17–20: Provider capability policy, offline request queue, handoff resume
 - Zero open PRs; main clean and synced with origin/main
 - `lab-build :app:compileDebugKotlin` passes on Termux; Android CI is verification evidence per requirements
 
+## Phase 14/15 live quota detection, automatic retry, ownership enforcement — 2027-01-02
+
+### New policy modules (pure dev.clydevibe.term, no Android deps, fail-closed)
+- **`LiveQuotaSignalDetector`** — detects quota exhaustion from provider output lines (via `ProviderFailoverPolicy.classify`) and exit codes (429 → QUOTA, 1..126 → TOOL, etc.). 5-minute signal age bound. Advisory only; never auto-submits or auto-retries.
+- **`OptInRetryPolicy`** — opt-in automatic retry with bounded config (maxAttempts 1..10, min/max cooldown). Only quota-classified failures trigger retry. Cooldown enforced between attempts. Disabled by default; owner must opt in.
+- **`OwnershipFailoverGuard`** — enforces single active owner claim, no competing claims, no owner-paused failover, no unresolved legacy conflicts before allowing automatic failover. Fails closed on any guard failure.
+- **`WorkspaceStatePreflight`** — checks Git diff (HEAD, staged, tracked, changed-path counts), active sessions, checkpoint age (5-minute staleness bound) before failover resume/retry. Never writes to Git or workspace files.
+
+### Test files (JUnit4)
+- `LiveQuotaSignalDetectorTest` — output classification, exit result recording, exit code classification, evaluation with/stale signals, age bounds
+- `OptInRetryPolicyTest` — disabled-by-default, quota-only retry, max attempts, cooldown active/elapsed, recordAttempt, cooldownForAttempt linear backoff capped at max
+- `OwnershipFailoverGuardTest` — all four guards (no claim, competing claims, paused, legacy conflict), all-passed case, lineage ID validation
+- `WorkspaceStatePreflightTest` — all-guard-pass, workspace changed, checkpoint stale, no active sessions, invalid inputs, age bounds
+
+### Files
+- `app/src/main/java/dev/clydevibe/term/LiveQuotaSignalDetector.kt`
+- `app/src/main/java/dev/clydevibe/term/OptInRetryPolicy.kt`
+- `app/src/main/java/dev/clydevibe/term/OwnershipFailoverGuard.kt`
+- `app/src/main/java/dev/clydevibe/term/WorkspaceStatePreflight.kt`
+- `app/src/test/java/dev/clydevibe/term/LiveQuotaSignalDetectorTest.kt`
+- `app/src/test/java/dev/clydevibe/term/OptInRetryPolicyTest.kt`
+- `app/src/test/java/dev/clydevibe/term/OwnershipFailoverGuardTest.kt`
+- `app/src/test/java/dev/clydevibe/term/WorkspaceStatePreflightTest.kt`
+
+### Compilation
+- `lab-build :app:compileDebugKotlin` passes on Termux (1s, 14 tasks)
+
+### Remaining for Phase 14/15
+- Wire these policy modules into MainActivity UI (failover simulation, provider status, task board)
+- Connect `RecentProviderFailureSignals` to `LiveQuotaSignalDetector` for live PTY output monitoring
+- Connect `AgentTaskOwnership` to `OwnershipFailoverGuard` for ownership enforcement
+- Connect `HandoffGitSnapshot` to `WorkspaceStatePreflight` for workspace preflight
+- Android CI required for full verification
+- Physical device/DeX acceptance requires owner request
+
 ## Remaining roadmap scope
 - All remaining roadmap items marked "Android CI required" need CI verification, not code changes
 - Physical device/DeX acceptance testing requires owner request
-- First-run guidance display integration with existing settings/help flows can be wired similarly
 
 ## Handback repair in progress
 - Synced upstream 4411424c by verifying GitHub blob identities. Android CI 53232559086 failed compiling unit tests. Local repairs cover affected tests, policy codecs and validation, plus advisory task health context. These changes require Android CI before merge.
