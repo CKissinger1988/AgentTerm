@@ -72,12 +72,16 @@ internal object UsageAwareModelPolicy {
             "Unsupported session kind for model guidance: ${kind.name}"
         }
 
+        requireNotNull(usageClass) { "Usage class must not be empty" }
+        require(manualOverride == null || manualOverride.length <= 80 &&
+            manualOverride.matches(Regex("[A-Za-z0-9][A-Za-z0-9._:/-]*"))) { "Invalid model override" }
+
         // Manual override takes precedence and never carries a verification claim.
         if (manualOverride?.isNotBlank() ?: false) {
             return "Owner override: $manualOverride — no verification claim"
         }
 
-        val preference = defaultPreferences[kind]!!
+        val preference = defaultPreferences[kind]
 
         if (preference == null) {
             return "No configured model for ${kind.name}; choose inside CLI"
@@ -86,7 +90,7 @@ internal object UsageAwareModelPolicy {
         if (preference.verified) {
             // Verified model available — bounded recommendation.
             val model = preference.preferredModel ?: "no configured model"
-            return "Verified model guidance for ${kind.name} (${usageClass!!.label}): $model — " +
+            return "Verified model guidance for ${kind.name} (${usageClass.label}): $model — " +
                 "${preference.costAssumption}; owner chooses inside CLI."
         }
 
@@ -97,7 +101,7 @@ internal object UsageAwareModelPolicy {
 
         // Bounded recommendation with an explicit unverified label; owner chooses.
         val model = preference.preferredModel ?: "no configured model"
-        return "Unverified model guidance for ${kind.name} (${usageClass!!.label}): $model " +
+        return "Unverified model guidance for ${kind.name} (${usageClass.label}): $model " +
             "— ${preference.costAssumption}; owner chooses inside CLI. No cost-savings claim."
     }
 

@@ -60,6 +60,7 @@ import dev.clydevibe.term.ProviderFailoverState
 import dev.clydevibe.term.ProviderFailoverSimulation
 import dev.clydevibe.term.AgentTaskIdentity
 import dev.clydevibe.term.AgentTaskHealth
+import dev.clydevibe.term.TaskHealthSignals
 import dev.clydevibe.term.AgentActivityJournal
 import dev.clydevibe.term.AgentProfileRules
 import dev.clydevibe.term.HandoffGitSnapshot
@@ -4708,6 +4709,7 @@ jobs:
             (live + pending).filter { it.state != AgentTaskState.IDLE }.sortedByDescending { it.updated }.forEach { row ->
                 val available = row.session?.let { it.isRunning && !it.userClosed } == true
                 val signal = AgentTaskHealth.evaluate(row.state, available, row.updated, now)
+                val health = TaskHealthSignals.classifySession(row.updated, 0L, row.state, available, null, now)
                 val owners = svc.activeTaskOwners(row.lineage)
                 val selection = filters[filter.selectedItemPosition.coerceIn(filters.indices)]
                 if (selection != "All tasks" && !(selection == "Needs attention" && (signal.attention || owners.size > 1)) &&
@@ -4723,6 +4725,12 @@ jobs:
                         appendLine(row.title)
                         appendLine("${row.provider.displayName} · ${row.workspace} · ${row.assigned}")
                         appendLine(signal.label)
+                        if (health.stalledSession) {
+                            val lastInput = row.session?.lastPtyWriteAtMs ?: 0L
+                            val lastOutput = row.session?.lastOutputAtMs ?: 0L
+                            appendLine("Last terminal input: ${AgentTaskHealth.labelAge(lastInput, now)} · output: ${AgentTaskHealth.labelAge(lastOutput, now)}")
+                            appendLine("Check progress with the agent. Terminal activity alone cannot confirm progress or quota.")
+                        }
                         appendLine(when {
                             owners.size > 1 -> "Ownership conflict · review active sessions"
                             owners.isEmpty() -> "No active claimed owner"

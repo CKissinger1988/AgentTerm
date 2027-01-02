@@ -38,31 +38,36 @@ class WorkspaceProfileV3Test {
         assertNull("wrong field count returns null", result)
     }
 
-    @Test fun invalid_agent_kind_filtered() {
-        val profile = WorkspaceProfileV3.Profile(
-            layout = WorkspaceProfileV3.LayoutPreference.DEFAULT,
-            preferredAgents = listOf(SessionKind.OPENCODE, SessionKind.SHELL), // SHELL is not an agent kind
-            failoverOrder = "",
-            toolSettings = mapOf()
-        )
-        val encoded = WorkspaceProfileV3.encode(profile)
-        val decoded = WorkspaceProfileV3.decode(encoded)
-        assertNotNull("decode not null", decoded)
-        val d = decoded!!
-        assertTrue("SHELL filtered out", d.preferredAgents.contains(SessionKind.OPENCODE))
-        assertFalse("SHELL present", d.preferredAgents.contains(SessionKind.SHELL))
+    @Test fun invalidAgentAndTooManySettingsFailClosed() {
+        assertNull(WorkspaceProfileV3.encode(WorkspaceProfileV3.Profile(
+            preferredAgents = listOf(SessionKind.OPENCODE, SessionKind.SHELL))))
+        val settings = (1..6).associate { "tool$it" to "yes" }
+        assertNull(WorkspaceProfileV3.encode(WorkspaceProfileV3.Profile(toolSettings = settings)))
     }
 
-    @Test fun too_many_tool_settings() {
-        val profile = WorkspaceProfileV3.Profile(
-            layout = WorkspaceProfileV3.LayoutPreference.DEFAULT,
-            preferredAgents = listOf(SessionKind.OPENCODE),
-            failoverOrder = "",
-            toolSettings = mapOf("a" to "1", "b" to "2", "c" to "3", "d" to "4", "e" to "5", "f" to "6")
+    @Test fun rejectsMalformedAndAmbiguousFields() {
+        val invalid = listOf(
+            "3\tUNKNOWN\t\t\t",
+            "3\tDEFAULT\tCODEX,UNKNOWN\t\t",
+            "3\tDEFAULT\tCODEX,CODEX\t\t",
+            "3\tDEFAULT\tSHELL\t\t",
+            "3\tDEFAULT\t\tCODEX,UNKNOWN\t",
+            "3\tDEFAULT\t\tCODEX,CODEX\t",
+            "3\tDEFAULT\t\t\ttheme=dark,theme=light",
+            "3\tDEFAULT\t\t\tbroken",
+            "3\tDEFAULT\t\t\ttheme=dark=extra",
+            "3\tDEFAULT\t\t\ttheme=",
+            "3\tDEFAULT\t\t\ttheme=" + "x".repeat(3000)
         )
-        val encoded = WorkspaceProfileV3.encode(profile)
-        val decoded = WorkspaceProfileV3.decode(encoded)
-        assertNull("6 tool settings fail-closed returns null", decoded)
+        invalid.forEach { assertNull(it, WorkspaceProfileV3.decode(it)) }
+        assertNull(WorkspaceProfileV3.encode(WorkspaceProfileV3.Profile(toolSettings = mapOf("x" to "a\tb"))))
+    }
+
+    @Test fun multipleAgentsAndSettingsRoundTrip() {
+        val profile = WorkspaceProfileV3.Profile(WorkspaceProfileV3.LayoutPreference.IDE,
+            listOf(SessionKind.CODEX, SessionKind.CLAUDE), "CODEX,CLAUDE",
+            mapOf("theme" to "dark", "fontSize" to "14"))
+        assertEquals(profile, WorkspaceProfileV3.decode(WorkspaceProfileV3.encode(profile)))
     }
 
     @Test fun empty_profile_defaults() {
@@ -98,6 +103,15 @@ class WorkspaceProfileV3Test {
         )
         val result = WorkspaceProfileV3.compatibility(currentLayout, currentOrder, candidate)
         assertEquals("incompatible level", WorkspaceProfileV3.CompatibilityLevel.INCOMPATIBLE, result.level)
-        assertTrue("has unsupported reason", result.reasons.any { it.contains("Unsupported") })
+        assertTrue("has unsupported reason", result.reasons.any { it.contains("invalid") })
+    }
+
+    @Test fun differencesRequireReviewEvenWhenLayoutMatches() {
+        val candidate = WorkspaceProfileV3.Profile(WorkspaceProfileV3.LayoutPreference.DEFAULT,
+            listOf(SessionKind.CLAUDE), "CLAUDE,CODEX")
+        val result = WorkspaceProfileV3.compatibility(WorkspaceProfileV3.LayoutPreference.DEFAULT,
+            listOf(SessionKind.CODEX), candidate)
+        assertEquals(WorkspaceProfileV3.CompatibilityLevel.REQUIRES_REVIEW, result.level)
+        assertEquals(2, result.reasons.size)
     }
 }

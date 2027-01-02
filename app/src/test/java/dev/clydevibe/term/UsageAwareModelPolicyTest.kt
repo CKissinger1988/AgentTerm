@@ -6,7 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.test.assertFailsWith
+import org.junit.Assert.assertThrows
 
 class UsageAwareModelPolicyTest {
     private val agentKinds = ProviderOrder.defaults
@@ -75,7 +75,7 @@ class UsageAwareModelPolicyTest {
 
     @Test
     fun unsupportedKindFailsClosed() {
-        val failure = assertFailsWith<IllegalArgumentException> {
+        val failure = assertThrows(IllegalArgumentException::class.java) {
             UsageAwareModelPolicy.selectModelGuidance(
                 kind = SessionKind.SHELL,
                 usageClass = UsageAwareModelPolicy.UsageClass.ROUTINE,
@@ -87,7 +87,7 @@ class UsageAwareModelPolicyTest {
 
     @Test
     fun emptyUsageClassFailsClosed() {
-        val failure = assertFailsWith<IllegalArgumentException> {
+        val failure = assertThrows(IllegalArgumentException::class.java) {
             UsageAwareModelPolicy.selectModelGuidance(
                 kind = SessionKind.OPENCODE,
                 usageClass = null,

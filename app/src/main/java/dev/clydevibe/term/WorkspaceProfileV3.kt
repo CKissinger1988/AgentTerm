@@ -62,70 +62,59 @@ internal object WorkspaceProfileV3 {
     /** Validate a SessionKind is an agent kind (via AgentActivityJournal.isAgent). */
     fun isAgentKind(kind: SessionKind): Boolean = dev.clydevibe.term.AgentActivityJournal.isAgent(kind)
 
-    /** Strict encode: Profile → tab-delimited fixed fields. */
-    fun encode(profile: Profile): String {
-        val agents = profile.preferredAgents
-            .filter { isAgentKind(it) }
-            .take(MAX_PREFERRED_AGENTS)
-            .map { it.name }
-            .joinToString("\t")
-        val tools = toolEntries(profile)
-        return "$VERSION\t${profile.layout.name}\t${agents}\t${profile.failoverOrder.take(MAX_FAILOVER_ORDER)}\t${tools}"
+    private val toolKey = Regex("[A-Za-z][A-Za-z0-9_]{0,31}")
+    private val toolValue = Regex("[A-Za-z0-9._-]{1,64}")
+    private const val MAX_TEXT = 2048
+
+    private fun valid(profile: Profile): Boolean =
+        profile.preferredAgents.size <= MAX_PREFERRED_AGENTS &&
+            profile.preferredAgents.all(::isAgentKind) &&
+            profile.preferredAgents.distinct().size == profile.preferredAgents.size &&
+            (profile.failoverOrder.isEmpty() ||
+                (profile.failoverOrder.length <= MAX_FAILOVER_ORDER &&
+                    ProviderOrder.decode(profile.failoverOrder).let {
+                        it.isNotEmpty() && ProviderOrder.encode(it) == profile.failoverOrder
+                    })) &&
+            profile.toolSettings.size <= 5 &&
+            profile.toolSettings.all { (key, value) -> toolKey.matches(key) && toolValue.matches(value) }
+
+    /** Five tab-separated fields. Lists within a field use commas. Reject invalid input. */
+    fun encode(profile: Profile): String? {
+        if (!valid(profile)) return null
+        val agents = profile.preferredAgents.joinToString(",") { it.name }
+        val tools = profile.toolSettings.toSortedMap().entries.joinToString(",") { "${it.key}=${it.value}" }
+        return listOf(VERSION.toString(), profile.layout.name, agents, profile.failoverOrder, tools)
+            .joinToString("\t").takeIf { it.length <= MAX_TEXT }
     }
 
-    /** Strict decode: tab-delimited fixed fields → Profile; fail-closed on malformed input. */
+    /** Reject malformed, unknown and duplicate fields instead of silently dropping data. */
     fun decode(text: String?): Profile? {
-        if (text.isNullOrBlank()) return null
+        if (text == null || text.length > MAX_TEXT) return null
         val parts = text.split('\t')
-        require(parts.size == 5) { "WorkspaceProfileV3 encode/decode expected 5 fields, got ${parts.size}" }
-        val version = parts[0].toIntOrNull() ?: return null
-        if (version != VERSION) return null
-        val layout = LayoutPreference.valueOf(parts[1])
-        val agentNames = parts[2].split('\t').filter { it.isNotBlank() }
-        val preferredAgents = agentNames.mapNotNull { name ->
-            SessionKind.entries.find { entry -> entry.name == name }
-        }.filter { isAgentKind(it) }
-        val failoverOrder = parts[3].take(MAX_FAILOVER_ORDER)
-        val toolStrings = parts[4].split('\t').filter { it.isNotBlank() }
-        val toolSettings = mutableMapOf<String, String>()
-        for (t in toolStrings) {
-            val idx = t.indexOf('=')
-            if (idx > 0 && idx < t.length - 1) {
-                toolSettings[t.substring(0, idx)] = t.substring(idx + 1)
-            }
+        if (parts.size != 5 || parts[0] != VERSION.toString()) return null
+        val layout = LayoutPreference.entries.find { it.name == parts[1] } ?: return null
+        val agents = if (parts[2].isEmpty()) emptyList() else parts[2].split(',').map { name ->
+            SessionKind.entries.find { it.name == name } ?: return null
         }
-        if (toolSettings.size > 5) return null // fail-closed: too many tool settings
-        return Profile(layout = layout, preferredAgents = preferredAgents, failoverOrder = failoverOrder, toolSettings = toolSettings.toMap())
+        val tools = linkedMapOf<String, String>()
+        if (parts[4].isNotEmpty()) for (entry in parts[4].split(',')) {
+            val index = entry.indexOf('=')
+            if (index <= 0 || index != entry.lastIndexOf('=')) return null
+            val key = entry.substring(0, index)
+            if (tools.put(key, entry.substring(index + 1)) != null) return null
+        }
+        return Profile(layout, agents, parts[3], tools).takeIf(::valid)
     }
 
-    /** Compatibility report: candidate profile vs current supported layout/order/kinds. */
+    /** Layout or enabled-order differences require review before applying a profile. */
     fun compatibility(currentLayout: LayoutPreference, currentOrder: List<SessionKind>, candidate: Profile): Compatibility {
+        if (!valid(candidate)) return Compatibility.Incompatible(listOf("Unsupported or invalid profile settings"))
         val reasons = mutableListOf<String>()
-        val level = when {
-            candidate.layout == currentLayout -> CompatibilityLevel.COMPATIBLE
-            candidate.preferredAgents.isEmpty() -> CompatibilityLevel.COMPATIBLE
-            else -> {
-                val unsupported = candidate.preferredAgents.filter { !isAgentKind(it) }
-                if (unsupported.isEmpty()) CompatibilityLevel.COMPATIBLE
-                else {
-                    val names = unsupported.map { it.displayName }.sorted().joinToString(", ")
-                    reasons += "Unsupported preferred agent(s): $names"
-                    CompatibilityLevel.INCOMPATIBLE
-                }
-            }
-        }
-        return when (level) {
-            CompatibilityLevel.COMPATIBLE -> Compatibility.Compatible
-            CompatibilityLevel.REQUIRES_REVIEW -> Compatibility.RequiresReview(reasons)
-            CompatibilityLevel.INCOMPATIBLE -> Compatibility.Incompatible(reasons)
-        }
-    }
-
-    /** Encode tool entries as "key=value" pairs tab-separated. */
-    private fun toolEntries(profile: Profile): String {
-        if (profile.toolSettings.isEmpty()) return ""
-        val entries = profile.toolSettings.entries.toList()
-        if (entries.size > 5) return "" // fail-closed
-        return entries.map { "${it.key}=${it.value}" }.joinToString("\t")
+        if (candidate.layout != currentLayout) reasons += "Layout preference differs"
+        if (candidate.failoverOrder.isNotEmpty() && ProviderOrder.decode(candidate.failoverOrder) != currentOrder)
+            reasons += "Failover order differs"
+        if (candidate.preferredAgents.any { it !in currentOrder })
+            reasons += "Preferred agent is outside the current enabled order"
+        return if (reasons.isEmpty()) Compatibility.Compatible else Compatibility.RequiresReview(reasons)
     }
 }

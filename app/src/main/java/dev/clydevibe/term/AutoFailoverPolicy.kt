@@ -34,7 +34,7 @@ internal object AutoFailoverPolicy {
         return when {
             quota.remaining > 0 -> "Quota has ${quota.remaining} ${quota.unit} remaining; no failover."
             signal is ModelSignal.Rejected -> signal.reason ?: "Model not supported for this agent kind; failover eligible."
-            else -> "Quota exhausted and model rejected; failover eligible."
+            else -> "Quota exhausted but model is supported; no failover."
         }
     }
 
@@ -54,7 +54,11 @@ internal object AutoFailoverPolicy {
 
         // Failover only when quota is exhausted AND model is rejected.
         if (quota.remaining <= 0 && model is ModelSignal.Rejected) {
-            val next = currentOrder.firstOrNull { it != SessionKind.SHELL }
+            // The saved order starts with the current provider for this decision.
+            val current = currentOrder.firstOrNull()
+            val next = if (current == null || current !in ProviderOrder.defaults) null
+                else ProviderOrder.targets(currentOrder, current).firstOrNull()
+            if (next == null) return FailoverDecision(false, null, "No eligible alternate provider.", true)
             return FailoverDecision(eligible = true, nextProvider = next,
                 reason = reasonString(model, quota), shouldPause = false)
         }
@@ -67,6 +71,7 @@ internal object AutoFailoverPolicy {
 
     /** Encode a decision for persistence (tab-delimited fixed fields). */
     fun encode(decision: FailoverDecision): String {
+        require(!decision.reason.contains('\t') && !decision.reason.contains('\n') && !decision.reason.contains('\r'))
         val nextName = decision.nextProvider?.name ?: ""
         return "${decision.eligible}\t$nextName\t${decision.reason.takeIf { it.isNotBlank() } ?: ""}\t${decision.shouldPause}"
     }
@@ -75,12 +80,15 @@ internal object AutoFailoverPolicy {
     fun decode(text: String?): FailoverDecision? {
         if (text.isNullOrBlank()) return null
         val parts = text.split('\t')
-        require(parts.size == 4) { "AutoFailoverPolicy encode/decode expected 4 fields, got ${parts.size}" }
+        if (parts.size != 4 || parts[0] !in setOf("true", "false") ||
+            parts[3] !in setOf("true", "false")) return null
         val eligible = parts[0] == "true"
         val nextName = parts[1].takeIf { it.isNotBlank() }
         val nextProvider = nextName?.let { SessionKind.entries.find { entry -> entry.name == it } }
+        if (nextName != null && nextProvider !in ProviderOrder.defaults) return null
         val reason = parts[2].takeIf { it.isNotBlank() } ?: ""
         val shouldPause = parts[3] == "true"
+        if (eligible != (nextProvider != null) || (eligible && shouldPause)) return null
         return FailoverDecision(eligible, nextProvider, reason, shouldPause)
     }
 }

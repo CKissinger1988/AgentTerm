@@ -626,3 +626,8 @@ All 14 policy PRs merged into main (467–490). Zero open PRs. All compile verif
 Phase 15: Model-flag rejection, recent handoffs, usage-aware model selection (PR #487)
 Phase 16: Worktree overlap detector, recovery choice policy, task health signals (PR #489)
 Phase 17–20: Provider capability policy, offline request queue, handoff resume review, provider setup assistant, restore point index, workspace profile v3, build environment snapshot (PR #488), recovery bundle export (PR #490)
+
+## Handback repair in progress
+- Synced upstream 4411424c by verifying GitHub blob identities. Android CI 53232559086 failed compiling unit tests. Local repairs cover affected tests, policy codecs and validation, plus advisory task health context. These changes require Android CI before merge.
+- Host script suite is running. Review all unstaged changes and record exact test results before publication. Remaining roadmap features and real-device acceptance remain open.
+- Host shell and Python helper suite passed after resumption. Five newer policy modules have no production consumers and remain unfinished roadmap work. A nullable-provider branch in capability policy was simplified; Android CI is needed to confirm all Kotlin test repairs.

@@ -58,7 +58,7 @@ internal object BuildEnvironmentSnapshot {
         tools.associateWith { key ->
             val raw = row.opt(key)
             when (raw) {
-                null -> null
+                JSONObject.NULL -> null
                 is String -> raw.takeIf { validVersion(it) } ?: error("Invalid version for $key")
                 else -> error("Invalid version type for $key")
             }
@@ -72,7 +72,6 @@ internal object BuildEnvironmentSnapshot {
             val raw = row.opt(key)
             when (raw) {
                 is Boolean -> raw
-                null -> false
                 else -> error("Invalid presence flag for $key")
             }
         }
@@ -114,18 +113,22 @@ internal object BuildEnvironmentSnapshot {
     /** Decodes a snapshot from a JSON object. Fails closed on malformed/unbounded input. */
     fun decode(row: JSONObject?): Snapshot? = runCatching {
         requireNotNull(row)
+        require(row.toString().length <= maxSnapshotSize) { "Snapshot too large" }
         require(row.keys().asSequence().all { it in allowedJsonKeys }) { "Unbounded JSON key" }
         val lineage = sanitizeLineage(row.get("lineage")) ?: error("Invalid lineage")
         val tools = sanitizeTools(row.optJSONObject("tools")) ?: error("Invalid tools")
-        val target = sanitizeTarget(row.opt("target"))
+        val rawTarget = if (row.has("target")) row.get("target") else null
+        val target = if (rawTarget == null || rawTarget === JSONObject.NULL) null
+            else sanitizeTarget(rawTarget) ?: error("Invalid target")
         val envPresent = sanitizeEnvPresent(row.optJSONObject("env")) ?: error("Invalid env flags")
         val evidence = sanitizeEvidence(row.get("evidence")) ?: error("Invalid evidence tag")
         Snapshot(lineage, tools, target, envPresent, evidence)
     }.getOrNull()
 
     /** Compares two snapshots, reporting only bounded changes. */
-    fun compare(before: Snapshot, after: Snapshot): Diff = runCatching {
-        require(before.lineage == after.lineage) { "Snapshots must share the same lineage" }
+    fun compare(before: Snapshot, after: Snapshot): Diff? = runCatching {
+        require(AgentTaskIdentity.validLineage(before.lineage) != null &&
+            before.lineage == after.lineage) { "Snapshots must share a valid lineage" }
         val changedTools = mutableMapOf<String, Pair<String?, String?>>()
         tools.forEach { tool ->
             val a = before.tools[tool]
@@ -140,7 +143,7 @@ internal object BuildEnvironmentSnapshot {
         }
         val targetChanged = before.target != after.target
         Diff(changedTools, changedFlags, targetChanged)
-    }.getOrDefault(Diff(emptyMap(), emptyMap(), false))
+    }.getOrNull()
 
     private val allowedJsonKeys: Set<String> =
         setOf("lineage", "tools", "target", "env", "evidence")

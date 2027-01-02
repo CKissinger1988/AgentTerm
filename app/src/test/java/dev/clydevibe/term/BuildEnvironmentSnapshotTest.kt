@@ -8,7 +8,7 @@ class BuildEnvironmentSnapshotTest {
 
     private val validLineage = "profile:c34a1f36-832a-4f9e-8b3e-104f90c2710a:1700000000000"
 
-    private fun fullTools() = BuildEnvironmentSnapshot.tools.associateWith { it -> "${it}-1.0.0" }
+    private fun fullTools() = BuildEnvironmentSnapshot.tools.associateWith { "1.0.0" }
 
     private fun fullEnv() = BuildEnvironmentSnapshot.envKeys.associateWith { it -> true }
 
@@ -97,14 +97,17 @@ class BuildEnvironmentSnapshotTest {
         badEnv.remove("JAVA_HOME")
         assertNull(BuildEnvironmentSnapshot.encode(snapshot(envPresent = badEnv)))
 
-        val typedEnv = fullEnv().toMutableMap()
-        typedEnv["JAVA_HOME"] = "/usr/lib/java" // a value/path, not a flag
-        assertNull(BuildEnvironmentSnapshot.encode(snapshot(envPresent = typedEnv)))
+        val encoded = BuildEnvironmentSnapshot.encode(snapshot())!!
+        encoded.getJSONObject("env").put("JAVA_HOME", "/usr/lib/java")
+        assertNull(BuildEnvironmentSnapshot.decode(encoded))
     }
 
     @Test fun rejectsInvalidLineage() {
         for (bad in listOf(null, "", "profile:source:-1", "profile:source:01", "other", "not-lineage")) {
-            assertNull(BuildEnvironmentSnapshot.encode(snapshot(lineage = bad)))
+            if (bad != null) assertNull(BuildEnvironmentSnapshot.encode(snapshot(lineage = bad)))
+            val row = BuildEnvironmentSnapshot.encode(snapshot())!!
+            row.put("lineage", bad ?: JSONObject.NULL)
+            assertNull(BuildEnvironmentSnapshot.decode(row))
         }
     }
 
@@ -118,7 +121,15 @@ class BuildEnvironmentSnapshotTest {
         assertNull(BuildEnvironmentSnapshot.decode(wrongType))
         val wrongEnv = JSONObject(validEncoded.toString()).getJSONObject("env")
             .put("JAVA_HOME", "yes") // string instead of boolean
-        assertNull(BuildEnvironmentSnapshot.decode(wrongType.put("env", wrongEnv)))
+        assertNull(BuildEnvironmentSnapshot.decode(JSONObject(validEncoded.toString()).put("env", wrongEnv)))
+        for (badTarget in listOf("invalid target", 34, JSONObject.NULL)) {
+            val row = JSONObject(validEncoded.toString()).put("target", badTarget)
+            if (badTarget === JSONObject.NULL) assertNull(BuildEnvironmentSnapshot.decode(row)?.target)
+            else assertNull(BuildEnvironmentSnapshot.decode(row))
+        }
+        val nullFlag = JSONObject(validEncoded.toString())
+        nullFlag.getJSONObject("env").put("JAVA_HOME", JSONObject.NULL)
+        assertNull(BuildEnvironmentSnapshot.decode(nullFlag))
         // Null input.
         assertNull(BuildEnvironmentSnapshot.decode(null))
         // Empty object.
@@ -143,7 +154,7 @@ class BuildEnvironmentSnapshotTest {
         assertFalse(encoded.contains("stderr"))
         // Only bounded keys appear.
         val keys = JSONObject(encoded).keys().asSequence().toSet()
-        assertTrue(keys.all { it in BuildEnvironmentSnapshot.tools + BuildEnvironmentSnapshot.envKeys + setOf("lineage", "target", "evidence") })
+        assertTrue(keys.all { it in setOf("lineage", "tools", "target", "env", "evidence") })
     }
 
     @Test fun snapshotDiffReportsOnlyChanges() {
@@ -157,7 +168,7 @@ class BuildEnvironmentSnapshotTest {
             target = "api-34-arm64-v8a",
             envPresent = mapOf("JAVA_HOME" to true, "ANDROID_HOME" to true, "ANDROID_SDK_ROOT" to false),
         )
-        val diff = BuildEnvironmentSnapshot.compare(before, after)
+        val diff = BuildEnvironmentSnapshot.compare(before, after)!!
         assertEquals(validLineage, before.lineage)
         assertEquals(validLineage, after.lineage)
         assertEquals("17.0.0", diff.changedTools["java"]!!.first)
@@ -172,7 +183,7 @@ class BuildEnvironmentSnapshotTest {
 
     @Test fun snapshotDiffIdenticalSnapshotsIsEmpty() {
         val original = snapshot()
-        val diff = BuildEnvironmentSnapshot.compare(original, original)
+        val diff = BuildEnvironmentSnapshot.compare(original, original)!!
         assertTrue(diff.isEmpty)
         assertTrue(diff.changedTools.isEmpty())
         assertTrue(diff.changedFlags.isEmpty())

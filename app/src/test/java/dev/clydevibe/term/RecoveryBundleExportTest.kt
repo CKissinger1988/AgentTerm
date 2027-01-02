@@ -77,6 +77,11 @@ class RecoveryBundleExportTest {
         assertNull(RecoveryBundleExport.encode(bundle(checkpointFingerprints = tooMany)))
     }
 
+    @Test fun rejectsDuplicateMetadata() {
+        assertNull(RecoveryBundleExport.encode(bundle(taskRevisionIds = listOf(revisionId, revisionId))))
+        assertNull(RecoveryBundleExport.encode(bundle(checkpointFingerprints = listOf(fingerprint, fingerprint))))
+    }
+
     @Test fun rejectsMalformedJson() {
         for (bad in listOf("{not json", "", "{}", "{\"format\":\"x\"}", "[1,2,3]")) {
             assertNull(RecoveryBundleExport.decode(bad))
@@ -84,10 +89,29 @@ class RecoveryBundleExportTest {
     }
 
     @Test fun decodeRequiresTypedFields() {
+        fun json(timestamp: String = "1700000000000") =
+            """{"format":"${RecoveryBundleExport.FORMAT_VERSION}","exportedAt":$timestamp,"exportedBy":"CODEX","taskRevisionIds":["$revisionId"],"checkpointFingerprints":["$fingerprint"]}"""
+        assertEquals(bundle(), RecoveryBundleExport.decode(json()))
+        for (bad in listOf("\"1700000000000\"", "1.5", "1e3", "true", "0", "-1", "9223372036854775808"))
+            assertNull(bad, RecoveryBundleExport.decode(json(bad)))
+    }
+
+    @Test fun rejectsAmbiguousOrOversizedJsonBeforeParsing() {
         val valid = RecoveryBundleExport.encode(bundle())!!
-        assertNotNull(RecoveryBundleExport.decode(valid))
-        // exportedAt as a string is malformed
-        assertNull(RecoveryBundleExport.decode(valid.replaceFirst("\"exportedAt\":1700000000000", "\"exportedAt\":\"1700000000000\"")))
+        val compact = """{"format":"${RecoveryBundleExport.FORMAT_VERSION}","exportedAt":1700000000000,"exportedBy":"CODEX","taskRevisionIds":[],"checkpointFingerprints":[]}"""
+        assertNotNull(RecoveryBundleExport.decode(compact))
+        val bad = listOf(
+            compact + " trailing",
+            compact.replace("{", """{"exportedBy":"CODEX","""),
+            compact.replace("{", """{"extra":"x","""),
+            compact.replace("\"format\"", "'format'"),
+            compact.replace("[]", "[null]"),
+            compact.replace("[]", "[1]"),
+            compact.replace("}", ",}"),
+            valid + " ".repeat(RecoveryBundleExport.MAX_BYTES),
+            valid + "é".repeat(RecoveryBundleExport.MAX_BYTES / 2)
+        )
+        bad.forEach { assertNull(RecoveryBundleExport.decode(it)) }
     }
 
     @Test fun reportsInterruptedExportWhenMarkerPresentButNoBundle() {
