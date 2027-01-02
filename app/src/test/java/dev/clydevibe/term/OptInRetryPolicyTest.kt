@@ -99,25 +99,33 @@ class OptInRetryPolicyTest {
     }
 
     @Test fun evaluate_invalidInputs() {
-        // currentAttempt = 0
-        val decision1 = OptInRetryPolicy.evaluate(
-            OptInRetryPolicy.RetryConfig(enabled = true),
-            ProviderFailoverPolicy.FailureClass.QUOTA,
-            0,
-            0L,
-            10000L
-        )
-        assertFalse(decision1.retryAllowed)
+        // currentAttempt = 0 → rejected by require(currentAttempt >= 1)
+        try {
+            OptInRetryPolicy.evaluate(
+                OptInRetryPolicy.RetryConfig(enabled = true),
+                ProviderFailoverPolicy.FailureClass.QUOTA,
+                0,
+                0L,
+                10000L
+            )
+            assertFalse(true) // should have thrown
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message!!.contains("currentAttempt"))
+        }
 
-        // nowMs = 0
-        val decision2 = OptInRetryPolicy.evaluate(
-            OptInRetryPolicy.RetryConfig(enabled = true),
-            ProviderFailoverPolicy.FailureClass.QUOTA,
-            1,
-            0L,
-            0L
-        )
-        assertFalse(decision2.retryAllowed)
+        // nowMs = 0 → rejected by require(nowMs > 0L)
+        try {
+            OptInRetryPolicy.evaluate(
+                OptInRetryPolicy.RetryConfig(enabled = true),
+                ProviderFailoverPolicy.FailureClass.QUOTA,
+                1,
+                0L,
+                0L
+            )
+            assertFalse(true) // should have thrown
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message!!.contains("nowMs"))
+        }
     }
 
     @Test fun recordAttempt_createsRecord() {
