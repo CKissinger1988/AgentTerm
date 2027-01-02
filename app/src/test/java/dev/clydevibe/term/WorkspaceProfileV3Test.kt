@@ -1,7 +1,11 @@
 package dev.clydevibe.term
 
+import dev.clydevibe.env.SessionKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WorkspaceProfileV3Test {
@@ -9,8 +13,8 @@ class WorkspaceProfileV3Test {
         val original = WorkspaceProfileV3.Profile(
             layout = WorkspaceProfileV3.LayoutPreference.WORKBENCH,
             preferredAgents = listOf(SessionKind.OPENCODE, SessionKind.CODEX),
-            failoverOrder = "CODEX,OPENCODE,Grok",
-            toolSettings = mapOf("theme" -> "dark", "fontSize" -> "14")
+            failoverOrder = "CODEX,OPENCODE",
+            toolSettings = mapOf("theme" to "dark", "fontSize" to "14")
         )
         val encoded = WorkspaceProfileV3.encode(original)
         val decoded = WorkspaceProfileV3.decode(encoded)
@@ -43,7 +47,6 @@ class WorkspaceProfileV3Test {
         val encoded = WorkspaceProfileV3.encode(profile)
         val decoded = WorkspaceProfileV3.decode(encoded)
         assertNotNull("decode not null", decoded)
-        // SHELL should be filtered out since it's not an agent kind
         assertTrue("SHELL filtered out", decoded.get().preferredAgents.contains(SessionKind.OPENCODE))
         assertFalse("SHELL present", decoded.get().preferredAgents.contains(SessionKind.SHELL))
     }
@@ -53,7 +56,7 @@ class WorkspaceProfileV3Test {
             layout = WorkspaceProfileV3.LayoutPreference.DEFAULT,
             preferredAgents = listOf(SessionKind.OPENCODE),
             failoverOrder = "",
-            toolSettings = mapOf("a" to "1", "b" to "2", "c" to "3", "d" to "4", "e" to "5", "f" to "6") // 6 entries
+            toolSettings = mapOf("a" to "1", "b" to "2", "c" to "3", "d" to "4", "e" to "5", "f" to "6")
         )
         val encoded = WorkspaceProfileV3.encode(profile)
         val decoded = WorkspaceProfileV3.decode(encoded)

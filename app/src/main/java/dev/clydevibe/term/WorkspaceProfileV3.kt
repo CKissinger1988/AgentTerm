@@ -1,5 +1,7 @@
 package dev.clydevibe.term
 
+import dev.clydevibe.env.SessionKind
+
 /**
  * Bounded, metadata-only workspace profile schema version 3.
  * Extends the v2 portable profile bundle (PortableWorkspaceProfiles) with optional
@@ -13,7 +15,7 @@ internal object WorkspaceProfileV3 {
     /** Profile schema version marker. */
     val VERSION = 3
 
-    /** Maximum length for the failover order string (validated via ProviderOrder.decode). */
+    /** Maximum length for the failover order string. */
     private val MAX_FAILOVER_ORDER = 256
 
     /** Maximum number of preferred agents. */
@@ -28,10 +30,19 @@ internal object WorkspaceProfileV3 {
     }
 
     /** Result of a profile-versus-current compatibility check. */
-    sealed class Compatibility(val level: CompatibilityLevel, val reasons: List<String>) {
-        case Compatible      (val reasons: List<String> = emptyList())
-        case RequiresReview  (val reasons: List<String> = emptyList())
-        case Incompatible    (val reasons: List<String> = emptyList())
+    sealed class Compatibility(val level: CompatibilityLevel) {
+        abstract val reasons: List<String>
+
+        /** Compatible – no reasons needed. */
+        object Compatible : Compatibility(CompatibilityLevel.COMPATIBLE) {
+            override val reasons: List<String> = emptyList()
+        }
+        /** Requires review – bounded reason strings. */
+        data class RequiresReview(override val reasons: List<String> = emptyList())
+            : Compatibility(CompatibilityLevel.REQUIRES_REVIEW)
+        /** Incompatible – bounded reason strings. */
+        data class Incompatible(override val reasons: List<String> = emptyList())
+            : Compatibility(CompatibilityLevel.INCOMPATIBLE)
     }
 
     /** Compatibility level hierarchy. */
@@ -49,7 +60,7 @@ internal object WorkspaceProfileV3 {
     )
 
     /** Validate a SessionKind is an agent kind (via AgentActivityJournal.isAgent). */
-    fun isAgentKind(kind: SessionKind): Boolean = kind in dev.clydevibe.term.AgentActivityJournal.isAgent(SessionKind.values()).toSet()
+    fun isAgentKind(kind: SessionKind): Boolean = dev.clydevibe.term.AgentActivityJournal.isAgent(kind)
 
     /** Strict encode: Profile → tab-delimited fixed fields. */
     fun encode(profile: Profile): String {
@@ -58,8 +69,8 @@ internal object WorkspaceProfileV3 {
             .take(MAX_PREFERRED_AGENTS)
             .map { it.name }
             .joinToString("\t")
-        val tools = profile.toolEntries()
-        "$VERSION\t${profile.layout.name}\t${agents}\t${profile.failoverOrder.take(MAX_FAILOVER_ORDER)}\t${tools}"
+        val tools = toolEntries(profile)
+        return "$VERSION\t${profile.layout.name}\t${agents}\t${profile.failoverOrder.take(MAX_FAILOVER_ORDER)}\t${tools}"
     }
 
     /** Strict decode: tab-delimited fixed fields → Profile; fail-closed on malformed input. */
@@ -71,7 +82,9 @@ internal object WorkspaceProfileV3 {
         if (version != VERSION) return null
         val layout = LayoutPreference.valueOf(parts[1])
         val agentNames = parts[2].split('\t').filter { it.isNotBlank() }
-        val preferredAgents = agentNames.map { SessionKind.valueOf(it) }.filter { isAgentKind(it) }
+        val preferredAgents = agentNames.mapNotNull { name ->
+            SessionKind.entries.find { entry -> entry.name == name }
+        }.filter { isAgentKind(it) }
         val failoverOrder = parts[3].take(MAX_FAILOVER_ORDER)
         val toolStrings = parts[4].split('\t').filter { it.isNotBlank() }
         val toolSettings = mutableMapOf<String, String>()
@@ -90,9 +103,8 @@ internal object WorkspaceProfileV3 {
         val reasons = mutableListOf<String>()
         val level = when {
             candidate.layout == currentLayout -> CompatibilityLevel.COMPATIBLE
-            candidate.preferredAgents.isEmpty -> CompatibilityLevel.COMPATIBLE
+            candidate.preferredAgents.isEmpty() -> CompatibilityLevel.COMPATIBLE
             else -> {
-                // Check each preferred agent is supported
                 val unsupported = candidate.preferredAgents.filter { !isAgentKind(it) }
                 if (unsupported.isEmpty()) CompatibilityLevel.COMPATIBLE
                 else {
@@ -102,14 +114,18 @@ internal object WorkspaceProfileV3 {
                 }
             }
         }
-        return Compatibility(level, reasons)
+        return when (level) {
+            CompatibilityLevel.COMPATIBLE -> Compatibility.Compatible
+            CompatibilityLevel.REQUIRES_REVIEW -> Compatibility.RequiresReview(reasons)
+            CompatibilityLevel.INCOMPATIBLE -> Compatibility.Incompatible(reasons)
+        }
     }
 
     /** Encode tool entries as "key=value" pairs tab-separated. */
-    private fun Profile.toolEntries(): String {
-        if (toolSettings.isEmpty()) return ""
-        entries = toolSettings.entries.toList()
+    private fun toolEntries(profile: Profile): String {
+        if (profile.toolSettings.isEmpty()) return ""
+        val entries = profile.toolSettings.entries.toList()
         if (entries.size > 5) return "" // fail-closed
-        entries.map { "${it.key}=${it.value}" }.joinToString("\t")
+        return entries.map { "${it.key}=${it.value}" }.joinToString("\t")
     }
 }
